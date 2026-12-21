@@ -2,7 +2,7 @@
 // clock and a fake loader (no database). The DB lab's cases (library_integration_test.ts, library_topics_volume_test.ts) show the
 // same rule over the real statement.
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
-import { afterTopicsChange, TopicsCache, topicsChanged, topicsMaxAgeFromEnv } from "./logic/topics_cache.ts";
+import { TopicsCache, topicsChanged, topicsMaxAgeFromEnv, topicsWrite } from "./logic/topics_cache.ts";
 import type { TopicsAnswer } from "./repo/library.ts";
 
 const list = (tag: string, n = 300): TopicsAnswer => ({
@@ -277,7 +277,7 @@ Deno.test("topics cache (clear on change): after topicsChanged() the next read w
   topicsChanged(); // a hide / erase committed
   assertEquals(tag(await r.c.get(5)), "g2"); // not the 1 s old list: a new read
   assertEquals(r.loads(), 2);
-  assertEquals(tag(afterTopicsChange(await r.c.get(5))), "g2"); // the helper passes the value through
+  assertEquals(tag(await topicsWrite(Promise.resolve(await r.c.get(5)))), "g2"); // the helper passes the value through, and clears after it
   assertEquals(tag(await r.c.get(5)), "g3"); // and cleared again
 });
 
@@ -334,4 +334,98 @@ Deno.test("topics cache (clear on change): a kept-warm list starts its refresh a
   } finally {
     ca.stop();
   }
+});
+
+
+// ---- rw-topics-pool-bound ----
+// part 1: the load is handed an AbortSignal that fires when its refresh is abandoned; a load that honours it (the production Db does: it closes the
+// connection) rejects, so the hung slot clears and the next read starts ONE new load
+function silentConnection() {
+  // a fake connection that never answers: its load ends only when the signal fires, as contracts/db.ts poolDb(pool, signal) ends it
+  const s = { loads: 0, pending: 0, worstPending: 0, aborted: 0, signals: [] as AbortSignal[], silent: true };
+  const load = (signal: AbortSignal): Promise<TopicsAnswer> => {
+    s.loads++;
+    s.signals.push(signal);
+    if (!s.silent) return Promise.resolve(list(`ok${s.loads}`));
+    s.pending++;
+    s.worstPending = Math.max(s.worstPending, s.pending);
+    return new Promise<TopicsAnswer>((_res, rej) => {
+      signal.addEventListener("abort", () => { s.aborted++; s.pending--; rej(new Error("abandoned: the connection was dropped")); }, { once: true });
+    });
+  };
+  return { s, load };
+}
+
+Deno.test("topics cache (rw-topics-pool-bound): an abandoned load is told to drop its connection; the hung slot clears and the next read starts ONE new load that answers", async () => {
+  const { s, load } = silentConnection();
+  const c = new TopicsCache(load, 60_000, () => 0, () => {}, 30);
+  await assertRejects(() => c.get(5), Error, "took over 30 ms"); // the read is released at the time limit
+  assertEquals(s.aborted, 1, "the abandoned load was signalled");
+  assertEquals(s.signals[0].aborted, true);
+  await flush(); // the signalled load rejects: its slot is free
+  s.silent = false; // the database answers again
+  assertEquals(tag(await c.get(5)), "ok2", "the next read started one new load and was answered (on base: 'still pending' for as long as the connection stays silent)");
+  assertEquals(s.loads, 2);
+  assertEquals(s.worstPending, 1);
+});
+
+Deno.test("topics cache (rw-topics-pool-bound): the signal is NOT fired for a load that answers in time, and is fired once per abandoned load only", async () => {
+  const { s, load } = silentConnection();
+  s.silent = false;
+  const c = new TopicsCache(load, 60_000, () => 0, () => {}, 30);
+  await c.get(5);
+  await new Promise((r) => setTimeout(r, 60)); // past the time limit: the load had settled, its timer was cleared
+  assertEquals(s.signals[0].aborted, false);
+  assertEquals(s.aborted, 0);
+});
+
+Deno.test("topics cache (rw-topics-pool-bound): a database that stays silent for many ticks and reads - one load pending at any moment (worst = 1), every abandoned one dropped", async () => {
+  const { s, load } = silentConnection();
+  let t = 0;
+  const c = new TopicsCache(load, 1000, () => t, () => {}, 25);
+  for (let i = 0; i < 12; i++) {
+    t += 600; // always past half the bound or past the bound: each read needs a load
+    await assertRejects(() => c.get(5), Error); // either "took over 25 ms" (a new load, dropped at its limit) or "still pending"
+    await flush();
+    c.invalidate();
+    assert(s.pending <= 1);
+  }
+  assertEquals(s.worstPending, 1);
+  assert(s.loads >= 6, `abandoned loads are dropped and replaced (${s.loads} loads)`);
+  assertEquals(s.aborted, s.loads, "every load that was started was dropped when abandoned");
+});
+
+Deno.test("topics cache (rw-topics-pool-bound): a load that ignores the signal still holds its slot as before (no second pending load)", async () => {
+  let loads = 0;
+  const c = new TopicsCache(() => { loads++; return new Promise<TopicsAnswer>(() => {}); }, 60_000, () => 0, () => {}, 30);
+  await assertRejects(() => c.get(5), Error, "took over 30 ms");
+  await flush();
+  await assertRejects(() => c.get(5), Error, "still pending");
+  assertEquals(loads, 1);
+});
+
+// part 2: the write helper clears when the write settles EITHER way
+Deno.test("topics write (rw-topics-pool-bound): the lists are cleared when the write fails (a commit whose reply was lost) as well as when it succeeds; the value or the error passes through", async () => {
+  const r = rig(300_000);
+  assertEquals(tag(await r.c.get(5)), "g1");
+  assertEquals(await topicsWrite(Promise.resolve(7)), 7);
+  assertEquals(tag(await r.c.get(5)), "g2", "cleared after a successful write");
+  await assertRejects(() => topicsWrite(Promise.reject(new Error("connection lost on the COMMIT reply"))), Error, "COMMIT reply");
+  assertEquals(tag(await r.c.get(5)), "g3", "cleared after a failed write too (the commit may have landed)");
+});
+
+
+// fix round 1 (tester attempt 1, probe D / mutant OWN-1): the clear comes AFTER the write has settled, never before it
+Deno.test("topics write (fix round 1, probe D): a read that arrives while the write is still in flight cannot re-list the hidden source after the commit", async () => {
+  let rows = ["hidden-src-topic"];
+  let now = 0;
+  const c = new TopicsCache(() => Promise.resolve({ total: rows.length, topics: rows.map((s) => ({ slug: s, title: s, page_class: "entity", sources: 1, not_active: 0 })) }), 1000, () => now, () => {}, 1000);
+  assertEquals((await c.get(5)).topics.length, 1);
+  let commit!: () => void;
+  const write = new Promise<string>((r) => { commit = () => { rows = []; r("ok"); }; });
+  const w = topicsWrite(write);
+  assertEquals((await c.get(5)).topics.length, 1); // in flight: the old list is served (the commit has not happened)
+  commit(); // the commit lands
+  await w;
+  assertEquals((await c.get(5)).topics.length, 0, "the hidden source's topic is still served after the write settled");
 });

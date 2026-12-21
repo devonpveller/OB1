@@ -57,6 +57,9 @@ export interface ContractDeps {
   topicsMaxAgeMs?: number;
   // and true = keep that list warm from start (a refresh now, then every half bound: logic/topics_cache.ts start()); src/app.ts only
   topicsWarm?: boolean;
+  // rw-topics-pool-bound: the Db the topics list loads through, built per load on the abandon signal (wiring.ts: poolDb(pool, signal));
+  // absent = the shared deps.db (a test app)
+  topicsDb?: (signal: AbortSignal) => Db;
 }
 
 export const PREFIX = "/workbench/contract";
