@@ -159,7 +159,10 @@ export class JudgePool {
       job.reject(new Error(`the credential check stopped: ${e.message}`));
       this.pump();
     };
-    w.postMessage({ op: job.op, text: job.text, secrets: job.secrets, at: Number.isFinite(job.deadline) ? performance.timeOrigin + job.deadline : null });
+    // rw-budget-worker-deadline: the time LEFT, measured on this thread's monotonic clock at send; the worker
+    // starts its own deadline from its own clock. Never an absolute time: each thread's wall-clock origin is
+    // its own, and in a long-lived process the two drift (an expired budget read back as still running).
+    w.postMessage({ op: job.op, text: job.text, secrets: job.secrets, left: Number.isFinite(job.deadline) ? job.deadline - performance.now() : null });
   }
 
   private retire(w: Worker) {
