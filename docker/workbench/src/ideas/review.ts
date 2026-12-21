@@ -6,7 +6,9 @@
 // module is the panel's door to that review, for the identity seam's subject only (another user's idea is 404, exactly
 // like an idea that does not exist):
 //   GET  /workbench/ideas/:id/research           the idea's research state: none | pending | queued | awaiting_owner |
-//                                                refused | delivered | failed, and while it waits, the review
+//                                                refused | delivered | failed, and while it waits, the review; `jobs`
+//                                                (rw-idea-topics-first): the hand-back's jobs - one derived question per
+//                                                topic with its status, or the idea's private run (slot 822)
 //   POST /workbench/ideas/:id/research/approve   {question} - the owner's (edited) question; the research service still
 //                                                refuses the owner's identity, the idea's ids and a private link's words
 //                                                (202 {job_id} | 200 {refused, failing}); accepted, it runs DERIVED
@@ -46,16 +48,37 @@ async function latest(db: Db, id: string, who: Identity): Promise<ReviewRow | nu
        FROM public.idea_handback_review($1, $2::uuid)`, [who.sub, id]))[0] ?? null;
 }
 
-/** The idea's research state for its owner; the review only while it waits for them. */
+/** rw-idea-topics-first: one job of the idea's latest hand-back - a derived question (one per topic, its public question)
+ *  or the idea's private run ('personal': its question is the owner's own words and is not repeated here). */
+export interface ResearchJob { job_id: string; run: "derived" | "private"; status: string; question: string | null }
+
+/** The jobs of the owner's latest idea hand-back (slot 822 idea_handback_jobs). A database without slot 822 (42883) or a
+ *  role that may not run it (42501) answers the first job only, from the hand-back row, its run and status unknown to this
+ *  read (an older volume: nothing breaks). */
+async function jobsOf(db: Db, id: string, who: Identity, r: ReviewRow): Promise<ResearchJob[]> {
+  try {
+    const rows = await db.query<{ job_id: string; request_kind: string | null; status: string | null; question: string | null }>(
+      `SELECT job_id::text AS job_id, request_kind, status, question FROM public.idea_handback_jobs($1, $2::uuid) ORDER BY "position"`, [who.sub, id]);
+    return rows.map((j) => ({ job_id: j.job_id, run: j.request_kind === "derived" ? "derived" : "private", status: j.status ?? "queued", question: j.request_kind === "derived" ? j.question : null }));
+  } catch (e) {
+    const code = (e as { fields?: { code?: string } }).fields?.code;
+    if (code !== "42883" && code !== "42501") throw e;
+    return r.job_id ? [{ job_id: r.job_id, run: "derived", status: "queued", question: null }] : [];
+  }
+}
+
+/** The idea's research state for its owner; the review only while it waits for them; the jobs the research line shows
+ *  (rw-idea-topics-first: one per topic, or the private run). */
 export async function researchState(db: Db, id: string, who: Identity) {
   await ownIdea(db, id, who);
   const r = await latest(db, id, who);
-  if (!r) return { idea_id: id, state: "none", revision: null, job_id: null, review: null };
+  if (!r) return { idea_id: id, state: "none", revision: null, job_id: null, review: null, jobs: [] };
   return {
     idea_id: id, state: r.state, revision: r.revision, job_id: r.job_id, updated_at: r.updated_at,
     review: r.state === "awaiting_owner"
       ? { candidate: r.candidate ?? "", failing: r.failing ?? [], code: r.code ?? r.refusal, refusal: r.refusal }
       : null,
+    jobs: r.job_id ? await jobsOf(db, id, who, r) : [],
   };
 }
 

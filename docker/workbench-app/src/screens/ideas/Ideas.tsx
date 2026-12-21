@@ -15,9 +15,11 @@ import { stateEpoch } from "../../lib/state";
 import { ago } from "../home/home-data";
 import { hrefOfPath } from "../documents/docs-data";
 import { PodAbout } from "../../components/about";
+import { isSamePerson } from "../document-editor/editor-data";
+import { FailureCard, words } from "../../components/failure";
 import {
-  approveQuestion, archive, createDocument, GROUPS, groupOf, isArchived, NotAvailable, readIdea, readIdeas, readResearch, reopen, researchNow,
-  revise, runPrivately, STATE_LABEL, type IdeaDetail, type IdeaRow, type ResearchState, type Result,
+  archive, createDocument, GROUPS, groupOf, isArchived, NotAvailable, readIdea, readIdeas, readResearch, reopen, researchNow, researchView,
+  revise, STATE_LABEL, type IdeaDetail, type IdeaRow, type ResearchState, type Result,
 } from "./ideas-data";
 
 export function Ideas({ subject, whoAnswered, onRetry = () => window.location.reload() }: { subject: string | null; whoAnswered: boolean; onRetry?: () => void }) {
@@ -130,8 +132,8 @@ function IdeaView({ row, subject, onChanged }: { row: IdeaRow; subject: string; 
   }, [id]);
   useEffect(() => { live.current = true; load(); return () => { live.current = false; }; }, [load]);
   useTrackOpen(d.state === "ok" ? topicId("idea", id) : null); // attention: an idea that loaded and is shown (an opaque id, never its text)
-  // while a request is still being prepared the state moves by itself (it may end up waiting for the owner): read it again
-  const waitingOn = rs?.state === "pending";
+  // while a request is being prepared or its questions run, the state moves by itself: read it again
+  const waitingOn = rs?.state === "pending" || (!!rs && rs.jobs.some((j) => j.status === "queued" || j.status === "running"));
   useEffect(() => {
     if (!waitingOn) return;
     const t = setInterval(() => { readResearch(id).then((s) => { if (live.current) setRs(s); }, () => {}); }, RESEARCH_POLL_MS);
@@ -163,6 +165,15 @@ function IdeaView({ row, subject, onChanged }: { row: IdeaRow; subject: string; 
   });
   const doReopen = () => run(() => reopen(id), (r) => toast({ message: r.message }));
   const doResearch = () => run(() => researchNow(id), (r) => toast({ message: r.message }));
+  // Retry on the research line's failure card: the same automatic pipeline (the idea's own research-now), never a question
+  // box. Sent only while the page is still the one it was clicked on (stateEpoch) AND the server says the same person is
+  // signed in (isSamePerson): a retry never leaves under the next person's session.
+  const doRetry = async () => {
+    const epoch = stateEpoch();
+    const same = await isSamePerson(subject);
+    if (!same || stateEpoch() !== epoch) { if (live.current) setError("The person signed in changed, so nothing was done."); return; }
+    await run(() => researchNow(id), (r) => toast({ message: r.message }));
+  };
   // A document is addressed by its opaque id (rwr-doc-opaque-urls): the create answers with a path only, so the id is read back
   // (docs-data hrefOfPath); when it cannot be read there is no address to give, and the page says where to find the document.
   const doDocument = () => run(() => createDocument(id), (r) => {
@@ -214,15 +225,13 @@ function IdeaView({ row, subject, onChanged }: { row: IdeaRow; subject: string; 
       {error && <p className="note-err" role="alert" data-testid="idea-error">{error}</p>}
       {about && <PodAbout kind="idea" id={id} label={x.title || x.summary} subject={subject} onClose={() => setAbout(false)} />}
 
+      {rs && rs.state !== "none" && <ResearchLine rs={rs} onRetry={archived ? undefined : doRetry} />}
+
       {editing && (
         <ReviseForm current={x.summary} busy={busy}
           onCancel={() => { focusRevise.current = true; setEditing(false); }}
           onSave={(text) => run(() => revise(id, text), (r) => { focusRevise.current = true; setEditing(false); toast({ message: r.message }); })} />
       )}
-
-      {rs && rs.state !== "none" && <ResearchLine key={rs.review?.candidate ?? rs.state} rs={rs} busy={busy}
-        onApprove={(q) => run(() => approveQuestion(id, q), (r) => toast({ message: r.message }))}
-        onPrivate={(q) => run(() => runPrivately(id, q), (r) => toast({ message: r.message }))} />}
 
       <div className="idea-cols">
         <div className="idea-col" data-testid="belongs">
@@ -308,30 +317,52 @@ function ReviseForm({ current, busy, onSave, onCancel }: { current: string; busy
   );
 }
 
-function ResearchLine({ rs, busy, onApprove, onPrivate }: { rs: ResearchState; busy: boolean; onApprove: (q: string) => void; onPrivate: (q: string) => void }) {
-  const [q, setQ] = useState(rs.review?.candidate ?? "");
-  const id = useId();
-  if (rs.state === "awaiting_owner" && rs.review) {
-    const t = q.trim();
-    return (
-      <div className="card review" data-testid="research-state" data-state="awaiting_owner" role="group" aria-label="Research waits for you">
-        <p><strong>Research is waiting for you.</strong> The idea could not be turned into a question that is safe to send out as it is.
-          Edit the question, then approve it to run as shared research, or run it privately so the report stays yours.</p>
-        {rs.review.failing.length > 0 && <p className="meta">Wording that held it back: {rs.review.failing.join(", ")}</p>}
-        <label htmlFor={id}>The question</label>
-        <textarea id={id} value={q} onChange={(e) => setQ(e.target.value)} rows={3} maxLength={2000} data-testid="review-question" />
-        <div className="revise-actions">
-          <button type="button" disabled={busy || !t} onClick={() => onApprove(t)} data-testid="review-approve">Approve this question</button>
-          <button type="button" className="btn pri" disabled={busy || !t} onClick={() => onPrivate(t)} data-testid="review-private">Run it privately</button>
-        </div>
-      </div>
-    );
+// The research line (rw-idea-topics-first; canvas Ideas artboard, research line states 2026-12-20): what the automatic research
+// on the idea is doing - queued (N topics), researching (N questions), started privately, finished (links to the reports) or
+// failed (the shared R4 card: Retry restarts the same automatic pipeline). It never asks the person to write, edit or
+// re-word a question and never draws a question box. The topic list scrolls inside its own region (R1).
+export function ResearchLine({ rs, onRetry }: { rs: ResearchState; onRetry?: () => Promise<unknown> }) {
+  const v = researchView(rs);
+  if (!v) return null;
+  if (v.phase === "plain") {
+    return <p className="meta research-line" data-testid="research-state" data-state={rs.state} role="status">{v.text}{v.seeResearch && <> <Link to="/research">See Research</Link></>}</p>;
   }
-  const text = rs.state === "pending" ? "Research was requested: the question is being prepared."
-    : rs.state === "queued" ? "Research on this idea is queued or running."
-    : rs.state === "delivered" ? "Research on this idea finished."
-    : rs.state === "refused" ? "The last research request for this idea was not sent: its question could not be made safe to send. Revise the idea and ask again."
-    : rs.state === "failed" ? "The last research request for this idea failed. Ask again."
-    : "Research on this idea is in a state this screen does not know yet.";
-  return <p className="meta research-line" data-testid="research-state" data-state={rs.state} role="status">{text}{rs.state === "queued" && <> <Link to="/research">See Research</Link></>}</p>;
+  const warn = v.phase === "failed";
+  return (
+    <div className={"rl" + (warn ? " rl-warn" : "")} data-testid="research-state" data-state={rs.state} data-phase={v.phase} role="status" aria-label="Research on this idea">
+      <div className="rl-head">
+        <span className="pill rl-pill" data-testid="rl-pill">{v.pill}</span>
+        <b data-testid="rl-title">{v.title}</b>
+        <span className="meta" data-testid="rl-line">{v.line}</span>
+        {v.privacy && <span className="pill rl-private" data-testid="rl-private">private to you</span>}
+      </div>
+      {v.topics.length > 0 && (
+        <div className="rl-topics">
+          <span className="rl-lab" id={"rl-lab-" + v.phase}>{v.topics.length === 1 && v.topics[0].question === "Private report" ? "Report" : "Topics found in the idea"}</span>
+          <ul className="rl-list" aria-labelledby={"rl-lab-" + v.phase} data-testid="rl-topics">
+            {v.topics.map((t) => (
+              <li key={t.key} className="rl-item" data-testid="rl-topic" data-state={t.state}>
+                <span className="pill" data-testid="rl-topic-state">{t.state}</span>
+                <span className="rl-q"><span data-testid="rl-question">{t.question}</span><span className="meta">{t.line}</span></span>
+                {t.href && <Link to={t.href} className="btn sm" data-testid="rl-report">Open the report</Link>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {v.note && <span className="meta" data-testid="rl-note">{v.note}</span>}
+      {v.failed && (
+        <div className="rl-fail" role="alert" data-testid="rl-failed">
+          {v.failed.what === "private"
+            ? <FailureCard testid="rl-failure" what={words("Research on this idea did not finish: the private research stopped before its report was written.")} fixable={false}
+                next={words("Nothing is wrong with your idea and there is nothing for you to fix. The service tries again the next time this idea is researched on your schedule; Retry starts it now.")}
+                onRetry={onRetry} details={[]} />
+            : <FailureCard testid="rl-failure" what={words("Research on this idea did not finish: the research service stopped before every question was answered.")} fixable={false}
+                next={words("Nothing is wrong with your idea and there is nothing for you to fix. The service tries again the next time this idea is researched on your schedule; Retry starts it now.")}
+                onRetry={onRetry} details={[]} />}
+          <Link to="/research" className="btn sm" data-testid="rl-queue">Open the research queue</Link>
+        </div>
+      )}
+    </div>
+  );
 }

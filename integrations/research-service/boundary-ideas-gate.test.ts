@@ -55,7 +55,7 @@ Deno.test("ownerGate (D7): the owner's own words pass; identity, ids, markers an
   for (const [q, why] of bad) assertFalse(G.ownerGate(q, d).ok, why);
   const named = G.ownerGate(`Is ${OWNER.email} a good baker?`, d);
   assert(!named.ok && named.tokens.includes("quillfeather"), "the failing tokens are named");
-  assertEquals(G.BOUNDARY_VERSION, "pd0b-5");
+  assertEquals(G.BOUNDARY_VERSION, "pd0b-6");
 });
 
 // ── round 2 (tester T1): the owner's name MERGED into one token ─────────────────────────────────────────────────────
