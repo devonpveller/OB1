@@ -1,3 +1,5 @@
+export const MAX_SUMMARY: number;
+export const MAX_TITLE: number;
 export const ARCHIVED_MSG: string;
 export const NOT_WAITING: string;
 export const UNCONFIGURED: string;
@@ -11,7 +13,7 @@ export function createFake(o?: { now?: () => number }): {
   sessions: Map<string, any>;
   log: { method: string; url: string; who: string }[];
   people: Record<Who, { sub: string; name: string }>;
-  state: { mode: Who; failList: boolean; hang: boolean; researchConfigured: boolean; docState: "ok" | "fail" | "noid" };
+  state: { mode: Who; failList: boolean; hang: boolean; researchConfigured: boolean; docState: "ok" | "fail" | "noid"; failCapture: number; failWhoami: number };
   iso(msAgo?: number): string;
   H: number;
   D: number;

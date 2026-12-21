@@ -5,6 +5,8 @@
 import { api, ApiError } from "../../lib/api";
 
 export const LIST_LIMIT = 200;
+// the capture's limit: ideas/repo.ts MAX_SUMMARY (pinned by test/ideas-capture-drift.test.ts)
+export const MAX_CAPTURE = 20000;
 const enc = encodeURIComponent;
 
 export type IdeaRow = { id: string; title: string; status: string; summary: string; revision: number; updated: string; lastSession: string; resurfaced: boolean };
@@ -196,5 +198,18 @@ export async function createDocument(id: string): Promise<Result> {
   } catch (e) {
     if (e instanceof ApiError && e.status === 409 && typeof (e.body as any)?.path === "string") return { ok: true, message: "It already has a document.", path: (e.body as any).path };
     return refusal(e, "Could not create the document. Try again.");
+  }
+}
+// ---- capture (rwr-idea-capture-ui): POST /workbench/ideas {summary}. The body is the typed text and nothing else: no owner, no title (the
+// server takes the first line). Why it failed is a KIND, never the server's own words: the screen turns the kind into the app's sentences.
+export type Captured = { ok: true; id: string } | { ok: false; kind: "out" | "refused" | "denied" | "server" | "network"; status: number };
+export async function captureIdea(text: string): Promise<Captured> {
+  try {
+    const { data } = await api("POST", "/workbench/ideas", { summary: text });
+    const id = (data as any)?.idea_id;
+    return typeof id === "string" && id ? { ok: true, id } : { ok: false, kind: "server", status: 200 };
+  } catch (e) {
+    if (e instanceof ApiError) return { ok: false, kind: e.status === 401 ? "out" : e.status === 400 ? "refused" : e.status === 403 ? "denied" : "server", status: e.status };
+    return { ok: false, kind: "network", status: 0 };
   }
 }

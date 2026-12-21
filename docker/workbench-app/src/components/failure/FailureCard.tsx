@@ -21,6 +21,7 @@ type Base = {
   details?: string | readonly string[]; // raw log lines: the ONE door for service text; only allow-listed lines are shown
   next: Words; // fixable: what Retry does once fixed; not fixable: What happens next. Required: a fix link can fail to survive, then this is shown
   fixableNote?: Words;
+  noFixLine?: Words; // not fixable only: the sentence after "Can you fix it?" when the default ("No. This is on the server, not in your settings.") would be untrue for this case; fixes still never show
   testid?: string;
 };
 export type FailureCardProps =
@@ -67,7 +68,7 @@ export function FailureCard(p: FailureCardProps) {
     <div className="fcard" data-testid={testid} data-fixable={yes ? "yes" : "no"} role="group" aria-labelledby={labelId}>
       <p className="fc-line" data-testid="fc-what" id={labelId}><strong>What happened:</strong> {plainText(p.what)}</p>
       <p className="fc-line" data-testid="fc-fixable">
-        <strong>Can you fix it?</strong> {(yes ? plainText(p.fixableNote) : "") || (yes ? "Yes, you can fix this in your settings." : "No. This is on the server, not in your settings.")}
+        <strong>Can you fix it?</strong> {(yes ? plainText(p.fixableNote) : "") || (yes ? "Yes, you can fix this in your settings." : (plainText(p.noFixLine) || "No. This is on the server, not in your settings."))}
       </p>
       {fixes.length > 0 && (
         <p className="fc-acts" data-testid="fc-fixes">

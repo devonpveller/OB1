@@ -2,6 +2,7 @@
 // --internal lab network with the stub in ideas.stub.mjs. Env: APP_IP, CH (Chrome host), LAB_KEY. /axe/axe.min.js is axe-core.
 // Every check prints PASS/FAIL; the exit code is 1 on any failure.
 import { readFileSync, writeFileSync } from "node:fs";
+import { overflowExpr } from "./overflow.mjs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -66,7 +67,7 @@ ok(JSON.stringify(groups) === JSON.stringify(["New · 1", "Refining · 2", "Arch
 ok((await rowTitles()).length === 4 && (await rowTitles())[0] === A_TITLES[0], "alice's four ideas are listed, none of bob's");
 ok((await read("[data-testid=idea-row] .meta")).every((t) => /private to you/.test(t)), "every idea row says it is private to you");
 ok((await ev(`document.querySelector('[data-testid=idea-private]')?.textContent`)) === "private to you", "the open idea says private to you");
-ok(!/Discuss it|Refine it in chat/.test(await ev(`document.body.innerText`)), "Discuss it and Refine it in chat are not shown");
+ok(!/Refine it in chat/.test(await ev(`document.body.innerText`)), "Refine it in chat is not shown (rwr-idea-work-panel; \"Discuss it as a podcast\" is shown since V11, so this check no longer lists it)");
 ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => e.params?.entry?.text || e.params?.exceptionDetails?.text)));
 const rq1 = reqs().filter((r) => /\/workbench\//.test(r.url));
 ok(rq1.every((r) => r.url.startsWith(origin + "/") && r.method === "GET"), `opening the screen made only same-origin GET reads (${rq1.length})`);
@@ -287,6 +288,85 @@ ok(docLinks.length === 2 && docLinks.every((h) => new RegExp(OPAQUE).test(h)) &&
 await click("[data-testid=act-document]");
 ok(await waitFor(`location.pathname===${JSON.stringify(docLinks[0])}`), "following Open its document lands on /documents/d/<id>");
 ok(!(await ev(`new RegExp(${JSON.stringify(LEAKRE)}, 'i').test(decodeURIComponent(location.pathname))`)), "the address after following the link names no person, idea word or file");
+
+// ---- 14. "+ Capture an idea" (rwr-idea-capture-ui): the button above the list at every size of list and width, nothing of main sticking out
+// at 400 px with the largest list, the panel, a failed save (the R4 card, the text kept), a saved 4,000-character idea selected in New, nothing kept.
+// With SHOTS_DIR the screenshots for the artboard comparison are written (ideas-<ideas>-<width>-<normal|capture|failed>.png).
+{
+  const SHOTS = process.env.SHOTS_DIR;
+  const shot = async (name) => { if (!SHOTS) return; const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(`${SHOTS}/${name}.png`, Buffer.from(r.result.data, "base64")); };
+  const aboveList = `(()=>{const b=document.querySelector('[data-testid=capture-open]');const l=document.querySelector('[data-testid=ideas-list],[data-testid=ideas-empty]');if(!b||!l)return 'missing';const r=b.getBoundingClientRect(),q=l.getBoundingClientRect();return (b.compareDocumentPosition(l)&Node.DOCUMENT_POSITION_FOLLOWING)&&r.bottom<=q.top&&r.left>=0&&r.right<=innerWidth&&r.width>0?'ok':'bad '+JSON.stringify([r.bottom,q.top,r.left,r.right,innerWidth])})()`;
+  const typeText = async (t) => { await ev(`document.querySelector('[data-testid=capture-text]').focus()`); await send("Input.insertText", { text: t }); };
+  await setMode("alice"); await hook("fail-capture", { status: 0 });
+  const sizes = [["nobody", 0], ["bob", 1], ["alice", 4], ["alice", 8], ["alice", 120]];
+  for (const [who, n] of sizes) {
+    if (n === 8) await hook("bulk", { owner: "alice", count: 4 });
+    if (n === 120) await hook("bulk", { owner: "alice", count: 112 });
+    await setMode(who);
+    for (const w of [1440, 400]) {
+      await viewport(w, 900); await go("/ideas");
+      ok((await ev(aboveList)) === "ok", `capture: with ${n} ideas at ${w}px the button is on screen above the list`);
+      const o1 = await ev(overflowExpr({ edge: "both" }));
+      ok(o1.length === 0, `capture: with ${n} ideas at ${w}px nothing in main sticks out (${JSON.stringify(o1)})`);
+      await shot(`ideas-${n}-${w}-normal`);
+      await click("[data-testid=capture-open]");
+      ok(await waitFor(`document.activeElement&&document.activeElement.dataset.testid==='capture-text'`), `capture: with ${n} ideas at ${w}px the panel opens with the cursor in the box`);
+      if (n === 120) await typeText("Long idea " + "word ".repeat(790) + "end");
+      const o2 = await ev(overflowExpr({ edge: "both" }));
+      ok(o2.length === 0, `capture: with ${n} ideas at ${w}px the open panel (${n === 120 ? "4,000 characters typed" : "empty"}) sticks out nowhere (${JSON.stringify(o2)})`);
+      await shot(`ideas-${n}-${w}-capture`);
+    }
+  }
+  await viewport(1440, 900); await setMode("alice"); await go("/ideas");
+  await click("[data-testid=capture-open]");
+  for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas, Capture panel open`); }
+  await scheme("light");
+  // fix round 1: the box is white like the artboard's (light), the panel is stacked, a second press of the button closes the panel
+  ok((await ev(`getComputedStyle(document.querySelector('[data-testid=capture-text]')).backgroundColor`)) === "rgb(255, 255, 255)", "capture: the text box is white (the artboard's fill) in light");
+  ok(await ev(`(()=>{const p=document.querySelector('[data-testid=capture-panel]');const l=p.querySelector('label').getBoundingClientRect(),t=p.querySelector('textarea').getBoundingClientRect();return t.top>=l.bottom-1})()`), "capture: the panel is stacked (label above the box)");
+  await click("[data-testid=capture-open]");
+  ok(await waitFor(`!document.querySelector('[data-testid=capture-panel]')&&document.querySelector('[data-testid=capture-open]').getAttribute('aria-expanded')==='false'&&document.activeElement.dataset.testid==='capture-open'`), "capture: pressing the button again closes the panel, focus stays on the button");
+  await click("[data-testid=capture-open]");
+  // a save that fails: the R4 card, the text kept
+  await hook("fail-capture", { status: 500 });
+  await typeText("CAPTURE-MARK an idea that will fail");
+  await click("[data-testid=capture-save]");
+  ok(await waitFor(`!!document.querySelector('[data-testid=capture-failed]')`), "capture: a refused save shows the failure card");
+  ok((await ev(`document.querySelector('[data-testid=capture-text]').value`)) === "CAPTURE-MARK an idea that will fail", "capture: the typed text is still in the box");
+  ok(/What happened/.test(await ev(`document.querySelector('[data-testid=capture-failed]').textContent`)) && !!(await ev(`!!document.querySelector('[data-testid=capture-failed] [data-testid=fc-retry]')`)), "capture: the card says what happened and offers Retry");
+  ok(/Can you fix it\? No\. This is on the server, not in your settings\./.test(await ev(`document.querySelector('[data-testid=capture-failed] [data-testid=fc-fixable]').textContent`)), "capture: a 500 keeps the card's own sentence");
+  await shot("ideas-8-1440-failed");
+  for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas, failed save`); }
+  await scheme("light");
+  // review D1: a whoami read that fails is not "someone else": 502 says the server did not answer, 401 says signed out (axe on that card too)
+  const cardText = `document.querySelector('[data-testid=capture-failed]')?.textContent||''`;
+  await hook("fail-capture", { status: 0 }); await hook("fail-whoami", { status: 502 });
+  await click("[data-testid=capture-save]");
+  ok(await waitFor(`/server did not answer/.test(${cardText})`), "capture: whoami answering 502 shows the 'server did not answer' card");
+  ok(!/someone else/.test(await ev(cardText)), "capture: ...and never says someone else");
+  await hook("fail-whoami", { status: 401 });
+  await click("[data-testid=capture-save]");
+  ok(await waitFor(`/you are signed out/.test(${cardText})`), "capture: whoami answering 401 shows the signed-out card");
+  ok(!/someone else|on the server/.test(await ev(cardText)), "capture: the signed-out card does not say someone else or on the server");
+  for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas, signed-out card`); }
+  await scheme("light");
+  await hook("fail-whoami", { status: 0 });
+  ok((await ev(`document.querySelector('[data-testid=capture-text]').value`)) === "CAPTURE-MARK an idea that will fail", "capture: the text is still in the box after the whoami failures");
+  // and saved: a 4,000-character text, whole, selected in New
+  await hook("fail-capture", { status: 0 });
+  const long = "CAPTURE-LONG " + "word ".repeat(790) + "end";
+  await ev(`(()=>{const t=document.querySelector('[data-testid=capture-text]');const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;set.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  await typeText(long);
+  await click("[data-testid=capture-save]");
+  ok(await waitFor(`!document.querySelector('[data-testid=capture-panel]')`), "capture: a saved idea closes the panel");
+  ok(await waitFor(`document.querySelector('[data-testid=idea-summary]')?.textContent===${JSON.stringify(long)}`), "capture: the new idea is open with its whole 4,000-character text");
+  ok(await ev(`(()=>{const r=document.querySelector('[data-testid=idea-row][aria-current=true]');return !!r&&!!r.closest('[data-testid=group-new]')&&r.querySelector('.idea-pick-title').textContent.startsWith('CAPTURE-LONG')})()`), "capture: it is the selected row, in the New group");
+  ok(!/CAPTURE-MARK|CAPTURE-LONG/.test(await ev(`document.title`)) && !/CAPTURE/.test(await ev(`location.href`)), "capture: the text is not in the page title or the address");
+  const kept = JSON.parse(await ev(`JSON.stringify({ls:Object.keys(localStorage).filter(k=>k!=='workbench.theme').map(k=>localStorage.getItem(k)),ss:{...sessionStorage},ck:document.cookie})`));
+  ok(!/CAPTURE/.test(JSON.stringify(kept)), "capture: the text is not in storage or cookies");
+  for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas after a capture`); }
+  await scheme("light");
+}
 
 ws.close();
 await fetch(`http://${CH}:9222/json/close/${tgt.id}`).catch(() => {});
