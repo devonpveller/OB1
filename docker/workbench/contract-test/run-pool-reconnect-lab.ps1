@@ -32,6 +32,7 @@ param(
   [string]$BurstSizes = '30,60',
   [int]$BurstRuns = 3,
   [int]$InflightCycles = 8,
+  [int]$SilentSeconds = 60,
   [switch]$Trace,
   [string]$Label = 'run',
   [string]$Out = (Join-Path $env:TEMP 'pool-reconnect-lab-out'),
@@ -285,6 +286,36 @@ try {
     Say "    in-flight times (ms): $($ms -join ', ')"
   }
 
+  if ($Phases -contains 'silent') {
+    Say "[H] a database that accepts connections and never answers (docker pause) for $SilentSeconds s, 6 concurrent requests about every 2 s; then unpause"
+    # A statement already sent on a connection that stays open is NOT what this phase measures (it waits for the database for ever: rw-db-query-timeout).
+    # So every live backend is terminated first: the pool's idle clients are dead, and every new connect meets the silent database.
+    $null = Dk exec $db psql -U postgres -d openbrain -X -A -t -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname='openbrain' and pid <> pg_backend_pid()"
+    $null = Dk pause $db
+    $permitBefore = @((Dk logs $wbc) -split "`n" | Where-Object { $_ -like '*connect: permit after*' }).Count
+    $refusedBefore = @((Dk logs $wbc) -split "`n" | Where-Object { $_ -like '*connect: refused at once*' }).Count
+    $t0 = Now; $tot = 0; $hung = 0; $maxMs = 0; $bursts = 0
+    while ((Secs $t0) -lt $SilentSeconds) {
+      $of = Join-Path $env:TEMP "$Pfx-silent-$bursts.json"
+      $bp = Burst 6 45000 'mix' $of
+      $res = Burst-Result $bp $of 60000
+      $tot += [int]$res.n; $hung += [int]$res.hung; $maxMs = [Math]::Max($maxMs, [int]$res.maxMs); $bursts++
+      Start-Sleep -Seconds 1
+    }
+    Say "    $bursts bursts, $tot requests, hung $hung, slowest answer $maxMs ms, over $(Secs $t0) s"
+    Check ($hung -eq 0 -and $maxMs -lt 25000) "silent database: every request answered (clean error), none hung, slowest $maxMs ms (< 25000)"
+    $lines = @((Dk logs $wbc) -split "`n")
+    $permitAfter = @($lines | Where-Object { $_ -like '*connect: permit after*' }).Count
+    $refusedAfter = @($lines | Where-Object { $_ -like '*connect: refused at once*' }).Count
+    $opened = ($permitAfter - $permitBefore) - ($refusedAfter - $refusedBefore)
+    # the first wave (at most the pool size of 8 callers in flight before any times out) + 3 more below the cap of 4 + one probe per 10 s
+    $limit = 8 + 3 + [Math]::Ceiling($SilentSeconds / 10) + 1
+    Say "    connect attempts opened against the silent database: $opened of $($permitAfter - $permitBefore) callers ($($refusedAfter - $refusedBefore) refused at once); allowed at most about $limit"
+    Check (($permitAfter - $permitBefore) -gt 0 -and $opened -le $limit) "sockets opened against the silent database stayed capped: $opened <= $limit (needs -Trace)"
+    $null = Dk unpause $db
+    $null = Wait-DbReady
+    $null = Measure-Recovery 'silent database woke'
+  }
   Say '[D] no workbench restart'
   $wbStart2 = (Dk inspect --format '{{.State.StartedAt}}' $wbc).Trim()
   $rcount = (Dk inspect --format '{{.RestartCount}}' $wbc).Trim()

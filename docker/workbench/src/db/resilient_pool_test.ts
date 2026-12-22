@@ -185,8 +185,12 @@ Deno.test("D1: callers queued beyond the pool size are ALL answered across an ou
     const pool = new ResilientPool(factory, size, { connectBoundMs: 2000 });
     w.dbUp = false;
     const during = Array.from({ length: callers }, () => settle(pool.connect()));
-    setTimeout(() => { w.dbUp = true; }, 100); // the database is back 100 ms in; callers still queued then must still be answered
-    const answers = await Promise.race([Promise.all(during), new Promise<"hung">((r) => setTimeout(() => r("hung"), 4000))]);
+    // the database is back 100 ms in; callers still queued then must still be answered. Every timer is awaited or cleared (Deno 2.3.3 leak check).
+    const back = new Promise<void>((r) => setTimeout(() => { w.dbUp = true; r(); }, 100));
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    const answers = await Promise.race([Promise.all(during), new Promise<"hung">((r) => { guard = setTimeout(() => r("hung"), 4000); })]);
+    clearTimeout(guard);
+    await back;
     assert(answers !== "hung", `${callers} callers on ${size} slots: all answered, none left on a retired generation`);
     w.dbUp = true;
     // after the outage the pool serves a burst larger than its size, each borrower releasing when done

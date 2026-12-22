@@ -31,6 +31,16 @@ export type PoolFactory = () => InnerPool;
 // and the same figure as the contract's 10 s read limit (contracts/db.ts).
 export const CONNECT_BOUND_MS = 10_000;
 
+// Abandoned connect attempts (fix round 2, test 2): a connect that does not answer within the bound is abandoned by its caller, but the driver cannot
+// cancel it: its socket stays open until the server answers or closes it. Against a database that accepts and never answers that is one socket per
+// request (179 in a minute, 87 backends at once when it woke), and Postgres' connection limit is shared with every other service. So past
+// MAX_UNANSWERED_CONNECTS unanswered attempts a new caller fails AT ONCE with the same clean error instead of opening another. The cap cannot
+// wedge the pool: an attempt that settles (answers late, fails, or is closed by the peer) frees its place; ONE probe attempt is let through every
+// PROBE_INTERVAL_MS while the cap holds, and the first attempt that is answered clears the count, so a recovered database is used straight away.
+// 4 = half the default pool of 8: a healthy pool never has an unanswered attempt, and a silent one then costs at most 4 sockets plus one probe per 10 s.
+export const MAX_UNANSWERED_CONNECTS = 4;
+export const PROBE_INTERVAL_MS = CONNECT_BOUND_MS;
+
 // true when the failure says the CONNECTION is unusable (not just the statement)
 export function isConnectionBroken(e: unknown): boolean {
   if (e instanceof PostgresError) {
@@ -44,12 +54,14 @@ export function isConnectionBroken(e: unknown): boolean {
 
 export interface PoolOptions {
   connectBoundMs?: number;
+  maxUnanswered?: number;
+  probeIntervalMs?: number;
   trace?: (message: string) => void;
 }
 
 type Gen = { id: number; pool: InnerPool; clients: Set<PoolClient>; busy: Set<PoolClient>; retired: boolean };
 type ClientState = { gen: Gen; broken: boolean; held: boolean };
-type Waiter = { grant: () => void; timer: number };
+type Waiter = { grant: () => void; timer: ReturnType<typeof setTimeout> };
 
 export class ResilientPool {
   #factory: PoolFactory;
@@ -59,12 +71,19 @@ export class ResilientPool {
   #free: number;
   #waiters: Waiter[] = [];
   #bound: number;
+  #maxUnanswered: number;
+  #probeEvery: number;
+  #unanswered = new Set<object>(); // connect attempts that timed out and have not settled
+  #probing = false;
+  #lastProbeAt = -Infinity;
   #trace?: (m: string) => void;
 
   constructor(factory: PoolFactory, size = 8, opts: PoolOptions = {}) {
     this.#factory = factory;
     this.#free = size;
     this.#bound = opts.connectBoundMs ?? CONNECT_BOUND_MS;
+    this.#maxUnanswered = opts.maxUnanswered ?? MAX_UNANSWERED_CONNECTS;
+    this.#probeEvery = opts.probeIntervalMs ?? PROBE_INTERVAL_MS;
     this.#trace = opts.trace;
     this.#gen = this.#newGen();
   }
@@ -79,6 +98,14 @@ export class ResilientPool {
   // how many generations this pool has built (1 = never retired); for tests and the lab
   get generations(): number {
     return this.#generations;
+  }
+  // permits not in use; for tests and the lab (free + borrowed + connecting is always the pool size)
+  get free(): number {
+    return this.#free;
+  }
+  // connect attempts that timed out and have not settled yet; for tests and the lab
+  get unanswered(): number {
+    return this.#unanswered.size;
   }
   // callers waiting for a permit; for tests
   get waiting(): number {
@@ -114,27 +141,47 @@ export class ResilientPool {
   async connect(): Promise<PoolClient> {
     const t0 = Date.now();
     await this.#acquire(this.#bound);
-    this.#t(`connect: permit after ${Date.now() - t0} ms (waiting ${this.#waiters.length})`);
+    this.#t(`connect: permit after ${Date.now() - t0} ms (waiting ${this.#waiters.length}, unanswered ${this.#unanswered.size})`);
+    let probe = false;
+    if (this.#unanswered.size >= this.#maxUnanswered) {
+      const now = Date.now();
+      if (this.#probing || now - this.#lastProbeAt < this.#probeEvery) {
+        this.#giveBackPermit();
+        this.#t(`connect: refused at once, ${this.#unanswered.size} attempts unanswered`);
+        throw new Error(`database pool: connect did not answer within ${this.#bound} ms (${this.#unanswered.size} earlier attempts are still unanswered; not opening another)`);
+      }
+      probe = true; // one attempt is let through to find out whether the database answers again
+      this.#probing = true;
+      this.#lastProbeAt = now;
+    }
     const gen = this.#gen;
     const attempt = gen.pool.connect();
+    const token = {};
     let timedOut = false;
-    let timer: number | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         timedOut = true;
+        this.#unanswered.add(token); // abandoned, not settled: its socket is still open
+        this.#lastProbeAt = Date.now(); // the next probe is one interval after the latest abandoned attempt
         reject(new Error(`database pool: connect did not answer within ${this.#bound} ms`));
-      }, Math.max(1, this.#bound - (Date.now() - t0)));
+      }, Math.max(1, this.#bound - (Date.now() - t0))); // what is LEFT of the caller's bound: waiting and connecting share one
     });
     // a client that arrives after its caller gave up: closed and handed back to its (retired) generation, never leaked
     attempt.then((late) => {
+      this.#unanswered.delete(token);
       if (!timedOut) return;
+      this.#t(`connect: an abandoned attempt answered late (unanswered now ${this.#unanswered.size})`);
       this.#t(`connect: late client closed (gen ${gen.id})`);
       late.end().catch(() => {}).finally(() => {
         try {
           late.release();
         } catch { /* the library's stack is gone */ }
       });
-    }, () => {});
+    }, (e) => {
+      if (timedOut) this.#t(`connect: an abandoned attempt failed late (unanswered now ${this.#unanswered.size - (this.#unanswered.has(token) ? 1 : 0)}): ${String(e).slice(0, 60)}`);
+      this.#unanswered.delete(token);
+    });
     let c: PoolClient;
     try {
       c = await Promise.race([attempt, bound]);
@@ -145,7 +192,9 @@ export class ResilientPool {
       throw e;
     } finally {
       clearTimeout(timer);
+      if (probe) this.#probing = false;
     }
+    this.#unanswered.clear(); // the database answered: whatever is still unanswered is dead or will settle on its own
     this.#t(`connect: ok after ${Date.now() - t0} ms in gen ${gen.id}`);
     gen.clients.add(c);
     gen.busy.add(c);
@@ -197,12 +246,11 @@ export class ResilientPool {
     }
     const release = c.release.bind(c);
     c.release = () => {
+      if (!st.held) return; // a second release() of the same borrow is ignored: no second permit, and the library never holds one client twice
+      st.held = false;
       const g = st.gen;
       g.busy.delete(c);
-      if (st.held) { // a second release() of the same borrow does not give a second permit
-        st.held = false;
-        this.#giveBackPermit();
-      }
+      this.#giveBackPermit();
       if (st.broken) this.#retire(g);
       if (g.retired) {
         // never reused: close it, then hand the slot back to the retired generation's own stack (nobody waits there)
