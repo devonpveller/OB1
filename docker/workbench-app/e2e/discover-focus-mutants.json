@@ -1,0 +1,243 @@
+[
+ {
+  "name": "FM1-fixed-4-slots",
+  "what": "the layout draws at most four neighbours (a fixed 4-slot layout)",
+  "edits": [
+   {
+    "file": "src/screens/discover/focus-model.ts",
+    "find": "const shown = nbrs.slice(0, FOCUS_MAX);",
+    "replace": "const shown = nbrs.slice(0, 4);"
+   }
+  ]
+ },
+ {
+  "name": "FM2-fixed-orientation",
+  "what": "the spokes sit at fixed quarter-turn angles whatever the count",
+  "edits": [
+   {
+    "file": "src/screens/discover/focus-model.ts",
+    "find": "const angle = -Math.PI / 2 + (i * 2 * Math.PI) / shown.length;",
+    "replace": "const angle = -Math.PI / 2 + (i * Math.PI) / 2;"
+   }
+  ]
+ },
+ {
+  "name": "FM3-supports-grey",
+  "what": "corroborates and states are drawn as a plain grey link",
+  "edits": [
+   {
+    "file": "src/screens/discover/focus-model.ts",
+    "find": "return \"supports\"; // the canvas's teal",
+    "replace": "return \"link\"; // the canvas's teal"
+   }
+  ]
+ },
+ {
+  "name": "FM4-contradicts-not-first",
+  "what": "a claim that is both supported and contradicted takes its first type's colour, not contradicts",
+  "edits": [
+   {
+    "file": "src/screens/discover/focus-model.ts",
+    "find": "types.includes(\"contradicts\") ? \"contradicts\" : edgeClassOf",
+    "replace": "false ? \"contradicts\" : edgeClassOf"
+   }
+  ]
+ },
+ {
+  "name": "FM5-no-ring",
+  "what": "the node you came from gets no ring",
+  "edits": [
+   {
+    "file": "src/screens/discover/Focus.tsx",
+    "find": "{came && <circle",
+    "replace": "{false && <circle"
+   }
+  ]
+ },
+ {
+  "name": "FM6-hidden-title",
+  "what": "a hidden source on a claim is named by its title, not its state",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "source: (id, lc, title) => labelOf({ cls: \"source\", id: `content/source/${id}`, title, lifecycle: lc }),",
+    "replace": "source: (id, lc, title) => (title.trim() || labelOf({ cls: \"source\", id: `content/source/${id}`, title, lifecycle: lc })),"
+   },
+   {
+    "file": "src/screens/discover/focus-model.ts",
+    "find": "payload: { kind: \"source\", id: e.sourceId, lifecycle: e.lifecycle, title: e.lifecycle === \"active\" ? e.title : \"\" },\n      });\n    }\n  }\n  for (const t of topics)",
+    "replace": "payload: { kind: \"source\", id: e.sourceId, lifecycle: e.lifecycle, title: e.title },\n      });\n    }\n  }\n  for (const t of topics)"
+   },
+   {
+    "file": "src/screens/discover/focus-model.ts",
+    "find": "name: names.source(e.sourceId, e.lifecycle, e.title), rel: `same claim",
+    "replace": "name: e.title || names.source(e.sourceId, e.lifecycle, e.title), rel: `same claim"
+   }
+  ]
+ },
+ {
+  "name": "FM7-from-can-be-cut",
+  "what": "the node you came from is cut like any other when it is beyond the 12th",
+  "edits": [
+   {
+    "file": "src/screens/discover/focus-model.ts",
+    "find": "if (at >= FOCUS_MAX) shown[",
+    "replace": "if (false) shown["
+   }
+  ]
+ },
+ {
+  "name": "FM8-topic-lines-typed",
+  "what": "a topic's page links are drawn as typed 'supports' lines",
+  "edits": [
+   {
+    "file": "src/screens/discover/focus-model.ts",
+    "find": "rel: \"in this topic\", edge: \"link\"",
+    "replace": "rel: \"in this topic\", edge: \"supports\""
+   }
+  ]
+ },
+ {
+  "name": "FM9-click-does-nothing",
+  "what": "clicking a neighbour does not make it the centre",
+  "edits": [
+   {
+    "file": "src/screens/discover/Focus.tsx",
+    "find": "onClick={() => onPick(n)} onKeyDown={(e) => { if (e.key === \"Enter\" || e.key === \" \") { e.preventDefault(); onPick(n); } }}",
+    "replace": "onClick={() => {}} onKeyDown={() => {}}"
+   }
+  ]
+ },
+ {
+  "name": "FM10-no-more-note",
+  "what": "the '+N more' note is not said",
+  "edits": [
+   {
+    "file": "src/screens/discover/Focus.tsx",
+    "find": "{l.more > 0 && <p",
+    "replace": "{false && <p"
+   }
+  ]
+ },
+ {
+  "name": "FM11-same-picture",
+  "what": "every centre is drawn the same: the neighbours of the first centre are kept (no re-layout by count)",
+  "edits": [
+   {
+    "file": "src/screens/discover/focus-model.ts",
+    "find": "const angle = -Math.PI / 2 + (i * 2 * Math.PI) / shown.length;",
+    "replace": "const angle = -Math.PI / 2 + (i * 2 * Math.PI) / 5;"
+   }
+  ]
+ },
+ {
+  "name": "FM12-others-via-untyped-claim",
+  "what": "a source is drawn as a neighbour even when it is only on a claim where this source's own edge has no type (round 1 defect)",
+  "edits": [
+   {
+    "file": "src/screens/discover/focus-model.ts",
+    "find": "for (const r of onSource) {\n    for (const e of r.claim.edges) {",
+    "replace": "for (const r of claims.map((c) => ({ claim: c }))) {\n    for (const e of r.claim.edges) {"
+   }
+  ]
+ },
+ {
+  "name": "FM13-topic-not-circle",
+  "what": "a topic is drawn as a rotated square, not a 30 px circle",
+  "edits": [
+   {
+    "file": "src/screens/discover/Focus.tsx",
+    "find": "if (kind === \"source\" || kind === \"topic\") return",
+    "replace": "if (kind === \"source\") return"
+   }
+  ]
+ },
+ {
+  "name": "FM14-claim-centre-heading",
+  "what": "a claim at the centre is labelled 'Claim', not its text",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "name: refx.kind === \"claim\" ? (refx.claim.text.trim() || \"A claim\") : heading",
+    "replace": "name: heading"
+   }
+  ]
+ },
+ {
+  "name": "FM15-claim-indigo",
+  "what": "the claim colour is indigo, not plum",
+  "edits": [
+   {
+    "file": "src/screens/discover/discover.css",
+    "find": ".dv-fk-claim { fill: var(--plum); }",
+    "replace": ".dv-fk-claim { fill: var(--swatch-indigo); }"
+   }
+  ]
+ },
+ {
+  "name": "FM16-range-ignored",
+  "what": "neighbours outside the time range are not dimmed",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "outside={outsideNow && outsideNow !== \"failed\" ? outsideNow : undefined}",
+    "replace": "outside={undefined}"
+   }
+  ]
+ },
+ {
+  "name": "FM17-chips-inert",
+  "what": "a Highlight chip does nothing",
+  "edits": [
+   {
+    "file": "src/screens/discover/Focus.tsx",
+    "find": "onClick={() => onToggle(k.kind)}",
+    "replace": "onClick={() => {}}"
+   }
+  ]
+ },
+ {
+  "name": "FM18-aria-label-back",
+  "what": "a neighbour gets an aria-label that is not its visible text",
+  "edits": [
+   {
+    "file": "src/screens/discover/Focus.tsx",
+    "find": "role=\"button\" tabIndex={0} opacity=",
+    "replace": "role=\"button\" aria-label=\"Make it the centre\" tabIndex={0} opacity="
+   }
+  ]
+ },
+ {
+  "name": "FM19-second-crumb",
+  "what": "'Show all pages' adds a second crumb for the same topic (was 'Focus on this topic', moved by rwr-discover-bubble)",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "() => showAll({ level: \"hood\"",
+    "replace": "() => go({ level: \"hood\""
+   }
+  ]
+ },
+ {
+  "name": "FM20-narrow-ignored",
+  "what": "a phone-width main still gets the wide board (text about 4 px)",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "narrow={narrow}",
+    "replace": "narrow={false}"
+   }
+  ]
+ },
+ {
+  "name": "FM21-aside-gone",
+  "what": "the connected list is not in the right-hand aside (pane and aside are one column)",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "<div className=\"dv-fside\">",
+    "replace": "<div className=\"dv-fpane\">"
+   }
+  ]
+ }
+]

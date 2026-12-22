@@ -1,0 +1,360 @@
+{
+ "rows": [
+  {
+   "key": "digest.window_hours",
+   "label": "Mail in the digest",
+   "help": "How far back the daily digest looks for mail.",
+   "unit": "hours",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "podcast.default_format",
+   "label": "Starting format for a new episode",
+   "help": "The format the new-episode form starts with. You can still choose another one for each episode.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {
+    "picker": "podcast_format"
+   }
+  },
+  {
+   "key": "podcast.episode_minutes",
+   "label": "Episode length",
+   "help": "About how long a new episode runs.",
+   "unit": "minutes",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "refinery.brainstorm",
+   "label": "Suggest angles on my ideas",
+   "help": "After research on one of your ideas, add a short reply suggesting angles to try. Off: no suggestions on your ideas. The service-wide switch stays the master: this can turn it off for you, not on.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "refinery.dormancy_days",
+   "label": "A quiet idea rests after",
+   "help": "A researched idea you have not touched goes to rest after this long; editing it brings it back. Never: your ideas do not rest on their own.",
+   "unit": "days",
+   "divisor": 1,
+   "merge": {
+    "min": 0,
+    "max": 365,
+    "labels": {
+     "0": "Never"
+    }
+   }
+  },
+  {
+   "key": "refinery.resurface_max_dist",
+   "label": "What brings a resting idea back",
+   "help": "How closely related a resting idea of yours must be to the research on a new idea to be named there. Smaller is stricter; 0 is identical.",
+   "unit": "distance",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "research.default_depth",
+   "label": "How deep a run goes",
+   "help": "The depth the Start research dialog offers first. You can still choose another depth for each run.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {
+    "labels": {
+     "quick": "Quick",
+     "standard": "Standard",
+     "deep": "Deep"
+    }
+   }
+  },
+  {
+   "key": "research.ask_over_fetch",
+   "label": "Ask me before a run reads more than",
+   "help": "The Start research dialog asks you to confirm when a run may read more pages than this. It cannot be higher than the most pages a run may read at all (set by an admin).",
+   "unit": "pages",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "research.sources_default",
+   "label": "Sources for my research",
+   "help": "Credible sources only: research reads no forums, Q&A sites or social posts. With community sources: they are read too, labelled, and never make a claim credible on their own.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {
+    "labels": {
+     "credible": "Credible sources only",
+     "community": "Credible and community sources"
+    }
+   }
+  },
+  {
+   "key": "library.how_far_out",
+   "label": "How far out the Library looks",
+   "help": "How many steps from what you open the Library follows to show related items: 1 is direct relations only, 2 adds the relations of those.",
+   "unit": "steps",
+   "divisor": 1,
+   "merge": {
+    "min": 1,
+    "max": 2,
+    "options": [
+     1,
+     2
+    ],
+    "labels": {
+     "1": "1 step",
+     "2": "2 steps"
+    }
+   }
+  },
+  {
+   "key": "library.recent_size",
+   "label": "Recently viewed keeps",
+   "help": "How many opened items Recently viewed keeps, newest first.",
+   "unit": "items",
+   "divisor": 1,
+   "merge": {
+    "min": 5,
+    "max": 15,
+    "options": [
+     5,
+     8,
+     10,
+     15
+    ],
+    "labels": {
+     "5": "5 items",
+     "8": "8 items",
+     "10": "10 items",
+     "15": "15 items"
+    }
+   }
+  },
+  {
+   "key": "library.clear_on_signout",
+   "label": "Clear Recently viewed when I sign out",
+   "help": "On: Recently viewed starts empty the next time you sign in. Off: it is kept between visits.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "ui.theme",
+   "label": "Theme",
+   "help": "Light, dark, or follow the device you are using.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {
+    "labels": {
+     "light": "Light",
+     "dark": "Dark",
+     "system": "Follow my device"
+    }
+   }
+  },
+  {
+   "key": "ui.accent",
+   "label": "Accent colour",
+   "help": "The colour used for links, buttons and highlights.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {
+    "labels": {
+     "teal": "Teal",
+     "indigo": "Indigo",
+     "amber": "Amber",
+     "rose": "Rose",
+     "slate": "Slate"
+    }
+   }
+  },
+  {
+   "key": "ui.density",
+   "label": "Density",
+   "help": "How much room there is between rows and controls.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {
+    "labels": {
+     "comfortable": "Comfortable",
+     "compact": "Compact"
+    }
+   }
+  },
+  {
+   "key": "ui.text_size",
+   "label": "Text size",
+   "help": "The size of body text, in pixels.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {
+    "labels": {
+     "13": "13 px",
+     "14": "14 px",
+     "15": "15 px",
+     "16": "16 px",
+     "18": "18 px"
+    }
+   }
+  },
+  {
+   "key": "ui.start_screen",
+   "label": "Start screen",
+   "help": "The screen the workbench opens on.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {
+    "labels": {
+     "home": "Home",
+     "research": "Research",
+     "chat": "Chat",
+     "documents": "Documents",
+     "ideas": "Ideas",
+     "podcasts": "Podcasts",
+     "library": "Library"
+    }
+   }
+  },
+  {
+   "key": "notify.sign_in_new_device",
+   "label": "Sign-in from a new device",
+   "help": "Not detected yet. When it is, this alert is always on and cannot be switched off.",
+   "unit": null,
+   "divisor": 1,
+   "merge": {
+    "labels": {
+     "on": "Always on"
+    }
+   }
+  },
+  {
+   "key": "research.max_fetch",
+   "label": "Pages a run may read",
+   "help": "The most pages one research run may read.",
+   "unit": "pages",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "research.max_fetch_timeouts",
+   "label": "Timed-out pages before a run stops",
+   "help": "A run stops after this many pages fail to load in time. 0 means no limit.",
+   "unit": "pages",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "research.max_rounds",
+   "label": "Follow-up rounds",
+   "help": "The most follow-up rounds a run may make while it looks for more.",
+   "unit": "rounds",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "research.relevant_target",
+   "label": "Relevant pages a run aims for",
+   "help": "A run keeps gathering below this many relevant pages while it has searches left.",
+   "unit": "pages",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "research.max_wall_ms",
+   "label": "Time limit per run",
+   "help": "The longest a research run may take. The value is stored in milliseconds and shown in minutes.",
+   "unit": "minutes",
+   "divisor": 60000,
+   "merge": {}
+  },
+  {
+   "key": "research.search_k",
+   "label": "Search results per query",
+   "help": "How many results each search query brings back.",
+   "unit": "results",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "research.confidence_floor",
+   "label": "Confidence floor",
+   "help": "Below this confidence a hit is only a lead and is never kept as a finding.",
+   "unit": "confidence",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "research.reuse_max_distance",
+   "label": "How close a stored claim must be to be reused",
+   "help": "Stored claims farther than this from the question are not reused. Smaller is stricter.",
+   "unit": "distance",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "research.kb_sources_k",
+   "label": "Stored sources folded in per run",
+   "help": "How many sources already stored are read into a run. 0 means none.",
+   "unit": "sources",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "curator.shortlist_k",
+   "label": "Candidate threads considered",
+   "help": "How many existing threads the curator weighs for each new claim.",
+   "unit": "threads",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "curator.new_thread_min_confidence",
+   "label": "Confidence needed to start a new thread",
+   "help": "Below this confidence a claim joins the closest existing thread instead.",
+   "unit": "confidence",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "curator.merge_floor_distance",
+   "label": "How alike two threads must be to merge",
+   "help": "Threads closer than this are candidates to merge.",
+   "unit": "distance",
+   "divisor": 1,
+   "merge": {}
+  },
+  {
+   "key": "curator.conflict_distance",
+   "label": "How alike two claims must be to be checked for a contradiction",
+   "help": "A new claim this close to a claim in a thread is checked for contradiction.",
+   "unit": "distance",
+   "divisor": 1,
+   "merge": {}
+  }
+ ],
+ "strictness": {
+  "key": "research.strictness",
+  "position": 15,
+  "label": "How strict a run is",
+  "help": "Loose lets more leads through; Strict keeps only well-supported ones. A starting point: you can still choose another for each run.",
+  "validation": {
+   "enum": [
+    "loose",
+    "balanced",
+    "strict"
+   ],
+   "labels": {
+    "loose": "Loose",
+    "balanced": "Balanced",
+    "strict": "Strict"
+   }
+  }
+ },
+ "retired": [
+  "podcast.team",
+  "digest.send_time"
+ ]
+}

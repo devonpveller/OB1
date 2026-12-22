@@ -2,6 +2,7 @@
 // serve.mjs, injects the door key; the browser never holds one). Every screen fetches through here,
 // so a test can read exactly what the app asked for (requestLog), and a URL that is not a same-origin
 // /workbench/* path is refused before any request is made.
+import { pageSubject } from "./page-subject";
 export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
 let fetcher: Fetcher = (u, i) => fetch(u, i);
@@ -81,26 +82,48 @@ function guard(url: string): string {
 
 // rwr-settings-subject: a settings request can say WHO the page is for: the opaque subject id whoami answered (subject_sub), percent-encoded,
 // in this header and nothing else (no name, no title). The server refuses the request (412, code subject_changed, a body that names nobody)
-// when the session now carries someone else, before it reads or writes anything. Only the settings callers send it; no header = as before.
+// when the session now carries someone else, before it reads or writes anything. api() adds it to EVERY /workbench/settings request itself (below).
 export const EXPECT_SUBJECT_HEADER = "x-ob-expect-subject";
 export const SUBJECT_CHANGED_STATUS = 412;
 export const SUBJECT_CHANGED_CODE = "subject_changed";
 export const isSubjectChanged = (e: unknown): boolean =>
   e instanceof ApiError && e.status === SUBJECT_CHANGED_STATUS && e.body?.code === SUBJECT_CHANGED_CODE;
+// The path as the server will route it: fully percent-decoded (until stable; a bare "%" ends the decoding as in resolveWorkbenchUrl) and with duplicate
+// slashes collapsed, so "/workbench/%73ettings", "/workbench//settings" and a double-encoded form are still judged as settings.
+function routedPath(target: string): string {
+  let p = target.split(/[?#]/)[0];
+  for (let i = 0; i < 8; i++) {
+    let d: string;
+    try { d = decodeURIComponent(p); } catch { break; } // a bare "%" (sent as %25 by callers) ends the decoding: what is left is judged
+    if (d === p) break;
+    p = d;
+  }
+  return p.replace(/\/{2,}/g, "/");
+}
+export const isSettingsPath = (target: string): boolean => /^\/workbench\/settings(?:\/|$)/.test(routedPath(target));
 export type ApiOptions = { expectSubject?: string | null };
 
-export async function api<T = any>(method: string, url: string, body?: unknown, opts: ApiOptions = {}): Promise<{ status: number; data: T }> {
+// THE ONE DOOR (rwr-callers-subject): every helper below (api, apiForm, putBytes, raw, blob, apiStream) sends through this function, so the guard, the log and the
+// subject header are applied in ONE place and a helper cannot skip them. Every request under /workbench/settings carries the subject: an explicit string wins (a
+// captured subject: timeline-span's `mine`, a guarded write's click); otherwise the page's subject; none when nobody is signed in (null or "").
+function send(method: string, url: string, init: { headers?: Record<string, string>; body?: BodyInit; signal?: AbortSignal } = {}, expectSubject?: string | null): Promise<Response> {
   const target = guard(url);
   log.push({ method, url: target });
-  const headers: Record<string, string> = body === undefined ? {} : { "content-type": "application/json" };
-  if (typeof opts.expectSubject === "string") headers[EXPECT_SUBJECT_HEADER] = encodeURIComponent(opts.expectSubject);
-  const r = await fetcher(target, {
+  const headers: Record<string, string> = { ...(init.headers ?? {}) };
+  const expect = typeof expectSubject === "string" && expectSubject !== "" ? expectSubject : isSettingsPath(target) ? pageSubject() : null;
+  if (typeof expect === "string") headers[EXPECT_SUBJECT_HEADER] = encodeURIComponent(expect);
+  return fetcher(target, {
     method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    ...(init.headers !== undefined || Object.keys(headers).length ? { headers } : {}),
+    body: init.body,
     credentials: "same-origin",
     cache: "no-store", // the answers are one person's data: the browser must not keep them in its HTTP cache
+    ...(init.signal ? { signal: init.signal } : {}),
   });
+}
+
+export async function api<T = any>(method: string, url: string, body?: unknown, opts: ApiOptions = {}): Promise<{ status: number; data: T }> {
+  const r = await send(method, url, { headers: body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }, opts.expectSubject);
   noteServerDate(r);
   const text = await r.text();
   let data: any = {};
@@ -116,9 +139,7 @@ export async function api<T = any>(method: string, url: string, body?: unknown, 
 // A multipart POST (a file upload): the same door, the same guard and the same log; the browser sets the
 // multipart boundary itself, so no content-type header is given. Errors are ApiErrors, as in api().
 export async function apiForm<T = any>(url: string, form: FormData): Promise<{ status: number; data: T }> {
-  const target = guard(url);
-  log.push({ method: "POST", url: target });
-  const r = await fetcher(target, { method: "POST", body: form, credentials: "same-origin", cache: "no-store" });
+  const r = await send("POST", url, { body: form });
   const text = await r.text();
   let data: any = {};
   try { data = text ? JSON.parse(text) : {}; } catch { data = { text }; }
@@ -128,11 +149,7 @@ export async function apiForm<T = any>(url: string, form: FormData): Promise<{ s
 
 // rwr-upload-sessions: a PUT whose body is a file's raw bytes (one piece of an upload), through the same door and log.
 export async function putBytes<T = any>(url: string, bytes: Blob): Promise<{ status: number; data: T }> {
-  const target = guard(url);
-  log.push({ method: "PUT", url: target });
-  const r = await fetcher(target, {
-    method: "PUT", headers: { "content-type": "application/octet-stream" }, body: bytes, credentials: "same-origin", cache: "no-store",
-  });
+  const r = await send("PUT", url, { headers: { "content-type": "application/octet-stream" }, body: bytes });
   const text = await r.text();
   let data: any = {};
   try {
@@ -146,17 +163,13 @@ export async function putBytes<T = any>(url: string, bytes: Blob): Promise<{ sta
 
 // A GET whose answer may be a FILE: the raw response, through the same door and the same log.
 export async function raw(url: string): Promise<Response> {
-  const target = guard(url);
-  log.push({ method: "GET", url: target });
-  return await fetcher(target, { method: "GET", credentials: "same-origin", cache: "no-store" });
+  return await send("GET", url);
 }
 
 // A request whose good answer is a FILE (audio): the bytes as a Blob with their content type, through the same door, guard
 // and log. A refusal is an ApiError (its JSON body when it has one), as in api().
 export async function blob(method: "GET" | "POST", url: string): Promise<{ blob: Blob; type: string }> {
-  const target = guard(url);
-  log.push({ method, url: target });
-  const r = await fetcher(target, { method, credentials: "same-origin", cache: "no-store" });
+  const r = await send(method, url);
   if (!r.ok) {
     let data: any = {};
     try { data = JSON.parse(await r.text()); } catch { data = {}; }
@@ -169,11 +182,10 @@ export async function blob(method: "GET" | "POST", url: string): Promise<{ blob:
 // Calls `onEvent(name, data)` for each event until the stream ends, the signal aborts or an error ends it; resolves with
 // the HTTP status (0 when the request itself failed). Nothing is kept; a parse failure of one event is skipped.
 export async function apiStream(url: string, onEvent: (name: string, data: string) => void, signal: AbortSignal): Promise<number> {
-  const target = guard(url);
-  log.push({ method: "GET", url: target });
+  guard(url); // a refused url throws here (as before), not as a failed request
   let r: Response;
   try {
-    r = await fetcher(target, { method: "GET", headers: { accept: "text/event-stream" }, credentials: "same-origin", cache: "no-store", signal });
+    r = await send("GET", url, { headers: { accept: "text/event-stream" }, signal });
   } catch {
     return 0;
   }

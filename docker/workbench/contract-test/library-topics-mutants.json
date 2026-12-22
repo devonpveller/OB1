@@ -164,8 +164,8 @@
     "edits": [
       {
         "file": "contracts/routes/lifecycle.ts",
-        "find": "afterTopicsChange(await lc.suppress(deps.db, id",
-        "replace": "(await lc.suppress(deps.db, id"
+        "find": "await topicsWrite(lc.suppress(deps.db, id",
+        "replace": "await (lc.suppress(deps.db, id"
       }
     ]
   },
@@ -184,8 +184,8 @@
     "edits": [
       {
         "file": "contracts/routes/lifecycle.ts",
-        "find": "return send(c, SuppressResult, afterTopicsChange(await deps.db.tx(async (t) => {\n        const aid = crypto.randomUUID();\n        const r = await lc.suppress(",
-        "replace": "return send(c, SuppressResult, (await deps.db.tx(async (t) => {\n        const aid = crypto.randomUUID();\n        const r = await lc.suppress("
+        "find": "SuppressResult, await topicsWrite(deps.db.tx(async (t) => {\n        const aid = crypto.randomUUID();\n        const r = await lc.suppress(",
+        "replace": "SuppressResult, await (deps.db.tx(async (t) => {\n        const aid = crypto.randomUUID();\n        const r = await lc.suppress("
       }
     ]
   },
@@ -194,8 +194,8 @@
     "edits": [
       {
         "file": "routes/sources.ts",
-        "find": "  topicsChanged(); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)\n  await logChange({\n    action: `purge",
-        "replace": "  await logChange({\n    action: `purge"
+        "find": "    res = await topicsWrite(contractDb.tx(",
+        "replace": "    res = await (contractDb.tx("
       }
     ]
   },
@@ -204,8 +204,8 @@
     "edits": [
       {
         "file": "routes/sources.ts",
-        "find": "if (res.transition) topicsChanged();",
-        "replace": "if (res.transition) { /* no clear */ }"
+        "find": "await topicsWrite(repo.restore(",
+        "replace": "await (repo.restore("
       }
     ]
   },
@@ -214,8 +214,8 @@
     "edits": [
       {
         "file": "contracts/routes/lifecycle.ts",
-        "find": "      topicsChanged(); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)\n      return send(c, Tombstone,",
-        "replace": "      return send(c, Tombstone,"
+        "find": "const lifted = await topicsWrite(deps.db.tx(",
+        "replace": "const lifted = await (deps.db.tx("
       }
     ]
   }

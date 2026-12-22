@@ -42,6 +42,7 @@ type Srv = {
   hold: { path: RegExp; release: () => void; gate: Promise<void> } | null; puts: { path: string; body: any }[];
 };
 let srv: Srv;
+let limits412 = 0; // the next N requests to the admin limits routes answer 412 subject_changed (rwr-callers-subject)
 const newSrv = (): Srv => ({ who: "u-alice", admin: false, ceiling: 24, stored: new Map(), groups: GROUPS(), log: [], hold: null, puts: [] });
 
 function connect(s: Srv) {
@@ -50,6 +51,7 @@ function connect(s: Srv) {
     const [path] = url.split("?");
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const me = s.who;
+    if (limits412 > 0 && path.startsWith("/workbench/settings/admin/limits")) { limits412--; return j({ error: "the signed-in person is not the one this page is for: nothing was read or changed", code: "subject_changed" }, 412); }
     const adminOnly = () => (s.admin ? null : j({ error: "only an admin may read or change the shared settings" }, 403));
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: me, actor_sub: me, name: me });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me, name: me });
@@ -117,7 +119,7 @@ const openSettings = async (admin = false) => {
 const pick = async (name: RegExp | string) => { fireEvent.click(await screen.findByRole("button", { name })); };
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); srv = newSrv();
+  cleanup(); clearRequestLog(); resetState(); srv = newSrv(); limits412 = 0;
   document.documentElement.removeAttribute("data-theme");
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
@@ -125,11 +127,11 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("the sections of your defaults", () => {
-  it("shows Research defaults, My ideas, Library and the podcast section for a person; the Library's keys are their own section", async () => {
+  it("shows Research defaults (the idea keys too), Library and the podcast section for a person; the Library's keys are their own section", async () => {
     await openSettings(false);
     const names = within(screen.getByTestId("snav")).getAllByRole("button").map((b) => b.textContent);
-    expect(names).toEqual(["Start screen", "My ideas", "Research defaults", "Library", "Daily digest and podcast", "Attention"]);
-    await pick("Library");
+    expect(names).toEqual(["Start screen", "Research defaults", "Library and Recently viewed", "Podcasts and voices", "Attention"]);
+    await pick("Library and Recently viewed");
     const keys = [...screen.getByTestId("spanel").querySelectorAll("[data-key]")].map((e) => e.getAttribute("data-key"));
     expect(keys).toEqual(["library.how_far_out", "library.recent_size", "library.clear_on_signout", "library.show_suggestions", "library.hidden_suggestions"]);
     expect(screen.queryByText("Recently viewed")).toBeNull(); // the app's own state key is not a form row
@@ -138,7 +140,7 @@ describe("the sections of your defaults", () => {
   it("sectionsOf puts library.* in Library whatever section the registry says, and hides app-state keys except the hidden list", () => {
     const list = USER_KEYS();
     const secs = sectionsOf("user", list);
-    expect(secs.map((s) => s.id)).toEqual(["user-ui", "user-refinery", "user-research", "user-library", "user-digest"]);
+    expect(secs.map((s) => s.id)).toEqual(["user-ui", "user-research", "user-library", "user-digest"]);
     expect(secs.find((s) => s.id === "user-library")!.keys.map((k) => k.key)).toContain("library.hidden_suggestions");
     expect(secs.find((s) => s.id === "user-ui")!.keys.map((k) => k.key)).toEqual(["ui.start_screen"]);
   });
@@ -193,6 +195,32 @@ describe("the admin research limits are presets, never numbers", () => {
     await waitFor(() => expect(requestLog().some((r) => /admin/.test(r.url))).toBe(false));
   });
 
+  it("rwr-callers-subject: a limits read answered 412 subject_changed is 'other': a sentence that names nobody (not 'Could not load the research limits'), and Try again reads it", async () => {
+    limits412 = 1;
+    await openSettings(true);
+    await pick("Research and curator limits");
+    await waitFor(() => expect(screen.queryByTestId("limits-loading")).toBeNull(), { timeout: 4000 });
+    expect(screen.queryByTestId("limits-failed")).toBeNull(); // fails in milliseconds if the 412 is read as a plain failure
+    const moved = screen.getByTestId("limits-moved");
+    expect(moved.textContent).toMatch(/The signed-in person changed\. Nothing was read\./);
+    expect(screen.queryByTestId("limits-failed")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Could not load the research limits|server is not answering/);
+    fireEvent.click(within(moved).getByRole("button", { name: "Try again" }));
+    await screen.findByTestId("limits-now-run_size");
+  });
+  it("rwr-callers-subject: a limits LOG read answered 412 subject_changed is 'other': the same sentence, not 'Could not read the log'", async () => {
+    await openSettings(true);
+    await pick("Research and curator limits");
+    await screen.findByTestId("limits");
+    limits412 = 1;
+    fireEvent.click(screen.getByTestId("log-show"));
+    await waitFor(() => expect(screen.queryByTestId("log-show")).toBeNull(), { timeout: 4000 });
+    expect(screen.queryByTestId("log-failed")).toBeNull(); // fails in milliseconds if the 412 is read as a plain failure
+    const moved = screen.getByTestId("log-moved");
+    expect(moved.textContent).toMatch(/The signed-in person changed\. Nothing was read\./);
+    expect(screen.queryByTestId("log-failed")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Could not read the log/);
+  });
   it("an admin sees each group as radio presets and no number or text input; a preset sends only its name and shows what is in force", async () => {
     await openSettings(true);
     await pick("Research and curator limits");
@@ -272,10 +300,10 @@ describe("a key nothing reads yet says so", () => {
   it("every key whose registry row says 'kept now' renders the note, and a key that is applied renders none", async () => {
     await openSettings(false);
     for (const [sec, want] of [["user-library", ["library.how_far_out", "library.recent_size", "library.clear_on_signout", "library.hidden_suggestions"]], ["user-digest", ["podcast.episode_minutes"]]] as const) {
-      await pick(sec === "user-library" ? "Library" : /Daily digest/);
+      await pick(sec === "user-library" ? "Library and Recently viewed" : /Podcasts and voices/);
       for (const k of want) expect(screen.getByTestId("notapplied-" + k).textContent).toMatch(/^Kept now; applied when (the Library|the new-episode form) opens\.$/);
     }
-    await pick("Library");
+    await pick("Library and Recently viewed");
     expect(screen.queryByTestId("notapplied-library.show_suggestions")).toBeNull(); // Insights applies it now (rwr-suggest-key)
     await pick("Research defaults");
     for (const k of ["research.default_depth", "research.ask_over_fetch"]) expect(screen.queryByTestId("notapplied-" + k)).toBeNull();
@@ -288,7 +316,7 @@ describe("hidden suggestions", () => {
   it("shows how many are hidden (the count, never the items) and shows them again with a versioned delete", async () => {
     srv.stored.set("u-alice|library.hidden_suggestions", { value: [{ kind: "topic", id: "SECRET-TOPIC" }, { kind: "gap", id: "g1" }], version: 3 });
     await openSettings(false);
-    await pick("Library");
+    await pick("Library and Recently viewed");
     await waitFor(() => expect(screen.getByTestId("hidden-count").textContent).toBe("2 hidden."));
     expect(screen.getByTestId("spanel").textContent).not.toMatch(/SECRET-TOPIC/);
     fireEvent.click(screen.getByTestId("hidden-show-again"));

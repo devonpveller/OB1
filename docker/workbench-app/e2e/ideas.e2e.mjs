@@ -1,7 +1,8 @@
 // Headless-Chromium e2e for the Ideas screen (rwr-ideas), driven over CDP. Run by run-ideas-e2e.ps1 inside an
 // --internal lab network with the stub in ideas.stub.mjs. Env: APP_IP, CH (Chrome host), LAB_KEY. /axe/axe.min.js is axe-core.
 // Every check prints PASS/FAIL; the exit code is 1 on any failure.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { overflowExpr } from "./overflow.mjs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -66,7 +67,7 @@ ok(JSON.stringify(groups) === JSON.stringify(["New · 1", "Refining · 2", "Arch
 ok((await rowTitles()).length === 4 && (await rowTitles())[0] === A_TITLES[0], "alice's four ideas are listed, none of bob's");
 ok((await read("[data-testid=idea-row] .meta")).every((t) => /private to you/.test(t)), "every idea row says it is private to you");
 ok((await ev(`document.querySelector('[data-testid=idea-private]')?.textContent`)) === "private to you", "the open idea says private to you");
-ok(!/Discuss it|Refine it in chat/.test(await ev(`document.body.innerText`)), "Discuss it and Refine it in chat are not shown");
+ok(!/Refine it in chat/.test(await ev(`document.body.innerText`)), "Refine it in chat is not shown (rwr-idea-work-panel; \"Discuss it as a podcast\" is shown since V11, so this check no longer lists it)");
 ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => e.params?.entry?.text || e.params?.exceptionDetails?.text)));
 const rq1 = reqs().filter((r) => /\/workbench\//.test(r.url));
 ok(rq1.every((r) => r.url.startsWith(origin + "/") && r.method === "GET"), `opening the screen made only same-origin GET reads (${rq1.length})`);
@@ -135,13 +136,51 @@ await click("[data-testid=act-reopen]"); await waitFor(`!!document.querySelector
 const back = await idState(ids.cpu);
 ok(back.status === wasState && back.revisions.length === 3 && back.summary.includes("check the cooler"), "Reopen brings it back exactly as it was: same state, same wording, same revisions");
 
-// ---- 6. the owner's review of a research question
-await hook("await-owner", { id: ids.cpu, candidate: "Which CPUs fit this board?", failing: ["Acme"] });
+// ---- 6. rw-idea-topics-first: the research line (canvas Ideas, research line states 2026-12-20) - never a question box
+const Q12 = Array.from({ length: 12 }, (_, i) => ({ status: "done", question: `What is publicly known about topic number ${i + 1} of the CPU upgrade?` }));
+const RL_STATES = [
+  ["queued 1", [{ status: "queued", question: "What is publicly known about CPU power draw?" }], "queued", "1 topic found in your idea. Research starts on your schedule."],
+  ["queued 3", [0, 1, 2].map((i) => ({ status: "queued", question: `What is publicly known about CPU part ${i + 1}?` })), "queued", "3 topics found in your idea. Research starts on your schedule."],
+  ["researching 2", [{ status: "done", question: "Which LGA2066 CPUs fit a 7820X board?" }, { status: "running", question: "What cooling does a 165 W part need?" }], "researching", "1 finished, 1 running"],
+  ["private", [{ status: "queued", run: "private" }], "private", "Nothing shareable could be taken from the idea, so it is researched on this server only."],
+  ["done 3", [0, 1, 2].map((i) => ({ status: "done", question: `Which part ${i + 1} fits?` })), "done", "3 reports ready"],
+  ["done 12", Q12, "done", "12 reports ready"],
+  ["failed", [{ status: "done", question: "Which part fits?" }, { status: "error", question: "What cooling?" }, { status: "cancelled", question: "What power?" }], "failed", "2 of 3 questions were not answered"],
+];
+for (const [label, jobs, phase, lineText] of RL_STATES) {
+  await hook("research-jobs", { id: ids.cpu, jobs });
+  await clickRow("ALPHA Move the wiki to the cluster"); await clickRow("ALPHA Plan the CPU upgrade");
+  ok(await waitFor(`document.querySelector('[data-testid=research-state]')?.dataset.phase===${JSON.stringify(phase)}`), `research line ${label}: phase ${phase}`);
+  ok((await ev(`document.querySelector('[data-testid=rl-line]')?.textContent`)) === lineText, `research line ${label}: "${lineText}"`);
+  ok(!(await ev(`!!document.querySelector('[data-testid=research-state] textarea, [data-testid=research-state] input')`)) && !/edit the question|rephrase/i.test(await ev(`document.body.innerText`)), `research line ${label}: no question box, no rewrite prompt`);
+  await axe(`light research line ${label}`); await scheme("dark"); await axe(`dark research line ${label}`); await scheme("light");
+}
+// R1: twelve reports scroll inside the line; the idea's "What belongs to it" stays right below it
+await hook("research-jobs", { id: ids.cpu, jobs: Q12 });
 await clickRow("ALPHA Move the wiki to the cluster"); await clickRow("ALPHA Plan the CPU upgrade");
-ok(await waitFor(`!!document.querySelector('[data-testid=review-question]')`), "a request that waits for its owner shows the question to edit");
-await axe("light Ideas with the owner's review"); await scheme("dark"); await axe("dark Ideas with the owner's review"); await scheme("light");
-await click("[data-testid=review-private]");
-ok(await waitFor(`document.querySelector('[data-testid=research-state]')?.dataset.state==='queued'`), "Run it privately queues it");
+await waitFor(`document.querySelectorAll('[data-testid=rl-report]').length===12`);
+const r1 = JSON.parse(await ev(`(()=>{const l=document.querySelector('[data-testid=rl-topics]');const rl=document.querySelector('[data-testid=research-state]').getBoundingClientRect();const b=document.querySelector('[data-testid=belongs]').getBoundingClientRect();return JSON.stringify({sh:l.scrollHeight,ch:l.clientHeight,gap:b.top-rl.bottom})})()`));
+ok(r1.ch <= 240 && r1.sh > r1.ch && r1.gap < 60, `R1: twelve report links scroll inside their own region (${JSON.stringify(r1)})`);
+for (const w of [1440, 400]) {
+  await viewport(w, 900); await sleep(300);
+  if (process.env.SHOTS) { const shot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(`${process.env.SHOTS}/ideas-research-line-${w}.png`, Buffer.from(shot.result.data, "base64")); }
+  const o = JSON.parse(await ev(`(()=>{const m=document.querySelector('main');const r=m.getBoundingClientRect();const bad=[...m.querySelectorAll('*')].filter(e=>{const b=e.getBoundingClientRect();return b.width>0&&(b.right>r.right+1||b.left<r.left-1)}).map(e=>(e.dataset.testid||e.className||e.tagName).toString().slice(0,40));return JSON.stringify({sw:m.scrollWidth,cw:m.clientWidth,bad:bad.slice(0,6)})})()`));
+  ok(o.sw <= o.cw && o.bad.length === 0, `research line with 12 reports at ${w}px: nothing sticks out of main (${JSON.stringify(o)})`);
+}
+await viewport(1440, 900);
+// Failed: Retry restarts the same automatic pipeline (the idea's own research-now)
+await hook("research-jobs", { id: ids.cpu, jobs: RL_STATES[6][1] });
+await clickRow("ALPHA Move the wiki to the cluster"); await clickRow("ALPHA Plan the CPU upgrade");
+await waitFor(`!!document.querySelector('[data-testid=fc-retry]')`);
+const nBefore = (await stub("/__log")).length;
+await click("[data-testid=fc-retry]");
+ok(await waitFor(`document.querySelector('[data-testid=research-state]')?.dataset.state==='pending'`), "Retry asks for research again (pending)");
+const retryPosts = (await stub("/__log")).slice(nBefore).filter((r) => r.method === "POST").map((r) => r.url);
+ok(retryPosts.length === 1 && /\/research-now$/.test(retryPosts[0]), `Retry posted the idea's research-now only (${JSON.stringify(retryPosts)})`);
+// an older hand-back that waits for its owner: the private line, no box
+await hook("await-owner", { id: ids.cpu, candidate: "", failing: [] });
+await clickRow("ALPHA Move the wiki to the cluster"); await clickRow("ALPHA Plan the CPU upgrade");
+ok(await waitFor(`document.querySelector('[data-testid=research-state]')?.dataset.phase==='private'`) && !(await ev(`!!document.querySelector('[data-testid=research-state] textarea')`)), "an older awaiting_owner hand-back: the private line, never an empty box");
 
 // ---- 7. no tab stop without a focus ring; every control reachable by keyboard
 await go("/ideas");
@@ -249,6 +288,85 @@ ok(docLinks.length === 2 && docLinks.every((h) => new RegExp(OPAQUE).test(h)) &&
 await click("[data-testid=act-document]");
 ok(await waitFor(`location.pathname===${JSON.stringify(docLinks[0])}`), "following Open its document lands on /documents/d/<id>");
 ok(!(await ev(`new RegExp(${JSON.stringify(LEAKRE)}, 'i').test(decodeURIComponent(location.pathname))`)), "the address after following the link names no person, idea word or file");
+
+// ---- 14. "+ Capture an idea" (rwr-idea-capture-ui): the button above the list at every size of list and width, nothing of main sticking out
+// at 400 px with the largest list, the panel, a failed save (the R4 card, the text kept), a saved 4,000-character idea selected in New, nothing kept.
+// With SHOTS_DIR the screenshots for the artboard comparison are written (ideas-<ideas>-<width>-<normal|capture|failed>.png).
+{
+  const SHOTS = process.env.SHOTS_DIR;
+  const shot = async (name) => { if (!SHOTS) return; const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(`${SHOTS}/${name}.png`, Buffer.from(r.result.data, "base64")); };
+  const aboveList = `(()=>{const b=document.querySelector('[data-testid=capture-open]');const l=document.querySelector('[data-testid=ideas-list],[data-testid=ideas-empty]');if(!b||!l)return 'missing';const r=b.getBoundingClientRect(),q=l.getBoundingClientRect();return (b.compareDocumentPosition(l)&Node.DOCUMENT_POSITION_FOLLOWING)&&r.bottom<=q.top&&r.left>=0&&r.right<=innerWidth&&r.width>0?'ok':'bad '+JSON.stringify([r.bottom,q.top,r.left,r.right,innerWidth])})()`;
+  const typeText = async (t) => { await ev(`document.querySelector('[data-testid=capture-text]').focus()`); await send("Input.insertText", { text: t }); };
+  await setMode("alice"); await hook("fail-capture", { status: 0 });
+  const sizes = [["nobody", 0], ["bob", 1], ["alice", 4], ["alice", 8], ["alice", 120]];
+  for (const [who, n] of sizes) {
+    if (n === 8) await hook("bulk", { owner: "alice", count: 4 });
+    if (n === 120) await hook("bulk", { owner: "alice", count: 112 });
+    await setMode(who);
+    for (const w of [1440, 400]) {
+      await viewport(w, 900); await go("/ideas");
+      ok((await ev(aboveList)) === "ok", `capture: with ${n} ideas at ${w}px the button is on screen above the list`);
+      const o1 = await ev(overflowExpr({ edge: "both" }));
+      ok(o1.length === 0, `capture: with ${n} ideas at ${w}px nothing in main sticks out (${JSON.stringify(o1)})`);
+      await shot(`ideas-${n}-${w}-normal`);
+      await click("[data-testid=capture-open]");
+      ok(await waitFor(`document.activeElement&&document.activeElement.dataset.testid==='capture-text'`), `capture: with ${n} ideas at ${w}px the panel opens with the cursor in the box`);
+      if (n === 120) await typeText("Long idea " + "word ".repeat(790) + "end");
+      const o2 = await ev(overflowExpr({ edge: "both" }));
+      ok(o2.length === 0, `capture: with ${n} ideas at ${w}px the open panel (${n === 120 ? "4,000 characters typed" : "empty"}) sticks out nowhere (${JSON.stringify(o2)})`);
+      await shot(`ideas-${n}-${w}-capture`);
+    }
+  }
+  await viewport(1440, 900); await setMode("alice"); await go("/ideas");
+  await click("[data-testid=capture-open]");
+  for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas, Capture panel open`); }
+  await scheme("light");
+  // fix round 1: the box is white like the artboard's (light), the panel is stacked, a second press of the button closes the panel
+  ok((await ev(`getComputedStyle(document.querySelector('[data-testid=capture-text]')).backgroundColor`)) === "rgb(255, 255, 255)", "capture: the text box is white (the artboard's fill) in light");
+  ok(await ev(`(()=>{const p=document.querySelector('[data-testid=capture-panel]');const l=p.querySelector('label').getBoundingClientRect(),t=p.querySelector('textarea').getBoundingClientRect();return t.top>=l.bottom-1})()`), "capture: the panel is stacked (label above the box)");
+  await click("[data-testid=capture-open]");
+  ok(await waitFor(`!document.querySelector('[data-testid=capture-panel]')&&document.querySelector('[data-testid=capture-open]').getAttribute('aria-expanded')==='false'&&document.activeElement.dataset.testid==='capture-open'`), "capture: pressing the button again closes the panel, focus stays on the button");
+  await click("[data-testid=capture-open]");
+  // a save that fails: the R4 card, the text kept
+  await hook("fail-capture", { status: 500 });
+  await typeText("CAPTURE-MARK an idea that will fail");
+  await click("[data-testid=capture-save]");
+  ok(await waitFor(`!!document.querySelector('[data-testid=capture-failed]')`), "capture: a refused save shows the failure card");
+  ok((await ev(`document.querySelector('[data-testid=capture-text]').value`)) === "CAPTURE-MARK an idea that will fail", "capture: the typed text is still in the box");
+  ok(/What happened/.test(await ev(`document.querySelector('[data-testid=capture-failed]').textContent`)) && !!(await ev(`!!document.querySelector('[data-testid=capture-failed] [data-testid=fc-retry]')`)), "capture: the card says what happened and offers Retry");
+  ok(/Can you fix it\? No\. This is on the server, not in your settings\./.test(await ev(`document.querySelector('[data-testid=capture-failed] [data-testid=fc-fixable]').textContent`)), "capture: a 500 keeps the card's own sentence");
+  await shot("ideas-8-1440-failed");
+  for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas, failed save`); }
+  await scheme("light");
+  // review D1: a whoami read that fails is not "someone else": 502 says the server did not answer, 401 says signed out (axe on that card too)
+  const cardText = `document.querySelector('[data-testid=capture-failed]')?.textContent||''`;
+  await hook("fail-capture", { status: 0 }); await hook("fail-whoami", { status: 502 });
+  await click("[data-testid=capture-save]");
+  ok(await waitFor(`/server did not answer/.test(${cardText})`), "capture: whoami answering 502 shows the 'server did not answer' card");
+  ok(!/someone else/.test(await ev(cardText)), "capture: ...and never says someone else");
+  await hook("fail-whoami", { status: 401 });
+  await click("[data-testid=capture-save]");
+  ok(await waitFor(`/you are signed out/.test(${cardText})`), "capture: whoami answering 401 shows the signed-out card");
+  ok(!/someone else|on the server/.test(await ev(cardText)), "capture: the signed-out card does not say someone else or on the server");
+  for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas, signed-out card`); }
+  await scheme("light");
+  await hook("fail-whoami", { status: 0 });
+  ok((await ev(`document.querySelector('[data-testid=capture-text]').value`)) === "CAPTURE-MARK an idea that will fail", "capture: the text is still in the box after the whoami failures");
+  // and saved: a 4,000-character text, whole, selected in New
+  await hook("fail-capture", { status: 0 });
+  const long = "CAPTURE-LONG " + "word ".repeat(790) + "end";
+  await ev(`(()=>{const t=document.querySelector('[data-testid=capture-text]');const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;set.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  await typeText(long);
+  await click("[data-testid=capture-save]");
+  ok(await waitFor(`!document.querySelector('[data-testid=capture-panel]')`), "capture: a saved idea closes the panel");
+  ok(await waitFor(`document.querySelector('[data-testid=idea-summary]')?.textContent===${JSON.stringify(long)}`), "capture: the new idea is open with its whole 4,000-character text");
+  ok(await ev(`(()=>{const r=document.querySelector('[data-testid=idea-row][aria-current=true]');return !!r&&!!r.closest('[data-testid=group-new]')&&r.querySelector('.idea-pick-title').textContent.startsWith('CAPTURE-LONG')})()`), "capture: it is the selected row, in the New group");
+  ok(!/CAPTURE-MARK|CAPTURE-LONG/.test(await ev(`document.title`)) && !/CAPTURE/.test(await ev(`location.href`)), "capture: the text is not in the page title or the address");
+  const kept = JSON.parse(await ev(`JSON.stringify({ls:Object.keys(localStorage).filter(k=>k!=='workbench.theme').map(k=>localStorage.getItem(k)),ss:{...sessionStorage},ck:document.cookie})`));
+  ok(!/CAPTURE/.test(JSON.stringify(kept)), "capture: the text is not in storage or cookies");
+  for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas after a capture`); }
+  await scheme("light");
+}
 
 ws.close();
 await fetch(`http://${CH}:9222/json/close/${tgt.id}`).catch(() => {});

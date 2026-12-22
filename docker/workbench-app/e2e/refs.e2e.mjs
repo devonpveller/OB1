@@ -89,7 +89,7 @@ const refsReady = `!!document.querySelector('[data-testid=cited-list]') && !!doc
 const openRefs = async (p = CPU) => { await openDoc(p); return until(refsReady, 80); };
 const cursorAtEnd = async () => { await ev(`(()=>{const c=document.querySelector('[data-testid=doc-editor] .cm-content'); c.focus(); const s=getSelection(); s.selectAllChildren(c); s.collapseToEnd();})()`); await sleep(100); };
 const postStub = (path, body) => fetch(`http://stub:9000${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
-const findFor = async (q) => { await ev(`document.querySelector('[data-testid=find-q]').focus()`); await send("Input.insertText", { text: q }); await mouse(T("find-go")); };
+const findFor = async (q) => { await mouse(T("dtab-find")); await sleep(150); await ev(`document.querySelector('[data-testid=find-q]').focus()`); await send("Input.insertText", { text: q }); await mouse(T("find-go")); };
 // nothing may overflow the page, and nothing may overflow INSIDE main (an inner scroll box, a child past main's edge)
 const probe = async (w, label) => {
   const o = JSON.parse(await ev(`JSON.stringify((()=>{const m=document.getElementById('main'); const mr=m.getBoundingClientRect();
@@ -160,6 +160,8 @@ const cites = (await db()).records.map((r) => r.source_id);
 ok(ids.length > 0 && !ids.some((i) => cites.includes(i)), `no listed source is one the document already cites (${ids.length} listed)`);
 ok(ids.includes(S_BARE), "an uncited source is offered");
 await mouse(T(`find-add-${S_BARE}`));
+// To place lives in References now (rwr-doc-tools-panel): the added source is read there
+await mouse(T("dtab-references")); await sleep(150);
 ok(await until(`document.querySelectorAll('[data-testid=toplace-row]').length===2`), "Add to references put the source in To place");
 ok((await db()).pending.some((r) => r.source_id === S_BARE && r.added_from === "find"), "the queue row is the caller's, labelled find");
 const q0 = await queued();
@@ -216,11 +218,13 @@ ok(await until(`!!document.querySelector('[data-testid=find-none]')`) && !/BRAVO
 // ---- 8. a live change of person: drafts, confirmations and views are gone, and nothing is sent under bob
 await stub("/__reset", "POST"); await setMode("alice");
 await openRefs();
-await ev(`document.querySelector('[data-testid=find-q]').focus()`);
-await send("Input.insertText", { text: "ALICE-FIND-DRAFT" });
 await mouse(T(`cited-remove-${REF_COOL}`));
 await mouse(T(`repin-${REF_SOCKET}`));
 await until(`!!document.querySelector('[data-testid="repin-view-${REF_SOCKET}"]')`);
+// rwr-doc-tools-panel: the search is its own tool now: the draft is typed there last (the confirmation and the re-pin view stay in References, so the screen holds all three)
+await mouse(T("dtab-find")); await sleep(150);
+await ev(`document.querySelector('[data-testid=find-q]').focus()`);
+await send("Input.insertText", { text: "ALICE-FIND-DRAFT" });
 await setMode("bob");
 ok(await until(`document.querySelector('[data-testid=avatar]')?.getAttribute('aria-label')==='Signed in as Bob Builder'`, 260), "the shell noticed the new person without a reload");
 await sleep(500);
@@ -232,6 +236,7 @@ await setMode("alice"); await stub("/__reset", "POST");
 await openRefs();
 await findFor("PLANTED-MARKER-4417");
 await sleep(300);
+await mouse(T("dtab-references")); await sleep(150);
 await mouse(T(`repin-${REF_SOCKET}`));
 await sleep(300);
 const keep = JSON.parse(await ev(`(async()=>JSON.stringify({ls:Object.keys(localStorage).filter(k=>k!=='workbench.theme'),ss:sessionStorage.length,ck:document.cookie,caches:(typeof caches!=='undefined'?await caches.keys():[]).length,idb:(indexedDB.databases?await indexedDB.databases():[]).length,title:document.title,all:JSON.stringify(localStorage)+JSON.stringify(sessionStorage)}))()`));

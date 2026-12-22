@@ -224,7 +224,7 @@ const arrive = async (search: string, admin = false) => {
 describe("Settings: arrival from a fix link", () => {
   it("opens the right pane, highlights the row, shows 'Opened from Podcasts' and the row's label, and Clear highlight removes both", async () => {
     await arrive("?pane=user-digest&row=podcast.format&from=podcasts");
-    expect(screen.getByTestId("section-title").textContent).toBe("Daily digest and podcast");
+    expect(screen.getByTestId("section-title").textContent).toBe("Podcasts and voices");
     const row = await screen.findByTestId("setting-podcast.format");
     await waitFor(() => expect(row.getAttribute("data-arrive")).toBe("true"));
     expect(screen.getByTestId("setting-podcast.team").hasAttribute("data-arrive")).toBe(false); // only that one row
@@ -236,20 +236,20 @@ describe("Settings: arrival from a fix link", () => {
     await waitFor(() => expect(screen.queryByTestId("arrival-banner")).toBeNull());
     expect(screen.getByTestId("setting-podcast.format").hasAttribute("data-arrive")).toBe(false);
     expect(window.location.search).toBe(""); // a reload does not bring it back
-    expect(screen.getByTestId("section-title").textContent).toBe("Daily digest and podcast"); // the pane stays open
+    expect(screen.getByTestId("section-title").textContent).toBe("Podcasts and voices"); // the pane stays open
   });
 
   it("scrolls the row into view", async () => {
     const calls: string[] = [];
     (window.HTMLElement.prototype as any).scrollIntoView = function (this: HTMLElement) { calls.push(this.getAttribute("data-key") ?? ""); };
-    await arrive("?pane=user-refinery&row=refinery.dormancy_days&from=imports");
+    await arrive("?pane=user-research&row=refinery.dormancy_days&from=imports");
     await waitFor(() => expect(calls).toContain("refinery.dormancy_days"));
     expect(screen.getByTestId("arrival-banner").textContent).toMatch(/Opened from Imports/);
   });
 
   it("a link to a missing row lands on the pane with a plain note, never a blank page", async () => {
     await arrive("?pane=user-digest&row=podcast.gone&from=podcasts");
-    expect(screen.getByTestId("section-title").textContent).toBe("Daily digest and podcast");
+    expect(screen.getByTestId("section-title").textContent).toBe("Podcasts and voices");
     expect(screen.getByTestId("setting-podcast.format")).toBeTruthy();
     const b = await screen.findByTestId("arrival-banner");
     expect(b.textContent).toMatch(/Opened from Podcasts/);
@@ -281,8 +281,8 @@ describe("Settings: arrival from a fix link", () => {
     await arrive("");
     expect(screen.queryByTestId("arrival-banner")).toBeNull();
     cleanup();
-    await arrive("?pane=user-refinery&from=podcasts");
-    expect(screen.getByTestId("section-title").textContent).toBe("My ideas");
+    await arrive("?pane=user-research&from=podcasts");
+    expect(screen.getByTestId("section-title").textContent).toBe("Research defaults");
     expect((await screen.findByTestId("arrival-banner")).textContent).toMatch(/Opened from Podcasts/);
     expect(document.querySelector("[data-arrive]")).toBeNull();
   });

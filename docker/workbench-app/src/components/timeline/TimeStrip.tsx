@@ -23,12 +23,13 @@ export type StripProps = {
   range: Range | null;
   onRange: (r: Range | null) => void;
   hiddenCount: number; // items the range hides in the list below (0 when the tab has no list to hide from)
+  pills?: boolean; // What's shifting (rwr-shift-lanes): the canvas draws the span choices as separate 24 px pills; Library keeps the joined control (default)
   ranked?: string; // Insights (rwr-ins-ui-a): what the interests are ranked for, said in the strip as "Ranked for 3-9 Dec"
 };
 
 type Drag = { mode: "new" | "left" | "right" | "move"; anchor: number; start: Range | null; startBucket: number; moved: boolean };
 
-export function TimeStrip({ meaning, verb, feed, store, range, onRange, hiddenCount, ranked }: StripProps) {
+export function TimeStrip({ meaning, verb, feed, store, range, onRange, hiddenCount, ranked, pills }: StripProps) {
   const { remembered, set } = store;
   const today = todayNum();
   const axis = axisOf(remembered.span, today);
@@ -163,14 +164,14 @@ export function TimeStrip({ meaning, verb, feed, store, range, onRange, hiddenCo
 
       <div className="tl-side">
         <div className="tl-row">
-          <div className="tl-seg" role="radiogroup" aria-label="Timeline span" data-testid="tl-span" title="Your last chosen span is saved per user on the server and is the default next time.">
+          <div className={"tl-seg" + (pills ? " tl-pills" : "")} role="radiogroup" aria-label="Timeline span" data-testid="tl-span" title="Your last chosen span is saved per user on the server and is the default next time.">
             <button type="button" role="radio" aria-checked={remembered.span.kind === "week" && !cal.open} data-testid="tl-week" onClick={() => choose("week")}>This week</button>
             <button type="button" role="radio" aria-checked={remembered.span.kind === "month" && !cal.open} data-testid="tl-month" onClick={() => choose("month")}>This month</button>
             <button type="button" role="radio" aria-checked={remembered.span.kind === "custom" || cal.open} aria-haspopup="dialog" data-testid="tl-custom" onClick={openCal}>
               {remembered.span.kind === "custom" ? `Custom: ${rangeLabel(remembered.span)}` : "Custom…"}
             </button>
           </div>
-          <button type="button" className="tl-btn tl-hide" data-testid="tl-hide" aria-label="Hide the timeline" onClick={() => setHidden(true)}>Hide</button>
+          <button type="button" className={"tl-btn tl-hide" + (pills ? " tl-pills" : "")} data-testid="tl-hide" aria-label="Hide the timeline" onClick={() => setHidden(true)}>Hide</button>
         </div>
 
         <div className="tl-note" data-testid="tl-line" aria-live="polite">

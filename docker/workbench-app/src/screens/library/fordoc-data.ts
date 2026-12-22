@@ -13,8 +13,9 @@
 // report must not be read for anyone but its owner.
 import { api, ApiError } from "../../lib/api";
 import { readSettings } from "../../lib/settings-read";
+import { pageSubject } from "../../lib/page-subject";
 import { isActive, isShown } from "../discover/discover-model";
-import { sourceIdOf as leafSource } from "../discover/discover-data";
+import { readClaimsOf, sourceIdOf as leafSource } from "../discover/discover-data";
 import { gapProblem } from "../document-editor/coverage-data";
 import { HUBS_NEARBY, NEARBY_PER_TOPIC, hubTitle, isBareId, nameLinks, readBetween, readHubs, type Between, type Hub, type Link } from "../document-editor/topics-data";
 import { TOPICS_DRAWN, stepsOf, type Near, type ViaMap } from "./fordoc-model";
@@ -27,7 +28,7 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 // the steps this tab opens at: the person's setting (1 to 3, capped to 2 here), else 2. A failed read is the default, not an error.
 export async function readSteps(): Promise<1 | 2> {
   try {
-    const data = await readSettings();
+    const data = await readSettings(pageSubject());
     const row = (Array.isArray(data?.settings) ? data.settings : []).find((s: any) => s && s.key === HOW_FAR_KEY) as { value?: unknown } | undefined;
     return stepsOf(row?.value);
   } catch { return stepsOf(null); }
@@ -78,13 +79,13 @@ export async function readNear(hubs: Hub[]): Promise<{ near: Near[]; unread: num
       const t = str(x.title).trim();
       const source = cls === "source" ? leafSource(id) ?? undefined : undefined;
       const label = cls === "source" && !isActive({ lifecycle }) ? "a source that is hidden or no longer available" : t && !isBareId(t) ? t : "a source page";
-      near.push({ id, label, topic: h.slug, source: source && isActive({ lifecycle }) ? source : undefined });
+      near.push({ id, label, topic: h.slug, cls, source: source && isActive({ lifecycle }) ? source : undefined });
     }
   }
   return { near, unread };
 }
 
-export { readBetween };
+export { readBetween, readClaimsOf };
 export type { Between };
 
 // What a failed read may say: ONLY a fixed sentence picked by the kind of answer, never the server's own words, a body or a status text.

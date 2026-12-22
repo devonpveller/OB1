@@ -96,7 +96,7 @@ await setMode("alice");
 
 // ---- 1. the tab: the count of open gaps, your gaps, and what research found (never added by itself)
 ok(await openDoc(), "alice's document opens");
-const tabN = (n) => until(`document.querySelector('[data-testid=dtab-coverage]').textContent===${JSON.stringify("Coverage " + n)}`);
+const tabN = (n) => until(`document.querySelector('[data-testid=dtab-coverage]').textContent===${JSON.stringify("Coverage " + n + " open")}`);
 ok(await tabN(2), `the tab says how many gaps are open: "${await tab()}"`);
 await click("[data-testid=dtab-coverage]");
 ok(await until(`!!document.querySelector('[data-testid=cov-box]') && !!document.querySelector('[data-testid=cov-found]')`), "the Coverage tab opens: the box and the research-found list");

@@ -121,6 +121,8 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
   return (Invoke-LabDockerProc $TimeoutSec $a)
 }
+# rw-ddx-build-lease: image builds hold one slot of the harness 'build' lease class (lab-throughput.ps1; OB1_LAB_BUILD_LEASE=off is never set)
+. (Join-Path $PSScriptRoot 'lab-throughput.ps1')
 function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
 function DkLong { Lab-Docker 6000 ([string[]]@($args | ForEach-Object { $_ })) }
 
@@ -191,12 +193,12 @@ try {
     & git -C $ob1 archive --format=tar -o $tar $BaseSha
     & tar -xf $tar -C $tree
     Remove-Item -Force $tar
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" --build-arg "WORKBENCH_TEST_GATE=skipped" -t $wbTag (Join-Path $tree 'docker/workbench'); Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
+    $o = Invoke-LabBuildLease $Id $ob1 { DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" --build-arg "WORKBENCH_TEST_GATE=skipped" -t $wbTag (Join-Path $tree 'docker/workbench') }; Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
     Check ($script:rc -eq 0) "RED: $wbTag built from OB1 $BaseSha"
     $script:made.images += $wbTag
   }
   if (-not $Prebuilt -and -not $Red) {
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" -t $wbTag $wb
+    $o = Invoke-LabBuildLease $Id $ob1 { DkLong build --label $label --build-arg "OB1_SHA=$sha" -t $wbTag $wb }
     $clean = ($o -replace '\x1b\[[0-9;]*m', '')
     Save 'build-workbench.log' ((($clean -split "`n") | Where-Object { $_ -match 'rooms/|ok \||FAILED|passed|error' } | Select-Object -Last 120) -join "`n")
     Check ($script:rc -eq 0) "$wbTag built at OB1 $($sha.Substring(0, 7)) (its build test gate passed, src/export/ included)"
@@ -205,7 +207,7 @@ try {
     $gate = ([regex]'ok \| (\d+) passed \| (\d+) failed').Matches($clean)
     if ($gate.Count) { Pass "the workbench build test gate: $($gate[$gate.Count - 1].Value)" }
   if (-not $NoSweep) {
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" --build-context "recipes=$(Join-Path $ob1 'recipes')" -t $viewerTag $viewerDir
+    $o = Invoke-LabBuildLease $Id $ob1 { DkLong build --label $label --build-arg "OB1_SHA=$sha" --build-context "recipes=$(Join-Path $ob1 'recipes')" -t $viewerTag $viewerDir }
     $vclean = ($o -replace '\x1b\[[0-9;]*m', '')
     Save 'build-viewer.log' ((($vclean -split "`n") | Where-Object { $_ -match 'room|Test Files|Tests |FAIL|notices' } | Select-Object -Last 80) -join "`n")
     Check ($script:rc -eq 0) "$viewerTag built (its workspace stage: vitest incl. test/room.test.tsx, the D9 notices check, tsc + vite build)"
@@ -216,7 +218,7 @@ try {
   }
   }
   if (-not $Prebuilt) {
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" --target test -t $wbTestTag $wb; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 20 | Out-String)
+    $o = Invoke-LabBuildLease $Id $ob1 { DkLong build --label $label --build-arg "OB1_SHA=$sha" --target test -t $wbTestTag $wb }; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 20 | Out-String)
     Check ($script:rc -eq 0) "$wbTestTag (this tree's test stage) built"
     $script:made.images += $wbTestTag
   }

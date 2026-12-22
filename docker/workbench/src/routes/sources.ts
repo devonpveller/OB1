@@ -21,7 +21,7 @@ import { seamIdentity } from "../middleware/identity.ts";
 import { privateEligible, privateViewConfig } from "../identity/private_view.ts";
 import { getSource as getContractSource, sourceStateDetail } from "../contracts/repo/sources.ts";
 import { isHiddenLifecycle, reducedStateDetail, seesHiddenSources } from "../contracts/logic/hidden.ts";
-import { topicsChanged } from "../contracts/logic/topics_cache.ts";
+import { topicsWrite } from "../contracts/logic/topics_cache.ts";
 
 // The contract's lifecycle over this router's pool (the same pool src/contracts/wiring.ts uses).
 const contractDb = poolDb(pool);
@@ -263,9 +263,9 @@ sources.post("/:id/retract", async (c) => {
 // response carries `transition`); restoring an active one is unchanged (`transition: null`).
 sources.post("/:id/restore", async (c) => {
   const actor = signedInActor(c, "restore", { door: "POST /workbench/sources/:id/restore" }, "operator");
-  const res = await repo.restore(c.req.param("id"), actor.by, actor.action);
+  // rw-discover-topics-speed: the shared topics list is cleared once this write has settled, committed or failed (rw-topics-pool-bound)
+  const res = await topicsWrite(repo.restore(c.req.param("id"), actor.by, actor.action));
   if (!res) return c.json({ error: "not found" }, 404);
-  if (res.transition) topicsChanged(); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
   await logChange({
     action: "restore",
     detail: `source ${res.source.id}` + (res.transition ? ` (${res.transition.from} -> ${res.transition.to})` : ""),
@@ -316,14 +316,15 @@ sources.delete("/:id", async (c) => {
   const by = who && signedIn(who) ? ACTION_REF(aid) : authorOf(c);
   let res;
   try {
-    res = await contractDb.tx(async (t) => {
+    // rw-discover-topics-speed: the shared topics list is cleared once this write has settled, committed or failed (rw-topics-pool-bound)
+    res = await topicsWrite(contractDb.tx(async (t) => {
       const r = await lifecycle.suppress(t, id, reasonType, by, {
         door: "DELETE /workbench/sources/:id", reason_type: reasonType, note,
       // rw-cleanup-doors-scope: the answer's blocking and lifecycle are the caller's (no identity = nobody's: fail closed)
       }, { reg: registry, who: who ?? { sub: "", key: "" }, claimOwner: privateEligible(who, privateViewConfig()) ? who!.sub : null });
       if (who && signedIn(who)) await recordAction(t, who, aid, "suppress", { source_id: id, detail: { door: "DELETE /workbench/sources/:id", reason_type: reasonType } });
       return r;
-    });
+    }));
   } catch (e) {
     if (e instanceof lifecycle.NotFound) return c.json({ error: "not found" }, 404);
     if (e instanceof lifecycle.Conflict) {
@@ -331,7 +332,6 @@ sources.delete("/:id", async (c) => {
     }
     throw e;
   }
-  topicsChanged(); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
   await logChange({
     action: `purge (suppressed, reason ${reasonType}; reversible by restore until erased)`,
     detail: `source ${id}`,

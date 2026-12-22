@@ -258,5 +258,635 @@
         "replace": "    if (this.hung && this.now() < 60_000) {"
       }
     ]
+  },
+  {
+    "name": "U-b1 (rw-topics-pool-bound) the abandoned load is never told (abandon.abort() removed): a silent connection is never dropped, the slot stays pending",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "        abandon.abort();\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "U-b2 (rw-topics-pool-bound) topicsWrite clears on success only (the base behaviour)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "  try {\n    return await write;\n  } finally {\n    topicsChanged();\n  }",
+        "replace": "  const v = await write;\n  topicsChanged();\n  return v;"
+      }
+    ]
+  },
+  {
+    "name": "U-b3 (rw-topics-pool-bound) the signal is handed an already-fired controller (every load looks abandoned at once)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "this.load(abandon.signal)",
+        "replace": "this.load(AbortSignal.abort())"
+      }
+    ]
+  },
+  {
+    "name": "P-1 (rw-topics-pool-bound) pool bound removed: poolDb ignores the signal (a silent connection hangs for good)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "  if (signal) {\n    return {\n      query:",
+        "replace": "  if (false as boolean) {\n    return {\n      query:"
+      }
+    ]
+  },
+  {
+    "name": "P-2 (rw-topics-pool-bound) the abandoned connection is released but not closed (end() skipped: it would be reused)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "  c.end().catch(() => {}).finally(() => {",
+        "replace": "  Promise.resolve().finally(() => {"
+      }
+    ]
+  },
+  {
+    "name": "P-3 (rw-topics-pool-bound) a connect that answers after the abandon is used, not closed unused",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "    if (signal.aborted) throw new Error(ABANDONED); // answered after the abandon: never used\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "P-4 (rw-topics-pool-bound) the abandon is not raced against the work (a silent query is waited for)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "return await Promise.race([work, aborted]);",
+        "replace": "return await work;"
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle suppress (signed-in)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SuppressResult, await topicsWrite(deps.db.tx(",
+        "replace": "SuppressResult, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle suppress (signed-in)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SuppressResult, await topicsWrite(deps.db.tx(",
+        "replace": "SuppressResult, await (deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle suppress (unsigned)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SuppressResult, await topicsWrite(lc.suppress(",
+        "replace": "SuppressResult, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(lc.suppress("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle suppress (unsigned)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SuppressResult, await topicsWrite(lc.suppress(",
+        "replace": "SuppressResult, await (lc.suppress("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle sever (signed-in)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SeverResult, await topicsWrite(deps.db.tx(",
+        "replace": "SeverResult, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle sever (signed-in)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SeverResult, await topicsWrite(deps.db.tx(",
+        "replace": "SeverResult, await (deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle sever (unsigned)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SeverResult, await topicsWrite(lc.sever(",
+        "replace": "SeverResult, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(lc.sever("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle sever (unsigned)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SeverResult, await topicsWrite(lc.sever(",
+        "replace": "SeverResult, await (lc.sever("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle erase (tx)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "hideTomb(who, await topicsWrite(deps.db.tx(",
+        "replace": "hideTomb(who, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle erase (tx)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "hideTomb(who, await topicsWrite(deps.db.tx(",
+        "replace": "hideTomb(who, await (deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle lift",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "const lifted = await topicsWrite(deps.db.tx(",
+        "replace": "const lifted = await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle lift",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "const lifted = await topicsWrite(deps.db.tx(",
+        "replace": "const lifted = await (deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at cleanup sever",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupSevered, await topicsWrite(",
+        "replace": "CleanupSevered, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at cleanup sever",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupSevered, await topicsWrite(",
+        "replace": "CleanupSevered, await ("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at cleanup erase",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupErased, await topicsWrite(",
+        "replace": "CleanupErased, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at cleanup erase",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupErased, await topicsWrite(",
+        "replace": "CleanupErased, await ("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at cleanup process-all",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "ProcessAllResult, await topicsWrite(",
+        "replace": "ProcessAllResult, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at cleanup process-all",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "ProcessAllResult, await topicsWrite(",
+        "replace": "ProcessAllResult, await ("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at cleanup lift",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupLifted, await topicsWrite(",
+        "replace": "CleanupLifted, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at cleanup lift",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupLifted, await topicsWrite(",
+        "replace": "CleanupLifted, await ("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at legacy restore",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "await topicsWrite(repo.restore(",
+        "replace": "await (repo.restore("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at legacy purge",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "res = await topicsWrite(contractDb.tx(",
+        "replace": "res = await (contractDb.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at the note-row delete",
+    "edits": [
+      {
+        "file": "repositories/notes.ts",
+        "find": "await topicsWrite(query(",
+        "replace": "await (query("
+      }
+    ]
+  },
+  {
+    "name": "P-5 (fix round 1) the connect is raced against the abandon again: a hung database gets one more pending connect per abandon (the whole pool)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "client = await pool.connect(); // not raced against the abort",
+        "replace": "client = await Promise.race([pool.connect(), aborted]); // raced"
+      }
+    ]
+  },
+  {
+    "name": "P-6 (fix round 1, probe B) the abandoned tx keeps sending on the dropped client (the guard is gone)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "const g = guardedDb(c, signal);",
+        "replace": "const g = clientDb(c);"
+      }
+    ]
+  },
+  {
+    "name": "P-7 (fix round 1, probe C) the slot is returned only when end() settles (no grace)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "const t = setTimeout(give, dropTiming.graceMs);",
+        "replace": "const t = setTimeout(() => {}, 0);"
+      }
+    ]
+  },
+  {
+    "name": "U-b4 (fix round 1, OWN-1) topicsWrite clears BEFORE the write settles",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "  try {\n    return await write;\n  } finally {\n    topicsChanged();\n  }",
+        "replace": "  topicsChanged();\n  return await write;"
+      }
+    ]
+  },
+  {
+    "name": "OWN-6 (review 1 D1) guardedDb sends a statement even after the abandon (before-send check removed)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows = (await c.queryObject<T>(sql, args)).rows;",
+        "replace": "const rows = (await c.queryObject<T>(sql, args)).rows;"
+      }
+    ]
+  },
+  {
+    "name": "OWN-7 (review 1 D2) a late answer continues the callback (after-answer check removed)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "const rows = (await c.queryObject<T>(sql, args)).rows;\n      if (signal.aborted) throw new Error(ABANDONED);\n      return rows;",
+        "replace": "return (await c.queryObject<T>(sql, args)).rows;"
+      }
+    ]
+  },
+  {
+    "name": "OWN-8 (review 3) the pre-send check exempts COMMIT (`sql !== \"COMMIT\"`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows",
+        "replace": "if (signal.aborted && sql !== \"COMMIT\") throw new Error(ABANDONED);\n      const rows"
+      }
+    ]
+  },
+  {
+    "name": "OWN-9 (review 3) the pre-send check exempts ROLLBACK (`sql !== \"ROLLBACK\"`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows",
+        "replace": "if (signal.aborted && sql !== \"ROLLBACK\") throw new Error(ABANDONED);\n      const rows"
+      }
+    ]
+  },
+  {
+    "name": "OWN-10 (review 3) the pre-send check exempts BEGIN (`sql !== \"BEGIN\"`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows",
+        "replace": "if (signal.aborted && sql !== \"BEGIN\") throw new Error(ABANDONED);\n      const rows"
+      }
+    ]
+  },
+  {
+    "name": "OWN-11 (review 3) the tx's ROLLBACK is sent even after the abandon (`if (!signal.aborted)` -> `if (true)`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (!signal.aborted) {\n              try {\n                await c.queryObject(\"ROLLBACK\");",
+        "replace": "if (true) {\n              try {\n                await c.queryObject(\"ROLLBACK\");"
+      }
+    ]
+  },
+  {
+    "name": "N-1 (review 4) pre-send check only for statements without bind args (`&& args.length === 0`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows",
+        "replace": "if (signal.aborted && args.length === 0) throw new Error(ABANDONED);\n      const rows"
+      }
+    ]
+  },
+  {
+    "name": "N-2 (review 4) post-answer check only for statements without bind args (`&& args.length === 0`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": ".rows;\n      if (signal.aborted) throw new Error(ABANDONED);\n      return rows;",
+        "replace": ".rows;\n      if (signal.aborted && args.length === 0) throw new Error(ABANDONED);\n      return rows;"
+      }
+    ]
+  },
+  {
+    "name": "N-4 (review 4) pre-send check only for short statements (`&& sql.length < 30`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows",
+        "replace": "if (signal.aborted && sql.length < 30) throw new Error(ABANDONED);\n      const rows"
+      }
+    ]
+  },
+  {
+    "name": "P-1x (review 5) guardedDb.query forwards no args",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "const rows = (await c.queryObject<T>(sql, args)).rows;",
+        "replace": "const rows = (await c.queryObject<T>(sql, [])).rows;"
+      }
+    ]
+  },
+  {
+    "name": "P-2x (review 5) a nested tx's callback gets an unguarded query",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "tx: (fn) => fn(db),\n  };\n  return db;\n}\n// One connect",
+        "replace": "tx: (fn) => fn({ query: async <T>(sql: string, args: unknown[] = []) => (await c.queryObject<T>(sql, args)).rows, tx: db.tx } as Db),\n  };\n  return db;\n}\n// One connect"
+      }
+    ]
+  },
+  {
+    "name": "S-1 (review 6) nested tx swallows the callback's error",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "tx: (fn) => fn(db),\n  };\n  return db;\n}\n// One connect",
+        "replace": "tx: async (fn) => { try { return await fn(db); } catch { return undefined as never; } },\n  };\n  return db;\n}\n// One connect"
+      }
+    ]
+  },
+  {
+    "name": "C-1 (review 6) nested tx sends its own COMMIT",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "tx: (fn) => fn(db),\n  };\n  return db;\n}\n// One connect",
+        "replace": "tx: async (fn) => { const r = await fn(db); await c.queryObject(\"COMMIT\"); return r; },\n  };\n  return db;\n}\n// One connect"
+      }
+    ]
+  },
+  {
+    "name": "C-2 (review 6) nested tx sends its own BEGIN",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "tx: (fn) => fn(db),\n  };\n  return db;\n}\n// One connect",
+        "replace": "tx: async (fn) => { await c.queryObject(\"BEGIN\"); return await fn(db); },\n  };\n  return db;\n}\n// One connect"
+      }
+    ]
+  },
+  {
+    "name": "C-3 (review 6) the outer tx commits after a failure (catch sends COMMIT, not ROLLBACK)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "await c.queryObject(\"ROLLBACK\");",
+        "replace": "await c.queryObject(\"COMMIT\");"
+      }
+    ]
+  },
+  {
+    "name": "C-4 (review 6) the caller gets a different error than the one thrown",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "              } catch { /* connection already broken */ }\n            }\n            throw e;",
+        "replace": "              } catch { /* connection already broken */ }\n            }\n            throw new Error(\"replaced\");"
+      }
+    ]
+  },
+  {
+    "name": "C-5 (review 6) a failing ROLLBACK masks the callback's error",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "} catch { /* connection already broken */ }",
+        "replace": "} catch (e2) { throw e2; }"
+      }
+    ]
+  },
+  {
+    "name": "C-6 (review 6) a successful tx sends no COMMIT",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "await g.query(\"COMMIT\");\n            return out;",
+        "replace": "return out;"
+      }
+    ]
+  },
+  {
+    "name": "C-7 (review 6) a successful tx sends COMMIT twice",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "await g.query(\"COMMIT\");\n            return out;",
+        "replace": "await g.query(\"COMMIT\");\n            await g.query(\"COMMIT\");\n            return out;"
+      }
+    ]
+  },
+  {
+    "name": "C-8 (review 6) the connection is never released on the ordinary path",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "else giveBack(client);",
+        "replace": "else { /* no release */ }"
+      }
+    ]
+  },
+  {
+    "name": "C-9 (review 6) the connection is released twice on the ordinary path",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "else giveBack(client);",
+        "replace": "else { client.release(); client.release(); }"
+      }
+    ]
+  },
+  {
+    "name": "C-10 (review 6) the tx's value is lost",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "await g.query(\"COMMIT\");\n            return out;",
+        "replace": "await g.query(\"COMMIT\");\n            return undefined as T;"
+      }
+    ]
+  },
+  {
+    "name": "C-11 (review 6) query() rows are replaced by an empty list",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "boundedUse(pool, signal, async (c) => (await c.queryObject<T>(sql, args)).rows),",
+        "replace": "boundedUse(pool, signal, async (c) => ((await c.queryObject<T>(sql, args)), [] as T[])),"
+      }
+    ]
+  },
+  {
+    "name": "C-12 (review 6) an error in a plain query() is swallowed",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "boundedUse(pool, signal, async (c) => (await c.queryObject<T>(sql, args)).rows),",
+        "replace": "boundedUse(pool, signal, async (c) => { try { return (await c.queryObject<T>(sql, args)).rows; } catch { return [] as T[]; } }),"
+      }
+    ]
+  },
+  {
+    "name": "T-1 (review 7) a failing end() is not caught (unhandled rejection)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "c.end().catch(() => {}).finally(() => {",
+        "replace": "c.end().finally(() => {"
+      }
+    ]
+  },
+  {
+    "name": "T-4 (review 7) an end() that throws synchronously reaches the caller",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "  } catch { // end() threw before returning a promise: nothing to wait for, the slot goes back now and the caller still gets ABANDONED\n    clearTimeout(t);\n    give();\n  }",
+        "replace": "  } catch (e) { throw e; }"
+      }
+    ]
+  },
+  {
+    "name": "T-5 (review 7) a release() that throws replaces the caller's result or error (healthy path)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "function giveBack(c: PoolClient): void {\n  try {\n    c.release();\n  } catch { /* already back in the pool */ }",
+        "replace": "function giveBack(c: PoolClient): void {\n  c.release();"
+      }
+    ]
+  },
+  {
+    "name": "T-6 (review 7) a release() that throws escapes the drop path",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "    try {\n      c.release();\n    } catch { /* already back in the pool */ }\n  };",
+        "replace": "    c.release();\n  };"
+      }
+    ]
+  },
+  {
+    "name": "M2x (review 8) the drop's give() is not once-only (the released flag removed): the grace and a late end() both release",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "    if (released) return;\n    released = true;\n    try {",
+        "replace": "    try {"
+      }
+    ]
   }
 ]

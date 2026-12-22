@@ -81,7 +81,7 @@ describe("ADV", () => {
   it("T1 check again after a failed re-read says something", async () => {
     gaps.plantGap(A, { path: CPU, text: "ALPHA one" });
     await openDoc();
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1 open"));
     failGaps = true;
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(readsOf().length).toBe(2));
@@ -91,7 +91,7 @@ describe("ADV", () => {
   it("T2 badge after failed re-read is not a stale number", async () => {
     gaps.plantGap(A, { path: CPU, text: "ALPHA one" });
     await openDoc();
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1 open"));
     failGaps = true;
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(readsOf().length).toBe(2));
@@ -263,7 +263,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
   it("D1: a failed re-read says so, keeps the list (marked out of date) and shows no number; a later good read clears it", async () => {
     gaps.plantGap(A, { path: CPU, text: "ALPHA one" });
     await openDoc();
-    await waitFor(() => expect(tabText()).toBe("Coverage 1"));
+    await waitFor(() => expect(tabText()).toBe("Coverage 1 open"));
     failGaps = true;
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(screen.getByTestId("cov-gaps-err").textContent).toMatch(/may be out of date/));
@@ -271,7 +271,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     expect(items("cov-mine").length).toBe(1); // what is useful is kept
     failGaps = false;
     fireEvent.click(within(screen.getByTestId("cov-gaps-err")).getByRole("button", { name: /try again/i }));
-    await waitFor(() => expect(tabText()).toBe("Coverage 1"));
+    await waitFor(() => expect(tabText()).toBe("Coverage 1 open"));
     expect(screen.queryByTestId("cov-gaps-err")).toBeNull();
   });
   it("D1: the 20 s poll fails the same way", async () => {
@@ -501,7 +501,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
   it("a late read of the list from an earlier request never replaces a newer one", async () => {
     gaps.plantGap(A, { path: CPU, text: "ALPHA one" });
     await openDoc();
-    await waitFor(() => expect(tabText()).toBe("Coverage 1"));
+    await waitFor(() => expect(tabText()).toBe("Coverage 1 open"));
     const h = hold(); let first = true;
     override = async (m, u) => { if (m === "GET" && u.startsWith("/workbench/contract/gaps?") && first) { first = false; const old = gaps.handle(A, m, u, {}); await h.p; return old; } return null; };
     fireEvent.click(screen.getByTestId("cov-recheck")); // read 2 starts (held, with the old snapshot)
@@ -509,10 +509,10 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     gaps.plantGap(A, { path: CPU, text: "ALPHA two" });
     override = null;
     fireEvent.click(screen.getByTestId("cov-recheck")); // read 3 (fresh)
-    await waitFor(() => expect(tabText()).toBe("Coverage 2"));
+    await waitFor(() => expect(tabText()).toBe("Coverage 2 open"));
     h.release();
     await new Promise((r) => setTimeout(r, 100));
-    await waitFor(() => expect(tabText()).toBe("Coverage 2"));
+    await waitFor(() => expect(tabText()).toBe("Coverage 2 open"));
     expect(items("cov-mine").length).toBe(2);
   });
 });
@@ -544,7 +544,7 @@ describe("attempt 2: the person changes while the DocEditor stays mounted (the h
     let gapsHeld = false, foundHeld = false;
     const r = render(ui(A.sub));
     await waitFor(() => expect(screen.getByTestId("doc-editor").querySelector(".cm-content")).toBeTruthy());
-    await waitFor(() => expect(tabText()).toBe("Coverage 1"));
+    await waitFor(() => expect(tabText()).toBe("Coverage 1 open"));
     fireEvent.click(screen.getByTestId("dtab-coverage"));
     await waitFor(() => expect(screen.getByTestId("cov-found")).toBeTruthy());
     // alice asks again; both answers are held and come back with HER data after the change
@@ -705,7 +705,7 @@ describe("attempt 3: Show in the text follows edits (R1), found-list ordering (G
     };
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("cov-gaps-capped").textContent).toMatch(/newest 1 of your 612 gaps/));
-    await waitFor(() => expect(tabText()).toBe("Coverage 600"));
+    await waitFor(() => expect(tabText()).toBe("Coverage 99+ open"));
     override = null;
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(screen.queryByTestId("cov-gaps-capped")).toBeNull());

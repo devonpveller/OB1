@@ -1,4 +1,4 @@
-// The shared search hook and its fetch (rwr-picker). The Ctrl+K overlay (rwr-search) calls these same exports,
+// The shared search hook and its request (rwr-picker). The Ctrl+K overlay (rwr-search) calls these same exports,
 // so the picker and the overlay ask the same route the same way and get the same results.
 // Through lib/api.ts only (same-origin /workbench/*). NOTHING is cached here or anywhere: no module-level
 // store, no browser storage - a private result lives only in the state of the component showing it.

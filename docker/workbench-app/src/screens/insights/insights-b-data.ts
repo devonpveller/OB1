@@ -5,6 +5,7 @@
 import { api } from "../../lib/api";
 import { dayToIso, type Range } from "../../lib/timeline";
 import { readSettings } from "../../lib/settings-read";
+import { pageSubject } from "../../lib/page-subject";
 import { itemUrl } from "../library/library-data";
 import { DOC_PREFIX } from "../documents/docs-data";
 import { startResearchHref } from "../research-start/start-data";
@@ -24,7 +25,7 @@ const q = (r: Range | null) => (r ? `from=${dayToIso(r.from)}&to=${dayToIso(r.to
 // without it shows suggestions (the default); a row whose value is false hides them. Read only here; the Settings screen writes it. ──
 export const SUGGESTIONS_KEY = "library.show_suggestions";
 export async function readSuggestionsOn(): Promise<boolean> {
-  const data = await readSettings();
+  const data = await readSettings(pageSubject());
   const row = arr(data?.settings).find((s) => s && s.key === SUGGESTIONS_KEY);
   return !(row && (row.value === false || row.value === "false"));
 }

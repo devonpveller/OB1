@@ -247,32 +247,31 @@ describe("Research this idea: the idea's own research-now (acceptance 8)", () =>
     await waitFor(() => expect(posts()).toEqual([`POST /workbench/ideas/${ids.cpu}/research-now`]));
     await waitFor(() => expect(requestLog().some((r) => /\/workbench\/research(\/|\?|$)/.test(r.url))).toBe(false));
     expect(window.location.pathname).toBe("/ideas");
-    await waitFor(() => expect(screen.getByTestId("research-state").textContent).toMatch(/being prepared/));
+    await waitFor(() => expect(screen.getByTestId("research-state").textContent).toMatch(/Finding the topics in your idea/));
   });
-  it("when the boundary needs the owner, the question can be edited, approved or run privately", async () => {
+  it("rw-idea-topics-first: an older hand-back that waits for its owner shows the private line - never a question box, never a rephrase prompt", async () => {
     await renderApp();
     await pick("Plan the CPU upgrade");
     fireEvent.click(screen.getByTestId("act-research"));
     await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("pending"));
-    // the boundary could not phrase a public question: the idea's research now waits for its owner (seen on the next read)
-    fake.hook("await-owner", { id: ids.cpu, candidate: "Which CPUs fit this board?", failing: ["Acme"] });
+    fake.hook("await-owner", { id: ids.cpu, candidate: "", failing: [] });
     await pick("Move the wiki to the cluster");
     await pick("Plan the CPU upgrade");
-    await screen.findByTestId("review-question");
     await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("awaiting_owner"));
-    await waitFor(() => expect(screen.getByTestId("research-state").textContent).toMatch(/Acme/));
-    fireEvent.change(screen.getByTestId("review-question"), { target: { value: "Which CPUs fit a 7820X board?" } });
-    fireEvent.click(screen.getByTestId("review-private"));
-    await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("queued"));
-    await waitFor(() => expect(posts()).toEqual([`POST /workbench/ideas/${ids.cpu}/research-now`, `POST /workbench/ideas/${ids.cpu}/research/private`]));
+    const line = screen.getByTestId("research-state");
+    expect(line.getAttribute("data-phase")).toBe("private");
+    expect(line.querySelector("textarea, input")).toBeNull();
+    expect(screen.queryByTestId("review-question")).toBeNull();
+    expect(line.textContent).not.toMatch(/edit the question|rephrase|rewrite|write a question/i);
   });
-  it("a pending request is read again by itself, so a question that needs the owner shows up without a reload", async () => {
+  it("a pending request is read again by itself, so the idea's topics show up without a reload", async () => {
     await renderApp();
     await pick("Plan the CPU upgrade");
     fireEvent.click(screen.getByTestId("act-research"));
     await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("pending"));
-    fake.hook("await-owner", { id: ids.cpu });
-    await screen.findByTestId("review-question", {}, { timeout: RESEARCH_POLL_MS + 3000 });
+    fake.hook("research-jobs", { id: ids.cpu, jobs: [{ status: "queued", question: "What is publicly known about CPU power draw?" }, { status: "queued", question: "Which LGA2066 CPUs fit a 7820X board?" }] });
+    await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-phase")).toBe("queued"), { timeout: RESEARCH_POLL_MS + 3000 });
+    await waitFor(() => expect(screen.getByTestId("rl-line").textContent).toBe("2 topics found in your idea. Research starts on your schedule."));
   }, 600000);
 });
 
@@ -389,14 +388,12 @@ const TOAST_OK = [
   /^That is already the idea's wording\. Nothing changed\.$/,
   /^Idea archived\. Scheduled research for it has stopped\.$/,
   /^Idea reopened, as it was\.$/,
-  /^Running privately\. The report will be yours alone\.$/,
-  /^Approved\. The question is queued as shared research\.$/,
 ];
 const toastTexts = () => [...screen.getByTestId("toasts").querySelectorAll('[data-testid="toast"] > span')].map((e) => e.textContent!);
 
 describe("every toast is a fixed sentence (no idea words)", () => {
-  it("research, revise, archive, reopen, run privately and approve", async () => {
-    const releaseToasts = holdTimer(8000); // a toast lives 8 s of real time; this test needs all six at once, which a starved machine cannot do in 8 s
+  it("research, revise, archive and reopen", async () => {
+    const releaseToasts = holdTimer(8000); // a toast lives 8 s of real time; this test needs all four at once, which a starved machine cannot do in 8 s
     try {
       await renderApp();
       await pick("Plan the CPU upgrade");
@@ -410,15 +407,6 @@ describe("every toast is a fixed sentence (no idea words)", () => {
       await waitFor(() => expect(toastTexts().length).toBe(3));
       fireEvent.click(screen.getByTestId("act-reopen"));
       await waitFor(() => expect(toastTexts().length).toBe(4));
-      fake.hook("await-owner", { id: ids.cpu, candidate: "a question", failing: ["x"] });
-      await pick("Move the wiki to the cluster"); await pick("Plan the CPU upgrade");
-      fireEvent.click(await screen.findByTestId("review-private"));
-      await waitFor(() => expect(toastTexts().length).toBe(5));
-      fake.hook("configure-research", { on: true });
-      fake.hook("await-owner", { id: ids.cpu, candidate: "a question", failing: ["x"] });
-      await pick("Move the wiki to the cluster"); await pick("Plan the CPU upgrade");
-      fireEvent.click(await screen.findByTestId("review-approve"));
-      await waitFor(() => expect(toastTexts().length).toBe(6));
       for (const t of toastTexts()) expect(TOAST_OK.some((re) => re.test(t)), `unexpected toast: ${t}`).toBe(true);
       expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA|CPU|coolers|power stages/);
     } finally { releaseToasts(); }
@@ -448,23 +436,11 @@ describe("a write answered after the person opened another idea (F3)", () => {
   });
 });
 
-describe("the owner's review, as the server answers it (F5)", () => {
-  it("approve on a default install (no research service) says so and offers the private run; configured, it queues", async () => {
-    await renderApp();
-    await pick("Plan the CPU upgrade");
-    fake.hook("await-owner", { id: ids.cpu, candidate: "Which CPUs?", failing: [] });
-    await pick("Move the wiki to the cluster"); await pick("Plan the CPU upgrade");
-    fireEvent.click(await screen.findByTestId("review-approve"));
-    expect((await screen.findByTestId("idea-error")).textContent).toMatch(/research service, which is not set up here\. Run it privately instead/);
-    await waitFor(() => expect(screen.getByTestId("review-private")).toBeTruthy());
-    fake.hook("configure-research", { on: true });
-    fireEvent.click(screen.getByTestId("review-approve"));
-    await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("queued"));
-  });
+describe("the research state, as the server answers it (F5)", () => {
   it("refused, delivered and failed are said in words, never as a raw state", async () => {
     await renderApp();
     await pick("Plan the CPU upgrade");
-    for (const [state, re] of [["refused", /was not sent/], ["delivered", /finished/], ["failed", /failed/]] as const) {
+    for (const [state, re] of [["refused", /was stopped/], ["delivered", /finished/], ["failed", /did not finish/]] as const) {
       fake.hook("research-state", { id: ids.cpu, state });
       await pick("Move the wiki to the cluster"); await pick("Plan the CPU upgrade");
       await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe(state));

@@ -109,3 +109,45 @@ Deno.test("rw-boundary-ideas: the approval client - inert without RESEARCH_URL /
   assertEquals([o.status, o.body.error], [502, "upstream_error"]);
   try { parseQuestion({ question: "x".repeat(2001) }); assert(false); } catch (e) { assertEquals((e as IdeaError).status, 400); }
 });
+
+// ── rw-idea-topics-first: the research state carries the hand-back's jobs (slot 822 idea_handback_jobs) ──────────────
+function jobsDb(state: string, jobs: Array<Record<string, unknown>> | "missing", jobId: string | null = "c3000000-0000-4000-8000-0000000000c3") {
+  const seen: { sql: string; args: unknown[] }[] = [];
+  const db: Db = {
+    query: (sql: string, args: unknown[] = []) => {
+      seen.push({ sql, args });
+      if (/FROM public\.ideas WHERE id = \$1::uuid AND owner_sub = \$2/.test(sql)) return Promise.resolve([{ id: ID }] as never);
+      if (/idea_handback_review\(/.test(sql)) {
+        return Promise.resolve([{ handback_id: HB, revision: 2, state, refusal: null, candidate: null, failing: null, code: null, job_id: jobId, created_at: "t", updated_at: "t" }] as never);
+      }
+      if (/idea_handback_jobs\(/.test(sql)) {
+        if (jobs === "missing") return Promise.reject(Object.assign(new Error("function does not exist"), { fields: { code: "42883" } }));
+        return Promise.resolve(jobs as never);
+      }
+      return Promise.resolve([] as never);
+    },
+    tx: (fn: (d: Db) => Promise<unknown>) => fn(db),
+  } as never;
+  return { db, seen };
+}
+
+Deno.test("rw-idea-topics-first: the research state lists the hand-back's jobs - a derived job's public question, never the private run's words", async () => {
+  const d = jobsDb("queued", [
+    { job_id: "c3000000-0000-4000-8000-0000000000c3", request_kind: "derived", status: "done", question: "What is publicly known about solar roof heating?" },
+    { job_id: "c3000000-0000-4000-8000-0000000000c4", request_kind: "derived", status: "running", question: "What are the main approaches to rainwater storage?" },
+  ]);
+  const r = await (await app(d.db).request(`/i/${ID}/research`)).json();
+  assertEquals(r.jobs.map((j: { run: string; status: string }) => [j.run, j.status]), [["derived", "done"], ["derived", "running"]]);
+  assertEquals(r.jobs[0].question, "What is publicly known about solar roof heating?");
+  const call = d.seen.find((s) => /idea_handback_jobs\(/.test(s.sql))!;
+  assert(call.args[0] !== "evil" && call.args[1] === ID, "the seam's subject and the idea");
+  const p = jobsDb("queued", [{ job_id: "c3000000-0000-4000-8000-0000000000c5", request_kind: "personal", status: "queued", question: "zqSUMm0c7d21f9 the owner's words" }]);
+  const pr = await (await app(p.db).request(`/i/${ID}/research`)).json();
+  assertEquals([pr.jobs[0].run, pr.jobs[0].question], ["private", null], "the private run's question is never repeated");
+  // an older database without slot 822: the first job from the hand-back row; no job: an empty list, never a read of 822
+  const old = await (await app(jobsDb("queued", "missing").db).request(`/i/${ID}/research`)).json();
+  assertEquals(old.jobs, [{ job_id: "c3000000-0000-4000-8000-0000000000c3", run: "derived", status: "queued", question: null }]);
+  const none = jobsDb("pending", [], null);
+  assertEquals((await (await app(none.db).request(`/i/${ID}/research`)).json()).jobs, []);
+  assertEquals(none.seen.filter((s) => /idea_handback_jobs\(/.test(s.sql)).length, 0);
+});

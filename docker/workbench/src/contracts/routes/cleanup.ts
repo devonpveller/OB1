@@ -14,7 +14,7 @@ import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREF
 import { identityOf } from "../../middleware/identity.ts";
 import { claimOwnerOf } from "./claim_owner.ts";
 import { seesHiddenSources } from "../logic/hidden.ts";
-import { afterTopicsChange } from "../logic/topics_cache.ts";
+import { topicsWrite } from "../logic/topics_cache.ts";
 
 const T = ["cleanup view (D5)"];
 const P = `${PREFIX}/cleanup`;
@@ -63,7 +63,7 @@ export function registerCleanup(app: ContractApp, deps: ContractDeps) {
     try {
       const b = c.req.valid("json");
       if (!b.all && !(b.kind && b.ref)) return c.json({ error: "give {kind, ref} or {all: true}" }, 400);
-      return send(c, CleanupSevered, afterTopicsChange(await cl.severFor(deps.db, deps.registry, await identityOf(c), c.req.valid("param").id, b, claimOwner(c)))); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+      return send(c, CleanupSevered, await topicsWrite(cl.severFor(deps.db, deps.registry, await identityOf(c), c.req.valid("param").id, b, claimOwner(c)))); // rw-discover-topics-speed: the shared topics list is cleared once this write has settled (committed or failed)
     } catch (e) {
       return fail(c, e);
     }
@@ -76,7 +76,7 @@ export function registerCleanup(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(CleanupErased, CX.erased, "erased; the named tombstone"), ...errors },
   }), async (c) => {
     try {
-      return send(c, CleanupErased, afterTopicsChange(await cl.eraseFor(deps.db, deps.registry, await identityOf(c), c.req.valid("param").id, c.req.valid("json"), claimOwner(c)))); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+      return send(c, CleanupErased, await topicsWrite(cl.eraseFor(deps.db, deps.registry, await identityOf(c), c.req.valid("param").id, c.req.valid("json"), claimOwner(c)))); // rw-discover-topics-speed: the shared topics list is cleared once this write has settled (committed or failed)
     } catch (e) {
       return fail(c, e);
     }
@@ -92,7 +92,7 @@ export function registerCleanup(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       const b = c.req.valid("json");
-      return send(c, ProcessAllResult, afterTopicsChange(await cl.processAll(deps.db, deps.registry, await identityOf(c), b.reason_type, b.source_ids, claimOwner(c)))); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+      return send(c, ProcessAllResult, await topicsWrite(cl.processAll(deps.db, deps.registry, await identityOf(c), b.reason_type, b.source_ids, claimOwner(c)))); // rw-discover-topics-speed: the shared topics list is cleared once this write has settled (committed or failed)
     } catch (e) {
       return fail(c, e);
     }
@@ -120,7 +120,7 @@ export function registerCleanup(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(CleanupLifted, CX.lifted, "lifted"), ...errors },
   }), async (c) => {
     try {
-      return send(c, CleanupLifted, afterTopicsChange(await cl.liftFor(deps.db, await identityOf(c), c.req.valid("param").id, c.req.valid("json").note))); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+      return send(c, CleanupLifted, await topicsWrite(cl.liftFor(deps.db, await identityOf(c), c.req.valid("param").id, c.req.valid("json").note))); // rw-discover-topics-speed: the shared topics list is cleared once this write has settled (committed or failed)
     } catch (e) {
       return fail(c, e);
     }

@@ -54,3 +54,8 @@
 .tl .tl-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 10px; }
 .tl .tl-foot .meta { font-size: 11px; margin-right: auto; }
 .tl .tl-chip-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; width: 100%; }
+/* pills (What's shifting): separate 24 px pills, 12 px type, as the canvas draws them. Library does not pass it. */
+.tl .tl-seg.tl-pills { gap: 4px; border: 0; border-radius: 0; background: transparent; overflow: visible; }
+.tl .tl-seg.tl-pills button { height: 24px; padding: 0 8px; font-size: 12px; border: 1px solid var(--line-strong); border-radius: 999px; }
+.tl .tl-seg.tl-pills button[aria-checked="true"] { border-color: var(--fg); }
+.tl .tl-btn.tl-pills { height: 24px; padding: 0 8px; font-size: 12px; }

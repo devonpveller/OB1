@@ -193,12 +193,12 @@ describe("3. each row links to Review with titles and versions only", () => {
 });
 
 describe("4. empty, loading and failed states", () => {
-  it("with no open changes the tab says so, with no number on the tab", async () => {
+  it("with no open changes the tab says so, the tab reads '0 changes' (canvas)", async () => {
     chg.plant("alice", { path: CPU, title: "ALPHA closed", state: "merged" });
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("chg-empty").textContent).toMatch(/No changes are proposed/));
     await waitFor(() => expect(screen.getByTestId("chg-total").textContent).toBe("0 proposed changes"));
-    expect(screen.queryByTestId("dbadge-history")).toBeNull();
+    expect(screen.getByTestId("dbadge-history").textContent).toBe("0"); // rwr-doc-tools-panel: the canvas shows "0 changes", so zero is a number now (a failed or unread count still shows none, see the failed-state tests)
     expect(screen.queryByTestId("chg-list")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
   });
@@ -248,7 +248,7 @@ describe("5. two identities", () => {
     await openDoc(CPU);                                  // alice, her own document, none planted
     await waitFor(() => expect(screen.getByTestId("chg-empty")).toBeTruthy());
     expect(document.body.innerHTML).not.toMatch(new RegExp(`${MARK}|BRAVO`));
-    expect(screen.queryByTestId("dbadge-history")).toBeNull();
+    expect(screen.getByTestId("dbadge-history").textContent).toBe("0"); // own document, none open: "0 changes" (rwr-doc-tools-panel); nothing of bob's
     // alice asking for bob's path gets the missing-document answer: nothing of bob's, no count
     const r = chg.handle("alice", "GET", `/workbench/documents/changes?path=${encodeURIComponent(BRAVO)}&state=all`);
     expect(r).toEqual({ status: 404, body: { error: "no such document" } });

@@ -5,9 +5,13 @@
 //   POST /__reset                         the planted data again, empty accounts, empty log
 //   POST /__plant/<person>/<key>          body {value}: set one of that person's account keys (the lock, library.how_far_out), as another browser would
 //   POST /__gap/<alice|bob>               body {path, text, state?}: a gap already on the person's list, as another tab would have added it
+//   POST /__shape                         body {topics:[{cited,near},...]}: replace alice's document with that many topics (cited sources and next-to pages each), rwr-fordoc-refocus
+//   POST /__claims                        body {edges:[[sourceIdx,"states|corroborates|contradicts"],...]}: one claim over those planted cited sources
+//   POST /__shot/<name>                   body: a PNG in base64; written to /shots when the lab mounts it
 //   GET  /__log                           every request seen (method, url, mode, whether the door key was present, body)
 //   GET  /__db                            the gaps (all owners) and both accounts
 import http from "node:http";
+import { writeFileSync, existsSync } from "node:fs";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
 import { createGapsFake } from "./gaps-fake.mjs";
 import { createLibraryFake } from "./library-fake.mjs";
@@ -60,10 +64,33 @@ http.createServer((req, res) => {
     if (p === "/__reset") { docs.reset(); lib.reset(); plant(); log = []; mode = "alice"; return json({ ok: true }); }
     let m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
+    if (/^\/__shot\//.test(p)) { if (existsSync("/shots")) writeFileSync("/shots/" + p.slice(8).replace(/[^\w.-]/g, "_") + ".png", Buffer.from(raw, "base64")); return json({ ok: true }); }
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { return json({ error: "bad json" }, 400); }
     m = /^\/__plant\/(\w+)\/(.+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { lib.plantAccount(m[1], decodeURIComponent(m[2]), body.value); return json({ ok: true }); }
+    if (p === "/__shape") {
+      const topics = Array.isArray(body.topics) ? body.topics : [];
+      const sid = (i, j) => `c0de0000-0000-4000-8000-${String(i).padStart(6, "0")}${String(j).padStart(6, "0")}`;
+      gaps.reset(); // the planted hubs, pages, sessions and gap rows of the first sections go; this document is exactly the planted shape
+      const pages = [];
+      const hubs = topics.map((t, i) => {
+        const links = Array.from({ length: t.cited }, (_, j) => ({ kind: "source", id: sid(i, j) }));
+        links.forEach((l, j) => { gaps.plantSourceTitle(l.id, `Source ${i}.${j}`, A.sub); pages.push({ slug: "content/source/" + l.id, title: `Source ${i}.${j}`, page_class: "source", links: [] }); });
+        gaps.plantPage({ id: "pages/s" + i, title: "Topic " + i, links: Array.from({ length: t.near }, (_, m) => `pages/s${i}-n${m}`) });
+        for (let m = 0; m < t.near; m++) gaps.plantPage({ id: `pages/s${i}-n${m}`, title: `Near ${i}.${m}`, links: [] });
+        return hub("pages/s" + i, "Topic " + i, links);
+      });
+      gaps.plantHubs(A, CPU, hubs);
+      lib.plantPages(pages);
+      return json({ ok: true, topics: hubs.length });
+    }
+    if (p === "/__claims") {
+      const sid = (i, j) => `c0de0000-0000-4000-8000-${String(i).padStart(6, "0")}${String(j).padStart(6, "0")}`;
+      lib.plantClaim("cccc0000-0000-4000-8000-000000000001", "A claim");
+      for (const [j, t] of body.edges ?? []) lib.plantEdge("cccc0000-0000-4000-8000-000000000001", sid(0, j), t);
+      return json({ ok: true });
+    }
     m = /^\/__gap\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) return json(gaps.plantGap(PEOPLE[m[1]], body));
     log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY, body: raw });

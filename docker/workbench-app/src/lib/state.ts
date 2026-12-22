@@ -18,7 +18,8 @@
 // request already in flight can no longer change what the page shows and an Undo captured before the switch
 // (stateEpoch() unchanged?) can tell it must not restore the previous person's document.
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { api, ApiError } from "./api";
+import { api, ApiError, isSubjectChanged } from "./api";
+import { pageSubject, subjectOpts } from "./page-subject";
 import { failureText, readable } from "./failure-text";
 import { forgetSettingsRead, readSettings } from "./settings-read";
 
@@ -181,7 +182,7 @@ export function readStripPrefs(list: unknown[]): { stripSize: number; clearOnSig
 }
 
 export async function loadUiState(): Promise<UiState> {
-  const data = (await readSettings()) as { settings?: SettingOut[] };
+  const data = (await readSettings(pageSubject())) as { settings?: SettingOut[] };
   const list = Array.isArray(data.settings) ? data.settings : [];
   const lock = pick(list, UI_KEYS.lockedDocument);
   const last = pick(list, UI_KEYS.lastDocument);
@@ -200,10 +201,10 @@ export async function loadUiState(): Promise<UiState> {
 async function write<T>(key: UiKey, value: T | null, version: number): Promise<Versioned<T>> {
   try {
     if (value === null) {
-      const data = readable((await api<{ version?: number }>("DELETE", `${settingsUrl(key)}?version=${version}`)).data);
+      const data = readable((await api<{ version?: number }>("DELETE", `${settingsUrl(key)}?version=${version}`, undefined, subjectOpts())).data);
       return { value: null, version: typeof data.version === "number" ? data.version : version + 1 };
     }
-    const data = readable((await api<{ version?: number }>("PUT", settingsUrl(key), { value, version })).data);
+    const data = readable((await api<{ version?: number }>("PUT", settingsUrl(key), { value, version }, subjectOpts())).data);
     return { value, version: typeof data.version === "number" ? data.version : version + 1 };
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) throw new StaleVersion(key, e.message);
@@ -338,7 +339,7 @@ export async function refreshStripPrefs(): Promise<void> {
   const my = epoch;
   try {
     forgetSettingsRead();
-    const data = (await readSettings()) as { settings?: unknown[] };
+    const data = (await readSettings(pageSubject())) as { settings?: unknown[] };
     if (epoch !== my) return;
     const p = readStripPrefs(Array.isArray(data.settings) ? data.settings : []);
     if (p.stripSize !== stripSizeNow || p.clearOnSignout !== clearOnSignoutNow) { stripSizeNow = p.stripSize; clearOnSignoutNow = p.clearOnSignout; emit(); }
@@ -400,7 +401,7 @@ export async function clearForSignOut(subject: string, my: number, whoNow: () =>
     if (s.recent.value === null) return "cleared";
     await write<RecentItem[]>(UI_KEYS.recent, null, s.recent.version);
     return "cleared";
-  } catch { return "failed"; }
+  } catch (e) { return isSubjectChanged(e) ? "changed" : "failed"; } // the server says the session is someone else's: nothing was written, nobody is signed out
 }
 
 // a RangeError is the app's own path check (docPathProblem), written for the person; everything else goes through lib/failure-text.ts
@@ -434,7 +435,8 @@ export async function loadAccountState(): Promise<void> {
     loadedOnce = true;
     accountError = null;
   } catch (e) {
-    if (epoch === my) accountError = msg(e);
+    // rwr-callers-subject: the server says the session is someone else's (412 subject_changed): nothing was read, nothing is merged, and it is not a failure to report
+    if (epoch === my && !isSubjectChanged(e)) accountError = msg(e);
   } finally {
     if (epoch === my) { loading = false; emit(); }
   }
@@ -455,6 +457,7 @@ function push<T>(key: UiKey, save: (version: number) => Promise<Versioned<T>>): 
     } catch (e) {
       if (epoch !== my) return false;
       if (e instanceof StaleVersion) { touched[key] = 0; await loadAccountState(); return false; }
+      if (isSubjectChanged(e)) return false; // someone else's session: nothing was written; the shell resets this page for the new person, and no error names anybody
       accountError = msg(e); emit();
       return false;
     }

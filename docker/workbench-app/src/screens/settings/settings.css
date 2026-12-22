@@ -19,7 +19,7 @@
 .settings .srow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px); gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
 .settings .srow:first-of-type { border-top: 0; }
 .settings .s-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.settings .s-label { font-weight: 600; overflow-wrap: anywhere; }
+.settings .s-label { font-weight: 500; overflow-wrap: anywhere; }
 .settings .s-side { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
 .settings .s-ctl input[type="text"], .settings .s-ctl input[type="number"], .settings .s-ctl input[type="time"] { font: inherit; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
 .settings .s-ctl input[type="checkbox"] { width: 18px; height: 18px; }
@@ -33,14 +33,16 @@
   .settings .srow { grid-template-columns: minmax(0, 1fr); }
 }
 
-.settings .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.settings .seg-o { display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel-2); color: var(--fg); cursor: pointer; }
-.settings .seg-o.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+/* the artboard's .seg: ONE joined group (8px radius, 1px border, segments divided by a line), 12.5px text, the chosen one a solid fill */
+.settings .seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--panel-2); }
+.settings .seg-o { position: relative; display: inline-flex; align-items: center; padding: 6px 12px; border: 0; border-right: 1px solid var(--line-strong); border-radius: 0; background: var(--panel-2); color: var(--fg); font-size: 12.5px; cursor: pointer; }
+.settings .seg-o:last-child { border-right: 0; }
+.settings .seg-o:hover { background: var(--sunken); }
+.settings .seg-o.on, .settings .seg-o.on:hover { background: var(--accent); color: var(--on-accent); }
 .settings .seg-o input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.settings .seg-o:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.settings .seg-o:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 /* Appearance (rwr-appearance): everything scoped under .settings; colour only through tokens (the accent follows the person's choice). */
-.settings .seg-o { position: relative; }
 .settings .appearance { display: flex; flex-direction: column; min-width: 0; }
 .settings .ap-preview-box { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 12px 0; min-width: 0; }
 .settings .ap-preview { flex: 0 1 280px; min-width: 0; max-width: 100%; background: var(--panel); color: var(--fg); border: 1px solid var(--line-strong); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
@@ -80,3 +82,27 @@
 .settings .arrival .arrival-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .settings .arrival a { color: var(--amber-text); font-weight: 500; overflow-wrap: anywhere; }
 .settings .srow[data-arrive="true"] { background: var(--amber-soft); outline: 2px solid var(--amber); outline-offset: 2px; border-radius: 8px; padding-left: 8px; padding-right: 8px; }
+
+/* rwr-set-pickers-r2: a row whose control is a set of choices puts it under the words (the artboard's "wide" row); a number says its unit */
+.settings .srow.wide { grid-template-columns: minmax(0, 1fr); }
+.settings .srow.wide .s-side { width: 100%; }
+.settings .numctl { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; max-width: 100%; }
+.settings .numrow { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; max-width: 100%; }
+.settings .numrow input[type="number"] { width: 7em; }
+.settings .numrow .unit { color: var(--fg-2); font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+.settings .fmt-pick { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 426px; min-width: 0; }
+.settings .fmt-list { display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; max-height: 280px; overflow-y: auto; min-width: 0; }
+.settings .fmt-o { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); font-size: 12.5px; cursor: pointer; min-width: 0; }
+.settings .fmt-o:last-child { border-bottom: 0; }
+.settings .fmt-o.on { background: var(--accent); color: var(--on-accent); }
+.settings .fmt-o.on .meta { color: var(--on-accent); }
+.settings .fmt-o input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.settings .fmt-o:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+.settings .fmt-name { font-weight: 500; overflow-wrap: anywhere; }
+.settings .cast-card { border: 1px solid var(--line-strong); border-radius: 8px; padding: 12px; margin: 4px 0 8px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.settings .cast-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.settings .cast-head h3 { margin: 0; font-size: 14px; }
+.settings .cast-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.settings .cast-cell { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-width: 0; overflow-wrap: anywhere; }
+.settings .s-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.settings .fmt-cast { font-weight: 400; }

@@ -51,3 +51,52 @@
 .library .discover .dv-filter { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; }
 .library .discover .dv-chip { align-self: flex-start; max-width: 100%; white-space: normal; align-items: center; gap: 6px; background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent); padding: 2px 4px 2px 10px; }
 .library .discover .dv-chip-x { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; border-radius: 999px; text-decoration: none; }
+
+/* rwr-discover-focus: the centre as a picture (Focus.tsx). Line styles follow the canvas's relStyle: supports teal solid, contradicts red dashed,
+   gap amber dashed, same claim plum dotted, cites / belongs / a page link grey. Colour only through tokens. */
+.library .discover .dv-focus-box { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.library .discover .dv-focus { cursor: default; touch-action: auto; }
+.library .discover .dv-fedge { fill: none; stroke-linecap: round; }
+.library .discover .dv-fe-supports { stroke: var(--accent); stroke-width: 2; stroke-opacity: 0.7; }
+.library .discover .dv-fe-contradicts { stroke: var(--danger); stroke-width: 2; stroke-dasharray: 7 5; }
+.library .discover .dv-fe-gap { stroke: var(--amber); stroke-width: 2; stroke-dasharray: 7 5; }
+.library .discover .dv-fe-same { stroke: var(--plum); stroke-width: 2; stroke-dasharray: 1 5; }
+.library .discover .dv-fe-link { stroke: var(--faint); stroke-width: 1; }
+.library .discover .dv-fnode { cursor: pointer; }
+.library .discover .dv-fnode:focus-visible .dv-fshape { stroke: var(--accent-strong); stroke-width: 4; }
+.library .discover .dv-fnode:hover .dv-fshape { stroke-width: 3; }
+.library .discover .dv-fshape { stroke: var(--panel); stroke-width: 1.5; }
+.library .discover .dv-fk-source { fill: var(--accent); }
+.library .discover .dv-fk-claim { fill: var(--plum); }
+.library .discover .dv-fk-topic { fill: var(--accent); fill-opacity: 0.6; }
+.library .discover .dv-fcentre-shape { stroke: var(--panel); stroke-width: 2; }
+.library .discover .dv-fcentre-ring { fill: none; stroke: var(--fg); stroke-width: 2; }
+.library .discover .dv-fshape.dv-off { fill: none; stroke: var(--fg-2); stroke-dasharray: 3 2; stroke-width: 1.5; }
+.library .discover .dv-fring { fill: none; stroke: var(--fg); stroke-width: 3; stroke-opacity: 0.35; }
+.library .discover .dv-flabel { fill: var(--fg); font-size: 12px; font-weight: 500; }
+.library .discover .dv-flabel-c { font-weight: 600; }
+.library .discover .dv-frel { fill: var(--muted); font-size: 11px; }
+.library .discover .dv-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; min-width: 0; color: var(--fg-2); font-size: 12px; }
+.library .discover .dv-legend li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.library .discover .dv-lg { display: inline-block; flex: none; width: 28px; height: 0; border-top: 2px solid var(--faint); }
+.library .discover .dv-lg-supports { border-top: 2px solid var(--accent); }
+.library .discover .dv-lg-contradicts { border-top: 2px dashed var(--danger); }
+.library .discover .dv-lg-gap { border-top: 2px dashed var(--amber); }
+.library .discover .dv-lg-same { border-top: 2px dotted var(--plum); }
+.library .discover .dv-lg-link { border-top: 1px solid var(--faint); }
+
+/* rwr-discover-focus: the centre is the picture FIRST and at the width the canvas draws it (the 820-unit board is about 1:1 at 1440 px, never
+   squeezed beside a column), then the centre's own card and the connected list below it (R1: the growing list is last). Under 700 px the
+   picture also gets its narrower board with larger type (Focus.tsx). */
+.library .discover .dv-centre-grid { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.library .discover .dv-fpane, .library .discover .dv-fside { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.library .discover .dv-fside { padding: 0; }
+.library .discover .dv-focus { max-width: 100%; max-height: none; }
+.library .discover .dv-kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.library .discover .dv-kchip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--fg-2); font-size: 12px; }
+.library .discover .dv-kchip-off { opacity: 0.6; text-decoration: line-through; }
+.library .discover .dv-ksw { display: inline-block; flex: none; width: 10px; height: 10px; background: var(--accent); border-radius: 50%; }
+.library .discover .dv-ksw-claim { background: var(--plum); border-radius: 2px; transform: rotate(45deg); }
+.library .discover .dv-ksw-gap { background: var(--amber); border-radius: 2px; }
+.library .discover .dv-ksw-topic { background: var(--accent); opacity: 0.6; }
+.library .discover .dv-ksw-report { background: var(--report-blue); border-radius: 2px 7px 2px 7px; }

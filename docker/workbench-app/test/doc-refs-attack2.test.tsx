@@ -97,7 +97,7 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const searchFor = (term: string) => { fireEvent.change(screen.getByTestId("find-q"), { target: { value: term } }); fireEvent.click(screen.getByTestId("find-go")); };
+const searchFor = (term: string) => { fireEvent.click(screen.getByTestId("dtab-find")); fireEvent.change(screen.getByTestId("find-q"), { target: { value: term } }); fireEvent.click(screen.getByTestId("find-go")); };
 
 
 const rep = "Repeated sentence that is certainly longer than forty chars.";

@@ -7,12 +7,17 @@
 //            wording = outcome unchanged; archived = 409 refinery-archived; a new wording is the next revision, status dirty,
 //            and the revision's research_job_id stays NULL until the request boundary forms its job (slot 580)
 //   research POST /ideas/{id}/research-now, GET /ideas/{id}/research, POST .../research/approve|private   ideas/routes.ts, review.ts
+//            (rw-idea-topics-first: the GET carries `jobs` - review.ts researchState / slot 822 idea_handback_jobs)
 //   archive  POST /workbench/ideas/{id}/archive | /reopen   ideas/repo.ts archiveIdea / reopenIdea (rwr-idea-archive-api):
 //            archived_from remembers the state; 404 for a foreign or missing idea; 409 already-archived / not-archived
 //   seed     POST /workbench/documents/seed {idea_id}       documents/seed.ts seedFromIdea: 409 with the path when the idea has its
 //            document, 409 when archived, 201 {path} and the idea becomes promoted
 //   doc id   GET /workbench/documents/state?path= and /resolve?id=   documents routes: the listing row's opaque id of one of the
 //            caller's own idea documents (docs-fake's uid(path), the same id the documents fake gives it); anyone else's = 404
+//   capture  POST /workbench/ideas {summary, title?}        contracts/routes/idea_capture.ts + ideas/repo.ts parseCapture / parseEdit +
+//            init-idea-functions.sql idea_capture: a body that is not a JSON object is 400; a field other than summary and title is 400 (strict);
+//            the text is trimmed, empty = 400, over MAX_SUMMARY = 400; the title is the given one or the text's first line, kept to MAX_TITLE;
+//            201 {idea_id, title, status: "new", research{mode, queued, job_id, next_start}}; the idea is the caller's alone (owner = subject)
 // The shell's own reads (whoami, auth/me, settings, the menu counts) answer here too, for the e2e lab.
 // Test hooks (never reachable on the real server): see hook().
 
@@ -20,6 +25,7 @@
 import { uid as docUid } from "./docs-fake.mjs";
 export const NOT_WAITING = "this idea's research question is not waiting for you (it was decided, or the idea changed since)";
 export const UNCONFIGURED = "the research service is not configured for the workspace (RESEARCH_URL, RESEARCH_WORKSPACE_KEY)";
+export const MAX_SUMMARY = 20000, MAX_TITLE = 120;
 export const ARCHIVED_MSG = "this idea's refinery is archived: reopen it from its document first";
 const H = 3600 * 1000, D = 24 * H;
 
@@ -30,14 +36,14 @@ export function createFake({ now = () => Date.now() } = {}) {
     bob: { sub: "u-bob", name: "Bob Builder" },
     nobody: { sub: "u-nobody", name: "Nina Nobody" },
   };
-  let seq = 0;
+  let seq = 0, bulk = 0;
   const uid = (p) => `${p}000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
   const ideas = new Map();
   const sessions = new Map();
   const research = new Map(); // idea id -> { state, candidate, failing }
   const log = [];
   // researchConfigured: the workspace's approval door to the research service (review.ts approveClient); the default install has none
-  const state = { mode: "alice", failList: false, hang: false, researchConfigured: false, docState: "ok" }; // docState: ok | fail | noid
+  const state = { mode: "alice", failList: false, hang: false, researchConfigured: false, docState: "ok", failCapture: 0, failWhoami: 0 }; // docState: ok | fail | noid; failCapture: a status the capture answers with (0 = works)
 
   function addIdea(owner, o) {
     const id = o.id ?? uid("a1");
@@ -79,6 +85,7 @@ export function createFake({ now = () => Date.now() } = {}) {
   const UI = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
   function shell(method, p, mode) {
     const w = people[mode];
+    if (p === "/workbench/workspace/whoami" && state.failWhoami) return { status: state.failWhoami, body: { error: "down" } }; // lab hook fail-whoami
     if (p === "/workbench/workspace/whoami") return { status: 200, body: { subject_sub: w.sub, actor_sub: w.sub, name: w.name } };
     if (p === "/workbench/auth/me") return { status: 200, body: { mode: "forward-auth", signed_in: true, kind: "user", subject_sub: w.sub, name: w.name } };
     if (p === "/workbench/settings" && method === "GET") return { status: 200, body: { admin: false, settings: UI.map((k) => ({ key: k, value: null, version: 0 })) } };
@@ -101,6 +108,21 @@ export function createFake({ now = () => Date.now() } = {}) {
       const rows = [...ideas.values()].filter((i) => mine(i, who)).sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
       return { status: 200, body: { ideas: rows.map(summary) } };
     }
+    if (method === "POST" && p === "/workbench/ideas") {
+      // contracts/routes/idea_capture.ts: the body is checked as an object first, then the strict schema, then parseCapture (parseEdit)
+      if (body === null || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: { error: "invalid request: the body must be a JSON object" } };
+      if (Object.keys(body).some((k) => k !== "summary" && k !== "title")) return { status: 400, body: { error: "invalid request: unrecognized key" } };
+      if (state.failCapture) return { status: state.failCapture, body: { error: "internal" } };
+      if (body.summary !== undefined && typeof body.summary !== "string") return { status: 400, body: { error: "summary is the idea's text" } };
+      const text = typeof body.summary === "string" ? body.summary.trim() : "";
+      if (!text) return { status: 400, body: { error: "summary is the idea's new text" } };
+      if (text.length > MAX_SUMMARY) return { status: 400, body: { error: `an idea is at most ${MAX_SUMMARY} characters` } };
+      if (body.title !== undefined && body.title !== null && typeof body.title !== "string") return { status: 400, body: { error: "title is text" } };
+      const given = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, MAX_TITLE) : null;
+      const title = (given ?? text.split("\n")[0]).slice(0, MAX_TITLE); // idea_capture: left(coalesce(nullif(btrim(title), ''), first line), 120)
+      const id = addIdea(people[who].sub, { title, summary: text, status: "new", created: iso() });
+      return { status: 201, body: { idea_id: id, title, status: "new", research: { mode: "immediate", queued: true, job_id: null, next_start: null } } };
+    }
     let m = p.match(/^\/workbench\/contract\/ideas\/([^/]+)$/);
     if (method === "GET" && m) { const i = own(decodeURIComponent(m[1]), who); return i ? { status: 200, body: detail(i) } : NOT_FOUND; }
     m = p.match(/^\/workbench\/ideas\/([^/]+)\/(edit|research-now|research|research\/approve|research\/private|archive|reopen)$/);
@@ -115,8 +137,14 @@ export function createFake({ now = () => Date.now() } = {}) {
       if (!i) return NOT_FOUND;
       if (verb === "research" && method === "GET") {
         const r = research.get(i.id);
-        return { status: 200, body: r ? { idea_id: i.id, state: r.state, revision: i.revisions.length, job_id: r.job ?? null, updated_at: iso(), review: r.state === "awaiting_owner" ? { candidate: r.candidate, failing: r.failing, code: "refused", refusal: "refused" } : null }
-          : { idea_id: i.id, state: "none", revision: null, job_id: null, review: null } };
+        // review.ts researchState: `jobs` only when the hand-back names a job (slot 822 idea_handback_jobs, in order: the first job,
+        // then more_jobs); a derived job's public question, a private run's question never (null)
+        const jobs = !r || !r.job ? [] : (r.jobs ?? [{ status: "queued", run: r.run ?? "derived", question: null }]).map((j, k) => ({
+          job_id: k === 0 ? r.job : j.id ?? `${r.job.slice(0, -2)}${String(k).padStart(2, "0")}`, run: j.run ?? "derived", status: j.status ?? "queued",
+          question: (j.run ?? "derived") === "derived" ? (j.question ?? null) : null,
+        }));
+        return { status: 200, body: r ? { idea_id: i.id, state: r.state, revision: i.revisions.length, job_id: r.job ?? null, updated_at: iso(), review: r.state === "awaiting_owner" ? { candidate: r.candidate, failing: r.failing, code: "refused", refusal: "refused" } : null, jobs }
+          : { idea_id: i.id, state: "none", revision: null, job_id: null, review: null, jobs: [] } };
       }
       if (method !== "POST") return { status: 404, body: { error: "not found" } };
       if (verb === "edit") {
@@ -146,7 +174,7 @@ export function createFake({ now = () => Date.now() } = {}) {
       // research/approve and research/private: only while the owner's review waits
       const r = research.get(i.id);
       if (!r || r.state !== "awaiting_owner") return { status: 409, body: { error: NOT_WAITING, code: "not-awaiting-owner" } };
-      research.set(i.id, { state: "queued", job: uid("b3") });
+      research.set(i.id, { state: "queued", job: uid("b3"), run: verb === "research/approve" ? "derived" : "private" });
       return { status: verb === "research/approve" ? 202 : 202, body: { outcome: "queued", run: verb === "research/approve" ? "derived" : "private", job_id: research.get(i.id).job } };
     }
     if (method === "GET" && (p === "/workbench/documents/state" || p === "/workbench/documents/resolve")) {
@@ -178,9 +206,18 @@ export function createFake({ now = () => Date.now() } = {}) {
     }
     if (name === "await-owner") { research.set(arg.id, { state: "awaiting_owner", candidate: arg.candidate ?? "a question", failing: arg.failing ?? ["a name"] }); return {}; }
     if (name === "research-state") { research.set(arg.id, { state: arg.state }); return {}; } // refused | delivered | failed | queued ...
+    // rw-idea-topics-first: the drain formed the idea's questions (one derived job per topic) or its private run; jobs: [{ status, question, run }]
+    if (name === "research-jobs") { research.set(arg.id, { state: arg.state ?? "queued", job: uid("c4"), jobs: arg.jobs }); return {}; }
     if (name === "configure-research") { state.researchConfigured = !!arg.on; return {}; }
     if (name === "mode") { state.mode = arg.mode; return {}; }
     if (name === "doc-state") { state.docState = arg.mode; return {}; }
+    if (name === "bulk") { // lab only: `count` more ideas of `owner` (alice | bob | nobody), so the screen is checked at 8 and 120 ideas
+      const o = people[arg.owner ?? "alice"].sub;
+      for (let i = 0; i < (arg.count ?? 0); i++) addIdea(o, { title: `Bulk idea ${++bulk}`, summary: `Bulk idea ${bulk} words`, status: ["engaged", "researched", "new", "dormant", "dirty"][bulk % 5], created: iso((bulk + 6) * H) });
+      return { count: arg.count ?? 0 };
+    }
+    if (name === "fail-capture") { state.failCapture = Number(arg.status) || 0; return {}; }
+    if (name === "fail-whoami") { state.failWhoami = Number(arg.status) || 0; return {}; }
     if (name === "fail-list") { state.failList = !!arg.on; return {}; }
     return { error: "no such hook" };
   }

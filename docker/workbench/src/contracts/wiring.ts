@@ -20,6 +20,7 @@ export function contractDeps(): ContractDeps {
   const scorerKey = Deno.env.get("RESEARCH_SCORER_KEY") ?? "";
   return {
     db,
+    topicsDb: (signal) => poolDb(pool, signal), // rw-topics-pool-bound: the topics list's load drops its connection when abandoned
     registry: new RegistryReader(db),
     scorer: scorerUrl && scorerKey ? httpScorer(scorerUrl, scorerKey) : unavailableScorer,
     embed,

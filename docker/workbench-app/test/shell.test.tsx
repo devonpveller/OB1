@@ -116,8 +116,8 @@ describe("the counts match the reads (acceptance 2)", () => {
     // parts of the shell and can land later on a loaded host, so wait for the whole list rather than race it
     await waitFor(() => expect(seen.map((u) => u.split("?")[0]).sort()).toEqual([
       "/workbench/auth/me", "/workbench/contract/attention", "/workbench/contract/cleanup/reopen-candidates", "/workbench/contract/cleanup/sources",
-      "/workbench/contract/sessions", "/workbench/intake/jobs", "/workbench/settings", "/workbench/settings", "/workbench/workspace/whoami", "/workbench/workspace/whoami", "/workbench/workspace/whoami"]), { timeout: 150000 });
-    // whoami x3 (the shell's own poll; appearance.ts's bound sync before and after its read: rwr-appear-sync-bound) and settings x2 (the account read, unbound; appearance.ts's own bound read
+      "/workbench/contract/sessions", "/workbench/intake/jobs", "/workbench/settings", "/workbench/workspace/whoami", "/workbench/workspace/whoami", "/workbench/workspace/whoami"]), { timeout: 150000 });
+    // whoami x3 (the shell's own poll; appearance.ts's bound sync before and after its read: rwr-appear-sync-bound) and settings x1 on V13a (V12: x2; rwr-callers-subject binds the account read, so it shares appearance.ts's bound read; before: the account read, unbound; appearance.ts's own bound read
     // with the subject: rwr-settings-subject keeps it a separate request from the unbound one). The same list as shell.e2e.mjs, re-derived on V12: V12 adds no read.
     await waitFor(() => expect(requestLog().every((r) => r.method === "GET" && r.url.startsWith("/workbench/"))).toBe(true));
   });

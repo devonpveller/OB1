@@ -1,7 +1,11 @@
 # run-boundary-ideas-lab.ps1 - rw-boundary-ideas' disposable lab (plan 09 PD0b: an idea is researched only from a
 # de-personalised question).
 #
-#   powershell -NoProfile -File OB1\integrations\research-service\run-boundary-ideas-lab.ps1 [-Id <owner id>] [-Evidence <dir>] [-Red <ob1 sha>]
+#   powershell -NoProfile -File OB1\integrations\research-service\run-boundary-ideas-lab.ps1 [-Id <owner id>] [-Evidence <dir>] [-Red <ob1 sha>] [-RedService <ob1 sha>]
+#
+# -RedService <sha> (rw-idea-topics-first, RED FIRST): the database and the e2e test are THIS checkout's; the research service the
+# test spawns is the code of <sha> (git archive of integrations/research-service, a scratch copy mounted as BND_E2E_SERVICE_DIR: deno writes its lockfile there); ONLY
+# test "T. live shape" runs and it is EXPECTED to fail (the base settles the live-shaped idea awaiting_owner with an empty candidate).
 #
 # What it does, and ONLY this:
 #   1. stages the REAL initdb chain from OB1/docker/docker-compose.yml, WITHOUT 580 (applied in [4], after the pre-580
@@ -25,11 +29,14 @@ param(
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [string]$Evidence = '',
   [string]$Red = '',
+  [string]$RedService = '',
   [switch]$KeepImage
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
 if ($Red -and $Red -notmatch '^[0-9a-f]{7,40}$') { throw "bad -Red '$Red'" }
+if ($RedService -and $RedService -notmatch '^[0-9a-f]{7,40}$') { throw "bad -RedService '$RedService'" }
+if ($Red -and $RedService) { throw '-Red and -RedService are separate runs' }
 $label = "ai-stack.harness.owner=$Id"
 $rs = $PSScriptRoot
 $ob1 = Split-Path -Parent (Split-Path -Parent $rs)
@@ -85,7 +92,8 @@ try {
   # pairs stay pairs: a pipeline would flatten them
   $all = Get-Chain $chainDir
   $chain = New-Object System.Collections.ArrayList
-  foreach ($m in $all) { if ($m[1] -ne '580-init-boundary-ideas.sql') { [void]$chain.Add($m) } }
+  # rw-idea-topics-first: slot 822 builds on 580, so it is held back with it and applied right after it
+  foreach ($m in $all) { if ($m[1] -ne '580-init-boundary-ideas.sql' -and $m[1] -ne '822-init-idea-topics.sql') { [void]$chain.Add($m) } }
   foreach ($m in $chain) { Copy-Item (Join-Path $chainDir $m[0]) (Join-Path $stage $m[1]) }
   Check ($chain.Count -ge 50) "staged $($chain.Count) migrations (580 held back)"
   if (-not $Red) { $n580 = 0; foreach ($m in (Get-Chain $dockerDir)) { if ($m[1] -eq '580-init-boundary-ideas.sql') { $n580++ } }; Check ($n580 -eq 1) 'the compose chain mounts 580-init-boundary-ideas.sql' }
@@ -140,6 +148,11 @@ try {
     $null = Dk cp (Join-Path $dockerDir 'revert-boundary-ideas.sql') "${db}:/tmp/bi-revert.sql"
     $o = Psql '/tmp/bi-init.sql'
     Check ($script:rc -eq 0) "580 applied$(if ($script:rc) { ': ' + $o })"
+    if (Test-Path (Join-Path $dockerDir 'init-idea-topics.sql')) {
+      $null = Dk cp (Join-Path $dockerDir 'init-idea-topics.sql') "${db}:/tmp/bi-topics.sql"
+      $o = Psql '/tmp/bi-topics.sql'
+      Check ($script:rc -eq 0) "822 (rw-idea-topics-first) applied after 580$(if ($script:rc) { ': ' + $o })"
+    }
     $s580 = DState
     Check ((DGet $s580 'own') -eq '8' -and (DGet $s580 'trg') -eq '1' -and (DGet $s580 'idx_idea') -eq '1' -and (DGet $s580 'fns') -ne (DGet $pre 'fns') -and (DGet $s580 'saved') -eq '7') "580 in place: 8 functions, the binding trigger, the keyed index, the six replaced (saved: $(DGet $s580 'saved'))"
   }
@@ -148,12 +161,28 @@ try {
     $testTag deno run --allow-net --allow-env --allow-read fixtures/boundary-lab-pages.ts
   if ($script:rc -eq 0) { $made.containers += $pages } else { Fail "the pages container did not start: $o" }
   $redEnv = if ($Red) { '1' } else { '0' }
+  if ($RedService) {
+    $svcDir = Join-Path $env:TEMP "rwbi-svc-$rand"
+    New-Item -ItemType Directory -Force $svcDir | Out-Null
+    & git -C $ob1 archive --format=tar -o (Join-Path $svcDir 'svc.tar') $RedService integrations/research-service
+    Check ($LASTEXITCODE -eq 0) "git archive $RedService integrations/research-service"
+    & tar -xf (Join-Path $svcDir 'svc.tar') -C $svcDir
+    $o = Dk run --rm --label $label --network $net -v "${svcDir}:/base" -e BND_E2E_SERVICE_DIR=/base/integrations/research-service `
+      -e "BND_E2E_DB_HOST=$db" -e BND_E2E_PAGES_PORT=8080 -e "BND_E2E_DB_PASSWORD=$pw" -e "BND_E2E_APP_PASSWORD=$appPw" -e NO_COLOR=1 `
+      $testTag deno test --unstable-net --allow-net --allow-env --allow-read --allow-run --filter 'T. live shape' boundary-ideas.e2e.test.ts
+    $o = $o -replace [regex]::Escape($pw), '***' -replace [regex]::Escape($appPw), '***'
+    Save 'topics-red-e2e.log' $o
+    foreach ($l in ($o -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(T:|F:|svc:)|AssertionError|timed out' }) { Write-Host "    $l" }
+    # the base must have RUN and settled the idea (a service that never started would also fail the test - not a red)
+    Check ($o -match 'T\. live shape[^\n]*\.\.\. FAILED' -and $o -match 'never awaiting_owner with an empty candidate' -and $o -match 'T: hand-back [0-9a-f]{8} state awaiting_owner tried 0 candidate length 0') "RED: on $RedService the live-shaped idea ends awaiting_owner with an empty candidate (the test fails)"
+    Remove-Item -Recurse -Force $svcDir -ErrorAction SilentlyContinue
+  } else {
   $o = Dk run --rm --label $label --network $net `
     -e "BND_E2E_DB_HOST=$db" -e BND_E2E_PAGES_PORT=8080 -e "BND_E2E_DB_PASSWORD=$pw" -e "BND_E2E_APP_PASSWORD=$appPw" -e "BND_IDEAS_RED=$redEnv" -e NO_COLOR=1 `
     $testTag deno test --unstable-net --allow-net --allow-env --allow-read --allow-run boundary-ideas.e2e.test.ts
   $o = $o -replace [regex]::Escape($pw), '***' -replace [regex]::Escape($appPw), '***'
   Save 'boundary-ideas-e2e.log' $o
-  foreach ($l in ($o -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)|^(R1-db|coalescing|R-F4|drain|A:|P:|L:|derived|sweep|idea ids|egress)' }) { Write-Host "    $l" }
+  foreach ($l in ($o -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)|^(R1-db|coalescing|withdraw|R-F4|drain|A:|P:|L:|T:|F:|W:|letter-only|derived|sweep|idea ids|egress|private-run)' }) { Write-Host "    $l" }
   $sum = Summary $o
   if ($Red) {
     Check (($script:rc -eq 0) -and $sum.Success -and [int]$sum.Groups[2].Value -ge 1 -and $o -match 'R1-db sweep: .*shared hits: (?!none)') "RED: R1-db reproduced the leak on $Red (shared hits on the pre-580 chain): $($sum.Value)"
@@ -161,7 +190,8 @@ try {
     Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0' -and [int]$sum.Groups[2].Value -ge 5) "boundary-ideas e2e: $($sum.Value)"
   }
 
-  if (-not $Red) {
+  }
+  if (-not $Red -and -not $RedService) {
     Write-Host '[5] slot-580 drill: revert, revert again, init, init again, revert, init'
     $s0 = DState
     $states = @{}; $notes = @{}

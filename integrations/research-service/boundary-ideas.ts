@@ -7,12 +7,15 @@
  * job, no idea text on a shared row). This module DRAINS them:
  *   1. idea_handback_item(id) - the idea's title, the queued revision's text and its domain, read as a service (the
  *      hand-back's owner is the idea's owner: slot 580's trigger binds it, 420 reviewer R-F4);
- *   2. formDerivedRequest(..., 'idea-research') - the local model proposes, the pure gate decides (boundary.ts);
- *   3. ONE short transaction: insertDerivedJob + idea_handback_settle(id, revision, job, 'queued') - which stamps
- *      ideas.last_job_id and idea_revisions.research_job_id - or, refused, idea_handback_settle(..., 'awaiting_owner')
- *      with the owner's review data (the best candidate and its failing tokens; owner-only). The settle re-checks, under
- *      the idea's lock, that the row is still pending on the SAME revision: an edit while the question was being formed
- *      wins (the formed job is rolled back and the row is formed again from the new revision).
+ *   2. formIdeaResearch (boundary.ts; rw-idea-topics-first, operator 2026-12-20): the link-title templates, then the
+ *      idea's TOPICS (the local model lists them; topicGate judges each, with the owner-topic relaxation; ONE stricter
+ *      re-ask when none passes), then ONE question per topic (MAX_TOPICS) through gate() - the pure gate decides;
+ *   3. ONE short transaction: one insertDerivedJob per accepted question + idea_handback_settle(id, revision, job,
+ *      'queued') for the first - which stamps ideas.last_job_id and idea_revisions.research_job_id - and
+ *      idea_handback_add_jobs (slot 822) for the others; or, nothing shareable, the PRIVATE RUN through the existing path
+ *      (settle awaiting_owner + idea_handback_run_private + no web search, committed together: the owner never meets an
+ *      empty review). The settle re-checks, under the idea's lock, that the row is still pending on the SAME revision: an
+ *      edit while the questions were being formed wins (the formed jobs are rolled back and the row is formed again).
  * No lock is held while the model runs: handback_pending's row lock is released when its statement's transaction ends,
  * so an edit never waits for the model.
  *
@@ -21,8 +24,8 @@
  * (slot 580 idea_handback_run_private: a 'personal' job tied to the idea, its report private by slot 390's rule).
  */
 import {
-  type BoundaryDeps, type BoundaryVerdict, formDerivedRequest, formOwnerApprovedRequest, insertDerivedJob, type OwnerView,
-  type PersonalItem, type Q,
+  type BoundaryDeps, type BoundaryVerdict, formIdeaResearch, formOwnerApprovedRequest, type GateRecord, type IdeaOutcome, type IdeaTally,
+  insertDerivedJob, type OwnerView, type PersonalItem, privateQuestion, type Q,
 } from "./boundary.ts";
 
 /** The idea as the drain reads it (slot 580 idea_handback_item): never stored by this module. */
@@ -62,14 +65,45 @@ export function reviewOf(v: BoundaryVerdict & { ok: false }): OwnerView {
   return v.owner_view ?? { candidate: "", failing: [], code: v.refusal };
 }
 
-export interface DrainOutcome { formed: number; awaiting: number; refused: number; superseded: number }
+const privateQuestionOf = (r: IdeaHandbackItem) => privateQuestion(ideaItem(r));
+
+export interface DrainOutcome { formed: number; awaiting: number; refused: number; superseded: number; private?: number }
+
+/** rw-idea-topics-first: who starts the automatic private run (recorded as the decision's actor; the person typed nothing). */
+export const AUTO_PRIVATE_ACTOR = "service:research-boundary";
+
+/** One line per formed hand-back: counts and codes only - never a topic, a question, the note or the model's text. */
+export function tallyLine(id: string, t: IdeaTally, result: string): string {
+  const codes = [...new Set(t.codes.filter((c) => c !== "ok"))].slice(0, 8);
+  return `[boundary-ideas] hand-back ${id.slice(0, 8)}: topic calls ${t.topic_calls}, topics ${t.topics_passed} of ${t.topics} passed` +
+    `${codes.length ? ` (refused: ${codes.join(",")})` : ""}, question calls ${t.question_calls}, model errors ${t.errors.length}` +
+    `${t.errors.length ? ` (${[...new Set(t.errors)].join(",")})` : ""} -> ${result}`;
+}
+
+/** The private run, automatically (rw-idea-topics-first, operator 2026-12-20: "private run as last resort"), INSIDE the
+ *  caller's transaction, through the existing path: the row is settled awaiting_owner (never committed so), then
+ *  idea_handback_run_private (slot 580: a 'personal' job tied to the idea, its report the owner's alone) with the
+ *  system's question, then the job is told to run with NO web search. False = the row moved on (an edit or an archive won). */
+async function settlePrivate(c: Q, id: string, row: IdeaHandbackItem, question: string, record: GateRecord & { verdict_id?: string }, code: string): Promise<boolean> {
+  const verdict = JSON.stringify({ ...record, fallback: "private" });
+  const ok = (await c.queryObject<{ ok: boolean }>(`SELECT public.idea_handback_settle($1::uuid, $2, NULL, 'awaiting_owner', $3::jsonb, $4::jsonb) AS ok`,
+    [id, row.inlet_revision, verdict, JSON.stringify({ candidate: "", failing: [], code })])).rows[0]?.ok === true;
+  if (!ok) return false;
+  const job = (await c.queryObject<{ j: string | null }>(`SELECT public.idea_handback_run_private($1, $2, $3::uuid, $4)::text AS j`,
+    [row.owner_sub, AUTO_PRIVATE_ACTOR, id, question])).rows[0]?.j ?? null;
+  if (!job) return false;
+  const local = (await c.queryObject<{ id: string }>(
+    `UPDATE public.research_jobs SET options = coalesce(options, '{}'::jsonb) || '{"disable_web_search": true}'::jsonb
+      WHERE id = $1::uuid AND request_kind = 'personal' AND status = 'queued' RETURNING id::text AS id`, [job])).rows.length === 1;
+  return local;
+}
 
 /** One drain pass over the pending idea hand-backs (bounded). `connect` hands out a client per step. */
 export async function drainIdeaHandbacks(
   connect: () => Promise<Q & { release(): void }>, deps: BoundaryDeps, opts: { limit?: number; log?: (l: string) => void } = {},
 ): Promise<DrainOutcome> {
   const log = opts.log ?? console.log;
-  const out: DrainOutcome = { formed: 0, awaiting: 0, refused: 0, superseded: 0 };
+  const out: DrainOutcome = { formed: 0, awaiting: 0, refused: 0, superseded: 0, private: 0 };
   const c0 = await connect();
   let pending: Array<{ id: string }>;
   // autocommit: the SKIP LOCKED row lock ends with the statement - nothing is held while the model runs
@@ -92,41 +126,55 @@ export async function drainIdeaHandbacks(
       } finally { c2.release(); }
       continue;
     }
-    let v: BoundaryVerdict;
-    try { v = await formDerivedRequest(ideaItem(row), "idea-research", deps); }
+    let o: IdeaOutcome;
+    // the requester of an idea hand-back IS the idea's owner (slot 580's trigger binds the row to ideas.owner_sub); the
+    // derived questions go to the search egress only (the research service's private search gateway)
+    try { o = await formIdeaResearch(ideaItem(row), deps, { requester: row.owner_sub, egress: "search" }); }
     catch (e) { log(`[boundary-ideas] forming hand-back ${p.id.slice(0, 8)} failed (${(e as Error).name}) - left pending`); continue; }
+    log(tallyLine(p.id, o.tally, o.kind === "derived" ? `derived ${o.verdicts.length}` : o.kind));
     const c = await connect();
     try {
       await c.queryObject("BEGIN");
       try {
         let settled: boolean;
-        if (v.ok) {
-          const job = await insertDerivedJob(c, v.request);
+        if (o.kind === "derived") {
+          const jobs: string[] = [];
+          for (const v of o.verdicts) jobs.push(await insertDerivedJob(c, v.request));
           settled = (await c.queryObject<{ ok: boolean }>(`SELECT public.idea_handback_settle($1::uuid, $2, $3::uuid, 'queued', $4::jsonb, NULL) AS ok`,
-            [p.id, row.inlet_revision, job, verdictJson(v)])).rows[0]?.ok === true;
+            [p.id, row.inlet_revision, jobs[0], JSON.stringify({ ...o.verdicts[0].record, verdict_id: o.verdicts[0].verdict_id, questions: jobs.length })])).rows[0]?.ok === true;
+          // the idea's other questions: each its own derived job, tied to the same hand-back (slot 822; the
+          // derived-question guard of slot 570 runs on each, as it does on the first)
+          if (settled && jobs.length > 1) {
+            settled = (await c.queryObject<{ ok: boolean }>(`SELECT public.idea_handback_add_jobs($1::uuid, $2, $3::uuid[]) AS ok`,
+              [p.id, row.inlet_revision, jobs.slice(1)])).rows[0]?.ok === true;
+          }
+        } else if (o.kind === "private") {
+          settled = await settlePrivate(c, p.id, row, o.question, { ...o.record, verdict_id: o.verdict_id }, o.record.refusal ?? "no_candidate_passed");
+          if (settled) out.private!++;
         } else {
-          // no owner / nothing at all: refused; anything else waits for its owner (D7: never run off-list text automatically)
-          const state = v.refusal === "no_owner" || v.refusal === "empty" ? "refused" : "awaiting_owner";
-          settled = (await c.queryObject<{ ok: boolean }>(`SELECT public.idea_handback_settle($1::uuid, $2, NULL, $3, $4::jsonb, $5::jsonb) AS ok`,
-            [p.id, row.inlet_revision, state, verdictJson(v), state === "awaiting_owner" ? JSON.stringify(reviewOf(v)) : null])).rows[0]?.ok === true;
-          if (settled) state === "awaiting_owner" ? out.awaiting++ : out.refused++;
+          // no owner / nothing at all: refused
+          settled = (await c.queryObject<{ ok: boolean }>(`SELECT public.idea_handback_settle($1::uuid, $2, NULL, 'refused', $3::jsonb, NULL) AS ok`,
+            [p.id, row.inlet_revision, verdictJson(o.verdict)])).rows[0]?.ok === true;
+          if (settled) out.refused++;
         }
         if (!settled) { await c.queryObject("ROLLBACK"); out.superseded++; continue; }
         await c.queryObject("COMMIT");
-        if (v.ok) out.formed++;
+        if (o.kind === "derived") out.formed++;
       } catch (e) {
         await c.queryObject("ROLLBACK").catch(() => {});
         const code = (e as { fields?: { code?: string } }).fields?.code;
         // rw-private-report-claims (slot 570): a derived question that carries one of the hand-back OWNER's own private
         // report claims is refused by the database (23514, when the hand-back is given the job; rw-private-report-claims-fix
-        // A1: another user's claim is never matched); it is never queued - the hand-back waits for its owner instead of
-        // retrying every pass
-        if (v.ok && code === "23514") {
+        // A1: another user's claim is never matched); it is never queued. rw-idea-topics-first: nothing shareable is left,
+        // so the idea is researched privately (never the owner's empty review)
+        if (o.kind === "derived" && code === "23514") {
           try {
-            const ok = (await c.queryObject<{ ok: boolean }>(`SELECT public.idea_handback_settle($1::uuid, $2, NULL, 'awaiting_owner', $3::jsonb, $4::jsonb) AS ok`,
-              [p.id, row.inlet_revision, JSON.stringify({ refusal: "private_claim" }), JSON.stringify({ candidate: "", failing: [], code: "private_claim" })])).rows[0]?.ok === true;
-            if (ok) { out.awaiting++; continue; }
-          } catch { /* left pending; logged below */ }
+            await c.queryObject("BEGIN");
+            const rec = { ...o.record, refusal: "private_claim" } as unknown as GateRecord;
+            const ok = await settlePrivate(c, p.id, row, privateQuestionOf(row), rec, "private_claim");
+            if (ok) { await c.queryObject("COMMIT"); out.private!++; continue; }
+            await c.queryObject("ROLLBACK"); out.superseded++; continue;
+          } catch { await c.queryObject("ROLLBACK").catch(() => {}); /* left pending; logged below */ }
         }
         // the error's own text may quote a value: its class / code only
         log(`[boundary-ideas] settling hand-back ${p.id.slice(0, 8)} failed (${code ?? (e as Error).name})`);

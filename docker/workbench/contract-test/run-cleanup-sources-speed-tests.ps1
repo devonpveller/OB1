@@ -122,7 +122,9 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
-function DkLong { Lab-Docker 3600 ([string[]]@($args | ForEach-Object { $_ })) }
+# rw-lab-scan-drift: every image build runs under the shared bound and holds one slot of the harness 'build' lease class (lab-throughput.ps1)
+. (Join-Path $PSScriptRoot 'lab-throughput.ps1')
+function DkLong { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabBuildLease $Id $ob1root { Lab-Docker (Get-LabBuildTimeoutSec) $a } }
 $shimCases = @(@('run', '-p', '8080:8080', 'x'), @('run', '--network', 'ai-stack_app-net', 'x'), @('network', 'create', 'n'), @('run', 'openbrain-workbench:local'), @('compose', 'up'), @('build', '-t', 'openbrain-workbench:local', '.'))
 $shimRefused = @($shimCases | Where-Object { Test-LabDockerArgs $_ }).Count
 Check ($shimRefused -eq $shimCases.Count) "the lab docker shim refuses every forbidden shape ($shimRefused / $($shimCases.Count))"
