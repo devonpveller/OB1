@@ -1,13 +1,33 @@
-/* The Details and Export tabs (rwr-doc-details-export). Every rule applies only inside .dtl or .exp; colours come from the shared tokens (light and dark).
-   Nothing is wider than the side panel: rows wrap and long words break (the 400 px rule). */
-.dtl, .exp { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.dtl *, .exp * { min-width: 0; }
-.dtl .dtl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.dtl .dtl-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
-.dtl .dtl-what { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
-.dtl .dtl-num { font-weight: 600; font-variant-numeric: tabular-nums; }
-.dtl .btn.link, .exp .btn.sm { min-height: 28px; height: auto; padding: 4px 10px; white-space: normal; }
-.dtl .docs-err, .exp .docs-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; }
+/* The Details and Export tabs (rwr-doc-details-export, Details rebuilt by rwr-doc-details-fid). Every rule applies only inside .dtl or .exp; colours come
+   from the shared tokens (light and dark). Nothing is wider than the side panel: lines wrap and long words break (the 400 px rule). */
+.exp { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.exp * { min-width: 0; }
+/* Details = the canvas's tool body (project/Document.dc.html, the det sections): a column with 7 px between sections, section headings and lines;
+   a heading is a baseline row with 4 px above it; a line is the canvas .item (8 px 10 px, 1 px hairline, 8 px radius, white); its text is the
+   canvas's weight-500 first line and 12 px muted second line; its badge is the canvas .pill (mono 10 px, 2 px 6 px). */
+.dtl { --dtl-line: #ece9e1; --dtl-run-line: #a9d3cf; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dtl { --dtl-line: var(--line); --dtl-run-line: var(--accent); } }
+:root[data-theme="dark"] .dtl { --dtl-line: var(--line); --dtl-run-line: var(--accent); }
+.dtl * { min-width: 0; }
+.dtl .dtl-sec { display: flex; flex-direction: column; gap: 7px; }
+.dtl .dtl-sec-head { display: flex; align-items: baseline; gap: 8px; padding-top: 4px; }
+.dtl .dtl-lab { margin: 0; font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.dtl .dtl-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--dtl-line); border-radius: 8px; background: var(--panel); }
+.dtl .dtl-link { flex: 1 1 0%; min-width: 0; color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
+.dtl a.dtl-link:hover .dtl-a { text-decoration: underline; }
+.dtl .dtl-a { font-weight: 500; }
+.dtl .dtl-b { display: block; }
+.dtl .pill { font-size: 10px; padding: 2px 6px; flex: none; }
+.dtl .pill.run { border-color: var(--dtl-run-line); }
+.dtl .dtl-wait, .dtl .dtl-stale { margin: 0; }
+/* "Read again" (an extra the canvas does not have, kept on purpose) sits in the first heading row, to the right: above everything that can grow (R1), and a text button of the
+   row's own line height so the row is as tall as the canvas's */
+.dtl .dtl-again { margin: 0 0 0 auto; padding: 0; border: 0; border-radius: 0; background: none; font-size: 12px; line-height: inherit; color: var(--accent-strong); text-decoration: underline; cursor: pointer; }
+.dtl .dtl-again:hover { background: none; }
+.dtl .dtl-problem { min-width: 0; }
+.dtl .btn.xs { height: 24px; padding: 0 8px; font-size: 12px; }
+.exp .btn.sm { min-height: 28px; height: auto; padding: 4px 10px; white-space: normal; }
+.exp .docs-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; }
 .exp .exp-sec { display: flex; flex-direction: column; gap: 8px; }
 .exp .exp-h { margin: 0; font-size: 13px; font-weight: 600; }
 .exp fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
