@@ -23,7 +23,7 @@ import { stateEpoch } from "../../lib/state";
 import { isSamePerson } from "../document-editor/editor-data";
 import { DELETE_DOCUMENT, DELETE_WORD, ERASE_SOURCE, ERASE_WORD, LIFT_MARKER, type LostStays } from "./lost-stays";
 import {
-  deleteForever, eraseSource, liftMarker, plainFailure, readDocs, readDocTrail, readIdeas, readMyActions, readSources, readTombstone, readTrail, reopenIdea,
+  deleteForever, eraseSource, liftMarker, plainFailure, readDocs, readDocTrail, readIdeas, readMyActions, readSources, readTombstone, readTrail, authorGone, reopenIdea,
   restoreDocument, showSourceAgain, unarchiveDocument, useRead, when,
 } from "./removals-data";
 import {
@@ -178,11 +178,15 @@ function showAgain(s: Shift, act: Actions): Promise<boolean> {
   return act.run(s.id, "restore", () => (s.kind === "trashed" ? restoreDocument(s.path!) : unarchiveDocument(s.path!)), "Shown again in your documents.");
 }
 
+// What is known of who erased a marker. mayLift is null after a failed re-read: the AUTHOR (byYou) is kept because it never changes, but the
+// right to lift comes only from the latest successful answer (an administrator can lose it), so it is unknown until the next one.
+type Fact = { byYou: boolean; mayLift: boolean | null } | "failed";
+
 // ---- the pane: Its trail
 const STAGES = ["Hidden", "Cut loose", "Unlinked", "Erased"];
 
 function Pane({ s, pin, setPin, act, ask, facts, trail, mine, docTrail, subject }: {
-  s: Shift | null; pin: boolean; setPin: (p: boolean) => void; act: Actions; ask: Ask; facts: { byYou: boolean; mayLift: boolean } | "failed" | undefined;
+  s: Shift | null; pin: boolean; setPin: (p: boolean) => void; act: Actions; ask: Ask; facts: Fact | undefined;
   trail: Parameters<typeof trailOf>[1]; mine: Parameters<typeof trailOf>[2]; docTrail: Parameters<typeof trailOf>[3]; subject: string | null;
 }) {
   const [reason, setReason] = useState("deliberate");
@@ -209,7 +213,7 @@ function Pane({ s, pin, setPin, act, ask, facts, trail, mine, docTrail, subject 
   const lines = trailOf(s, trail, mine, docTrail, subject);
   const asking = ask.open === s.id;
   const dep = s.src ? s.touches[0] : s.touches.join(" ");
-  const mayLift = facts !== undefined && facts !== "failed" && facts.mayLift;
+  const mayLift = facts !== undefined && facts !== "failed" && facts.mayLift === true;
   const keyed = s.id;
   return (
     <section ref={paneRef} className="card sh-pane" aria-label="Its trail" data-testid="pane" data-cid={s.id} data-status={s.status}>
@@ -278,7 +282,7 @@ function Pane({ s, pin, setPin, act, ask, facts, trail, mine, docTrail, subject 
         {s.kind === "trashed" && !asking && (
           <button type="button" className="danger" data-testid="pane-delete-forever" disabled={act.busy !== null || (ask.open !== null && !asking)} onClick={() => ask.set(keyed)}>Delete forever</button>
         )}
-        {s.kind === "erased" && facts !== undefined && facts !== "failed" && !mayLift && <p className="meta" data-testid="lift-not-yours">Only the person who erased it, or an administrator, can lift its marker.</p>}
+        {s.kind === "erased" && facts !== undefined && facts !== "failed" && facts.mayLift === false && <p className="meta" data-testid="lift-not-yours">Only the person who erased it, or an administrator, can lift its marker.</p>}
         {s.kind === "erased" && mayLift && !asking && (
           <button type="button" data-testid="pane-lift" disabled={ask.open !== null && !asking} onClick={() => ask.set(keyed)}>Lift the marker</button>
         )}
@@ -428,7 +432,7 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
   // who erased each marker (the tombstone read), for the erased cards
   const trailData = trail.state === "ok" ? trail.data : null;
   const erasedKey = trailData ? [...new Set(trailData.filter((e) => e.kind === "erased" && e.tombstoneId).map((e) => e.tombstoneId!))].join(",") : "";
-  const [facts, setFacts] = useState<Map<string, { byYou: boolean; mayLift: boolean } | "failed">>(new Map());
+  const [facts, setFacts] = useState<Map<string, Fact>>(new Map());
   // the first "who erased it" answer: until it is in, My work's counts are not final, so the screen is still loading. Later refreshes keep
   // the old facts on screen (no flicker, the open card and pane stay put) and swap in the new ones.
   const [factsIn, setFactsIn] = useState(false);
@@ -444,12 +448,12 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
     if (!trailIn) return; // no marker list yet: nothing to ask, and "no facts" is not an answer
     let live = true;
     const ids = erasedKey === "" ? [] : erasedKey.split(",");
-    const m = new Map<string, { byYou: boolean; mayLift: boolean } | "failed">(); // the answers of THIS run
-    const publish = () => { setFacts((prev) => { const next = new Map<string, { byYou: boolean; mayLift: boolean } | "failed">(); for (const id of ids) { const v = m.get(id) ?? prev.get(id); if (v !== undefined) next.set(id, v); } return next; }); factsInRef.current = true; setFactsIn(true); };
+    const m = new Map<string, Fact | "keep">(); // the answers of THIS run ("keep": the read failed for a passing reason)
+    const publish = () => { setFacts((prev) => { const next = new Map<string, Fact>(); for (const id of ids) { const v = m.get(id); const old = prev.get(id); const w: Fact | undefined = v === "keep" ? (old === undefined || old === "failed" ? "failed" : { byYou: old.byYou, mayLift: null }) : (v ?? old); if (w !== undefined) next.set(id, w); } return next; }); factsInRef.current = true; setFactsIn(true); };
     const giveUp = factsInRef.current ? null : setTimeout(() => { if (live) publish(); }, FIRST_FACTS_WAIT_MS);
     (async () => {
       for (let i = 0; i < ids.length; i += 8) {
-        await Promise.all(ids.slice(i, i + 8).map((id) => readTombstone(id).then((f) => { m.set(id, f); }, () => { m.set(id, "failed"); })));
+        await Promise.all(ids.slice(i, i + 8).map((id) => readTombstone(id).then((f) => { m.set(id, f); }, (e) => { m.set(id, authorGone(e) ? "failed" : "keep"); })));
         if (!live) return;
       }
       if (giveUp) clearTimeout(giveUp);
@@ -587,7 +591,7 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
             <div key={"h" + r.key} className="sh-grouphead" data-testid="group-head" data-status={r.key}><span className="sh-glyph sh-solid" aria-hidden="true">{r.glyph}</span><b>{r.name}</b><span className="meta">{r.n}</span><span className="meta">{r.why}</span></div>
           ) : (
             <Card key={r.card.id} s={r.card} selected={focusId === r.card.id} onPick={() => pick(r.card.id)} act={act} ask={ask}
-              canLift={r.card.tombstoneId ? (() => { const f = facts.get(r.card.tombstoneId!); return f === undefined || f === "failed" ? undefined : f.mayLift; })() : undefined} />
+              canLift={r.card.tombstoneId ? (() => { const f = facts.get(r.card.tombstoneId!); return f === undefined || f === "failed" || f.mayLift === null ? undefined : f.mayLift; })() : undefined} />
           ))}
           {!loading && laneCards.length === 0 && <span className="meta" data-testid="no-cards">{filtersOn ? "Nothing matches these filters." : "Nothing is in this lane."}</span>}
           {!loading && scope === "mine" && others > 0 && (
