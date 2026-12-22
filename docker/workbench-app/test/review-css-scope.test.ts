@@ -97,6 +97,9 @@ describe("the inline diff keeps the canvas's measures", () => {
     const uses = strip(css).split("}").filter((r) => r.includes(".rev-hot"));
     expect(uses).toHaveLength(1);
   });
+  it("a hunk is a positioned box: the spoken labels in its head (absolute, clipped) stay inside it and never lengthen the page (the sticky Merge bar stays in view)", () => {
+    expect(rule(".rev .rev-hunk")).toMatch(/position: relative/);
+  });
   it("the head's items wrap instead of shrinking to a sliver, and one wider than the card is held to its width", () => {
     expect(rule(".rev .rev-hhead > *")).toMatch(/flex: 0 0 auto; max-width: 100%/);
   });

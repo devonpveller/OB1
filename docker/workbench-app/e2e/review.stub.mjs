@@ -77,6 +77,12 @@ function plantInline() {
     { start: at("| A | 8 |"), old: ["| A | 8 |"], neu: ["| A |  8 |"] },
     { start: at("code line"), old: ["code line"], neu: ["code​ line"] },
   ]);
+  // round 3: the shapes the coordinator asked to see: a nested list item, a code change that only moves the indentation, a cite taken out
+  P("INLINE-R3 nested, indent, cite", [
+    { start: at("The 10980XE draws far more than the 7820X under all-core load [3]."), old: ["The 10980XE draws far more than the 7820X under all-core load [3]."], neu: ["The 10980XE draws far more than the 7820X under all-core load."] },
+    { start: at("- item two"), old: ["- item two"], neu: ["- item two", "    - a nested item"] },
+    { start: at("code line"), old: ["code line"], neu: ["    code line"] },
+  ]);
   // 60 parts on a document of 130 short paragraphs; part 7 carries the 1,500-character sentence
   fake.handle("alice", "POST", "/workbench/documents", { title: "ALPHA Many parts" });
   const rows = Array.from({ length: 130 }, (_, i) => `Row ${i} is here.`);

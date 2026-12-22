@@ -75,7 +75,7 @@
 /* rwr-review-inline-diff: each part is a hunk card as in the canvas (Review.dc.html): a head with where and what, the change as prose (the old
    text struck through and the new text inserted, in the serif of the canvas), then the note line. Struck and inserted are told apart without
    colour: strike and a "-" against underline and a "+", and spoken labels ("Removed:", "Added:"). Everything wraps; nothing is wider than main. */
-.rev .rev-hunk { display: flex; flex-direction: column; gap: 0; padding: 0; border: 1px solid var(--hair); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.rev .rev-hunk { position: relative; display: flex; flex-direction: column; gap: 0; padding: 0; border: 1px solid var(--hair); border-radius: 10px; background: var(--panel); overflow: hidden; }
 .rev .rev-hhead { padding: 8px 12px; gap: 6px 8px; align-items: center; background: var(--panel-2); border-bottom: 1px solid var(--hair); }
 .rev .rev-pn { font-size: 12px; }
 .rev .rev-where { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg); overflow-wrap: anywhere; }
