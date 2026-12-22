@@ -283,3 +283,57 @@ describe("Accept, Reject and Send back with a comment are keyed per part", () =>
     expect(within(part(0)).getByTestId("rev-comment").getAttribute("data-sent")).toBe("");
   });
 });
+
+describe("what the screen says only when it knows (written against, conflicts, where a sent-back part goes)", () => {
+  const ONE = [{ start: 9, old: ["The 10980XE draws far more than the 7820X under all-core load [3]."], neu: ["The 10980XE draws less [3]."] }];
+  it("current and no conflicts: both said, from the change's own answer", async () => {
+    renderReview(plant(ONE).id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-basedon").textContent).toMatch(/^written against v\d+ \(current\) \u00B7 no conflicts$/));
+  });
+  it("an overlapping change: 'no conflicts' is not said", async () => {
+    const a = plant(ONE);
+    plant(ONE, { title: "ALPHA other" });
+    renderReview(a.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-basedon").textContent).toMatch(/overlaps another open change/));
+    expect(screen.getByTestId("rev-basedon").textContent).not.toMatch(/no conflicts/);
+  });
+  it("a document that has moved on: says so, never '(current)'", async () => {
+    const c = plant(ONE);
+    commit(SECTION + "\nAn extra line at the end.\n");
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-basedon").textContent).toMatch(/the document is now v\d+/));
+    expect(screen.getByTestId("rev-basedon").textContent).not.toMatch(/\(current\)/);
+  });
+  it("the note line: 'You:' is text; the destination is said only for an origin the screen knows", async () => {
+    for (const [kind, dest] of [["chat", "sent back to Chat"], ["research", "sent back to the research run"], ["refine", "sent back to Refine"], ["mystery", ""]] as const) {
+      cleanup(); chg.reset();
+      const c = plant(ONE, { origin_kind: kind });
+      renderReview(c.id);
+      await ready();
+      fireEvent.click(screen.getByTestId("rev-sendback-0"));
+      fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "needs a source" } });
+      fireEvent.click(screen.getByTestId("rev-comment-send"));
+      await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("sent_back"));
+      const t = within(part(0)).getByTestId("rev-comment").textContent!;
+      expect(t, kind).toBe("You:needs a source" + dest);
+    }
+  });
+  it("the three decision buttons read Accept / Reject / Send back with a comment", async () => {
+    renderReview(plant(ONE).id);
+    await ready();
+    expect([...part(0).querySelectorAll(".rev-seg button")].map((b) => b.textContent)).toEqual(["Accept", "Reject", "Send back with a comment"]);
+    // label in name (WCAG 2.5.3, axe label-content-name-mismatch): each accessible name contains the visible words
+    for (const b of part(0).querySelectorAll(".rev-seg button")) expect(b.getAttribute("aria-label")!.toLowerCase()).toContain(b.textContent!.toLowerCase());
+  });
+  it("a sentence inserted after another: its leading space takes no room, and the text and the rebuild stay exact", () => {
+    const v = describePart({ index: 0, line: 1, oldText: "Hello there.\n", newText: "Hello there. More to say.\n", before: "", after: "" }, knownOf([], null));
+    const { container } = render(<InlineDiff v={v} n={1} />);
+    const lead = container.querySelector("ins .rev-lead");
+    expect(lead).toBeTruthy();
+    expect(lead!.textContent).toBe(" ");
+    expect(rebuildDom(container)).toEqual({ old: "Hello there.\n", neu: "Hello there. More to say.\n" });
+  });
+});

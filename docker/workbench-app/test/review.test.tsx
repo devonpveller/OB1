@@ -224,7 +224,7 @@ describe("acceptance 2: after merge the document shows vN+1 and History shows th
 
 describe("acceptance 3: a part sent back is recorded for its origin", () => {
   it("send back needs a comment, records decision sent_back with it, and says who reads it (chat: request, research: note)", async () => {
-    for (const [kind, words] of [["chat", /the chat as a request/], ["research", /the research run as a note/]] as const) {
+    for (const [kind, words] of [["chat", /sent back to Chat/], ["research", /sent back to the research run/]] as const) {
       cleanup(); chg.reset(); clearRequestLog(); stub();
       const c = plantChange({ origin_kind: kind, origin_ref: "run-7" });
       renderReview(c.id);
@@ -552,7 +552,7 @@ describe("fix round 1: the server's text shape, the words, the list guard, ?chan
     fireEvent.click(screen.getByTestId("rev-comment-send"));
     await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("sent_back"));
     const t = within(part(1)).getByTestId("rev-comment").textContent!;
-    expect(t).toMatch(/^Sent back to the chat as a request:/);
+    expect(t).toMatch(/^You:why\s*sent back to Chat$/); // (rwr-review-inline-diff: the canvas's note line; "You:" is text, the destination is the origin's)
     expect(document.body.textContent).not.toMatch(/deliver/i);
   });
   it("T3: a decision's request body holds only what the server reads", async () => {
@@ -641,7 +641,7 @@ describe("rwr-review-fid: one segmented choice per part", () => {
     await ready();
     for (let i = 0; i < 3; i++) {
       const g = within(part(i)).getByRole("group", { name: `Decision for part ${i + 1}` });
-      expect([...g.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Accept", "Reject", "Send back"]);
+      expect([...g.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Accept", "Reject", "Send back with a comment"]);
       expect(g.querySelectorAll("[aria-pressed=true]").length).toBe(0);
       expect(screen.queryByTestId("rev-comment-" + i)).toBeNull();
     }

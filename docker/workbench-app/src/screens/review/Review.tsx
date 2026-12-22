@@ -26,6 +26,8 @@ import { baseOf, describeSafe, knownOf, type PartIn } from "./inline-diff";
 import { InlineDiff } from "./InlineDiff";
 import "./review.css";
 
+// where a sent-back part goes, by where the change came from (the canvas: "sent back to Chat"); a producer this screen does not know says nothing
+const SENT_TO: Record<string, string> = { chat: "Chat", research: "the research run", refine: "Refine" };
 const reviewHref = (ref: string, id?: string) => `${docHref(ref)}/review${id ? "/" + encodeURIComponent(id) : ""}`;
 const NOT_SAME = "Not sent: this page could not confirm that you are still the person who opened this change. Nothing was sent.";
 // The server keeps each line WITH its terminator (changes_hunks.ts toLines, a part's text is its lines joined with ""): "a\nb\n" is two lines,
@@ -406,6 +408,10 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   const why = mergeReason(change);
   const mergeReady = open && change.canMerge && undecided === 0 && k.accepted > 0;
   const origin = originLink(change.origin, docRef);
+  // only what the server's answer says: the version it was written against, whether the document has moved on, and whether it overlaps another open
+  // change or has a part that no longer fits ("no conflicts" is said only when neither is so)
+  const conflicts = open && (change.overlapWith.length > 0 || change.partsList.some((p) => p.fit === "no_longer_fits"));
+  const basedOn = change.base == null ? "" : `written against v${change.base}` + (open ? (change.movedOn ? `; the document is now v${change.recheckedAgainst ?? "?"}` : " (current)") + (conflicts ? (change.overlapWith.length > 0 ? " · overlaps another open change" : " · a part no longer fits") : " · no conflicts") : "");
   return (
     <section className="screen rev" data-testid="review" data-sticky-bar="" data-change-state={change.state}>
       <div className="rev-head">
@@ -484,7 +490,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
           )}
 
           <section aria-labelledby="rev-h-parts" className="rev-sec">
-            <h2 id="rev-h-parts" className="rev-h rev-lab">Inline diff <span className="meta">Choose Accept, Reject or Send back for each part. Send back asks for a comment.</span></h2>
+            <h2 id="rev-h-parts" className="rev-h rev-lab">Inline diff {basedOn && <span className="meta" data-testid="rev-basedon">{basedOn}</span>}<span className="meta">Choose Accept, Reject or Send back for each part. Send back asks for a comment.</span></h2>
             {change.partsList.length === 0 && <p className="meta" data-testid="rev-no-parts">This change has no parts, so there is nothing to decide.</p>}
             <ol className="rev-parts" data-testid="rev-parts">
               {change.partsList.map((p, vi) => {
@@ -502,7 +508,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
                         <div className="rev-seg" role="group" aria-label={`Decision for ${partName(p)}`}>
                           <button type="button" className="rev-seg-b" data-pick="accepted" aria-pressed={p.decision === "accepted"} aria-label={`Accept ${partName(p)}`} data-testid={`rev-accept-${p.index}`} disabled={busy} onClick={() => decide(p, p.decision === "accepted" ? "undecided" : "accepted")}>Accept</button>
                           <button type="button" className="rev-seg-b" data-pick="rejected" aria-pressed={p.decision === "rejected"} aria-label={`Reject ${partName(p)}`} data-testid={`rev-reject-${p.index}`} disabled={busy} onClick={() => decide(p, p.decision === "rejected" ? "undecided" : "rejected")}>Reject</button>
-                          <button type="button" className="rev-seg-b" data-pick="sent_back" aria-pressed={p.decision === "sent_back"} aria-label={`Send back ${partName(p)} with a comment`} title="Send back with a comment" data-testid={`rev-sendback-${p.index}`} disabled={busy || (!!draft && !editing)} onClick={() => setDraft({ part: p.id, text: p.comment })}>Send back</button>
+                          <button type="button" className="rev-seg-b" data-pick="sent_back" aria-pressed={p.decision === "sent_back"} aria-label={`Send back with a comment (${partName(p)})`} title="Send back with a comment" data-testid={`rev-sendback-${p.index}`} disabled={busy || (!!draft && !editing)} onClick={() => setDraft({ part: p.id, text: p.comment })}>Send back with a comment</button>
                         </div>
                       )}
                     </div>
@@ -510,7 +516,8 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
                     {p.fit === "no_longer_fits" && open && <p className="meta rev-hnote">The document changed here since this was written. Accepting it cannot be merged; reject it or send it back.</p>}
                     {p.comment && !editing && (
                       <p className="rev-comment" data-testid="rev-comment" data-sent={p.decision === "sent_back" ? "" : undefined}>
-                        <span className="meta">{p.decision === "sent_back" ? `Sent back to ${change.origin.kind === "research" ? "the research run as a note" : change.origin.kind === "chat" ? "the chat as a request" : "where it came from"}:` : "Your comment:"}</span> {p.comment}
+                        <strong className="rev-you">You:</strong><span className="rev-ctext">{p.comment}</span>
+                        {p.decision === "sent_back" && SENT_TO[change.origin.kind] && <span className="meta" data-testid="rev-sent-to">sent back to {SENT_TO[change.origin.kind]}</span>}
                       </p>
                     )}
                     {open && editing && draft && (

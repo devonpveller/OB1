@@ -60,6 +60,19 @@ describe("the inline diff keeps the canvas's measures", () => {
     expect(rule(".rev .rev-hhead")).toMatch(/padding: 8px 12px/);
     expect(rule(".rev .rev-hhead")).toMatch(/background: var\(--panel-2\)/);
   });
+  it("the hairline and head rule are the canvas's #ece9e1; the three decision buttons are 26 px / 10 px padding / 11 px type; decision states are the canvas's tokens", () => {
+    expect(rule(".rev .rev-hunk")).toMatch(/border: 1px solid var\(--hair\)/);
+    expect(rule(".rev .rev-hhead")).toMatch(/border-bottom: 1px solid var\(--hair\)/);
+    expect(rule(".rev .rev-seg-b")).toMatch(/height: 26px; padding: 0 10px/);
+    expect(rule(".rev .rev-seg-b")).toMatch(/font-size: 11px/);
+    expect(rule('.rev .rev-seg-b[data-pick="accepted"][aria-pressed="true"]')).toMatch(/background: var\(--ok\)/);
+    expect(rule('.rev .rev-seg-b[data-pick="rejected"][aria-pressed="true"]')).toMatch(/background: var\(--del-ink\)/);
+    expect(rule('.rev .rev-part[data-decision="accepted"]')).toMatch(/var\(--ok-line\)/);
+    expect(rule('.rev .rev-part[data-decision="rejected"]')).toMatch(/var\(--rej-line\)/);
+    const tokens = readFileSync("src/theme/tokens.css", "utf8");
+    for (const [n, v] of [["--hair", "#ece9e1"], ["--del-ink", "#8a2a1d"], ["--ok-line", "#a9cfa9"], ["--rej-line", "#e8b7ae"], ["--ok", "#1f5a2a"]]) expect(tokens, n).toMatch(new RegExp(`^  ${n}: ${v};`, "m"));
+    for (const n of ["--hair", "--del-ink", "--ok-line", "--rej-line"]) expect((tokens.match(new RegExp(`^ +${n}: #`, "gm")) ?? []).length, n + " has a light and two dark values").toBe(3);
+  });
   it("the where label is the canvas's .lab (mono 11, spaced .08em, upper case); the what is 12 muted", () => {
     expect(rule(".rev .rev-where")).toMatch(/font-family: var\(--font-mono\); font-size: 11px; letter-spacing: 0\.08em; text-transform: uppercase/);
     expect(rule(".rev .rev-what")).toMatch(/font-size: 12px; color: var\(--muted\)/);
@@ -70,11 +83,11 @@ describe("the inline diff keeps the canvas's measures", () => {
     expect(rule(".rev .rev-ictx, .rev .rev-isame")).toMatch(/padding: 6px 12px 6px 30px/);
   });
   it("struck is a line-through on the danger-soft ground; inserted is underlined on ok-soft (told apart without colour)", () => {
-    expect(rule(".rev .rev-idel")).toMatch(/background: var\(--danger-soft\); color: var\(--danger\); text-decoration: line-through/);
+    expect(rule(".rev .rev-idel")).toMatch(/background: var\(--danger-soft\); color: var\(--del-ink\); text-decoration: line-through/);
     expect(rule(".rev .rev-iins")).toMatch(/background: var\(--ok-soft\); color: var\(--ok\); text-decoration: underline/);
   });
   it("the note line is the canvas's: tool-head ground, a dashed hairline, 12 px", () => {
-    expect(rule(".rev .rev-hunk .rev-comment")).toMatch(/padding: 8px 12px; border-top: 1px dashed var\(--line\); background: var\(--tool-head\); font-size: 12px/);
+    expect(rule(".rev .rev-hunk .rev-comment")).toMatch(/display: flex; gap: 8px; padding: 8px 12px; border-top: 1px dashed var\(--hair\); background: var\(--tool-head\); font-size: 12px/);
   });
   it("the head's items wrap instead of shrinking to a sliver, and one wider than the card is held to its width", () => {
     expect(rule(".rev .rev-hhead > *")).toMatch(/flex: 0 0 auto; max-width: 100%/);

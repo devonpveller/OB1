@@ -7,7 +7,10 @@
 import type { PartView, Piece, Row, Seg } from "./inline-diff";
 import { isBlank, pieces } from "./inline-diff";
 
-function Text({ t, spaces }: { t: string; spaces: boolean }) {
+// `lead`: the plain spaces that start the text take no room (they stay in the text), so the first letter lines up with the line above
+function Text({ t, spaces, lead = false }: { t: string; spaces: boolean; lead?: boolean }) {
+  const m = lead && !spaces ? /^[ 	]+/.exec(t) : null;
+  if (m && m[0].length < t.length) return <><span className="rev-lead">{m[0]}</span><Text t={t.slice(m[0].length)} spaces={spaces} /></>;
   const ps: Piece[] = pieces(t, spaces);
   return <>{ps.map((x, i) => (x.mark ? <span key={i} className="rev-vis" data-show={x.mark.show} title={x.mark.name} data-vis={x.mark.name}>{x.t}</span> : x.t))}</>;
 }
@@ -18,7 +21,7 @@ function Segs({ segs, emph, ws }: { segs: Seg[]; emph: boolean; ws: boolean }) {
       {segs.map((s, i) => {
         // a plain space or line break is drawn only where it IS the difference: a pair that differs in nothing else, or a text of nothing else
         const spaces = s.diff && (ws || isBlank(s.t));
-        const inner = <Text t={s.t} spaces={spaces} />;
+        const inner = <Text t={s.t} spaces={spaces} lead={i === 0} />;
         return s.diff && emph ? <span key={i} className="rev-hot" data-hot="">{inner}</span> : <span key={i}>{inner}</span>;
       })}
     </>
@@ -43,7 +46,7 @@ function Ins({ segs, emph, ws }: { segs: Seg[]; emph: boolean; ws: boolean }) {
 }
 
 function RowView({ r }: { r: Row }) {
-  if (r.k === "same") return <span className="rev-isame" data-seg="same" data-blank={isBlank(r.t) ? "" : undefined}><Text t={r.t} spaces={false} /></span>;
+  if (r.k === "same") return <span className="rev-isame" data-seg="same" data-blank={isBlank(r.t) ? "" : undefined}><Text t={r.t} spaces={false} lead /></span>;
   return (
     <>
       {r.del && <Del segs={r.del} emph={r.emph} ws={r.ws} />}
