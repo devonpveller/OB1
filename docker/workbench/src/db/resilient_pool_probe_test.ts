@@ -1,12 +1,17 @@
 // deno test --allow-env --allow-read --allow-net src/db/resilient_pool_probe_test.ts - rw-wb-db-pool-reconnect, fix round 4 (test 3, D5).
 // What happens AFTER a probe has failed or hung, and the production defaults. The cap tests of round 2 stop at the first probe, and the model answers every
 // pending attempt before its final check, so a probe that never gets another probe after it passed everything and brought the 20 December outage back.
-// The probe has these states; every transition has a test that goes red when it is broken (mutant ids from test 3 in brackets):
-//   sent       only while capped, one at a time, one per interval since the latest abandoned or sent attempt   (q09 q10 q15 q26; resilient_pool_permits_test.ts)
-//   answered   clears the count and the flag; the next caller connects at once                                  (permits_test: "a recovered database"; q10)
+// The probe has these states; the transitions below have a test each (mutant ids from tests 3 and 4 in brackets). THIS LIST WAS WRONG IN ROUND 4: it claimed
+// that every transition had a test that goes red when it is broken, and "answered: clears the count and the flag" had none for the FLAG (r18), nor had "a refused
+// caller does not move the clock" (r19) or "the cap is read after the wait for a permit" (s05). Round 5 adds those three and, instead of trusting this list, runs
+// the whole of the item's mutants against the stories of resilient_pool_model_test.ts, which play several outages in a row with traffic.
+//   sent       only while capped, one at a time, one per interval since the latest abandoned or sent attempt   (q09 q10 q15 q26; resilient_pool_permits_test.ts, model)
+//   answered   clears the count AND the flag, so the NEXT outage gets its probe too                              (r18; permits_test: "a recovered database"; P10)
 //   failed     the flag is cleared, the permit returned, the generation retired, the count NOT cleared; the next probe is one interval later   (q01 q02 q18 q23 q24 q26)
 //   hung       abandoned: counted, the flag cleared, the next probe one interval later                          (q01 q02 q03)
-//   late       an abandoned attempt that answers or fails leaves the count, its client is closed               (permits_test: q05 q06 q07 q14)
+//   refused    a refused caller changes nothing: it does not move the probe clock                              (r19)
+//   late       an abandoned attempt that answers or fails leaves the count, its client is closed               (q04 q05 q06 q07 q14)
+//   the cap    read AFTER the wait for a permit, so callers queued before the cap was reached open nothing      (s05)
 // Every timer is awaited (Deno 2.3.3's leak check).
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { CONNECT_BOUND_MS, MAX_UNANSWERED_CONNECTS, PROBE_INTERVAL_MS, ResilientPool } from "./resilient_pool.ts";
@@ -158,4 +163,60 @@ Deno.test("probe LATE: an abandoned attempt that answers late leaves the count a
   await sleep(5);
   assertEquals(p.unanswered, 2, "a late failure takes its own place out of the count only"); // q05 q07
   assertEquals(w.closed, 1);
+});
+
+// ---- round 5 (test 4, D6): three transitions no test covered. From test4/lab/probe_gap2_test.ts, in the suite's style. ----
+function upWorld() {
+  const w = { up: false, calls: 0 };
+  const factory: Any = () => ({
+    connect: () => {
+      w.calls++;
+      if (!w.up) return new Promise(() => {});
+      return Promise.resolve({ queryObject: async () => ({}), queryArray: async () => ({}), end: async () => {}, release: () => {} });
+    },
+  });
+  return { w, factory };
+}
+
+Deno.test("probe ANSWERED: the flag is cleared too, so a SECOND outage gets its probe", async () => { // r18
+  const { w, factory } = upWorld();
+  const p = new ResilientPool(factory, 4, { connectBoundMs: 20, maxUnanswered: 2, probeIntervalMs: 30 });
+  for (let outage = 1; outage <= 3; outage++) {
+    w.up = false;
+    await go(p);
+    await go(p);
+    assertEquals(p.unanswered, 2);
+    w.up = true;
+    await sleep(40);
+    assertEquals(await go(p), "ok", `outage ${outage}: the probe goes out and is answered`);
+  }
+});
+
+Deno.test("a refused caller does not move the probe clock: under steady traffic the probe still goes out", async () => { // r19
+  const { w, factory } = upWorld();
+  const p = new ResilientPool(factory, 4, { connectBoundMs: 20, maxUnanswered: 2, probeIntervalMs: 60 });
+  await go(p);
+  await go(p);
+  w.up = true;
+  const t0 = performance.now();
+  let r = "";
+  while (r !== "ok" && performance.now() - t0 < 1000) {
+    r = await go(p);
+    await sleep(5);
+  }
+  assert(r === "ok" && performance.now() - t0 < 500, `after ${Math.round(performance.now() - t0)} ms of a caller every 5 ms: ${r}`);
+});
+
+Deno.test("the cap is read AFTER the wait for a permit: callers queued before the cap was reached open nothing", async () => { // s05
+  const { w, factory } = upWorld();
+  const p = new ResilientPool(factory, 2, { connectBoundMs: 80, maxUnanswered: 1, probeIntervalMs: 1000 });
+  const first = [go(p), go(p)]; // both connects hang
+  await sleep(30);
+  const queued = [1, 2, 3, 4, 5].map(() => go(p));
+  assertEquals(p.waiting, 5);
+  await Promise.all(first);
+  const results = await Promise.all(queued); // the first abandoned attempt reaches the cap (1) while five callers wait
+  assertEquals(w.calls, 2, "no queued caller opened another connection");
+  assertEquals(results.filter((m) => String(m).includes("not opening another")).length, 5);
+  assertEquals(p.free, 2);
 });
