@@ -7,7 +7,7 @@
 import { useId } from "react";
 import "./choice-controls.css";
 
-export type SegChoice = { v: string; text: string };
+export type SegChoice = { v: string; text: string; title?: string };
 
 export function Segmented({ labelledBy, label, value, choices, onPick, disabled = false, testId, oddText, oddNote = "The saved value is not one of these. It stays as it is until you pick another." }: {
   /** the id of the visible label element (the spoken name of the group) */
@@ -32,7 +32,7 @@ export function Segmented({ labelledBy, label, value, choices, onPick, disabled 
     <div className="segwrap cc">
       <div role="radiogroup" aria-labelledby={labelledBy} aria-label={labelledBy ? undefined : label} aria-describedby={odd ? noteId : undefined} className="seg" data-testid={testId}>
         {all.map((c) => (
-          <label key={(c.odd ? "odd:" : "") + c.v} className={"seg-o" + (value === c.v ? " on" : "") + (c.odd ? " odd" : "")} data-testid={c.odd ? "seg-odd" : undefined}>
+          <label key={(c.odd ? "odd:" : "") + c.v} className={"seg-o" + (value === c.v ? " on" : "") + (c.odd ? " odd" : "")} data-testid={c.odd ? "seg-odd" : undefined} title={(c as SegChoice).title}>
             <input type="radio" name={name} value={c.v} checked={value === c.v} disabled={disabled} onChange={() => onPick(c.v)} aria-label={c.odd ? `${c.text} (saved value, not in the list)` : undefined} />
             <span className="seg-t">{c.text}</span>
           </label>

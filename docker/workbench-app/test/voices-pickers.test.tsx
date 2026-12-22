@@ -21,6 +21,7 @@ let who: Who = "alice";
 let ids: Record<string, string> = {};
 let hooks: { whoami?: () => void; before?: (method: string, url: string) => void; after?: (method: string, url: string) => void; whoamiAs?: () => Who | "down" | "out" | undefined } = {};
 const sent: { method: string; url: string; body: Record<string, unknown> }[] = [];
+let fetchHold = false; const held: (() => void)[] = []; const releaseHeld = () => held.splice(0).forEach((f) => f());
 const LONG = "A very long role that goes on and on ".repeat(12).slice(0, 480); // within the server's 500
 
 function seed(extra?: (A: string) => void) {
@@ -47,6 +48,7 @@ function stub() {
       return new Response(JSON.stringify(fake.handle("GET", u, undefined, w ?? who).body), { status: 200 });
     }
     if (method !== "GET") { sent.push({ method, url: u, body }); hooks.before?.(method, u); }
+    if (method !== "GET" && fetchHold) await new Promise<void>((r) => held.push(r));
     const a = fake.handle(method, u, body, who);
     if (method !== "GET") hooks.after?.(method, u);
     return new Response(JSON.stringify(a.body), { status: a.status });
@@ -535,7 +537,7 @@ describe("focus: type your own or search for an existing one (one field)", () =>
     expect(focusProblem(cur, "b".repeat(7))).toBeNull(); // 990 + 2 + 7 = 999
     expect(focusProblem(cur, "b".repeat(8))).toBeNull(); // exactly 1000
     expect(focusProblem(cur, "b".repeat(9))).toMatch(/10 are left/);
-    expect(focusProblem("日".repeat(500), "本".repeat(497))).toBeNull(); // counted in characters, as the server counts them
+    expect(focusProblem("日".repeat(500), "本".repeat(497))).toBeNull(); // counted in UTF-16 units; stricter than the server for emoji (each is two here)
   });
   it("the focuses already used: once each ignoring case, without the canvas's eight, in order", () => {
     expect(usedFocuses([])).toEqual([]);
@@ -810,6 +812,201 @@ describe("round 3: the canvas's rows, hints, prompt choice, member rows, default
     fireEvent.click(screen.getByTestId("save"));
     await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/person signed in changed/));
     expect(writes()).toEqual([]);
+  });
+});
+
+
+describe("round 4: the shared styles reach their elements, the search finds what is stored, input methods, late saves keep every choice", () => {
+  const NB = " ";
+  it("every selector of choice-controls.css matches an element the components draw (a rule that matches nothing is a defect: .cc on the root itself)", () => {
+    const css = readFileSync("src/components/choice-controls.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const sels = [...css.matchAll(/(?:^|[}{;])\s*([^{}@;]+)\{/g)].flatMap((m) => m[1].split(",").map((x) => x.trim())).filter(Boolean);
+    const many = Array.from({ length: 10 }, (_, i) => ({ v: "v" + i, text: "Choice " + i, note: "n" + i, group: i < 5 ? "A" : "B" }));
+    render(<div>
+      <ChoiceMenu label="One" value="v2" choices={many} onPick={() => {}} testId="m1" />
+      <ChoiceMenu label="Two" value="" choices={many} onPick={() => {}} custom={{ validate: () => null }} testId="m2" />
+      <ChoiceMenu label="Three" value="" choices={many} onPick={() => {}} custom={{ validate: () => "No." }} testId="m3" />
+      <ChoiceMenu label="Four" value="" choices={[]} onPick={() => {}} testId="m4" />
+      <Segmented label="Set" value="odd" choices={[{ v: "a", text: "A" }]} onPick={() => {}} />
+    </div>);
+    for (const id of ["m1", "m2", "m3", "m4"]) fireEvent.click(screen.getByTestId(id));
+    const boxes = screen.getAllByTestId("choice-filter");
+    fireEvent.change(boxes[1], { target: { value: "brand new" } });
+    fireEvent.change(boxes[2], { target: { value: "brand new" } });
+    const miss: string[] = [];
+    for (const sel of sels) {
+      const plain = sel.replace(/::?[a-z-]+(\([^)]*\))?/g, "");
+      if (!document.body.querySelector(plain)) miss.push(sel);
+    }
+    expect(miss, "selectors that match nothing").toEqual([]);
+  });
+  it("a stored focus with a no-break space is found by a plain-space search, in part and in full; a full match is picked, not added again", async () => {
+    seed((A) => {
+      fake.seed.presenter(A, { name: "First", focus: `supply chain,${NB}pricing`, voice_id: fake.seed.voice(A, {}) });
+      fake.seed.presenter(A, { name: "Second", focus: "", voice_id: fake.seed.voice(A, {}) });
+    });
+    stub();
+    await open();
+    await pick("Second");
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    const typeIn = (v: string) => fireEvent.change(screen.getByTestId("choice-filter"), { target: { value: v } });
+    typeIn("supply chain, pr");
+    expect(within(screen.getByTestId("choice-panel")).getAllByTestId("choice").length).toBe(1);
+    typeIn("SUPPLY CHAIN,   PRICING");
+    expect(screen.queryByTestId("choice-add")).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("choice-filter"), { key: "Enter" });
+    expect(within(screen.getByTestId("pick-focus")).getAllByTestId("focus-chip").map((c) => c.querySelector(".chip-t")!.textContent)).toEqual([`supply chain,${NB}pricing`]);
+  });
+  it("Enter that only confirms an input method's composition adds nothing; the Enter after it does", async () => {
+    seed((A) => { fake.seed.presenter(A, { name: "P", voice_id: fake.seed.voice(A, {}) }); }); stub();
+    await open();
+    await pick("P");
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    fireEvent.change(screen.getByTestId("choice-filter"), { target: { value: "にほ" } });
+    fireEvent.keyDown(screen.getByTestId("choice-filter"), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(screen.getByTestId("choice-filter"), { key: "Enter", keyCode: 229 });
+    expect(screen.queryAllByTestId("focus-chip").length).toBe(0);
+    fireEvent.keyDown(screen.getByTestId("choice-filter"), { key: "Enter" });
+    expect(screen.getAllByTestId("focus-chip").map((c) => c.querySelector(".chip-t")!.textContent)).toEqual(["にほ"]);
+  });
+  it("Enter adds what was typed, not the only partial match (Cost, not Costs); a row the person moved to is picked", async () => {
+    seed((A) => { fake.seed.presenter(A, { name: "P", voice_id: fake.seed.voice(A, {}) }); }); stub();
+    await open();
+    await pick("P");
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    fireEvent.change(screen.getByTestId("choice-filter"), { target: { value: "Cost" } });
+    expect(within(screen.getByTestId("choice-panel")).getAllByTestId("choice").length).toBe(1); // Costs is the only match
+    fireEvent.keyDown(screen.getByTestId("choice-filter"), { key: "Enter" });
+    expect(screen.getAllByTestId("focus-chip").map((c) => c.querySelector(".chip-t")!.textContent)).toEqual(["Cost"]);
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    fireEvent.change(screen.getByTestId("choice-filter"), { target: { value: "Cost" } });
+    fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("Costs")); // the person chose the row
+    expect(screen.getAllByTestId("focus-chip").map((c) => c.querySelector(".chip-t")!.textContent)).toEqual(["Cost", "Costs"]);
+  });
+  const slowPatch = (landed: boolean, ms = 600) => {
+    let first = true;
+    setFetcher(async (u, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
+      if (method !== "GET") { sent.push({ method, url: u, body }); requestLog(); }
+      const isIt = method === "PATCH" && /\/presenters\//.test(u) && first;
+      if (isIt) { first = false; if (!landed) return new Promise<Response>(() => {}); const a = fake.handle(method, u, body, who); return new Promise<Response>((r) => setTimeout(() => r(new Response(JSON.stringify(a.body), { status: a.status })), ms)); }
+      const a = fake.handle(method, u, body, who);
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    });
+  };
+  it("a timed-out save of a presenter with a SHARED voice link does not delete the link the write names; a retry reuses it; nothing is lost", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seed((A) => { const v = fake.seed.voice(A, { voice: "af_bella", speed: 1 }); ids.sam = fake.seed.presenter(A, { name: "Sam", voice_id: v }); fake.seed.presenter(A, { name: "Alex", voice_id: v }); });
+      stub();
+      await open(2);
+      await pick("Sam");
+      segPick("Tone", "Sharp"); choose("Voice", "Emma");
+      slowPatch(true);
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      await new Promise((r) => setTimeout(r, 800));
+      expect(writes().filter((w) => w.startsWith("DELETE"))).toEqual([]); // the link the PATCH names is not deleted
+      expect(fake.t.presenters.get(ids.sam)).toMatchObject({ tone: "Sharp" }); // it landed
+      expect(fake.t.voices.get(fake.t.presenters.get(ids.sam).voice_id)).toMatchObject({ voice: "bf_emma" });
+      expect(writes().filter((w) => w === "POST /voices").length).toBe(1);
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("a late save of a presenter with its OWN link keeps the voice choice as an unsaved edit, says so, and Save finishes it", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, { voice: "bm_george", speed: 1 }) }); });
+      stub();
+      await open();
+      await pick("Solo");
+      segPick("Tone", "Sharp"); choose("Voice", "Emma");
+      slowPatch(true);
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/Your edits are still here, unsaved/), { timeout: 3000 });
+      await new Promise((r) => setTimeout(r, 800)); // the late answer lands and the lists are read again
+      expect(menuBtn("Voice").textContent).toContain("Emma"); // not back to the old voice
+      expect(segOn("Tone")).toEqual(["Sharp"]);
+      await waitFor(() => expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false)); // the voice is still to be written
+      fireEvent.click(screen.getByTestId("save"));
+      await screen.findByTestId("saved");
+      expect(writes().filter((w) => w.startsWith("PATCH /presenters")).length).toBe(1); // tone was not sent twice
+      expect(fake.t.voices.get(fake.t.presenters.get(ids.p).voice_id)).toMatchObject({ voice: "bf_emma" });
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("a second write that fails keeps the chosen voice on screen and says so", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, { voice: "bm_george", speed: 1 }) }); });
+    stub();
+    await open();
+    await pick("Solo");
+    segPick("Tone", "Sharp"); choose("Voice", "Emma");
+    hooks.before = (m, u) => { if (m === "PATCH" && /\/voices\//.test(u)) fake.t.voices.delete(fake.t.presenters.get(ids.p).voice_id); };
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/voice was not changed/));
+    expect(screen.getByTestId("form-error").textContent).toMatch(/Your voice choice is still here/);
+    expect(menuBtn("Voice").textContent).toContain("Emma");
+  });
+  it("text typed while a save is out is kept, also after a normal answer (presenter, team and format)", async () => {
+    seed((A) => {
+      const p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, {}) });
+      const t = fake.seed.team(A, { name: "Crew", members: [p], user_seat: 0 });
+      fake.seed.format(A, { name: "Fmt", team_id: t });
+    });
+    stub();
+    await open();
+    for (const [tabName, row, field] of [["presenters", "Solo", "Personality"], ["teams", "Crew", "Description"], ["formats", "Fmt", "Briefing"]] as const) {
+      await tab(tabName); await pick(row);
+      type("Name", row + " x");
+      fetchHold = true;
+      fireEvent.click(screen.getByTestId("save"));
+      fireEvent.change(screen.getByLabelText(field, { selector: "textarea" }), { target: { value: "typed during the save" } });
+      await waitFor(() => expect(held.length).toBe(1));
+      fetchHold = false; releaseHeld();
+      await screen.findByTestId("saved");
+      await waitFor(() => expect((screen.getByLabelText(field, { selector: "textarea" }) as HTMLTextAreaElement).value).toBe("typed during the save"));
+      expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false); // it is an unsaved edit
+    }
+  });
+  it("a retry of a new presenter after the voice was CHANGED makes a link with the new voice (never reuses the old one)", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seed(); stub();
+      await open(0);
+      fireEvent.click(screen.getByTestId("new"));
+      type("Name", "Retry2");
+      let first = true;
+      setFetcher(async (u, init) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
+        if (method !== "GET") sent.push({ method, url: u, body });
+        if (method === "POST" && u.endsWith("/presenters") && first) { first = false; return new Promise<Response>(() => {}); } // never lands
+        const a = fake.handle(method, u, body, who);
+        return new Response(JSON.stringify(a.body), { status: a.status });
+      });
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      choose("Voice", "Emma");
+      fireEvent.click(screen.getByTestId("save"));
+      await screen.findByTestId("saved");
+      const mine = [...fake.t.presenters.values()].find((p) => p.name === "Retry2")!;
+      expect(fake.t.voices.get(mine.voice_id)).toMatchObject({ voice: "bf_emma" });
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("team and format saves are locked from the first click (two clicks in one tick send one request)", async () => {
+    seed((A) => { const p = fake.seed.presenter(A, { name: "P", voice_id: fake.seed.voice(A, {}) }); const t = fake.seed.team(A, { name: "Crew", members: [p], user_seat: 0 }); fake.seed.format(A, { name: "Fmt", team_id: t }); });
+    stub();
+    await open();
+    for (const [tabName, row] of [["teams", "Crew"], ["formats", "Fmt"]] as const) {
+      await tab(tabName); await pick(row);
+      type("Name", row + " 2");
+      clearRequestLog();
+      const save = screen.getByTestId("save") as HTMLButtonElement;
+      act(() => { save.click(); save.click(); });
+      await screen.findByTestId("saved");
+      expect(writes().length).toBe(1);
+    }
   });
 });
 

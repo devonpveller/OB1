@@ -21,6 +21,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import "./choice-controls.css";
 
+// the one normal form text is compared in (filtering, exact match): a no-break space is a space, runs of white space are one, composed and decomposed
+// letters are the same, case does not matter. Both sides always go through it, so a stored text with a no-break space is found by a typed plain space.
+export const norm = (t: string): string => t.replace(/ /g, " ").replace(/\s+/g, " ").trim().normalize("NFC").toLowerCase();
+
 export type MenuChoice = { v: string; text: string; note?: string; group?: string };
 export type MenuCustom = {
   /** why this typed text cannot be added (null = it can) */
@@ -29,7 +33,7 @@ export type MenuCustom = {
   addText?: (typed: string) => string;
 };
 
-export function ChoiceMenu({ label, value, choices, onPick, disabled = false, testId, triggerText, placeholder = "Choose...", oddText, filterFrom = 8, groupOdd = "Saved value", noMatch = "Nothing matches.", custom, filterHint = "Type to filter" }: {
+export function ChoiceMenu({ label, value, choices, onPick, disabled = false, testId, triggerText, placeholder = "Choose...", oddText, filterFrom = 8, groupOdd = "Saved value", noMatch = "Nothing matches.", custom, filterHint = "Type to filter", menuWidth }: {
   /** the spoken name of the button (the field's name) */
   label: string;
   value: string;
@@ -49,6 +53,8 @@ export function ChoiceMenu({ label, value, choices, onPick, disabled = false, te
   noMatch?: string;
   custom?: MenuCustom;
   filterHint?: string;
+  /** the panel's content width in px (the canvas: 300, and 240 for an "add" menu); default 300 */
+  menuWidth?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -63,15 +69,15 @@ export function ChoiceMenu({ label, value, choices, onPick, disabled = false, te
     [odd, value, choices, oddText, groupOdd],
   );
   const shown = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return t === "" ? all : all.filter((c) => c.text.toLowerCase().includes(t) || (c.note ?? "").toLowerCase().includes(t) || c.v.toLowerCase().includes(t));
+    const t = norm(q);
+    return t === "" ? all : all.filter((c) => norm(c.text).includes(t) || norm(c.note ?? "").includes(t) || norm(c.v).includes(t));
   }, [all, q]);
   const chosen = all.find((c) => c.v === value);
   const hasFilter = !!custom || all.length >= filterFrom;
   const shownText = triggerText ?? (chosen ? chosen.text : placeholder);
   const typed = q.trim();
   // with `custom`: the typed text, unless it is exactly a row already (then Enter picks that row)
-  const exact = typed === "" ? undefined : all.find((c) => c.text.trim().toLowerCase() === typed.toLowerCase() || c.v.toLowerCase() === typed.toLowerCase());
+  const exact = typed === "" ? undefined : all.find((c) => norm(c.text) === norm(typed) || norm(c.v) === norm(typed));
   const reason = custom && typed !== "" && !exact ? custom.validate(typed) : null;
   const canAdd = !!custom && typed !== "" && !exact && reason === null;
   const rowCount = shown.length + (canAdd ? 1 : 0);
@@ -102,6 +108,8 @@ export function ChoiceMenu({ label, value, choices, onPick, disabled = false, te
     if (e.key === "Tab") { close(false); return; }
     const inBox = (e.target as HTMLElement) === filterBox.current;
     if (e.key === "Enter" && inBox) {
+      // Enter that only confirms an input method's composition (Japanese, Chinese, Korean) is not "add": it must not add a half-typed text
+      if ((e.nativeEvent as unknown as { isComposing?: boolean }).isComposing || (e.nativeEvent as unknown as { keyCode?: number }).keyCode === 229) return;
       e.preventDefault();
       if (custom) { if (exact) pick(exact); else add(); }
       else if (shown.length === 1) pick(shown[0]);
@@ -130,7 +138,7 @@ export function ChoiceMenu({ label, value, choices, onPick, disabled = false, te
         <span className="dd-t">{shownText}</span><span className="caret" aria-hidden="true">{"▼"}</span>
       </button>
       {open && (
-        <div className="menu" id={panelId} role="group" aria-label={`${label} choices`} data-testid="choice-panel" onKeyDown={onKeys}>
+        <div className="menu" id={panelId} style={menuWidth ? { width: menuWidth } : undefined} role="group" aria-label={`${label} choices`} data-testid="choice-panel" onKeyDown={onKeys}>
           {hasFilter && (
             <input ref={filterBox} type="text" className="menu-q" aria-label={custom ? `${filterHint} (${label})` : `Filter ${label}`} placeholder={filterHint} value={q} data-testid="choice-filter"
               autoComplete="off" onChange={(e) => { setQ(e.target.value); setAt(0); }} />

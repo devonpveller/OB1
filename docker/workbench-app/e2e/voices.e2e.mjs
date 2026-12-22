@@ -4,13 +4,15 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
-const origin = `http://${APP}:8080`;
+const APP_PORT = process.env.APP_PORT || 8080, CH_PORT = process.env.CH_PORT || 9222, STUB = process.env.STUB_URL || "http://stub:9000";
+const SHOTS = process.env.SHOTS_DIR || "/shots";
+const origin = `http://${APP}:${APP_PORT}`;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const tgt = await (await fetch(`http://${CH}:9222/json/new?about:blank`, { method: "PUT" })).json();
-const ws = new WebSocket(tgt.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+/, `ws://${CH}:9222`));
+const tgt = await (await fetch(`http://${CH}:${CH_PORT}/json/new?about:blank`, { method: "PUT" })).json();
+const ws = new WebSocket(tgt.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+/, `ws://${CH}:${CH_PORT}`));
 await new Promise((r) => (ws.onopen = r));
 let id = 0; const waiting = new Map(); const events = [];
 ws.onmessage = (e) => { const d = JSON.parse(e.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } else events.push(d); };
@@ -21,14 +23,14 @@ await send("Network.setCacheDisabled", { cacheDisabled: false });
 const viewport = (w, h) => send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
 await viewport(1440, 900);
 
-const stub = async (p, method = "GET") => (await fetch(`http://stub:9000${p}`, { method })).json();
+const stub = async (p, method = "GET") => (await fetch(`${STUB}${p}`, { method })).json();
 const setMode = (m) => stub(`/__mode/${m}`, "POST");
 const scheme = (v) => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: v }] });
 const reqs = () => events.filter((e) => e.method === "Network.requestWillBeSent").map((e) => ({ method: e.params.request.method, url: e.params.request.url }));
 const LAB_NOISE = /Cross-Origin-Opener-Policy header has been ignored/;
 const problems = () => events.filter((e) => !LAB_NOISE.test(JSON.stringify(e.params)) && ((e.method === "Log.entryAdded" && ["error", "warning"].includes(e.params.entry.level))
   || e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && ["error", "warning"].includes(e.params.type))));
-const AXE = readFileSync("/axe/axe.min.js", "utf8");
+const AXE = readFileSync(process.env.AXE_JS || "/axe/axe.min.js", "utf8");
 async function axe(label) {
   await ev(AXE + ";1");
   const r = await ev(`axe.run(document, {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice']}}).then(r=>({v:r.violations.map(v=>({id:v.id,impact:v.impact,n:v.nodes.map(n=>n.target.join(' ')+' :: '+(n.any[0]?.message||n.all[0]?.message||'').slice(0,160)).slice(0,4)})),pass:r.passes.length,cc:(r.passes.find(p=>p.id==='color-contrast')||{nodes:[]}).nodes.length}))`);
@@ -46,7 +48,7 @@ const go = async (path) => {
   await sleep(250);
 };
 // screenshots for the "matches the artboard" case: written only when the lab mounts a writable /shots (run-voices-e2e.ps1 -ShotsDir)
-const shot = async (name, at) => { if (!existsSync("/shots")) return; if (at) await ev(`document.querySelector(${JSON.stringify(at)})?.scrollIntoView({block:"center"})`); await sleep(300); const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
+const shot = async (name, at) => { if (!existsSync(SHOTS)) return; if (at) await ev(`document.querySelector(${JSON.stringify(at)})?.scrollIntoView({block:"center"})`); await sleep(300); const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(`${SHOTS}/${name}.png`, Buffer.from(r.result.data, "base64")); };
 const click = (sel) => ev(`document.querySelector(${JSON.stringify(sel)}).click()`);
 // a trusted click (a real mouse event): playing audio needs a user gesture
 async function realClick(sel) {
@@ -77,6 +79,102 @@ async function overflow(label) {
       else if(e.scrollWidth>e.clientWidth+1&&e.clientWidth>0&&e.tagName!=='INPUT'&&e.tagName!=='TEXTAREA')bad.push('inner:'+(e.getAttribute('data-testid')||e.className||e.tagName)+':'+(e.scrollWidth-e.clientWidth));}
     return JSON.stringify({main:m.scrollWidth-m.clientWidth,doc:document.documentElement.scrollWidth-document.documentElement.clientWidth,bad:bad.slice(0,6)})})()`));
   ok(o.main <= 0 && o.doc <= 0 && o.bad.length === 0, `${label}: nothing overflows inside main at ${await ev("innerWidth")} px ${JSON.stringify(o)}`);
+}
+
+// ---- the property table: every region of the editor of a state, the build against the canvas (version 116, canvas-voices-table.json measured in Chrome)
+const CANVAS = JSON.parse(readFileSync(new URL("./canvas-voices-table.json", import.meta.url), "utf8"));
+let tableCells = 0;
+const BUILD_MEASURE = `(()=>{
+  const host=document.querySelector('[data-testid=editor]'), hb=host.getBoundingClientRect();
+  const P=['font-size','font-weight','line-height','color','background-color','padding-top','padding-right','padding-bottom','padding-left','border-top-width','border-top-left-radius','border-bottom-width','min-height','grid-template-columns','gap'];
+  const st=(e)=>{const c=getComputedStyle(e),o={};for(const p of P)o[p]=c.getPropertyValue(p);return o};
+  const rect=(e)=>{const b=e.getBoundingClientRect();return {x:Math.round(b.x-hb.x),y:Math.round(b.y-hb.y),w:Math.round(b.width*10)/10,h:Math.round(b.height*10)/10}};
+  const rows=[...host.querySelectorAll('.f')].filter(r=>r.querySelector(':scope > .fl')).map(r=>{
+    const fl=r.querySelector(':scope > .fl'), fh=fl.querySelector('.fh'), ctl=r.children[1];
+    const label=([...fl.childNodes].find(n=>n.nodeType===1&&n.classList.contains('f-label'))||fl).textContent.trim();
+    const ctlW=ctl?Math.round(ctl.getBoundingClientRect().width*10)/10:0;const first=(sel)=>{const e=ctl&&ctl.querySelector(sel);return e?{w:rect(e).w,h:rect(e).h,...st(e)}:null};
+    return {label,ctlW,hint:fh?fh.textContent.trim():'',row:{rect:rect(r),...st(r)},fl:st(fl),fh:fh?st(fh):null,inp:first('input[type=text]'),ta:first('textarea'),dd:first('button.dd'),sg:first('.seg-o'),seg:first('.seg'),odd:!!r.querySelector('[data-testid=seg-odd-note]')};
+  });
+  const h2=host.querySelector('h2'), vin=host.querySelector('.vin');const vinFs=vin?getComputedStyle(vin).fontSize:'';
+  const foot=[...host.querySelectorAll('.vfoot-row button')].map(b=>({text:b.textContent.trim(),cls:b.className,...rect(b),fs:getComputedStyle(b).fontSize}));
+  return {host:rect(host),rows,h2:h2?{...rect(h2),...st(h2)}:null,vin:vin?rect(vin):null,vinFs,foot,tag:!!host.querySelector('[data-testid=your-default]')};
+})()`;
+const EXPECT_LEFTOVER = {
+  presenters: ["Pitch", "Model that writes their lines", "Notes from last episode"],
+  teams: ["A seat for you"],
+  formats: [],
+};
+const HINT_TRUE = { "Grounded in": 1, "Who's in it, in speaking order": 1, Segments: 1 }; // a hint that says what is true here instead of the canvas's (named in the anchor)
+async function tableCheck(state) {
+  const C = CANVAS[state], B = JSON.parse(await ev(`JSON.stringify(${BUILD_MEASURE})`));
+  const bad = [], n0 = tableCells;
+  const eq = (what, a, b, tol = 0.6) => { tableCells++; const na = parseFloat(a), nb = parseFloat(b); const same = Number.isNaN(na) || Number.isNaN(nb) ? String(a) === String(b) : Math.abs(na - nb) <= tol; if (!same) bad.push(`${what}: canvas ${a} / build ${b}`); };
+  const byLabel = new Map(B.rows.map((r) => [r.label, r]));
+  const order = [];
+  for (const cr of C.rows) {
+    const br = byLabel.get(cr.label);
+    if (!br) { if (!EXPECT_LEFTOVER[state].includes(cr.label)) bad.push(`row "${cr.label}" is on the canvas and not in the build`); continue; }
+    order.push(cr.label);
+    const L = `${state}/${cr.label}`;
+    for (const k of ["padding-top", "padding-bottom"]) eq(`${L} row ${k}`, cr.row[k], br.row[k]);
+    eq(`${L} row border-bottom`, cr.row["border-bottom-width"], br.row["border-bottom-width"]);
+    eq(`${L} label column`, cr.row["grid-template-columns"].split(" ")[0], br.row["grid-template-columns"].split(" ")[0]);
+    for (const k of ["font-size", "font-weight", "line-height", "padding-top", "color"]) eq(`${L} label ${k}`, cr.fl[k], br.fl[k]);
+    if (cr.fh && br.fh && !HINT_TRUE[cr.label]) { for (const k of ["font-size", "line-height", "color", "font-weight"]) eq(`${L} hint ${k}`, cr.fh[k], br.fh[k]); eq(`${L} hint words`, cr.hint, br.hint); }
+    else if (cr.fh && !br.fh) bad.push(`${L}: the canvas has a hint, the build has none`);
+    const f = cr.first; if (!f) continue;
+    const pairs = f.tag === "INPUT" ? [["inp", ["w", "h", "font-size", "padding-left", "border-top-width", "border-top-left-radius"]]]
+      : f.tag === "TEXTAREA" ? [["ta", ["font-size", "padding-top", "padding-left", "border-top-width", "border-top-left-radius", "min-height"]]]
+      : f.cls.startsWith("dd") ? [["dd", ["w", "h", "font-size", "padding-left", "border-top-width", "border-top-left-radius"]]]
+      : f.cls.startsWith("sg") ? [["sg", ["h", "font-size", "padding-top", "padding-left"]]] : [];
+    for (const [key, props] of pairs) {
+      const b = br[key]; if (!b) { bad.push(`${L}: no ${key} in the build`); continue; }
+      for (const k of props) eq(`${L} ${key} ${k}`, f[k], b[k]);
+    }
+    if (f.cls.startsWith("sg") && br.seg) eq(`${L} the segmented set fills the control column`, br.ctlW, br.seg.w, 1.5);
+    if ((f.tag === "INPUT" || f.cls.startsWith("dd") || f.cls.startsWith("sg")) && !HINT_TRUE[cr.label] && !br.odd) eq(`${L} row height`, cr.row.h, br.row.rect.h, 1.2);
+  }
+  // the order the canvas has, for the rows both have
+  const canvasOrder = C.rows.map((r) => r.label).filter((l) => byLabel.has(l));
+  const buildOrder = B.rows.map((r) => r.label).filter((l) => canvasOrder.includes(l));
+  tableCells++; if (JSON.stringify(canvasOrder) !== JSON.stringify(buildOrder)) bad.push(`order: canvas ${JSON.stringify(canvasOrder)} / build ${JSON.stringify(buildOrder)}`);
+  // rows touch (no extra space between rows)
+  const only = B.rows.filter((r) => !/^$/.test(r.label));
+  for (let i = 0; i + 1 < only.length; i++) { const a = only[i].row.rect, b = only[i + 1].row.rect; tableCells++; if (b.y - (a.y + a.h) > 1.5 && !(only[i].label === "Speed" && only[i + 1].label === "System prompt")) bad.push(`space between "${only[i].label}" and "${only[i + 1].label}": ${b.y - (a.y + a.h)}px`); }
+  eq(`${state} heading size`, C.h2["font-size"], B.h2["font-size"]); eq(`${state} heading weight`, C.h2["font-weight"], B.h2["font-weight"]);
+  const foot = B.foot, save = foot.find((b) => /^(Save|Create)/.test(b.text));
+  eq(`${state} Save height`, C.after[0].buttons[0].h, save.h); eq(`${state} Save size`, C.after[0].buttons[0].fs, save.fs);
+  if (state === "presenters" || state === "teams" || state === "formats") {
+    const del = foot.find((b) => /^Delete/.test(b.text));
+    tableCells++; if (!del || del.h !== 36 || !/danger-line/.test(del.cls) || del.x + del.w < B.host.w - 30) bad.push(`Delete: outline button, 36px high, at the right: ${JSON.stringify(del)}`);
+  }
+  if (state === "presenters" || state === "teams") { tableCells++; if (!B.vin || !B.h2 || B.vin.y < B.h2.y + B.h2.h - 1 || B.vinFs !== "12px") bad.push("the In: / Used by: line is not under the heading"); }
+  if (state === "formats") { tableCells++; if (!B.tag) bad.push("a default format has no 'your default' tag beside its name"); }
+  ok(bad.length === 0, `property table ${state}: ${tableCells - n0} cells compared with the canvas, ${bad.length} differ` + (bad.length ? "\n  " + bad.join("\n  ") : ""));
+}
+
+// ---- every menu opens AT its button (not at the page's corner): at 1440 px under it (the canvas: 4 px below, same left edge), at 400 px as a block in the
+// flow under it; near the bottom of the screen, scrolled, and never past the right edge of the screen
+async function menusCheck(state) {
+  const labels = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=editor] button.dd')].map(b=>b.getAttribute('aria-label')))`));
+  const bad = []; let cells = 0;
+  const probe = async (aria, width, variant) => {
+    const q = `[...document.querySelectorAll('[data-testid=editor] button.dd')].find(b=>b.getAttribute('aria-label')===${JSON.stringify(aria)})`;
+    await ev(`${q}.scrollIntoView({block:${JSON.stringify(variant === "bottom" ? "end" : variant === "top" ? "start" : "center")}})`); await sleep(150);
+    await ev(`${q}.click()`); await sleep(200);
+    const r = JSON.parse(await ev(`JSON.stringify((()=>{const b=${q}.getBoundingClientRect(),p=document.querySelector('[data-testid=choice-panel]');if(!p)return null;const m=p.getBoundingClientRect(),c=getComputedStyle(p);return {bl:b.left,bb:b.bottom,bw:b.width,pl:m.left,pt:m.top,pr:m.right,pw:m.width,pos:c.position,vw:innerWidth,off:p.offsetParent&&p.offsetParent.className}})())`));
+    await ev(`document.activeElement&&document.activeElement.blur&&0`); await key("Escape");
+    cells += 4;
+    if (!r) { bad.push(`${aria} @${width} ${variant}: no panel`); return; }
+    if (width >= 761) { if (Math.abs(r.pl - r.bl) > 1.5 || Math.abs(r.pt - (r.bb + 4)) > 1.5 || r.pos !== "absolute") bad.push(`${aria} @${width} ${variant}: panel at ${Math.round(r.pl)},${Math.round(r.pt)} for a button at ${Math.round(r.bl)},${Math.round(r.bb)} (${r.pos}, offsetParent ${r.off})`); }
+    else if (r.pt < r.bb - 1 || r.pl < 0 || r.pr > r.vw + 1) bad.push(`${aria} @${width} ${variant}: panel at ${Math.round(r.pl)},${Math.round(r.pt)} to ${Math.round(r.pr)} for a button ending at ${Math.round(r.bb)} (${r.pos})`);
+    if (r.pr > r.vw + 1) bad.push(`${aria} @${width} ${variant}: past the right edge (${Math.round(r.pr)} of ${r.vw})`);
+  };
+  for (const a of labels) for (const v of ["center", "bottom", "top"]) await probe(a, 1440, v);
+  await viewport(400, 800); await sleep(250);
+  for (const a of labels) for (const v of ["center", "bottom"]) await probe(a, 400, v);
+  await viewport(1440, 900); await sleep(250);
+  ok(bad.length === 0 && (labels.length > 0 || state === "teams"), `menus ${state}: ${labels.length} menus, every panel sits at its button (1440 and 400 px, centered / near the bottom / near the top): ${cells} cells, ${bad.length} wrong` + (bad.length ? "\n  " + bad.join("\n  ") : ""));
 }
 
 // ---- 1. alice: the lists, only her own rows, the editor of the first presenter, no console problems, the door
@@ -121,7 +219,7 @@ await realClick("[data-testid=sample-play]");
 ok(await waitFor(`/Play again/.test(document.querySelector('[data-testid=sample-play]')?.textContent||'')`, 10000), "Play sample plays: the button says Play again once the browser is playing the sample");
 const asked = (await stub("/__log")).slice(before).filter((x) => /sample/.test(x.url));
 ok(asked.length === 1 && asked[0].method === "POST" && asked[0].url === `/workbench/contract/cast/voices/${ids.vMorgan}/sample` && asked[0].who === "alice", `exactly one sample request, for this voice link: ${JSON.stringify(asked)}`);
-ok((await state()).samples.length === 1 && reqs().every((r) => /^http:\/\/[\d.]+:8080\//.test(r.url) || r.url.startsWith("blob:") || r.url.startsWith("data:") || r.url === "about:blank"), "the browser asked only the app's own origin (the audio itself is a blob made from the answer)");
+ok((await state()).samples.length === 1 && reqs().every((r) => new RegExp(`^http://[0-9.]+:${APP_PORT}/`).test(r.url) || r.url.startsWith("blob:") || r.url.startsWith("data:") || r.url === "about:blank"), "the browser asked only the app's own origin (the audio itself is a blob made from the answer)");
 ok(problems().length === 0, `playing the sample raised no console problem (a blocked media source would) (${problems().length})`);
 await menuPick("Voice", "Emma");
 ok((await ev(`document.querySelector('[data-testid=sample-play]').disabled`)) && /Save to hear/.test(await ev(`document.querySelector('[data-testid=sample-hint]')?.textContent||''`)), "an unsaved voice cannot be sampled: the button is off and says to save first");
@@ -132,7 +230,7 @@ for (const [mode, re] of [["unset", "not set up"], ["down", "did not answer"]]) 
   ok(await waitFor(`new RegExp(${JSON.stringify(re)}).test(document.querySelector('[data-testid=sample-msg]')?.textContent||'')`), `a sample that cannot be made says why (${mode})`);
 }
 await hook("sample", { mode: "ok" });
-async function hook(name, o = {}) { return fetch(`http://stub:9000/__hook/${name}`, { method: "POST", body: JSON.stringify(o) }).then((r) => r.json()); }
+async function hook(name, o = {}) { return fetch(`${STUB}/__hook/${name}`, { method: "POST", body: JSON.stringify(o) }).then((r) => r.json()); }
 
 // ---- 4. teams and formats
 await tab("teams"); await clickRow("ALPHA Morning team");
@@ -280,6 +378,7 @@ await ev(`document.querySelector('[data-testid=pick-focus-add]').click()`); awai
 await typeFocus("my own, thing"); await sleep(150);
 ok(/Press Enter to add it/.test(await ev(`document.querySelector('[data-testid=choice-count]')?.textContent||''`)) && (await ev(`!!document.querySelector('[data-testid=choice-add]')`)), "focus: a typed focus that is not a row says Enter adds it and shows the Add line");
 await shot("voices-focus-menu-1440", "[data-testid=choice-panel]");
+ok((await ev(`document.querySelector('[data-testid=choice-panel]').getBoundingClientRect().width`)) === 254, "canvas focus menu: 240px content, 254px box");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} focus menu open with a typed focus`); }
 await scheme("light");
 await viewport(400, 800); await sleep(250); await overflow("focus menu open at 400 px"); await shot("voices-focus-menu-400", "[data-testid=choice-panel]"); await viewport(1440, 900); await sleep(200);
@@ -292,6 +391,8 @@ st = await state();
 ok(st.presenters.find((p) => p.id === ids.morgan).focus === "my own, thing", "focus: the server holds the typed focus as one text with the no-break space");
 await go("/cast"); await clickRow("ALPHA Morgan"); await waitFor(`document.querySelector('[data-testid=editor-name]')?.textContent==='ALPHA Morgan'`);
 ok(JSON.stringify(await read("[data-testid=focus-chip] .chip-t")) === JSON.stringify(["my own, thing"]), "focus: after a reload it is still ONE chip");
+await tableCheck("presenters");
+await menusCheck("presenters");
 // round 3: the canvas's rows, measured in Chrome on the canvas file (vpr2/canvas-voices.mjs) and asserted on the build
 {
   const grid = await css(`document.querySelector('[data-testid=grounded]')`, ["display", "grid-template-columns", "column-gap", "padding-top", "padding-bottom", "border-bottom-width"]);
@@ -352,6 +453,8 @@ await tab("formats"); await sleep(200); await overflow("pickers at 400 px: forma
 await viewport(1440, 900); await sleep(200);
 // teams and formats states: axe, then the format's menus
 await tab("teams"); await clickRow("ALPHA Morning team"); await sleep(200); await shot("voices-teams-1440");
+await tableCheck("teams");
+await menusCheck("teams");
 {
   const mem = await css(`document.querySelector('[data-testid=team-order] li.mem:not(.you)')`, ["padding-top", "padding-left", "border-top-left-radius", "border-top-width", "column-gap", "font-size"]);
   ok(mem["padding-top"] === "8px" && mem["padding-left"] === "10px" && mem["border-top-left-radius"] === "8px" && mem["border-top-width"] === "1px" && mem["column-gap"] === "10px", `canvas .mem: padding 8px 10px, 1px border, 8px radius, gap 10px ${JSON.stringify(mem)}`);
@@ -366,10 +469,13 @@ await scheme("light");
 await tab("formats"); await clickRow("ALPHA Daily brief"); await sleep(200);
 ok((await menuText("Segments")) === "3 segments" && (await menuText("Language")) === "en-US" && (await menuText("Team")) === "ALPHA Morning team" && JSON.stringify(await segOn("Kind")) === '["Debate"]', "formats: kind is a segmented set, team, segments and language are menus");
 ok(/local-large|The server/.test(await menuText("Model that writes the script")), `formats: the script model is a menu, not a box (${await menuText("Model that writes the script")})`);
+await tableCheck("formats");
+await menusCheck("formats");
 await shot("voices-formats-1440", "[data-testid=pick-segments]");
 {
   const cb = await css(`document.querySelector('.uses input.cb')`, ["width", "height", "border-top-width", "border-top-left-radius"]);
-  ok(cb.width === "18px" && cb.height === "18px" && /^1(\.5)?px$/.test(cb["border-top-width"]) && cb["border-top-left-radius"] === "4px", `canvas .cb: 18px box, 1.5px border (Chrome draws it as 1px at 1x), 4px radius ${JSON.stringify(cb)}`);
+  ok((await css(`document.querySelector('.uses input.cb:not(:checked)')`, ["border-top-color"]))["border-top-color"] === "rgb(138, 148, 156)", "canvas .cb border colour #8a949c");
+ok(cb.width === "18px" && cb.height === "18px" && /^1(\.5)?px$/.test(cb["border-top-width"]) && cb["border-top-left-radius"] === "4px", `canvas .cb: 18px box, 1.5px border (Chrome draws it as 1px at 1x), 4px radius ${JSON.stringify(cb)}`);
   const on = await css(`document.querySelector('.uses input.cb:checked')`, ["background-color"]);
   ok(on["background-color"] !== "rgb(255, 255, 255)", "a checked box is filled with the accent (the canvas's .cbon)");
   ok((await read(".uses .use")).length === 4 && (await ev(`!!document.querySelector('[data-testid=make-default]') && document.querySelector('[data-testid=make-default]').tagName==='BUTTON' && document.querySelector('[data-testid=make-default]').textContent==='Make it my default'`)), "Use it for boxes and the Make it my default button");
@@ -401,6 +507,6 @@ const lg = await stub("/__log");
 ok(lg.every((x) => x.keyOk) && lg.every((x) => !/alpha|bravo|u-alice|u-bob/i.test(x.url)), "every request carried the door key and no URL names a person or a presenter's words");
 
 ws.close();
-await fetch(`http://${CH}:9222/json/close/${tgt.id}`).catch(() => {});
+await fetch(`http://${CH}:${CH_PORT}/json/close/${tgt.id}`).catch(() => {});
 console.log(fails ? `E2E FAIL (${fails})` : "E2E PASS");
 process.exit(fails ? 1 : 0);

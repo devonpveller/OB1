@@ -15,16 +15,17 @@
 .voices .vrow.isel, .voices .vrow.isel:hover { background: var(--accent-soft); border-color: var(--accent); }
 .voices .row-name { font-weight: 500; overflow-wrap: anywhere; }
 .voices .vedit { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
-.voices .vform { padding: 20px; gap: 14px; }
-.voices .vform-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
-.voices .vform h2 { margin: 0; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.voices .vform { padding: 6px 24px 24px; gap: 0; }
+.voices .vform-top { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 0 4px; }
+.voices .vin { margin: 0; padding: 0 0 6px; }
+.voices .vform h2 { margin: 0; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
 .voices .untested-pill { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-text); }
 /* the canvas's .f: the label in a 220px column, the control beside it, a rule under each row; one column at phone width */
 .voices .f { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 4px 16px; align-items: start; padding: 11px 0; border-bottom: 1px solid var(--line); min-width: 0; }
 .voices .f.f-sub { border-bottom: 0; padding-top: 0; margin-top: -6px; }
-.voices .fl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 6px; min-width: 0; }
-.voices .f-label { font-weight: 500; font-size: 13px; overflow-wrap: anywhere; }
-.voices .fh { font-size: 12px; color: var(--muted); font-weight: 400; width: 100%; overflow-wrap: anywhere; }
+.voices .fl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 6px; min-width: 0; font-size: 14px; line-height: 20.3px; font-weight: 500; }
+.voices .f-label { font-weight: 500; font-size: 14px; line-height: 20.3px; overflow-wrap: anywhere; }
+.voices .fh { font-size: 12px; line-height: 17.4px; color: var(--muted); font-weight: 400; width: 100%; overflow-wrap: anywhere; }
 .voices .f-ctl { display: flex; flex-direction: column; gap: 6px; min-width: 0; align-items: flex-start; }
 .voices .f-ctl > input, .voices .f-ctl > textarea { align-self: stretch; }
 .voices .fgroup { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -32,7 +33,7 @@
 .voices .vprompt { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
 .voices .vprompt-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .voices .vprompt-top .btn { margin-left: auto; }
-.voices .vprompt textarea { font: inherit; font-size: 13px; color: var(--fg); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 8px 10px; width: 100%; min-height: 104px; box-sizing: border-box; resize: vertical; }
+.voices .vprompt textarea { font: inherit; font-size: 13px; line-height: 18.85px; color: var(--fg); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 8px 10px; width: 100%; min-height: 104px; box-sizing: border-box; resize: vertical; }
 .voices .gr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 0; font-size: 13px; min-width: 0; }
 .voices .gr .gr-t { overflow-wrap: anywhere; min-width: 0; }
 .voices .tag { font-family: var(--font-mono); font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
@@ -43,14 +44,15 @@
 .voices .order li.mem .seat-name { font-weight: 600; }
 .voices .uses { display: flex; flex-direction: column; gap: 6px; }
 .voices .use { display: flex; align-items: center; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
-.voices input.cb { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; flex: none; margin: 0; border: 1.5px solid var(--muted); border-radius: 4px; background: var(--panel); cursor: pointer; display: inline-grid; place-content: center; }
+.voices input.cb { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; flex: none; margin: 0; border: 1.5px solid var(--faint); border-radius: 4px; background: var(--panel); cursor: pointer; display: inline-grid; place-content: center; }
 .voices input.cb:checked { background: var(--accent); border-color: var(--accent); }
 .voices input.cb:checked::after { content: "\2713"; color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 1; }
 .voices input.cb:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .voices .btn.sm { height: 30px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
 .voices .vfoot .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
-.voices .f input[type="text"], .voices .f input[type="number"], .voices .f textarea { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 10px; width: 100%; min-width: 0; box-sizing: border-box; }
-.voices .f textarea { resize: vertical; }
+.voices .f input[type="text"], .voices .f input[type="number"], .voices .f textarea { font: inherit; font-size: 13px; color: var(--fg); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 10px; width: 100%; min-width: 0; box-sizing: border-box; }
+.voices .f-ctl > input[type="text"], .voices .f-ctl > input[type="number"] { width: 320px; max-width: 100%; height: 32px; align-self: flex-start; }
+.voices .f textarea { resize: vertical; padding: 8px 10px; min-height: 62px; line-height: 18.85px; }
 .voices fieldset.radios { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .voices fieldset.radios legend { font-weight: 600; font-size: 13px; padding: 0 6px; }
 .voices .opt { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
@@ -66,15 +68,16 @@
 .voices .seat-name { font-weight: 500; overflow-wrap: anywhere; }
 .voices .seat-btns { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
 .voices .addlist { flex-direction: row !important; flex-wrap: wrap; }
-.voices .vfoot { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
-.voices .vfoot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.voices .vfoot { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; }
+.voices .vfoot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.voices .vfoot-row [data-testid="delete"] { margin-left: auto; }
 .voices .saved { color: var(--accent-strong); font-size: 13px; }
 .voices .last-ep-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 .voices .note-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; font-size: 13px; }
 @media (max-width: 760px) {
   .voices .f { grid-template-columns: minmax(0, 1fr); }
   .voices .vgrid { grid-template-columns: minmax(0, 1fr); }
-  .voices .vform { padding: 14px; }
+  .voices .vform { padding: 6px 14px 18px; }
   .voices .seat-btns { margin-left: 0; }
 }
 
