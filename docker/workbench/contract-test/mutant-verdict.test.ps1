@@ -39,5 +39,30 @@ Expect ($runner.Contains('Get-MutantFilterProblem $MutantFilter') -and $runner.C
 $df = Get-Content -Raw (Join-Path $PSScriptRoot '..\Dockerfile')
 $gateLine = ($df -split "`r?`n" | Where-Object { $_ -match '^\s+full\) deno test ' } | Select-Object -First 1)
 Expect (($null -ne $gateLine) -and $gateLine.Contains('src/routes/documents_ref_title_private_test.ts')) 'the Dockerfile test gate (WORKBENCH_TEST_GATE=full) names src/routes/documents_ref_title_private_test.ts'
+# rw-mutant-runner-align round 2: the lab-runner helpers (Get-LabKillVerdict, Get-InitRefusalVerdict) and the runners that use them
+if (-not (Get-Command Get-LabKillVerdict -ErrorAction SilentlyContinue)) { Expect $false 'Get-LabKillVerdict is not defined' } else {
+  $sqlFail = 'jobs owner scope check: FAIL'
+  Expect ((Get-LabKillVerdict $true 2 '' $sqlFail) -eq 'killed') 'lab: a read summary with >= 1 failed case is killed'
+  Expect ((Get-LabKillVerdict $false 0 '' $sqlFail) -eq 'error') 'lab: NO summary (a crash) is an error, not a kill'
+  Expect ((Get-LabKillVerdict $true 0 '' $sqlFail) -eq 'error') 'lab: a summary with 0 failed (the mutant is green) is not a kill'
+  Expect ((Get-LabKillVerdict $false 0 "x`n$sqlFail`ny" $sqlFail) -eq 'killed') 'lab: the SQL check printing its own FAIL line is a kill even with no summary'
+  Expect ((Get-LabKillVerdict $false 0 'jobs owner scope check: PASS' $sqlFail) -eq 'error') 'lab: the SQL check saying PASS is not a kill'
+}
+if (-not (Get-Command Get-InitRefusalVerdict -ErrorAction SilentlyContinue)) { Expect $false 'Get-InitRefusalVerdict is not defined' } else {
+  Expect ((Get-InitRefusalVerdict 0 '' 'refused, nothing changed') -eq 'applied') 'init: exit 0 means the mutant applied (judge it by the tests)'
+  Expect ((Get-InitRefusalVerdict 3 'ERROR refused, nothing changed: drift' 'refused, nothing changed') -eq 'killed') "init: non-zero WITH the migration's own refusal message is a kill"
+  Expect ((Get-InitRefusalVerdict 3 'ERROR syntax error at or near "ELSE"' 'refused, nothing changed') -eq 'error') 'init: non-zero from a SQL syntax error is an error, not a kill'
+  Expect ((Get-InitRefusalVerdict 125 '' 'refused, nothing changed') -eq 'error') 'init: a docker failure (125, no message) is an error'
+}
+$jobsR = Get-Content -Raw (Join-Path $PSScriptRoot 'run-jobs-owner-scope-tests.ps1')
+Expect ($jobsR.Contains('Get-LabKillVerdict $sum.Success') -and -not $jobsR.Contains('-or ($script:fail -gt 0) -or (-not $sum.Success)')) 'run-jobs-owner-scope-tests.ps1 judges a mutant with Get-LabKillVerdict (no longer killed by any failed check or a missing summary)'
+$prR = Get-Content -Raw (Join-Path $PSScriptRoot 'run-personal-reports-lab.ps1')
+Expect ($prR.Contains('Get-InitRefusalVerdict $mi.rc $mi.msg') -and -not $prR.Contains('if ($mi.rc -ne 0) {')) 'run-personal-reports-lab.ps1: an init exit is a kill only with the migration''s own refusal message'
+$upR = Get-Content -Raw (Join-Path $PSScriptRoot 'run-uploads-db-unit.ps1')
+Expect ($upR.Contains('Get-MutantVerdict $rc $unitText') -and $upR.Contains('MUTANT ERROR')) 'run-uploads-db-unit.ps1 -Mutant judges with Get-MutantVerdict (a crash is a MUTANT ERROR, exit 3)'
+$hbR = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\handback-caller-lab\run-handback-caller-lab.ps1')
+Expect ($hbR.Contains('$ml.Count -gt 0 -and -not $same')) 'run-handback-caller-lab.ps1: a lab that printed nothing does not count as differing from green'
+$dxR = Get-Content -Raw (Join-Path $PSScriptRoot 'data-export-mutants.ps1')
+Expect ($dxR.Contains('STALE MUTANT: the text to replace was NOT FOUND')) 'data-export-mutants.ps1 says plainly that a stale mutant''s text was not found'
 if ($bad) { Write-Host "$bad check(s) FAILED"; exit 1 }
 Write-Host 'all checks passed'

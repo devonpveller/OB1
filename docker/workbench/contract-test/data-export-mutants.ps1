@@ -55,7 +55,7 @@ foreach ($m in $mutants) {
   $target = Join-Path (Join-Path $d 'workbench\src') $m.file
   if ($m.file.StartsWith('../')) { $target = Join-Path $d ($m.file.Substring(3)) }
   $text = [System.IO.File]::ReadAllText($target)
-  if (-not $text.Contains($m.find)) { $line = "$($m.id): the mutation target is not in $($m.file) (stale mutant)"; Write-Host $line; $out += $line; $survived++; Remove-Item -Recurse -Force $d; continue }
+  if (-not $text.Contains($m.find)) { $line = "$($m.id): STALE MUTANT: the text to replace was NOT FOUND in $($m.file) (nothing was mutated, so nothing is proven; the mutant's find text needs fixing: a counted problem, the run fails)"; Write-Host $line; $out += $line; $survived++; Remove-Item -Recurse -Force $d; continue }
   [System.IO.File]::WriteAllText($target, $text.Replace($m.find, $m.repl))
   $r = Run-Unit $d
   $failed = ([regex]'(\d+) failed').Match($r.out).Groups[1].Value

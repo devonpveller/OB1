@@ -12,6 +12,22 @@ function Get-MutantVerdict([int]$ExitCode, [string]$Output) {
           else { 'error' }
   [pscustomobject]@{ Kind = $kind; Failed = $failed; Clean = $clean }
 }
+# A lab mutant that is killed by a test summary or by an SQL check (rw-mutant-runner-align round 2). Killed only when a NAMED failing case is
+# counted (the deno summary was read AND says >= 1 failed) or the SQL check printed its own FAIL line. A missing summary, an earlier failed
+# Check, a crash: never a kill. Returns 'killed' or 'error' (a lab runner that gets 'error' prints MUTANT ERROR and fails the run).
+function Get-LabKillVerdict([bool]$SummaryRead, [int]$FailedCount, [string]$SqlCheck, [string]$SqlFailPattern) {
+  if ($SummaryRead -and $FailedCount -ge 1) { return 'killed' }
+  if ($SqlFailPattern -and $SqlCheck -and ($SqlCheck -match $SqlFailPattern)) { return 'killed' }
+  return 'error'
+}
+# A mutated migration (init) that is killed by REFUSING: only the migration's own refusal message counts (e.g. 'refused, nothing changed'),
+# never any non-zero exit (a syntax error in the mutated SQL, a psql or docker failure also exits non-zero and proves nothing).
+# Returns 'applied' (exit 0: judge it by the tests), 'killed' (non-zero AND the message matches) or 'error'.
+function Get-InitRefusalVerdict([int]$ExitCode, [string]$Message, [string]$RefusalPattern) {
+  if ($ExitCode -eq 0) { return 'applied' }
+  if ($RefusalPattern -and $Message -and ($Message -match $RefusalPattern)) { return 'killed' }
+  return 'error'
+}
 # A -MutantFilter that matches no mutant judges zero mutants and the section passes silently (rw-mutant-runner-align, N4). Returns the
 # message to refuse with, or $null when the filter keeps at least one mutant of the file.
 # (The doubled parentheses below enumerate the array on PS 5.1.)

@@ -16,6 +16,7 @@ param(
   [string]$DenoImage = 'denoland/deno:2.3.3'
 )
 $ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # rw-mutant-runner-align: Get-MutantVerdict
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
 $label = "ai-stack.harness.owner=$Id"
 $wb = Split-Path -Parent $PSScriptRoot
@@ -38,10 +39,19 @@ try {
   if ($LASTEXITCODE -ne 0) { Write-Host $out; throw 'slot 610 did not apply' }
   # warm the dependency cache first (the ONLY step with a network: Docker's default bridge, to fetch jsr / npm packages; the database never sees it)
   docker run --rm --label $label -v "${wb}:/src:ro" -v "${cache}:/deno-cache" --tmpfs /app:exec,size=2g -e DENO_DIR=/deno-cache $DenoImage sh -c 'cp -r /src/. /app/ && cd /app && deno cache --frozen src/uploads/sessions_db_test.ts' 2>&1 | Out-Null
-  docker run --rm --network none --label $label -v "${wb}:/src:ro" -v "${cache}:/deno-cache" -v "${sock}:/pgsock" --tmpfs /app:exec,size=2g --tmpfs /tmp:exec,size=1g `
+  $unitOut = docker run --rm --network none --label $label -v "${wb}:/src:ro" -v "${cache}:/deno-cache" -v "${sock}:/pgsock" --tmpfs /app:exec,size=2g --tmpfs /tmp:exec,size=1g `
     -e DENO_DIR=/deno-cache -e UPLOADS_DB_SOCKET=/pgsock -e TMPDIR=/tmp $DenoImage `
     sh -c 'cp -r /src/. /app/ && cd /app && deno test -A --frozen --cached-only src/uploads/sessions_db_test.ts > /tmp/out.txt 2>&1; rc=$?; tail -40 /tmp/out.txt; exit $rc'
   $rc = $LASTEXITCODE
+  $unitText = ($unitOut | Out-String)
+  Write-Host $unitText
+  # rw-mutant-runner-align: with -Mutant the run must go red on a NAMED failing test; a crash (exit non-zero, no failing test) is a MUTANT ERROR (exit 3), not a kill
+  if ($Mutant) {
+    $vd = Get-MutantVerdict $rc $unitText
+    if ($vd.Kind -eq 'error') { Write-Host "MUTANT ERROR $Mutant : the run broke with no failing test (exit $rc); this is not a kill"; $rc = 3 }
+    elseif ($vd.Kind -eq 'killed') { Write-Host "MUTANT $Mutant KILLED by: $($vd.Failed -join ' | ')" }
+    else { Write-Host "MUTANT $Mutant SURVIVED (the run is green)" }
+  }
 } finally {
   docker rm -f $pg 2>$null | Out-Null
   docker volume rm $sock 2>$null | Out-Null

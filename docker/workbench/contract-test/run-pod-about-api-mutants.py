@@ -20,6 +20,9 @@ import json
 import os
 import subprocess
 import sys
+import importlib.util  # rw-mutant-runner-align: the shared kill rule (loaded by path: this runner may run under python -I)
+_spec = importlib.util.spec_from_file_location("mutant_verdict", os.path.join(os.path.dirname(os.path.abspath(__file__)), "mutant_verdict.py"))
+mutant_verdict = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(mutant_verdict)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WB = os.path.dirname(HERE)
@@ -156,7 +159,7 @@ def main():
         clean = "\n".join(ln for ln in out.replace("\x1b", "").splitlines())
         failed = sorted({ln.strip().split(":")[0].split()[-1] for ln in clean.splitlines() if ("=> ./src/contracts/pod_about_test.ts" in ln or "=> ./src/contracts/pod_about_route_test.ts" in ln) and ln.strip().split(":")[0].split()})
         compiled = "TS2" not in out and "error: Type checking failed" not in out
-        if code != 0 and compiled and failed:  # rw-mutant-runner-align: a kill needs a named failing test, not just a non-zero exit
+        if mutant_verdict.judge(code, compiled, failed) == "killed":  # rw-mutant-runner-align: a kill needs a named failing test
             lines.append(f"{mid} KILLED (unit)  by {', '.join(failed) or 'a case'}  - {what}")
         elif code != 0:
             lines.append(f"{mid} ERROR   the run broke with no failing test, or the mutant does not compile (not a kill): {what}")

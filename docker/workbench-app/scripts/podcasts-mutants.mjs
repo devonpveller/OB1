@@ -5,6 +5,7 @@
 // Exit 0 only if EVERY mutant is killed (a test failed) and every file is back as it was.
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { judge, namedFailure } from "./mutant-verdict.mjs";
 
 const D = "src/screens/podcasts/podcasts-data.ts", S = "src/screens/podcasts/Podcasts.tsx", C = "src/screens/podcasts/podcasts.css", F = "e2e/podcasts-fake.mjs";
 export const MUTANTS = [
@@ -68,9 +69,10 @@ if (process.argv[1] && process.argv[1].endsWith("podcasts-mutants.mjs")) {
       writeFileSync(m.file, text);
       const r = run();
       // rw-mutant-runner-align: killed = a non-zero exit AND a named failing test; a crash or a timeout (no failing test) is a MUTANT ERROR, never a kill
-      const named = /(?:FAIL|×)\s+(\S+\.test\.\S+)/.exec((r.stdout ?? "").replace(/\x1b\[[0-9;]*m/g, ""));
-      const killed = r.status !== 0 && !!named;
-      if (r.status !== 0 && !named) { console.log(`MUTANT ERROR ${m.name}: the run broke with no failing test (exit ${r.status}); not a kill`); survived++; continue; }
+      const named = namedFailure((r.stdout ?? "").replace(/\u001b\[[0-9;]*m/g, ""));
+      const verdict = judge(r.status, named);
+      const killed = verdict === "killed";
+      if (verdict === "error") { console.log(`MUTANT ERROR ${m.name}: the run broke with no failing test (exit ${r.status}); not a kill`); survived++; continue; }
       const by = killed ? named[1] : "";
       console.log(`${killed ? "KILLED  " : "SURVIVED"} ${m.name}${killed ? "  (" + by + ")" : ""}`);
       if (!killed) survived++;
