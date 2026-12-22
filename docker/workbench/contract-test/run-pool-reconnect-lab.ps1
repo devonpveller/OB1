@@ -28,11 +28,18 @@ param(
   [string[]]$Overlay = @(),
   [string]$HealthCmd = '',
   [int]$Bound = 30,
+  [string[]]$Phases = @('restart', 'burst', 'inflight'),
+  [string]$BurstSizes = '30,60',
+  [int]$BurstRuns = 3,
+  [int]$InflightCycles = 8,
+  [switch]$Trace,
   [string]$Label = 'run',
   [string]$Out = (Join-Path $env:TEMP 'pool-reconnect-lab-out'),
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b'
 )
 $ErrorActionPreference = 'Continue'
+$Phases = @($Phases | ForEach-Object { $_ -split ',' })   # -File passes -Phases burst,inflight as one string
+$BurstSizeList = @($BurstSizes -split ',' | ForEach-Object { [int]$_ })
 . (Join-Path $Ct 'harness-subnet.ps1')
 $w = Test-HarnessSubnet $Subnet
 if ($w) { Write-Host "REFUSED: $w"; exit 2 }
@@ -174,6 +181,7 @@ try {
     '-e', 'EMBEDDING_API_BASE=http://unreachable.invalid/v1', '-e', 'EXTRACT_URL=http://unreachable.invalid', '-e', 'WIKI_GIT_DIR=/wiki', '-e', 'WIKI_ASSETS_DIR=/wiki/assets',
     '-e', 'CONTRACT_MOUNTS_ROOT=/mounts', '-e', 'RESEARCH_URL=http://unreachable.invalid', '-e', 'RESEARCH_WORKSPACE_KEY=lab',
     '-v', "${SrcDir}:/app/src:ro", '-v', "${Ct}:/ct:ro", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro", '-v', "${vault}:/wiki")
+  if ($Trace) { $wbArgs += @('-e', 'DB_POOL_TRACE=1') }
   foreach ($ov in $Overlay) { $kv = $ov -split '=', 2; $wbArgs += @('-v', "$($kv[0]):/app/src/$($kv[1]):ro") }
   $wbArgs += @($wbTag, 'deno', 'run', '--allow-net', '--allow-env', '--allow-read', '--allow-write', '--allow-run', 'src/main.ts')
   $o = Lab-Docker 120 $wbArgs
@@ -190,6 +198,7 @@ try {
   Check ($st -eq 'healthy') "baseline: container health is healthy ($st)"
   $wbStart = (Dk inspect --format '{{.State.StartedAt}}' $wbc).Trim()
 
+  if ($Phases -contains 'restart') {
   Say '[B] restart 1: docker restart of the database (down for a moment); NO request is sent while it is down, so the pool still holds the old sockets'
   $null = Dk restart -t 10 $db
   $r = Wait-DbReady
@@ -228,6 +237,53 @@ try {
   $st = ''; $t1 = Now
   while ((Secs $t1) -lt 40) { $st = Health-State; if ($st -eq 'healthy') { break }; Start-Sleep -Seconds 1 }
   Check ($st -eq 'healthy') "the container is healthy again after restart 2 (state '$st' after $(Secs $t1)s)"
+  }
+
+  # one burst: N concurrent requests inside the workbench container; returns the parsed JSON (answered/hung/error/maxMs)
+  function Burst([int]$n, [int]$capMs, [string]$kind, [string]$outFile) {
+    $a = @('exec', $wbc, 'env', "N=$n", "CAP=$capMs", "KIND=$kind", 'deno', 'run', '--allow-net', '--allow-env', '/ct/pool-reconnect-burst.js')
+    return (Start-Process -FilePath docker -ArgumentList $a -PassThru -WindowStyle Hidden -RedirectStandardOutput $outFile)
+  }
+  function Burst-Result($proc, [string]$outFile, [int]$waitMs) {
+    $null = $proc.WaitForExit($waitMs)
+    try { return ((Get-Content -Raw $outFile) | ConvertFrom-Json) } catch { return [pscustomobject]@{ n = 0; answered = 0; hung = -1; error = -1; maxMs = 0 } }
+  }
+  if ($Phases -contains 'burst') {
+    Say "[F] more concurrent requests than pool slots across an outage: sizes $($BurstSizeList -join ',') x $BurstRuns runs (the database is stopped; started 5 s into the burst)"
+    foreach ($n in $BurstSizeList) {
+      for ($run = 1; $run -le $BurstRuns; $run++) {
+        $null = Dk stop -t 10 $db
+        $of = Join-Path $env:TEMP "$Pfx-burst-$n-$run.json"
+        $bp = Burst $n 45000 'mix' $of
+        Start-Sleep -Seconds 5
+        $null = Dk start $db
+        $res = Burst-Result $bp $of 60000
+        Say "    burst $n run ${run}: answered=$($res.answered) hung=$($res.hung) error=$($res.error) maxMs=$($res.maxMs)"
+        Check ($res.n -eq $n -and $res.hung -eq 0 -and $res.maxMs -lt 25000) "burst of $n (run $run): every request answered, none hung, the last in $($res.maxMs) ms (< 25000)"
+        $r = Wait-DbReady
+        $null = Measure-Recovery "burst $n run $run"
+      }
+    }
+  }
+  if ($Phases -contains 'inflight') {
+    Say "[G] one request in flight at the moment the database stops, $InflightCycles cycles (the timing varies: 6 ms in some runs, a hang in others)"
+    $ms = @()
+    for ($cy = 1; $cy -le $InflightCycles; $cy++) {
+      $pr = Start-Process -FilePath docker -ArgumentList @('stop', '-t', '10', $db) -PassThru -WindowStyle Hidden
+      Start-Sleep -Milliseconds (($cy % 8) * 400)
+      # the same three sequential requests the restart phase sends (health, a pool read, a contract read), each capped at 30 s
+      $inflight = Probe 30000
+      $res = [pscustomobject]@{ hung = @($inflight.h, $inflight.n, $inflight.s | Where-Object { $_.s -eq 0 }).Count; maxMs = [Math]::Max([Math]::Max([int]$inflight.h.ms, [int]$inflight.n.ms), [int]$inflight.s.ms) }
+      $ms += [int]$res.maxMs
+      Say "    cycle ${cy}: $(Probe-Line $inflight)"
+      Check ($res.hung -eq 0 -and $res.maxMs -lt 25000) "in-flight cycle $cy answered in $($res.maxMs) ms (< 25000, not hung)"
+      $null = $pr.WaitForExit(60000)
+      $null = Dk start $db
+      $null = Wait-DbReady
+      $null = Measure-Recovery "inflight cycle $cy"
+    }
+    Say "    in-flight times (ms): $($ms -join ', ')"
+  }
 
   Say '[D] no workbench restart'
   $wbStart2 = (Dk inspect --format '{{.State.StartedAt}}' $wbc).Trim()
@@ -235,6 +291,7 @@ try {
   Check ($wbStart -eq $wbStart2 -and $rcount -eq "0") "the workbench container was never restarted (StartedAt unchanged, RestartCount $rcount)"
 } finally {
   Say '[E] teardown'
+  if ($Trace) { [System.IO.File]::WriteAllText((Join-Path $Out "pool-reconnect-$Label-wb.log"), ((Dk logs $wbc) | Out-String)) }
   [System.IO.File]::WriteAllText((Join-Path $Out "pool-reconnect-$Label.log"), (($script:log -join "`n") -replace [regex]::Escape($key), '<key>' -replace [regex]::Escape($pw), '<pw>'))
   foreach ($c in @($script:made.containers | Sort-Object -Descending)) { $null = Dk rm -f -v $c }
   if ($script:made.net) { $null = Dk network rm $net }

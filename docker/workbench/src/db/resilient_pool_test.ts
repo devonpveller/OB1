@@ -3,7 +3,7 @@
 // says `connected`, and a pop() whose reconnect fails drops the client for good.
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { PostgresError } from "postgres";
-import { isConnectionBroken, ResilientPool } from "./resilient_pool.ts";
+import { CONNECT_BOUND_MS, isConnectionBroken, ResilientPool } from "./resilient_pool.ts";
 import { dbHealthy } from "./pool.ts";
 
 type FakeClient = {
@@ -112,7 +112,9 @@ Deno.test("a client borrowed by a request in flight when its generation is retir
 Deno.test("isConnectionBroken", () => {
   assert(isConnectionBroken(new Error("x")));
   assert(isConnectionBroken(pgErr("FATAL", "57P01")));
-  assert(isConnectionBroken(pgErr("ERROR", "08006")));
+  assert(!isConnectionBroken(pgErr("ERROR", "08P01")), "08P01 is how Postgres answers a wrong argument count: an answered ERROR keeps its connection");
+  assert(!isConnectionBroken(pgErr("ERROR", "08006")), "an answered ERROR keeps its connection whatever its code");
+  assert(isConnectionBroken(pgErr("PANIC", "XX000")));
   assert(!isConnectionBroken(pgErr("ERROR", "23505")));
   assert(!isConnectionBroken(pgErr("ERROR", "42601")));
 });
@@ -142,4 +144,134 @@ Deno.test("ResilientPool over the real driver: refused connects keep being refus
   const pool = new ResilientPool(() => new Pool(closedPort, 3, true));
   for (let i = 0; i < 5; i++) assertEquals(await within(5000, pool.connect()), "answered", `connect ${i + 1} answers`);
   assertEquals(pool.generations, 6);
+});
+
+// ---- fix round 1 (test 1 D1/D2): callers queued beyond the pool size, and a connect() that never answers ----
+// A fake that behaves like the library's pool where it matters: `size` slots, callers beyond them wait in ITS queue until a client is released,
+// and a connect that fails while the database is down loses its slot for good.
+function libraryLikeWorld(size: number) {
+  const w = { dbUp: true, hang: false, pools: 0, made: [] as FakeClient[], late: [] as (() => void)[] };
+  const factory = () => {
+    w.pools++;
+    const stack: (FakeClient | null)[] = Array.from({ length: size }, () => null);
+    const queue: ((c: FakeClient | null) => void)[] = [];
+    const make = (): FakeClient => {
+      const f: FakeClient = {
+        id: w.made.length + 1, ended: 0, released: 0, failWith: null,
+        queryObject: (sql: string) => f.failWith ? Promise.reject(f.failWith) : Promise.resolve({ rows: [{ sql }] }),
+        queryArray: (sql: string) => f.failWith ? Promise.reject(f.failWith) : Promise.resolve({ rows: [[sql]] }),
+        end: () => { f.ended++; return Promise.resolve(); },
+        release: () => { f.released++; const q = queue.shift(); if (q) q(f); else stack.push(f); },
+      };
+      w.made.push(f);
+      return f;
+    };
+    return {
+      connect: async () => {
+        const got = stack.length ? stack.pop()! : await new Promise<FakeClient | null>((res) => queue.push(res));
+        if (!w.dbUp) throw new Error("connection refused"); // the slot is NOT pushed back: lost
+        if (w.hang) return await new Promise<never>((_, rej) => w.late.push(() => rej(new Error("never"))));
+        return (got ?? make()) as unknown as import("postgres").PoolClient;
+      },
+    };
+  };
+  return { w, factory };
+}
+const settle = (p: Promise<unknown>) => p.then(() => "ok" as const, () => "err" as const);
+
+Deno.test("D1: callers queued beyond the pool size are ALL answered across an outage (3, 8 and 30 callers on a pool of 3, 8)", async () => {
+  for (const [size, callers] of [[3, 10], [8, 30], [8, 60]]) {
+    const { w, factory } = libraryLikeWorld(size);
+    const pool = new ResilientPool(factory, size, { connectBoundMs: 2000 });
+    w.dbUp = false;
+    const during = Array.from({ length: callers }, () => settle(pool.connect()));
+    setTimeout(() => { w.dbUp = true; }, 100); // the database is back 100 ms in; callers still queued then must still be answered
+    const answers = await Promise.race([Promise.all(during), new Promise<"hung">((r) => setTimeout(() => r("hung"), 4000))]);
+    assert(answers !== "hung", `${callers} callers on ${size} slots: all answered, none left on a retired generation`);
+    w.dbUp = true;
+    // after the outage the pool serves a burst larger than its size, each borrower releasing when done
+    const after = await Promise.all(Array.from({ length: callers }, async () => { const c = await pool.connect(); await c.queryObject("SELECT 1"); c.release(); return "ok"; }));
+    assertEquals(after.length, callers);
+    assertEquals(pool.waiting, 0);
+  }
+});
+
+Deno.test("D1: the permit queue is FIFO and every waiter gets a client as borrowers release", async () => {
+  const { factory } = libraryLikeWorld(2);
+  const pool = new ResilientPool(factory, 2, { connectBoundMs: 2000 });
+  const order: number[] = [];
+  const run = async (i: number) => { const c = await pool.connect(); order.push(i); await new Promise((r) => setTimeout(r, 5)); c.release(); };
+  await Promise.all([0, 1, 2, 3, 4, 5].map(run));
+  assertEquals(order.length, 6);
+  assertEquals(order.slice(0, 2).sort(), [0, 1], "the first two borrow at once");
+  assertEquals(order.slice(2), [2, 3, 4, 5], "the rest in arrival order");
+});
+
+Deno.test("connect() has a named upper bound: a caller with no permit is rejected, and the permit is not lost", async () => {
+  const { factory } = libraryLikeWorld(1);
+  const pool = new ResilientPool(factory, 1, { connectBoundMs: 80 });
+  const held = await pool.connect();
+  const t0 = Date.now();
+  await assertRejects(() => pool.connect(), Error, "no connection free within 80 ms");
+  assert(Date.now() - t0 < 1000);
+  assertEquals(pool.waiting, 0, "a rejected waiter leaves the queue");
+  held.release();
+  const again = await pool.connect(); // the permit came back
+  again.release();
+});
+
+Deno.test("connect() has a named upper bound: a connect that never answers is rejected; a client arriving after that is closed, not leaked", async () => {
+  const { w, factory } = libraryLikeWorld(2);
+  const pool = new ResilientPool(factory, 2, { connectBoundMs: 80 });
+  // a connect that answers late: the fake resolves it after the caller gave up
+  let late!: (c: unknown) => void;
+  const lateClient = { ended: 0, released: 0, end() { this.ended++; return Promise.resolve(); }, release() { this.released++; }, queryObject: () => Promise.resolve({ rows: [] }), queryArray: () => Promise.resolve({ rows: [] }) };
+  const slow = new ResilientPool(() => ({ connect: () => new Promise((res) => { late = res as (c: unknown) => void; }) as never }), 2, { connectBoundMs: 80 });
+  await assertRejects(() => slow.connect(), Error, "did not answer within 80 ms");
+  assertEquals(slow.generations, 2, "a connect that did not answer retires its generation");
+  late(lateClient);
+  await new Promise((r) => setTimeout(r, 20));
+  assertEquals(lateClient.ended, 1, "the late client is closed");
+  assertEquals(lateClient.released, 1, "and handed back, not leaked");
+  void w; void pool;
+});
+
+Deno.test("a release() twice does not hand out two permits", async () => {
+  const { factory } = libraryLikeWorld(1);
+  const pool = new ResilientPool(factory, 1, { connectBoundMs: 80 });
+  const a = await pool.connect();
+  a.release();
+  a.release();
+  const b = await pool.connect();
+  await assertRejects(() => pool.connect(), Error, "no connection free");
+  b.release();
+});
+
+// D2 candidate (b), against the REAL driver: a database that is shutting down can accept the TCP connection and never answer the startup
+// message (the kernel completes the handshake, the postmaster no longer forks backends). The library has no connect timeout, so connect() waits
+// until the peer goes away. The lab sees it as one request with no answer for as long as the container takes to stop.
+Deno.test("D2: a server that accepts the connection and never answers: connect() is rejected at the bound", async () => {
+  const srv = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+  const port = (srv.addr as Deno.NetAddr).port;
+  const held: Deno.Conn[] = [];
+  (async () => { try { for await (const c of srv) held.push(c); } catch { /* closed */ } })();
+  try {
+    const params = { hostname: "127.0.0.1", port, database: "x", user: "x", password: "x" };
+    // the library alone: no answer for as long as the peer keeps the socket open
+    assertEquals(await within(1200, new Pool(params, 2, true).connect()), "hung", "PIN: the library's connect() has no timeout");
+    const pool = new ResilientPool(() => new Pool(params, 2, true), 2, { connectBoundMs: 400 });
+    const t0 = Date.now();
+    await assertRejects(() => pool.connect(), Error, "did not answer within 400 ms");
+    assert(Date.now() - t0 < 1500, "rejected at the bound");
+    // eight callers on a pool of 2: every one is answered (rejected) within about the bound times the waves, none left waiting
+    const many = Array.from({ length: 8 }, () => within(8000, pool.connect()));
+    assertEquals((await Promise.all(many)).filter((x) => x === "hung").length, 0);
+  } finally {
+    srv.close();
+    for (const c of held) { try { c.close(); } catch { /* closed */ } }
+  }
+});
+
+Deno.test("the production connect bound is named and under the 25 s an in-flight request may take (anchor, amended 2026-12-21)", () => {
+  assert(CONNECT_BOUND_MS > 0 && CONNECT_BOUND_MS <= 20_000, `CONNECT_BOUND_MS=${CONNECT_BOUND_MS}`);
 });

@@ -22,7 +22,10 @@ export const pool = new ResilientPool(() =>
     },
     config.db.poolSize,
     true,
-  )
+  ),
+  config.db.poolSize,
+  // DB_POOL_TRACE=1 logs pool events (connect waits, failures, retirements) with a timestamp: how a hung request is told from a slow one
+  Deno.env.get("DB_POOL_TRACE") === "1" ? { trace: (m: string) => console.log(`[pool ${new Date().toISOString()}] ${m}`) } : {},
 );
 
 // Run `fn` inside a single BEGIN/COMMIT; ROLLBACK on any throw so a
