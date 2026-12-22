@@ -27,7 +27,7 @@ $mutants = @(
   @('M7 references runner: Save-Full back to a hand-kept list', 'references', 'function Save-Full([string]$name, [string]$text) { Write-LabFullLog $fullDir $name $text }', 'function Save-Full([string]$name, [string]$text) { foreach ($sec in @($pw, $appPw, $key, $fsKey)) { if ($sec) { $text = $text.Replace($sec, ''***'') } }; [System.IO.File]::AppendAllText((Join-Path $fullDir $name), $text + "`n") }'),
   @('M8 references runner: the end-of-run scan removed', 'references', '$null = Assert-LabLogsClean @($fullDir, $Evidence)', ''),
   @('M9 contract runner: Save writes raw text to the staging directory', 'contract', '  Write-LabLog $evStage $name $text', '  [System.IO.File]::WriteAllText((Join-Path $evStage $name), $text, (New-Object System.Text.UTF8Encoding $false))'),
-  @('M10 contract runner: the end-of-run scan removed', 'contract', '$null = Assert-LabLogsClean @($Evidence)', ''),
+  @('M10 contract runner: the end-of-run scan removed', 'contract', '$null = Assert-LabLogsClean @($Evidence, $rawDir)', ''),
   @('M11 the PASSWORD-literal shape made case-sensitive', 'helper', '(?i:\bPASSWORD\s+)', '\bPASSWORD\s+'),
   @('M12 the bearer shape made case-sensitive', 'helper', '(?i:\bbearer\s+)', '\bbearer\s+'),
   @('M13 the x-brain-key shape made case-sensitive', 'helper', '(?i:x-brain-key)', 'x-brain-key'),
@@ -38,13 +38,13 @@ $mutants = @(
   @('M18 the scan no longer joins part files (a value split across parts goes unseen)', 'helper', 'foreach ($s in $secrets) { if ($joined.Contains($s))', 'foreach ($s in @()) { if ($joined.Contains($s))'),
   @('M19 D2: SaveParts splits before it masks', 'contract', '$plain = Protect-LabText ([regex]::Replace($text, "$([char]27)\[[0-9;]*m", ''''))', '$plain = [regex]::Replace($text, "$([char]27)\[[0-9;]*m", '''')'),
   @('M20 D1: a generated key made without the helper (unregistered)', 'contract', '$kAo = New-LabSecret ''RESEARCH_E2E_AO_KEY'' 32 hex', '$kAo = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })'),
-  @('M21 D3: the raw mutant log written without the mask', 'contract', 'Write-LabLog (Split-Path -Parent $rawPath) (Split-Path -Leaf $rawPath) $vd.Clean', '[System.IO.File]::WriteAllText($rawPath, $vd.Clean, (New-Object System.Text.UTF8Encoding $false))'),
+  @('M21 D3: the raw mutant log written without the mask', 'contract', 'Write-LabLog $rawDir (Split-Path -Leaf $rawPath) $vd.Clean', '[System.IO.File]::WriteAllText($rawPath, $vd.Clean, (New-Object System.Text.UTF8Encoding $false))'),
   @('M22 references Snap-Engine writes the full log raw', 'references', 'Save-Full ''engine-snapshots.log'' ("== $(Get-Date -Format o) $when', '[System.IO.File]::AppendAllText((Join-Path $fullDir ''engine-snapshots.log''), "== $(Get-Date -Format o) $when'),
   @('M23 Use-ObWorkbenchRole generates the role password without the helper', 'role', 'New-LabSecret ''DB_PASSWORD (ob_workbench)'' 24 } else', '-join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }) } else'),
   @('M24 a hand-kept -replace of a key comes back in the contract runner', 'contract', "  Save 'dredd.log' `$o`n", "  Save 'dredd.log' (`$o -replace `$key, '***')`n"),
   @('M25 a registered role password generated plainly in the contract runner', 'contract', '$appPw = New-LabSecret ''DB_PASSWORD (ob_app_memory)'' 24', '$appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })')
   @('G1 the references scan drops the full-logs directory', 'references', '$null = Assert-LabLogsClean @($fullDir, $Evidence)', '$null = Assert-LabLogsClean @($Evidence)'),
-  @('G2 the contract scan looks at the staging directory instead of the evidence directory', 'contract', '$null = Assert-LabLogsClean @($Evidence)', '$null = Assert-LabLogsClean @($evStage)'),
+  @('G2 the contract scan looks at the staging directory instead of the evidence directory', 'contract', '$null = Assert-LabLogsClean @($Evidence, $rawDir)', '$null = Assert-LabLogsClean @($evStage, $rawDir)'),
   @('G3 the scan skips hidden files (no -Force)', 'helper', 'Get-ChildItem -LiteralPath $d -Recurse -File -Force', 'Get-ChildItem -LiteralPath $d -Recurse -File'),
   @('G11 Write-LabFullLog writes the raw text when the masked write fails', 'helper', 'catch { $script:LabWriteErrors++ }', 'catch { [System.IO.File]::AppendAllText((Join-Path $Dir $Name), $Text) }'),
   @('G12 the aim proof is switched off (it always reports every canary found)', 'helper', '$aim = Invoke-LabScanAim $Dirs $Extra', '$aim = @{ Dirs = 1; Missed = 0 }'),
@@ -67,12 +67,30 @@ $mutants = @(
   @('P6 planted: > to a Join-Path target', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n`"x`" > (Join-Path `$Evidence 'a.log')"),
   @('P7 planted: | tee to a path', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n`"x`" | tee C:\t\a.log"),
   @('P8 planted: Start-Transcript', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`nStart-Transcript -Path C:\t\x.log"),
-  @('P9 planted: a second copy of an allowed statement (over-count)', 'references', 'Copy-Item $vaultPre $vaultPost -Recurse', "Copy-Item `$vaultPre `$vaultPost -Recurse`n  Copy-Item `$vaultPre `$vaultPost -Recurse")
+  @('P9 planted: a second copy of an allowed statement (over-count)', 'references', 'Copy-Item $vaultPre $vaultPost -Recurse', "Copy-Item `$vaultPre `$vaultPost -Recurse`n  Copy-Item `$vaultPre `$vaultPost -Recurse"),
+  @('N1 guard: native programs are not hits (git archive, cmd, powershell, python ...)', 'guard', "if (-not `$judged) { Add-Hit `$n 'native' }", ""),
+  @('N2 guard: cmd is treated as a harmless program', 'guard', "if (`$leaf -in @('cmd')) { `$judged = `$false }", "if (`$leaf -in @('cmd')) { `$judged = `$true }"),
+  @('N3 guard: git archive is on the harmless list', 'guard', "'merge-base', 'describe')", "'merge-base', 'describe', 'archive')"),
+  @('N4 guard: dot-sourced helpers are not followed', 'guard', '      $queue.Enqueue([System.IO.Path]::GetFullPath($target))', ''),
+  @('N5 guard: an unresolvable dot-source is tolerated', 'guard', '[void]$fail.Add("unresolved dot-source in', '$null = ("unresolved dot-source in'),
+  @('N6 guard: a dot-sourced file that is missing is tolerated', 'guard', '[void]$fail.Add("dot-sourced file not found in', '$null = ("dot-sourced file not found in'),
+  @('N7 the canaries are not removed after the aim proof', 'helper', 'foreach ($c in $canaries) { if (Test-Path -LiteralPath $c.File) {', 'foreach ($c in @()) { if (Test-Path -LiteralPath $c.File) {'),
+  @('N8 guard: docker cp to a C:/ destination is read as a container path again', 'guard', '[A-Za-z0-9_.-]{2,}):[/~A-Za-z]', '[A-Za-z0-9_.-]+):[/~A-Za-z]'),
+  @('N9 guard: Rename-Item, Compress-Archive and Export-* are not write commands', 'guard', '|Rename-Item|Compress-Archive|Expand-Archive|Export-[A-Za-z]+|Set-Item)$', '|Expand-Archive|Set-Item)$'),
+  @('N10 the contract raw log goes back to %TEMP% itself', 'contract', 'Write-LabLog $rawDir (Split-Path -Leaf $rawPath) $vd.Clean', 'Write-LabLog $env:TEMP (Split-Path -Leaf $rawPath) $vd.Clean'),
+  @('N11 the contract scan drops the raw-log folder', 'contract', '$null = Assert-LabLogsClean @($Evidence, $rawDir)', '$null = Assert-LabLogsClean @($Evidence)'),
+  @('Q1 planted: a dot-sourced helper that writes a secret', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n. (Join-Path `$PSScriptRoot 'planted-helper.ps1')", @{ name = 'planted-helper.ps1'; content = '[System.IO.File]::WriteAllText($p, $secret)' }),
+  @('Q2 planted: a dot-source that cannot be resolved statically', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n. `$somewhere"),
+  @('Q3 planted: a second git archive (over-count of an allowed native call)', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n& git -C `$ob1 archive --format=zip -o `$baseZip `$BaseSha docker/workbench"),
+  @('Q4 planted: cmd /c writes a file', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n& cmd /c `"echo x > y`""),
+  @('Q5 planted: python writes a file', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n& python x.py"),
+  @('Q6 planted: git clone', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n& git clone `$a `$b")
 )
 $n = 0
 foreach ($m in $mutants) {
   $n++
   $d = Join-Path $root "m$n"; New-Item -ItemType Directory -Force $d | Out-Null
+  Copy-Item (Join-Path $ct '*.ps1') $d   # the closure of dot-sourced helpers must resolve inside the scratch directory
   $h = $helperSrc; $r = $refSrc; $c = $conSrc; $ro = $roleSrc; $gd = $guardSrc
   $target = switch ($m[1]) { 'helper' { 'h' } 'references' { 'r' } 'contract' { 'c' } 'role' { 'ro' } 'guard' { 'gd' } }
   $text = Get-Variable -Name $target -ValueOnly
@@ -81,6 +99,7 @@ foreach ($m in $mutants) {
   $text = $text.Substring(0, $idx) + $m[3] + $text.Substring($idx + $m[2].Length)
   Set-Variable -Name $target -Value $text
   Write-Lf (Join-Path $d 'lab-secrets.ps1') $h; Write-Lf (Join-Path $d 'run-references-tests.ps1') $r; Write-Lf (Join-Path $d 'run-contract-tests.ps1') $c; Write-Lf (Join-Path $d 'ob-workbench-role.ps1') $ro; Write-Lf (Join-Path $d 'lab-secrets-guard.ps1') $gd
+  if ($m.Count -ge 5) { Write-Lf (Join-Path $d $m[4].name) $m[4].content }
   $ErrorActionPreference = 'Continue'
   $o = & powershell -NoProfile -File (Join-Path $ct 'lab-secrets.test.ps1') -Helper (Join-Path $d 'lab-secrets.ps1') -Dir $d -Guard (Join-Path $d 'lab-secrets-guard.ps1') 2>&1 | Out-String
   $ErrorActionPreference = 'Stop'

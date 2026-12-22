@@ -143,25 +143,30 @@ function Find-LabSecretHits([string[]]$Dirs, [string[]]$Extra = @()) {
 # sub-directory) into every directory the writers used (the registry above, existing ones only), then the scan runs over $ScanDirs and must report
 # every canary by value. The canaries are removed and unregistered before the real scan. Returns @{ Dirs; Missed } (Missed = canaries not reported).
 function Invoke-LabScanAim([string[]]$ScanDirs, [string[]]$Extra = @()) {
-  $canaries = @(); $subs = @(); $names = @()
-  foreach ($d in @($script:LabLogDirs.Keys)) {
-    if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
-    $sub = Join-Path $d '.labcanary-dir'
-    New-Item -ItemType Directory -Force $sub | Out-Null; $subs += $sub
-    foreach ($f in @((Join-Path $d '.labcanary-root.log'), (Join-Path $sub 'canary.log'))) {
-      $v = New-LabSecret 'CANARY' 24; $names += $v
-      [System.IO.File]::WriteAllText($f, "canary line $v end`n")
-      [System.IO.File]::SetAttributes($f, [System.IO.FileAttributes]::Hidden)
-      $canaries += @{ File = [System.IO.Path]::GetFullPath($f); Dir = $d }
+  $canaries = @(); $subs = @(); $names = @(); $missed = @(); $left = 0
+  try {
+    foreach ($d in @($script:LabLogDirs.Keys)) {
+      if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
+      $sub = Join-Path $d '.labcanary-dir'
+      New-Item -ItemType Directory -Force $sub | Out-Null; $subs += $sub
+      foreach ($f in @((Join-Path $d '.labcanary-root.log'), (Join-Path $sub 'canary.log'))) {
+        $v = New-LabSecret 'CANARY' 24; $names += $v
+        [System.IO.File]::WriteAllText($f, "canary line $v end`n")
+        [System.IO.File]::SetAttributes($f, [System.IO.FileAttributes]::Hidden)
+        $canaries += @{ File = [System.IO.Path]::GetFullPath($f); Dir = $d }
+      }
     }
+    $hits = @(Find-LabSecretHits $ScanDirs $Extra)
+    $seen = @($hits | Where-Object { $_.Rule -eq 'value' } | ForEach-Object { [System.IO.Path]::GetFullPath($_.File) })
+    $missed = @($canaries | Where-Object { $seen -notcontains $_.File })
+  } finally {
+    # whatever happened above, the canaries are removed and unregistered; then it is CHECKED that they are gone (a leftover fails the run)
+    foreach ($c in $canaries) { if (Test-Path -LiteralPath $c.File) { [System.IO.File]::SetAttributes($c.File, [System.IO.FileAttributes]::Normal); Remove-Item -LiteralPath $c.File -Force -ErrorAction SilentlyContinue } }
+    foreach ($sd in $subs) { Remove-Item -LiteralPath $sd -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($v in $names) { [void]$script:LabSecrets.Remove($v) }
+    $left = @($canaries | Where-Object { Test-Path -LiteralPath $_.File }).Count + @($subs | Where-Object { Test-Path -LiteralPath $_ }).Count
   }
-  $hits = @(Find-LabSecretHits $ScanDirs $Extra)
-  $seen = @($hits | Where-Object { $_.Rule -eq 'value' } | ForEach-Object { [System.IO.Path]::GetFullPath($_.File) })
-  $missed = @($canaries | Where-Object { $seen -notcontains $_.File })
-  foreach ($c in $canaries) { [System.IO.File]::SetAttributes($c.File, [System.IO.FileAttributes]::Normal); Remove-Item -LiteralPath $c.File -Force -ErrorAction SilentlyContinue }
-  foreach ($sd in $subs) { Remove-Item -LiteralPath $sd -Recurse -Force -ErrorAction SilentlyContinue }
-  foreach ($v in $names) { [void]$script:LabSecrets.Remove($v) }
-  return @{ Dirs = @($canaries | ForEach-Object { $_.Dir } | Sort-Object -Unique).Count; Missed = $missed.Count }
+  return @{ Dirs = @($canaries | ForEach-Object { $_.Dir } | Sort-Object -Unique).Count; Missed = $missed.Count; Left = $left }
 }
 
 # End of run: first the aim proof (a canary in every log directory must be seen by the scan, else the run FAILS), then the real scan; a hit
@@ -169,6 +174,7 @@ function Invoke-LabScanAim([string[]]$ScanDirs, [string[]]$Extra = @()) {
 function Assert-LabLogsClean([string[]]$Dirs, [string[]]$Extra = @()) {
   $aim = Invoke-LabScanAim $Dirs $Extra
   Check ($script:LabLogDirs.Count -gt 0 -and $aim.Dirs -gt 0 -and $aim.Missed -eq 0) "secret scan aim: a canary secret planted in every log directory the writers used ($($aim.Dirs) existing of $($script:LabLogDirs.Count) registered) was found by the scan ($($aim.Missed) missed)"
+  Check ($aim.Left -eq 0) "secret scan aim: the canaries were removed again ($($aim.Left) left behind)"
   Check ($script:LabWriteErrors -eq 0) "secret scan: every full-log write succeeded ($($script:LabWriteErrors) failed)"
   $h = @(Find-LabSecretHits $Dirs $Extra)
   foreach ($x in $h) { Write-Host "    secret scan: $($x.File):$($x.Line) rule=$($x.Rule)" }

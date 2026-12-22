@@ -21,7 +21,7 @@ function Resolve-LabGuardCommand([string]$Name) {
   return $Name
 }
 
-function Get-LabGuardHits([string]$Path) {
+function Get-LabGuardHits([string]$Path, [hashtable]$KnownFunctions = @{}) {
   $tokens = $null; $errs = $null
   $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errs)
   if ($errs -and $errs.Count) { throw "the guard could not parse ${Path}: $($errs[0].Message)" }
@@ -67,6 +67,25 @@ function Get-LabGuardHits([string]$Path) {
           if ($t -match $ioTypes -and $t -notmatch 'FileSystem') { Add-Hit $n 'write-dotnet' }
         }
       }
+      # A NATIVE program (not a Verb-Noun cmdlet/function style name, not a function the closure defines, not a keyword): DENY BY DEFAULT, unless it is one of a
+      # short list judged not to write files - git with a read-only subcommand, docker with a read-only subcommand. cmd / cmd.exe always count.
+      # (a command named by an expression, `& $x`, has no static name: a stated limit)
+      if ($name -and $name -notmatch '^[A-Za-z]+-[A-Za-z0-9]+$' -and -not $KnownFunctions.ContainsKey($name) -and $name -ne 'Dk') {
+        $leaf = ($name -replace '\.exe$', '')
+        $sub = ''
+        $skipNext = $false
+        foreach ($el in @($els | Select-Object -Skip 1)) {
+          if ($skipNext) { $skipNext = $false; continue }
+          if ($el -is [System.Management.Automation.Language.CommandParameterAst]) { if ($el.ParameterName -in @('C', 'c', 'git-dir', 'work-tree')) { $skipNext = $true }; continue }
+          if ($el -is [System.Management.Automation.Language.VariableExpressionAst] -and $el.Splatted) { continue }
+          $sub = $el.Extent.Text.Trim("'", '"'); break
+        }
+        $okGit = @('rev-parse', 'show', 'status', 'diff', 'log', 'ls-files', 'ls-tree', 'cat-file', 'merge-base', 'describe')
+        $okDocker = @('ps', 'inspect', 'logs', 'images', 'image', 'network', 'volume', 'version', 'info', 'port', 'top', 'stats', 'history', 'exec', 'ls', 'pull')
+        $judged = ($leaf -eq 'git' -and $sub -in $okGit) -or ($leaf -eq 'docker' -and $sub -in $okDocker -and $sub -ne '')
+        if ($leaf -in @('cmd')) { $judged = $false }
+        if (-not $judged) { Add-Hit $n 'native' }
+      }
       if ($name -in @('docker', 'Dk')) {
         $pos = @($els | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })
         $splat = @($els | Where-Object { $_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted })
@@ -77,7 +96,7 @@ function Get-LabGuardHits([string]$Path) {
           if ($args2.Count -ge 2) {
             $dest = $args2[$args2.Count - 1].Extent.Text
             # a container destination reads  "<name>:/path"  /  "${name}:/path"  /  "$($x):/path"; anything else is a host path
-            if ($dest -notmatch '^["'']?(\$\{[^}]+\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*|[A-Za-z0-9_.-]+):[/~A-Za-z]') { Add-Hit $n 'docker-cp-host' }
+            if ($dest -notmatch '^["'']?(\$\{[^}]+\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*|[A-Za-z0-9_.-]{2,}):[/~A-Za-z]') { Add-Hit $n 'docker-cp-host' }
           } else { Add-Hit $n 'docker-cp-host' }
         }
       }
@@ -101,4 +120,47 @@ function Get-LabGuardHits([string]$Path) {
     }
   }
   return $hits.ToArray()
+}
+
+# Every script a script dot-sources, followed to helpers of helpers. A dot-source is resolved statically: `. (Join-Path $PSScriptRoot 'x.ps1')`, or Join-Path with a
+# variable assigned `$PSScriptRoot` in the same file, or a plain string path. Anything else (or a missing file) is a FAILURE of its own. Returns
+# @{ Files = @(paths, root first); Failures = @(text); Functions = @{ name = 1 } } and parses each file once.
+function Get-LabGuardClosure([string[]]$Roots) {
+  $files = New-Object System.Collections.ArrayList; $fail = New-Object System.Collections.ArrayList; $funcs = @{}
+  $queue = New-Object System.Collections.Queue
+  foreach ($r in $Roots) { $queue.Enqueue([System.IO.Path]::GetFullPath($r)) }
+  $seen = @{}
+  while ($queue.Count) {
+    $p = $queue.Dequeue()
+    if ($seen.ContainsKey($p.ToLower())) { continue }
+    $seen[$p.ToLower()] = 1; [void]$files.Add($p)
+    $tokens = $null; $errs = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$tokens, [ref]$errs)
+    if ($errs -and $errs.Count) { [void]$fail.Add("could not parse ${p}: $($errs[0].Message)"); continue }
+    foreach ($fd in $ast.FindAll([Func[System.Management.Automation.Language.Ast, bool]]{ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $funcs[$fd.Name] = 1 }
+    $rootVars = @{ 'PSScriptRoot' = 1 }
+    foreach ($as in $ast.FindAll([Func[System.Management.Automation.Language.Ast, bool]]{ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
+      if ($as.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $as.Right.Extent.Text -eq '$PSScriptRoot') { $rootVars[$as.Left.VariablePath.UserPath] = 1 }
+    }
+    $dir = Split-Path -Parent $p
+    foreach ($c in $ast.FindAll([Func[System.Management.Automation.Language.Ast, bool]]{ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+      if ($c.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Dot) { continue }
+      $e = $c.CommandElements[0]; $target = $null
+      if ($e -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $target = $e.Value }
+      elseif ($e -is [System.Management.Automation.Language.ParenExpressionAst]) {
+        $inner = @($e.Pipeline.PipelineElements)
+        if ($inner.Count -eq 1 -and $inner[0] -is [System.Management.Automation.Language.CommandExpressionAst]) { $ex = $inner[0].Expression } else { $ex = $null }
+        $jc = if ($inner.Count -eq 1 -and $inner[0] -is [System.Management.Automation.Language.CommandAst]) { $inner[0] } else { $null }
+        if ($jc -and $jc.GetCommandName() -eq 'Join-Path' -and $jc.CommandElements.Count -eq 3) {
+          $a1 = $jc.CommandElements[1]; $a2 = $jc.CommandElements[2]
+          if ($a1 -is [System.Management.Automation.Language.VariableExpressionAst] -and $rootVars.ContainsKey($a1.VariablePath.UserPath) -and $a2 -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $target = Join-Path $dir $a2.Value }
+        }
+      }
+      if (-not $target) { [void]$fail.Add("unresolved dot-source in $([System.IO.Path]::GetFileName($p)): $(Get-LabGuardNormalText $c.Extent.Text)"); continue }
+      if (-not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $dir $target }
+      if (-not (Test-Path -LiteralPath $target)) { [void]$fail.Add("dot-sourced file not found in $([System.IO.Path]::GetFileName($p)): $target"); continue }
+      $queue.Enqueue([System.IO.Path]::GetFullPath($target))
+    }
+  }
+  return @{ Files = $files.ToArray(); Failures = $fail.ToArray(); Functions = $funcs }
 }

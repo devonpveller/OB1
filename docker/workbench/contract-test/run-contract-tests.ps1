@@ -118,6 +118,7 @@ if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "rwp0-evidence-$rand" }
 Add-LabLogDir $Evidence   # the directory the evidence gate publishes the logs to: the end-of-run scan must be able to see a canary there
 # The evidence gate (T2-6): logs are staged HERE; -Evidence is not touched until the end.
 $evStage = Join-Path $env:TEMP "rwp0-evstage-$rand"
+$rawDir = Join-Path $env:TEMP "rwp0-hsmut-raw-$rand"   # the raw copy of a failed [4a3] mutant's output: its OWN folder (not %TEMP% itself), masked, and scanned at the end
 New-Item -ItemType Directory -Force $evStage | Out-Null
 . (Join-Path $PSScriptRoot 'evidence-gate.ps1')
 $stage = Join-Path $env:TEMP "rwp0-initdb-$rand"
@@ -425,8 +426,9 @@ try {
       # keep the raw output (evidence + a temp file whose path is printed) and fail the run; a survivor fails it too.
       $label2 = if ($vd.Kind -eq 'error') { 'MUTANT ERROR' } else { 'MUTANT SURVIVED' }
       Fail "${label2}: $($m.name) (exit $rcM, $($vd.Failed.Count) failing test(s))"
-      $rawPath = Join-Path $env:TEMP "rwp0-hsmut-raw-$rand-$($mutLog.Count).log"
-      Write-LabLog (Split-Path -Parent $rawPath) (Split-Path -Leaf $rawPath) $vd.Clean   # masked like every log (it sits in %TEMP%, outside the scanned folders)
+      $rawPath = Join-Path $rawDir "mutant-$($mutLog.Count).log"
+      New-Item -ItemType Directory -Force $rawDir | Out-Null
+      Write-LabLog $rawDir (Split-Path -Leaf $rawPath) $vd.Clean   # masked like every log; $rawDir is scanned at the end
       SaveParts ("hidden-source-mutant-{0}-{1}.log" -f $vd.Kind, $mutLog.Count) $vd.Clean
       Write-Host "  raw output kept: $rawPath (and in the evidence as hidden-source-mutant-$($vd.Kind)-$($mutLog.Count).part*.log); the last 30 lines:"
       (($vd.Clean -split "`n") | Select-Object -Last 30) | ForEach-Object { Write-Host "    | $(Protect-LabText $_)" }
@@ -846,7 +848,7 @@ try {
 }
 # rw-lab-mask-wbrole: the end-of-run secret scan over every log the run published; a hit fails the run
 Write-Host '[9] secret scan'
-$null = Assert-LabLogsClean @($Evidence)
+$null = Assert-LabLogsClean @($Evidence, $rawDir)
 Write-Host "evidence: $Evidence"
 if ($script:fail) { Write-Host "$($script:fail) check(s) FAILED"; exit 1 }
 Write-Host 'all checks passed'
