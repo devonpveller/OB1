@@ -67,24 +67,20 @@ function Get-LabGuardHits([string]$Path, [hashtable]$KnownFunctions = @{}) {
           if ($t -match $ioTypes -and $t -notmatch 'FileSystem') { Add-Hit $n 'write-dotnet' }
         }
       }
-      # A NATIVE program (not a Verb-Noun cmdlet/function style name, not a function the closure defines, not a keyword): DENY BY DEFAULT, unless it is one of a
-      # short list judged not to write files - git with a read-only subcommand, docker with a read-only subcommand. cmd / cmd.exe always count.
+      # A NATIVE program: EVERY call is a hit, git and docker included; there is no list of programs judged harmless (a first-word judgement was wrong:
+      # `git diff --output=f`, `docker image save -o f` write files). A name counts as a cmdlet or function only if it resolves to one or the parsed files
+      # define it (a hyphen alone is not enough: docker-compose, ssh-keygen are programs). `Dk` is the one docker wrapper function: calls through it are
+      # checked below (cp to a host path, save / export / -o / --output, buildx); a call to `docker` outside that wrapper is a program call like any other.
       # (a command named by an expression, `& $x`, has no static name: a stated limit)
-      if ($name -and $name -notmatch '^[A-Za-z]+-[A-Za-z0-9]+$' -and -not $KnownFunctions.ContainsKey($name) -and $name -ne 'Dk') {
-        $leaf = ($name -replace '\.exe$', '')
-        $sub = ''
-        $skipNext = $false
-        foreach ($el in @($els | Select-Object -Skip 1)) {
-          if ($skipNext) { $skipNext = $false; continue }
-          if ($el -is [System.Management.Automation.Language.CommandParameterAst]) { if ($el.ParameterName -in @('C', 'c', 'git-dir', 'work-tree')) { $skipNext = $true }; continue }
-          if ($el -is [System.Management.Automation.Language.VariableExpressionAst] -and $el.Splatted) { continue }
-          $sub = $el.Extent.Text.Trim("'", '"'); break
-        }
-        $okGit = @('rev-parse', 'show', 'status', 'diff', 'log', 'ls-files', 'ls-tree', 'cat-file', 'merge-base', 'describe')
-        $okDocker = @('ps', 'inspect', 'logs', 'images', 'image', 'network', 'volume', 'version', 'info', 'port', 'top', 'stats', 'history', 'exec', 'ls', 'pull')
-        $judged = ($leaf -eq 'git' -and $sub -in $okGit) -or ($leaf -eq 'docker' -and $sub -in $okDocker -and $sub -ne '')
-        if ($leaf -in @('cmd')) { $judged = $false }
-        if (-not $judged) { Add-Hit $n 'native' }
+      if ($name -and -not $KnownFunctions.ContainsKey($name) -and $name -ne 'Dk') {
+        $isPs = $false
+        if ($name -match '^[A-Za-z]+-[A-Za-z0-9]+$') { $isPs = [bool](Get-Command -Name $name -CommandType Cmdlet, Function, Alias -ErrorAction SilentlyContinue) }
+        if (-not $isPs) { Add-Hit $n 'native' }
+      }
+      # calls through the docker wrapper that write a host file by other means than cp
+      if ($name -in @('docker', 'Dk')) {
+        $dpos = @($els | Select-Object -Skip 1 | ForEach-Object { if ($_ -is [System.Management.Automation.Language.CommandParameterAst]) { '-' + $_.ParameterName } else { $_.Extent.Text.Trim("'", '"') } })
+        if (@($dpos | Where-Object { $_ -in @('save', 'export', 'buildx', '-o', '-output', '--output', '--output=', '-O') -or $_ -like '-output*' -or $_ -like '--output*' }).Count) { Add-Hit $n 'docker-write' }
       }
       if ($name -in @('docker', 'Dk')) {
         $pos = @($els | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })

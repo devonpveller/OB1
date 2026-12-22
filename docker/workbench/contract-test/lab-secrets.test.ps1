@@ -179,13 +179,25 @@ try {
     @('native', '& python x.py'),
     @('native', '& powershell -NoProfile -File $x'),
     @('native', '& openssl rand -hex 8'),
-    @('native', '& docker save -o x.tar img')
+    @('native', '& docker save -o x.tar img'),
+    @('native', '& git -C $r diff --output=f.txt'),
+    @('native', '& git show --output=f.txt HEAD'),
+    @('native', '& git log --output=f.txt'),
+    @('native', '& docker image save -o f.tar img'),
+    @('native', '& git -C $ob1 rev-parse HEAD'),
+    @('native', '& docker ps'),
+    @('native', '& docker-compose up'),
+    @('native', '& ssh-keygen -f x'),
+    @('docker-write', 'Dk image save -o f.tar img'),
+    @('docker-write', 'Dk save img'),
+    @('docker-write', 'Dk export c'),
+    @('docker-write', 'Dk buildx build -o x .')
   )
   $notForms = @(
-    '$t = [System.IO.File]::ReadAllText($p)', 'foreach ($l in [System.IO.File]::ReadLines($p)) { $l }', 'docker ps 2>&1', '"x" > $null',
+    '$t = [System.IO.File]::ReadAllText($p)', 'foreach ($l in [System.IO.File]::ReadLines($p)) { $l }', '"x" > $null',
     'Dk cp (Join-Path $d ''a.sql'') "${db}:/tmp/a.sql"', 'Dk cp $f "${container}:/tmp/x"', 'New-Item -ItemType Directory -Force $d', 'Remove-Item $p -Force', 'Write-Host $x',
     '[System.IO.File]::SetAttributes($p, ''Hidden'')',
-    '& git -C $ob1 rev-parse HEAD', '& git -C $repo rev-parse --path-format=absolute --git-common-dir', '& git -C $ob1 show "${r}:docker/x.sql"', '& docker ps', 'Dk cp $f "${container}:/tmp/x"', 'Dk cp $f "$($c):/tmp/x"'
+    'Dk cp $f "${container}:/tmp/x"', 'Dk cp $f "$($c):/tmp/x"'
   )
   $gd = Join-Path $root 'guardforms'; New-Item -ItemType Directory -Force $gd | Out-Null
   $i = 0; $missedForms = @()
@@ -201,22 +213,24 @@ try {
 
   # --- deny by default: every hit in the runners, the role file and the helper is an exact allow-list entry (file, kind, hash of the statement, count, reason)
   $allow = @(
-    @('run-references-tests.ps1', 'native', '651aa64cbbc18de2', '$o = (& docker @a 2>&1 | ForEach-Object { "$_" }', 1, 'Dk, the one docker door (same statement as the docker-splat entry)'),
+    @('run-contract-tests.ps1', 'write-dotnet', '34599295c44f24c7', '[System.IO.File]::WriteAllText((Join-Path $plant', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
     @('run-contract-tests.ps1', 'write-dotnet', 'effaf309b127b698', '[System.IO.File]::WriteAllText((Join-Path $stage', 1, 'a repo .sql file read from git, staged as initdb code'),
-    @('run-contract-tests.ps1', 'native', '651aa64cbbc18de2', '$o = (& docker @a 2>&1 | ForEach-Object { "$_" }', 1, 'Dk, the one docker door (same statement as the docker-splat entry)'),
+    @('run-contract-tests.ps1', 'native', '651aa64cbbc18de2', '$o = (& docker @a 2>&1 | ForEach-Object { "$_" }', 1, 'Dk, the one docker wrapper (same statement as the docker-splat entry); every other docker call goes through Dk'),
     @('run-references-tests.ps1', 'write-dotnet', 'e0ce997c0fac316c', '[System.IO.File]::WriteAllText($dest, $text, (Ne', 1, 'Stage-Vault: copies a fixture vault note with LF endings (fixture text)'),
     @('run-contract-tests.ps1', 'write-command', 'c25f5d08ed1fc132', 'Copy-Item -Recurse -Force (Join-Path $wb ''src'') ', 1, 'the workbench source tree copied to build a mutant (code)'),
     @('run-contract-tests.ps1', 'write-dotnet', 'cd7d053f327f9358', '[System.IO.File]::WriteAllText((Join-Path $fake ', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
     @('run-references-tests.ps1', 'write-dotnet', 'e1b32bb87c2fc6cb', '[System.IO.File]::AppendAllText((Join-Path $red ', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
+    @('evidence-gate.ps1', 'write-dotnet', '90065f483533c897', '[System.IO.File]::WriteAllText((Join-Path $evide', 1, 'evidence-gate: writes a published log AFTER the gate''s own redaction. Text staged through Write-LabLog was already masked; a file a container writes into the bind-mounted staging folder gets only the gate''s redaction, and the final secret scan is the backstop'),
     @('evidence-gate.ps1', 'write-dotnet', 'c8379d7bb1cd35b5', '[System.IO.File]::WriteAllText((Join-Path $evide', 1, 'evidence-gate: the list of logs NOT published (names and reasons only), written into the evidence directory the gate publishes to'),
     @('run-references-tests.ps1', 'random', '3aa516199a9a865c', '[System.IO.File]::WriteAllText((Join-Path $fake ', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
     @('run-contract-tests.ps1', 'native', '0f3e0220a3a018ee', '$o0 = (& powershell -NoProfile -File $smoke -Com', 1, 'runs the eleven-router smoke script to compare two captures (in-process comparison; its output goes to the run, which masks it)'),
     @('evidence-gate.ps1', 'write-dotnet', '930b1f2f17c1c277', '[System.IO.File]::WriteAllBytes((Join-Path $dest', 1, 'evidence-gate: copies a guarded capture file byte for byte into the published evidence directory (captures are fixture responses that passed the live-data guard)'),
     @('lab-docker.ps1', 'write-dotnet', 'd23b9329a3694e6d', '[System.IO.File]::WriteAllText($fa, $a)', 1, 'Same-Dump: keeps the two schema dumps that differ in a temp file for the diff (schema text, no generated value)'),
     @('run-contract-tests.ps1', 'random', '3aa516199a9a865c', '[System.IO.File]::WriteAllText((Join-Path $fake ', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
-    @('run-references-tests.ps1', 'docker-splat', '651aa64cbbc18de2', '$o = (& docker @a 2>&1 | ForEach-Object { "$_" }', 1, 'Dk, the one docker door; its arguments are the callers (a cp with a host-path destination is flagged at every caller)'),
+    @('run-references-tests.ps1', 'docker-splat', '651aa64cbbc18de2', '$o = (& docker @a 2>&1 | ForEach-Object { "$_" }', 1, 'Dk, the one docker door; its arguments are the callers (a cp with a host-path destination, save, export, -o and buildx through Dk are flagged at every caller)'),
     @('run-contract-tests.ps1', 'random', '4be4849af457b734', '$rand = -join ((48..57 + 97..102) | Get-Random -', 1, 'the container-name suffix: 6 hex characters, not a secret'),
     @('lab-secrets.ps1', 'write-dotnet', '9222ee76a1bc5995', '[System.IO.File]::AppendAllText($p, $t + "`n", $', 1, 'Write-LabLog: the one log writer (the text is masked first)'),
+    @('run-contract-tests.ps1', 'native', 'fcabe7387fe4c0b3', '$common = (& git -C $repo rev-parse --path-forma', 1, 'git read: a commit id, a file at a ref, or the working-tree status, to stdout captured into a variable (no output option on the command line)'),
     @('run-references-tests.ps1', 'write-command', '54ce07fbdf4b725d', 'Copy-Item (Join-Path $dockerDir $m[0]) (Join-Pat', 1, 'copies the repo initdb .sql files into the staging directory (code, no secret)'),
     @('run-references-tests.ps1', 'write-dotnet', '3aa516199a9a865c', '[System.IO.File]::WriteAllText((Join-Path $fake ', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
     @('run-references-tests.ps1', 'write-command', '84da26dabc417442', 'Expand-Archive -Path $baseZip -DestinationPath $', 1, 'unpacks the pre-change source archive (git archive of a commit) into a temp directory for the base build (code)'),
@@ -224,6 +238,7 @@ try {
     @('run-contract-tests.ps1', 'write-dotnet', 'ddf9ff94882e1073', '[System.IO.File]::WriteAllText($f, $txt.Replace(', 1, 'a mutant of a copied source file (code)'),
     @('run-contract-tests.ps1', 'write-dotnet', 'e1b32bb87c2fc6cb', '[System.IO.File]::AppendAllText((Join-Path $red ', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
     @('lab-secrets.ps1', 'random', 'c40f7ed231412c49', '$v = -join ($set | Get-Random -Count ([Math]::Mi', 1, 'New-LabSecret: the one generator (generates AND registers)'),
+    @('run-references-tests.ps1', 'native', '357996ec6eac65df', '$sha = (& git -C $ob1 rev-parse HEAD).Trim()', 1, 'git read: a commit id, a file at a ref, or the working-tree status, to stdout captured into a variable (no output option on the command line)'),
     @('run-references-tests.ps1', 'write-command', '0475b675ca09cd50', 'Copy-Item $vaultPre $vaultPost -Recurse', 1, 'the fixture vault (the generated 200-source note, and its copy)'),
     @('lab-secrets.ps1', 'write-dotnet', 'f8b93ba6c012974c', '[System.IO.File]::WriteAllText($p, $t, $enc)', 1, 'Write-LabLog: the one log writer (the text is masked first)'),
     @('run-references-tests.ps1', 'write-command', 'f8e3c68a3aec00d1', 'Copy-Item -Recurse $post $fake', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
@@ -233,11 +248,12 @@ try {
     @('lab-docker.ps1', 'write-dotnet', 'eaff0058f3f6ceb5', '[System.IO.File]::WriteAllText($fb, $b)', 1, 'Same-Dump: keeps the two schema dumps that differ in a temp file for the diff (schema text, no generated value)'),
     @('run-contract-tests.ps1', 'write-command', '7da027f6e7f95b39', 'Expand-Archive -Path $baseTar -DestinationPath $', 1, 'unpacks the pre-change source archive (git archive of a commit) into a temp directory for the base build (code)'),
     @('ob-workbench-role.ps1', 'random', 'c23feac0366f2915', '-join ((48..57 + 97..122) | Get-Random -Count 24', 1, 'Use-ObWorkbenchRole fallback for a runner WITHOUT lab-secrets.ps1 (this statement is the else branch; the branch before it is New-LabSecret)'),
+    @('run-references-tests.ps1', 'native', '92ab1ae1e75cf8b1', '$dirty = (& git -C $ob1 status --porcelain -- do', 1, 'git read: a commit id, a file at a ref, or the working-tree status, to stdout captured into a variable (no output option on the command line)'),
     @('run-contract-tests.ps1', 'write-dotnet', '6e28162ce9cc23bb', '[System.IO.File]::WriteAllText($snapSql, "SELECT', 1, 'a catalog query (md5 of function definitions) written for docker cp into the lab database container; no secret'),
     @('run-contract-tests.ps1', 'write-dotnet', '5f991bb6e32977b4', '[System.IO.File]::WriteAllText($readerSql, "SELE', 1, 'a catalog query (md5 of function definitions) written for docker cp into the lab database container; no secret'),
     @('run-references-tests.ps1', 'random', '4be4849af457b734', '$rand = -join ((48..57 + 97..102) | Get-Random -', 1, 'the container-name suffix: 6 hex characters, not a secret'),
     @('run-references-tests.ps1', 'write-dotnet', 'cd7d053f327f9358', '[System.IO.File]::WriteAllText((Join-Path $fake ', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
-    @('evidence-gate.ps1', 'write-dotnet', '90065f483533c897', '[System.IO.File]::WriteAllText((Join-Path $evide', 1, 'evidence-gate: writes a published log AFTER the gate''s own redaction (the log text was already masked by Write-LabLog when it was staged)'),
+    @('run-references-tests.ps1', 'native', '651aa64cbbc18de2', '$o = (& docker @a 2>&1 | ForEach-Object { "$_" }', 1, 'Dk, the one docker wrapper (same statement as the docker-splat entry); every other docker call goes through Dk'),
     @('run-contract-tests.ps1', 'native', '96ba9df58426589d', '$ou = (& powershell -NoProfile -File $unit 2>&1 ', 1, 'runs a unit script of the repo (research-service unit); its output is captured and saved through Save'),
     @('run-contract-tests.ps1', 'write-command', 'a47518002e98d1da', 'Copy-Item -Recurse $a $planted', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
     @('run-contract-tests.ps1', 'native', 'dd0eb3742b936d21', '& git -C $ob1 archive --format=zip -o $baseTar $', 1, 'git archive of tracked repo files at a commit into a zip for the base build: cannot hold a generated secret'),
@@ -245,9 +261,10 @@ try {
     @('run-contract-tests.ps1', 'write-command', 'b5a066511289c12e', 'Copy-Item -Recurse $a $fake', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
     @('run-contract-tests.ps1', 'write-command', '54ce07fbdf4b725d', 'Copy-Item (Join-Path $dockerDir $m[0]) (Join-Pat', 1, 'copies the repo initdb .sql files into the staging directory (code, no secret)'),
     @('run-contract-tests.ps1', 'write-command', 'a9d985dfe01c91e5', 'Copy-Item -Recurse $a $red', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
-    @('run-contract-tests.ps1', 'write-dotnet', '34599295c44f24c7', '[System.IO.File]::WriteAllText((Join-Path $plant', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
-    @('run-contract-tests.ps1', 'docker-splat', '651aa64cbbc18de2', '$o = (& docker @a 2>&1 | ForEach-Object { "$_" }', 1, 'Dk, the one docker door; its arguments are the callers (a cp with a host-path destination is flagged at every caller)'),
     @('run-references-tests.ps1', 'write-command', '19d0d507fadf559f', 'Copy-Item -Recurse $post $red', 1, 'a scratch copy/edit of a smoke capture for the evidence-gate red and planted checks: fixture text and a fixture uuid, in the run''s own temp directory'),
+    @('run-contract-tests.ps1', 'docker-splat', '651aa64cbbc18de2', '$o = (& docker @a 2>&1 | ForEach-Object { "$_" }', 1, 'Dk, the one docker door; its arguments are the callers (a cp with a host-path destination, save, export, -o and buildx through Dk are flagged at every caller)'),
+    @('run-contract-tests.ps1', 'native', 'de56556e565bec97', '$t480 = (& git -C $ob1 show "${PrivateViewRef}:d', 1, 'git read: a commit id, a file at a ref, or the working-tree status, to stdout captured into a variable (no output option on the command line)'),
+    @('run-contract-tests.ps1', 'native', '357996ec6eac65df', '$sha = (& git -C $ob1 rev-parse HEAD).Trim()', 2, 'git read: a commit id, a file at a ref, or the working-tree status, to stdout captured into a variable (no output option on the command line)'),
     @('run-contract-tests.ps1', 'random', '4a7b6846a68e1326', '$script:plantedUuid = [guid]::NewGuid().ToString', 1, 'a planted fixture uuid for the evidence-gate red (not a secret)')
   )
   $sha = [System.Security.Cryptography.SHA256]::Create()

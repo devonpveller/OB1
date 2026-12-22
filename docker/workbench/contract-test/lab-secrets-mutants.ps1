@@ -68,9 +68,6 @@ $mutants = @(
   @('P7 planted: | tee to a path', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n`"x`" | tee C:\t\a.log"),
   @('P8 planted: Start-Transcript', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`nStart-Transcript -Path C:\t\x.log"),
   @('P9 planted: a second copy of an allowed statement (over-count)', 'references', 'Copy-Item $vaultPre $vaultPost -Recurse', "Copy-Item `$vaultPre `$vaultPost -Recurse`n  Copy-Item `$vaultPre `$vaultPost -Recurse"),
-  @('N1 guard: native programs are not hits (git archive, cmd, powershell, python ...)', 'guard', "if (-not `$judged) { Add-Hit `$n 'native' }", ""),
-  @('N2 guard: cmd is treated as a harmless program', 'guard', "if (`$leaf -in @('cmd')) { `$judged = `$false }", "if (`$leaf -in @('cmd')) { `$judged = `$true }"),
-  @('N3 guard: git archive is on the harmless list', 'guard', "'merge-base', 'describe')", "'merge-base', 'describe', 'archive')"),
   @('N4 guard: dot-sourced helpers are not followed', 'guard', '      $queue.Enqueue([System.IO.Path]::GetFullPath($target))', ''),
   @('N5 guard: an unresolvable dot-source is tolerated', 'guard', '[void]$fail.Add("unresolved dot-source in', '$null = ("unresolved dot-source in'),
   @('N6 guard: a dot-sourced file that is missing is tolerated', 'guard', '[void]$fail.Add("dot-sourced file not found in', '$null = ("dot-sourced file not found in'),
@@ -84,7 +81,17 @@ $mutants = @(
   @('Q3 planted: a second git archive (over-count of an allowed native call)', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n& git -C `$ob1 archive --format=zip -o `$baseZip `$BaseSha docker/workbench"),
   @('Q4 planted: cmd /c writes a file', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n& cmd /c `"echo x > y`""),
   @('Q5 planted: python writes a file', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n& python x.py"),
-  @('Q6 planted: git clone', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n& git clone `$a `$b")
+  @('Q6 planted: git clone', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n& git clone `$a `$b"),
+  @('R1 guard: the read-only list is back (git diff / show / log and docker image are judged harmless by their first word)', 'guard', "if (`$name -and -not `$KnownFunctions.ContainsKey(`$name) -and `$name -ne 'Dk') {", "if (`$name -and -not `$KnownFunctions.ContainsKey(`$name) -and `$name -ne 'Dk' -and -not (`$name -eq 'git' -and `$els[3].Extent.Text -in @('diff','show','log','rev-parse','status')) -and -not (`$name -eq 'docker' -and `$els[1].Extent.Text -in @('image','ps'))) {"),
+  @('R2 guard: native-program detection removed altogether', 'guard', "if (-not `$isPs) { Add-Hit `$n 'native' }", ""),
+  @('R3 guard: a hyphenated name is taken for a cmdlet without resolving it', 'guard', "`$isPs = [bool](Get-Command -Name `$name -CommandType Cmdlet, Function, Alias -ErrorAction SilentlyContinue)", "`$isPs = `$true"),
+  @('R4 guard: docker save / export / -o through the Dk wrapper are not flagged', 'guard', "Add-Hit `$n 'docker-write' }", "}"),
+  @('R5 planted: git diff --output writes a file', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n& git -C `$ob1 diff --output=f.txt"),
+  @('R6 planted: git show --output writes a file', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n& git show --output=f.txt HEAD"),
+  @('R7 planted: git log --output writes a file', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n& git log --output=f.txt"),
+  @('R8 planted: docker image save -o writes a file', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n& docker image save -o f.tar img"),
+  @('R9 planted: docker-compose (a hyphenated program)', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n& docker-compose up"),
+  @('R10 planted: Dk image save -o through the wrapper', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n`$null = Dk image save -o f.tar img")
 )
 $n = 0
 foreach ($m in $mutants) {
