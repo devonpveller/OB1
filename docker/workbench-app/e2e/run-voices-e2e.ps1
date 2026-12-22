@@ -9,7 +9,9 @@ param(
   [Parameter(Mandatory = $true)][string]$AxeJs,
   [string]$Tag = "wt-rwr-voices",
   [string]$Subnet = "10.250.96",
-  [int]$TimeoutSec = 600
+  [int]$TimeoutSec = 600,
+  # rwr-voices-pickers-r2: a folder for the lab's screenshots (1440 and 400 px), mounted writable at /shots; empty = none are taken
+  [string]$ShotsDir = ""
 )
 $ErrorActionPreference = "Stop"
 if ($Image -notmatch ':wt-') { throw "refusing: the image must be a :wt-<id> test tag, got $Image" }
@@ -18,6 +20,8 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $axe = (Resolve-Path $AxeJs).Path
 $net = "$Tag-lab"
 $names = @("$Tag-stub", "$Tag-app", "$Tag-chrome", "$Tag-driver")
+$shots = @()
+if ($ShotsDir) { New-Item -ItemType Directory -Force $ShotsDir | Out-Null; $shots = @("-v", "$((Resolve-Path $ShotsDir).Path):/shots") }
 $labKey = -join ((1..48) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
 function Clean { $e = $ErrorActionPreference; $ErrorActionPreference = "Continue"; foreach ($n in $names) { docker rm -f $n 2>$null | Out-Null }; docker network rm $net 2>$null | Out-Null; $ErrorActionPreference = $e }
 Clean
@@ -29,7 +33,7 @@ try {
   docker run -d --name "$Tag-chrome" --network $net --ip "$Subnet.30" chromedp/headless-shell:latest | Out-Null
   Start-Sleep -Seconds 6
   docker run --rm --name "$Tag-driver" --network "container:$Tag-chrome" -e APP_IP="$Subnet.10" -e CH=127.0.0.1 -e LAB_KEY=$labKey `
-    -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" node:22-slim timeout $TimeoutSec node /lab/voices.e2e.mjs
+    -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" @shots node:22-slim timeout $TimeoutSec node /lab/voices.e2e.mjs
   $code = $LASTEXITCODE
 } finally {
   Clean

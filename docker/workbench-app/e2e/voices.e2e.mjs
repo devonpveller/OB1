@@ -1,7 +1,7 @@
 // Headless-Chromium e2e for the Cast and voices screen (rwr-voices), driven over CDP. Run by run-voices-e2e.ps1 inside an --internal
 // lab network with the stub in voices.stub.mjs. Env: APP_IP, CH (Chrome host), LAB_KEY. /axe/axe.min.js is axe-core.
 // Every check prints PASS/FAIL; the exit code is 1 on any failure.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -45,6 +45,8 @@ const go = async (path) => {
   }
   await sleep(250);
 };
+// screenshots for the "matches the artboard" case: written only when the lab mounts a writable /shots (run-voices-e2e.ps1 -ShotsDir)
+const shot = async (name, at) => { if (!existsSync("/shots")) return; if (at) await ev(`document.querySelector(${JSON.stringify(at)})?.scrollIntoView({block:"center"})`); await sleep(300); const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
 const click = (sel) => ev(`document.querySelector(${JSON.stringify(sel)}).click()`);
 // a trusted click (a real mouse event): playing audio needs a user gesture
 async function realClick(sel) {
@@ -55,6 +57,14 @@ const clickRow = (name) => ev(`[...document.querySelectorAll('[data-testid=row]'
 const clickText = (sel, text) => ev(`[...document.querySelectorAll(${JSON.stringify(sel)})].find(e=>e.textContent.trim()===${JSON.stringify(text)}).click()`);
 const setVal = (selOrLabel, value) => ev(`(()=>{const l=[...document.querySelectorAll('.f label')].find(x=>x.querySelector('.f-label')?.textContent===${JSON.stringify(selOrLabel)});const e=l.querySelector('input,textarea');const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
 const checkLabel = (text) => ev(`[...document.querySelectorAll('label.opt')].find(l=>l.textContent.trim()===${JSON.stringify(text)}).querySelector('input').click()`);
+// the pickers (rwr-voices-pickers-r2): a segmented set is a radio group named by its label; a menu is a button "<Label>: <chosen>"
+const segPick = (label, text) => ev(`[...document.querySelectorAll('[role=radiogroup]')].find(g=>document.getElementById(g.getAttribute('aria-labelledby'))?.textContent===${JSON.stringify(label)}).querySelectorAll('label').forEach(l=>{if(l.textContent.trim().startsWith(${JSON.stringify(text)}))l.querySelector('input').click()})`);
+const segOn = (label) => ev(`JSON.stringify([...[...document.querySelectorAll('[role=radiogroup]')].find(g=>document.getElementById(g.getAttribute('aria-labelledby'))?.textContent===${JSON.stringify(label)}).querySelectorAll('input:checked')].map(i=>i.closest('label').querySelector('.seg-t').firstChild.textContent))`).then(JSON.parse);
+const menuBtn = (label) => `[...document.querySelectorAll('button.dd')].find(b=>(b.getAttribute('aria-label')||'').startsWith(${JSON.stringify(label + ":")}))`;
+const menuText = (label) => ev(`${menuBtn(label)}?.querySelector('.dd-t').textContent`);
+const menuPick = async (label, text) => { await ev(`${menuBtn(label)}.click()`); await sleep(120); await ev(`[...document.querySelectorAll('[data-testid=choice-panel] [data-testid=choice]')].find(b=>b.querySelector('.mi-t').textContent===${JSON.stringify(text)}).click()`); await sleep(120); };
+const key = async (k, extra = {}) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: { ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, Escape: 27, Tab: 9 }[k], ...extra }); await sleep(120); };
+const css = (sel, props) => ev(`JSON.stringify((()=>{const e=${sel};const c=getComputedStyle(e);return Object.fromEntries(${JSON.stringify(props)}.map(p=>[p,c.getPropertyValue(p)]))})())`).then(JSON.parse);
 const tab = async (k) => { await click(`[data-testid=tab-${k}]`); await sleep(250); };
 const ids = await stub("/__ids");
 const state = () => stub("/__state");
@@ -88,15 +98,15 @@ for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Cast
 await scheme("light");
 
 // ---- 2. a presenter edit is what the server stores
-await setVal("Tone", "warm and unhurried");
+await segPick("Tone", "Lively");
 await click("[data-testid=save]");
 ok(await waitFor(`!!document.querySelector('[data-testid=saved]')`), "Save says Saved");
 let st = await state();
 const morgan = st.presenters.find((p) => p.id === ids.morgan);
-ok(morgan.tone === "warm and unhurried" && morgan.personality === "Calm and precise", "the server holds the new tone and left the other fields alone");
+ok(morgan.tone === "Lively" && morgan.personality === "Calm and precise", "the server holds the new tone and left the other fields alone");
 // the voice: a shared link is split, an own link is edited in place
 await clickRow("ALPHA Sam"); await waitFor(`document.querySelector('[data-testid=editor-name]')?.textContent==='ALPHA Sam'`);
-await ev(`[...document.querySelectorAll('[data-testid=voice-picker] label')].find(l=>l.textContent.trim()==='am_michael').querySelector('input').click()`);
+await menuPick("Voice", "Michael");
 await click("[data-testid=save]");
 await waitFor(`!!document.querySelector('[data-testid=saved]')`);
 st = await state();
@@ -113,7 +123,7 @@ const asked = (await stub("/__log")).slice(before).filter((x) => /sample/.test(x
 ok(asked.length === 1 && asked[0].method === "POST" && asked[0].url === `/workbench/contract/cast/voices/${ids.vMorgan}/sample` && asked[0].who === "alice", `exactly one sample request, for this voice link: ${JSON.stringify(asked)}`);
 ok((await state()).samples.length === 1 && reqs().every((r) => /^http:\/\/[\d.]+:8080\//.test(r.url) || r.url.startsWith("blob:") || r.url.startsWith("data:") || r.url === "about:blank"), "the browser asked only the app's own origin (the audio itself is a blob made from the answer)");
 ok(problems().length === 0, `playing the sample raised no console problem (a blocked media source would) (${problems().length})`);
-await ev(`document.querySelector('[data-testid=voice-picker] input[type=radio]:not(:checked)').click()`);
+await menuPick("Voice", "Emma");
 ok((await ev(`document.querySelector('[data-testid=sample-play]').disabled`)) && /Save to hear/.test(await ev(`document.querySelector('[data-testid=sample-hint]')?.textContent||''`)), "an unsaved voice cannot be sampled: the button is off and says to save first");
 await go("/cast"); await clickRow("ALPHA Morgan");
 for (const [mode, re] of [["unset", "not set up"], ["down", "did not answer"]]) {
@@ -137,7 +147,7 @@ const team = st.teams.find((t) => t.id === ids.team);
 ok(JSON.stringify(team.members) === JSON.stringify([ids.morgan, ids.sam, ids.alex]) && team.user_seat === 0, "the server holds the new order and the user's seat");
 await tab("formats"); await clickRow("ALPHA Daily brief");
 await waitFor(`document.querySelector('[data-testid=editor-name]')?.textContent==='ALPHA Daily brief'`);
-await checkLabel("Debate"); await checkLabel("a research run"); await setVal("Briefing", "Take sides.");
+await segPick("Kind", "Debate"); await checkLabel("a research run"); await setVal("Briefing", "Take sides.");
 await click("[data-testid=save]");
 await waitFor(`!!document.querySelector('[data-testid=saved]')`);
 st = await state();
@@ -183,7 +193,7 @@ await scheme("dark"); await axe("dark, bob"); await scheme("light");
 // ---- 8. a person switch without a reload: alice has an unsaved draft, a sample playing and a delete open; then bob is on the page
 await setMode("alice"); await go("/cast"); await clickRow("ALPHA Morgan");
 await waitFor(`document.querySelector('[data-testid=editor-name]')?.textContent==='ALPHA Morgan'`);
-await setVal("Tone", "ALPHA-UNSENT-DRAFT");
+await setVal("Personality", "ALPHA-UNSENT-DRAFT");
 await click("[data-testid=delete]");
 ok(/ALPHA-UNSENT-DRAFT/.test(await ev(`document.documentElement.outerHTML`) + await ev(`[...document.querySelectorAll('input,textarea')].map(e=>e.value).join(' ')`)), "live switch: alice has an unsent draft and a delete confirmation open");
 await setMode("bob");
@@ -226,6 +236,100 @@ await setMode("bob");
 await go(`/cast?pane=teams&row=${ids.team}&from=podcasts`);
 ok(await waitFor(`/not in your list/.test(document.querySelector('[data-testid=arrival-banner]')?.textContent||'')`) && !/ALPHA/.test(await ev(`document.documentElement.outerHTML`)) && !(await ev(`document.documentElement.outerHTML`)).includes(ids.team), "bob arriving with alice's team id: nothing of hers marked, printed or listed");
 await setMode("alice");
+
+
+// ---- 8d. the fixed-set pickers (rwr-voices-pickers-r2): sets, words, keyboard, fidelity, odd values, widths
+await setMode("alice"); await go("/cast");
+await clickRow("ALPHA Morgan"); await waitFor(`document.querySelector('[data-testid=editor-name]')?.textContent==='ALPHA Morgan'`);
+await shot("voices-presenters-1440");
+await shot("voices-presenters-lower-1440", "[data-testid=pick-stance]");
+ok(!(await ev(`!!document.querySelector('select, datalist, [role=listbox], [role=option], [role=combobox]')`)), "pickers: no native select, datalist, listbox or combobox on the screen");
+ok(JSON.stringify(await segOn("Role")) === '["host"]' && await ev(`!!document.querySelector('[data-testid=seg-odd-note]')`), "pickers: Morgan's saved role 'host' (not one of the five) is shown as its own checked choice, with its note");
+ok(JSON.stringify(await segOn("Stance")) === "[]" && JSON.stringify(await segOn("Tone")) === '["Lively"]', "pickers: an empty stance has nothing checked (tone is the Lively saved in step 2)");
+ok(JSON.stringify(await segOn("Speed")) === '["1.0×"]', "pickers: speed 1 is the 1.0× segment");
+ok((await menuText("Voice")) === "George" && (await menuText("Language")) === "en-US" && !/_/.test(await menuText("Voice")), `pickers: the voice reads as a name (${await menuText("Voice")}), not an engine id`);
+// fidelity table: the canvas's .seg / .sg / .dd / .menu / .mh / .mi / .chip, measured on the built screen (expected values are the canvas's own CSS)
+const segCss = await css(`document.querySelector('[data-testid=pick-stance]')`, ["border-top-width", "border-top-left-radius", "overflow", "display"]);
+const segOCss = await css(`document.querySelector('[data-testid=pick-stance] .seg-o')`, ["font-size", "padding-top", "padding-right", "padding-bottom", "padding-left", "white-space", "cursor"]);
+ok(segCss["border-top-width"] === "1px" && segCss["border-top-left-radius"] === "8px" && segCss.overflow === "hidden", `fidelity: .seg 1px border, 8px radius, overflow hidden ${JSON.stringify(segCss)}`);
+ok(segOCss["font-size"] === "12.5px" && segOCss["padding-top"] === "6px" && segOCss["padding-right"] === "12px" && segOCss["padding-left"] === "12px" && segOCss["padding-bottom"] === "6px", `fidelity: .sg 12.5px text, padding 6px 12px ${JSON.stringify(segOCss)}`);
+const onCss = await css(`document.querySelector('[data-testid=pick-speed] .seg-o.on')`, ["background-color", "color"]);
+const offCss = await css(`document.querySelector('[data-testid=pick-speed] .seg-o:not(.on)')`, ["background-color"]);
+ok(onCss["background-color"] !== offCss["background-color"] && onCss.color === "rgb(255, 255, 255)", `fidelity: the chosen segment is a solid accent fill with white text ${JSON.stringify(onCss)} vs ${JSON.stringify(offCss)}`);
+const ddCss = await css(menuBtn("Language"), ["height", "border-top-width", "border-top-left-radius", "font-size", "padding-left", "min-width", "display"]);
+ok(ddCss.height === "32px" && ddCss["border-top-width"] === "1px" && ddCss["border-top-left-radius"] === "6px" && ddCss["font-size"] === "13px" && ddCss["padding-left"] === "10px" && ddCss["min-width"] === "240px", `fidelity: .dd 32px high, 1px border, 6px radius, 13px text, 10px side padding, min 240px ${JSON.stringify(ddCss)}`);
+await ev(`${menuBtn("Voice")}.click()`); await sleep(200);
+const menuCss = await css(`document.querySelector('[data-testid=choice-panel]')`, ["width", "max-height", "border-top-left-radius", "padding-top", "position", "overflow-y"]);
+const mhCss = await css(`document.querySelector('[data-testid=choice-head]')`, ["font-size", "text-transform", "padding-top", "padding-left"]);
+const miCss = await css(`document.querySelector('[data-testid=choice]')`, ["font-size", "padding-top", "padding-left", "border-top-left-radius"]);
+const menuBox = await ev(`document.querySelector('[data-testid=choice-panel]').getBoundingClientRect().width`);
+ok(menuBox === 314 && menuCss["max-height"] === "280px" && menuCss["border-top-left-radius"] === "8px" && menuCss["padding-top"] === "6px" && menuCss.position === "absolute", `fidelity: .menu 300px content (314px box, as the canvas measured: 300 + 2 x 6 padding + 2 x 1 border; the content is narrower by a scroll bar when the list scrolls), max 280px high, 8px radius, 6px padding, absolute, box ${menuBox} ${JSON.stringify(menuCss)}`);
+ok(mhCss["font-size"] === "10.5px" && mhCss["text-transform"] === "uppercase" && mhCss["padding-top"] === "8px" && mhCss["padding-left"] === "8px", `fidelity: .mh 10.5px uppercase, 8px padding ${JSON.stringify(mhCss)}`);
+ok(miCss["font-size"] === "13px" && miCss["padding-top"] === "7px" && miCss["padding-left"] === "8px" && miCss["border-top-left-radius"] === "5px", `fidelity: .mi 13px, padding 7px 8px, 5px radius ${JSON.stringify(miCss)}`);
+await shot("voices-voice-menu-1440", "[data-testid=choice-panel]");
+const heads = await read("[data-testid=choice-head]");
+ok(heads[0] === "US" && heads.includes("British"), `pickers: the voice menu is grouped US / British like the canvas ${JSON.stringify(heads)}`);
+ok((await ev(`document.querySelectorAll('[data-testid=choice-filter]').length`)) === 1 && (await ev(`document.querySelectorAll('[data-testid=choice]').length`)) >= 28, "pickers: the voice menu holds every engine voice and has a filter box (long list)");
+await ev(`(()=>{const i=document.querySelector('[data-testid=choice-filter]');const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,'brit');i.dispatchEvent(new Event('input',{bubbles:true}))})()`); await sleep(150);
+ok((await ev(`document.querySelectorAll('[data-testid=choice]').length`)) === 8, "pickers: typing 'brit' narrows the 28 voices to the 8 British ones");
+await key("Escape");
+ok(!(await ev(`!!document.querySelector('[data-testid=choice-panel]')`)) && (await ev(`document.activeElement === ${menuBtn("Voice")}`)), "keyboard: Esc closes the menu and returns focus to its button");
+// keyboard on a segmented set: one tab stop, arrows move within it
+await ev(`document.querySelector('[data-testid=pick-tone] input').focus()`);
+await key("ArrowRight");
+ok(JSON.stringify(await segOn("Tone")) === '["Lively"]' && (await ev(`document.activeElement.closest('[data-testid=pick-tone]') !== null`)), "keyboard: ArrowRight inside Tone moves to and picks the next choice (Calm to Lively), focus stays in the set");
+await key("Tab");
+ok(!(await ev(`document.activeElement.closest('[data-testid=pick-tone]') !== null`)), "keyboard: Tab leaves the set (one tab stop per set)");
+const ring = await ev(`(()=>{const i=document.querySelector('[data-testid=pick-tone] input:checked');i.focus();const o=getComputedStyle(i.closest('label')).outlineStyle;return o})()`);
+ok(ring === "solid" || ring === "auto", `keyboard: the focused segment draws a focus ring (${ring})`);
+await ev(`${menuBtn("Language")}.focus()`); await key("ArrowDown");
+ok(await ev(`!!document.querySelector('[data-testid=choice-panel]')`), "keyboard: ArrowDown on a menu button opens it");
+await key("Escape");
+const spoken = await ev(`JSON.stringify([...document.querySelectorAll('[role=radiogroup]')].map(g=>document.getElementById(g.getAttribute('aria-labelledby'))?.textContent))`);
+ok(JSON.parse(spoken).join() === "Role,Stance,Tone,Speed", `a11y: every set is named by its visible label ${spoken}`);
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} presenters (default): pickers`); }
+await scheme("light");
+// the odd, empty and very long saved values are kept when only the name changes
+await clickRow("ALPHA " + "Unbroken" + "x".repeat(200)); await sleep(300);
+ok((await ev(`document.querySelector('[data-testid=pick-role] .seg-o.odd')?.textContent.length`)) > 200, "odd values: a 208-character saved role is shown whole as its own choice");
+await setVal("Name", "ALPHA long renamed");
+await click("[data-testid=save]"); await waitFor(`!!document.querySelector('[data-testid=saved]')`);
+st = await state();
+const longP = st.presenters.find((p) => p.id === ids.long);
+ok(longP.name === "ALPHA long renamed" && longP.role === "Unbroken" + "x".repeat(200) && longP.language === "en-US", "odd values: saving the name alone left the 208-character role as it was");
+// 400 px with the longest odd value and an open menu
+await viewport(400, 800); await sleep(300);
+await ev(`${menuBtn("Voice")}.click()`); await sleep(200);
+await overflow("pickers at 400 px: the presenter with a 208-character odd role, a menu open");
+const mw = await ev(`document.querySelector('[data-testid=choice-panel]').getBoundingClientRect().width`);
+ok(mw <= 400 - 32, `fidelity at 400 px: the menu is ${mw}px wide, inside the screen`);
+await shot("voices-voice-menu-400", "[data-testid=choice-panel]");
+await key("Escape");
+await overflow("pickers at 400 px: the presenter editor");
+await shot("voices-presenters-400");
+await shot("voices-presenters-lower-400", "[data-testid=pick-stance]");
+await tab("teams"); await sleep(200); await overflow("pickers at 400 px: teams"); await shot("voices-teams-400");
+await tab("formats"); await sleep(200); await overflow("pickers at 400 px: formats"); await shot("voices-formats-400");
+await viewport(1440, 900); await sleep(200);
+// teams and formats states: axe, then the format's menus
+await tab("teams"); await clickRow("ALPHA Morning team"); await sleep(200); await shot("voices-teams-1440");
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} teams`); }
+await scheme("light");
+await tab("formats"); await clickRow("ALPHA Daily brief"); await sleep(200);
+ok((await menuText("Segments")) === "3 segments" && (await menuText("Language")) === "en-US" && (await menuText("Team")) === "ALPHA Morning team" && JSON.stringify(await segOn("Kind")) === '["Debate"]', "formats: kind is a segmented set, team, segments and language are menus");
+ok(/local-large|The server/.test(await menuText("Model that writes the script")), `formats: the script model is a menu, not a box (${await menuText("Model that writes the script")})`);
+await shot("voices-formats-1440", "[data-testid=pick-segments]");
+await ev(`${menuBtn("Segments")}.click()`); await sleep(200); await shot("voices-segments-menu-1440", "[data-testid=choice-panel]");
+ok(JSON.stringify(await read("[data-testid=choice] .mi-t")) === JSON.stringify(["3 segments", "5 segments", "7 segments", "9 segments"]) && JSON.stringify(await read("[data-testid=choice] .mi-n")) === JSON.stringify(["about 5 minutes", "about 10 minutes", "about 15 minutes", "about 20 minutes"]), "formats: the segment menu carries the canvas's four counts and their minutes");
+await key("Escape");
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} formats`); }
+await scheme("light");
+await menuPick("Segments", "7 segments"); await menuPick("Language", "en-GB");
+await click("[data-testid=save]"); await waitFor(`!!document.querySelector('[data-testid=saved]')`);
+st = await state();
+const f2 = st.formats.find((f) => f.id === ids.fmt);
+ok(f2.segments === 7 && f2.language === "en-GB" && f2.script_route === "local-large:nothink", "formats: the server holds the number 7 and the tag en-GB (what the boxes wrote) and the model untouched");
+ok(problems().length === 0, `pickers: no console problems (${problems().length})`);
 
 // ---- 9. nothing kept
 await go("/cast");

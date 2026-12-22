@@ -34,6 +34,67 @@ export const KOKORO_VOICES: { group: string; ids: string[] }[] = [
   { group: "British, female", ids: ["bf_alice", "bf_emma", "bf_isabella", "bf_lily"] },
   { group: "British, male", ids: ["bm_daniel", "bm_fable", "bm_george", "bm_lewis"] },
 ];
+
+// ---- voices in words (rwr-voices-pickers-r2). WHERE A READABLE NAME COMES FROM: the server gives only the engine's id for a voice
+// (cast voices: `voice: "af_heart"`; there is no voice catalogue route and no display name anywhere in the workbench server), so a name
+// can only come from the id itself. Kokoro's ids are a documented shape: accent letter, gender letter, "_", the voice's own name
+// (af_heart = American English, female, "Heart"). voiceName() reads that shape with the one table below, so a voice the engine adds later
+// is named without a code change; an id that does not fit the shape (or an accent letter not in the table) is shown as its id and is
+// listed by unknownVoices() (test/voices-pickers.test.tsx fails on any id the screen offers that is not named). What the canvas adds
+// after the accent and gender ("warm", "bright", "calm") has no source anywhere, so it is not shown (findings: gap G1).
+export const VOICE_ACCENTS: Record<string, string> = { a: "US", b: "British", e: "Spanish", f: "French", h: "Hindi", i: "Italian", j: "Japanese", p: "Portuguese", z: "Chinese" };
+export const VOICE_GENDERS: Record<string, string> = { f: "female", m: "male" };
+export type VoiceWords = { name: string; accent: string; gender: string; note: string };
+export function voiceName(id: string): VoiceWords | null {
+  const m = /^([a-z])([fm])_([a-z][a-z0-9]*)$/.exec(id);
+  if (!m || !VOICE_ACCENTS[m[1]]) return null;
+  const accent = VOICE_ACCENTS[m[1]], gender = VOICE_GENDERS[m[2]];
+  return { name: m[3].charAt(0).toUpperCase() + m[3].slice(1), accent, gender, note: `${accent} ${gender}` };
+}
+/** how a voice reads on screen: "Heart (US female)", or the id itself when it cannot be named */
+export const voiceWords = (id: string): string => { const w = voiceName(id); return w ? `${w.name} (${w.note})` : id; };
+/** the ids (of those given) that have no name: shown as themselves, and the test lists them */
+export const unknownVoices = (ids: string[]): string[] => ids.filter((id) => voiceName(id) === null);
+/** the voices the screen offers, grouped by accent in the order the engine lists them, each with its name in words */
+export function voiceChoices(): { v: string; text: string; note: string; group: string }[] {
+  return KOKORO_VOICES.flatMap((g) => g.ids).map((id) => {
+    const w = voiceName(id);
+    return { v: id, text: w ? w.name : id, note: w ? w.note : "", group: w ? w.accent : "Other" };
+  });
+}
+
+// ---- fixed sets (the canvas's p.roles, p.stances, p.tones, styleDD, langDD, p.speeds, segDD, focusDD). A value written is the choice's
+// own words, exactly as the free-text box wrote it before: no key, no code. A value saved earlier that is not here stays as its own choice.
+export const ROLES = ["Host", "Builder", "Argues the other side", "Guest", "Solo"];
+export const STANCES = ["Supportive", "Neutral", "Sceptical"];
+export const TONES = ["Calm", "Lively", "Sharp"];
+export const SPEAKING_STYLES: { v: string; note: string }[] = [
+  { v: "Plain and short", note: "few words" }, { v: "Explains with examples", note: "default" }, { v: "Asks questions", note: "draws others out" }, { v: "Storyteller", note: "anecdotes" },
+];
+export const LANGUAGES = ["en-US", "en-GB"];
+export const SPEEDS: { v: number; text: string }[] = [
+  { v: 0.8, text: "0.8×" }, { v: 0.9, text: "0.9×" }, { v: 1, text: "1.0×" }, { v: 1.1, text: "1.1×" }, { v: 1.25, text: "1.25×" },
+];
+/** a typed or stored speed as the key the segments use ("1.0" and "1" are the same speed); anything that is not a number stays as it is */
+export const speedKey = (s: string): string => { const n = Number(s); return s.trim() !== "" && Number.isFinite(n) ? String(n) : s; };
+export const speedWord = (s: string): string => (s.trim() !== "" && Number.isFinite(Number(s)) ? `${s.trim()}×` : s);
+// segments: the canvas's four counts, each with what it comes to in minutes (its own words); any other stored count is its own choice
+export const SEGMENT_CHOICES: { v: number; note: string }[] = [
+  { v: 3, note: "about 5 minutes" }, { v: 5, note: "about 10 minutes" }, { v: 7, note: "about 15 minutes" }, { v: 9, note: "about 20 minutes" },
+];
+export const segmentsWord = (v: string): string => (v.trim() === "1" ? "1 segment" : `${v} segments`);
+export const FOCUS_CHOICES = ["Hardware", "Costs", "Risks", "Software", "Privacy", "Your documents", "Summing up", "History and context"];
+export const FOCUS_MAX = 1000;
+// Focus is ONE stored text (comma-separated by the screen's own chips). Splitting on the exact ", " and joining on it again gives the
+// stored text back byte for byte, so opening a presenter never changes its focus; only a chip removed or added does.
+export const focusParts = (s: string): string[] => (s === "" ? [] : s.split(", "));
+export const focusChips = (s: string): { text: string; at: number }[] => focusParts(s).map((text, at) => ({ text, at })).filter((c) => c.text.trim() !== "");
+export const focusAdd = (s: string, add: string): string => (s.trim() === "" ? add : s.endsWith(", ") ? s + add : s + ", " + add);
+export const focusRemove = (s: string, at: number): string => focusParts(s).filter((_, i) => i !== at).join(", ");
+// the script model: the workbench has no read of the gateway's models (findings: gap G2), so it offers only names it already holds - the
+// gateway names the person's own formats were saved with (the server accepted each) - and never invents one.
+export const modelChoices = (formats: { scriptRoute: string }[]): string[] => [...new Set(formats.map((f) => f.scriptRoute).filter((r) => r !== ""))].sort();
+
 // the LiteLLM route the voice engine is served under (inference/config/litellm/model_list/local.tts.yaml): used only for a person's FIRST voice
 export const DEFAULT_ROUTE = "local-tts";
 export const SPEED_MIN = 0.5;
@@ -46,6 +107,8 @@ export const FORMAT_KINDS: { key: string; label: string; meaning: string }[] = [
   { key: "debate", label: "Debate", meaning: "the hosts take sides" },
   { key: "interview", label: "Interview", meaning: "one host asks, the others answer" },
 ];
+// the order the canvas draws the kinds in (the registry's own order, above, is the drift test's)
+export const KINDS_SHOWN = ["conversation", "interview", "debate", "briefing"];
 export const FORMAT_USES: { key: string; label: string }[] = [
   { key: "daily", label: "the daily episode" }, { key: "research", label: "a research run" }, { key: "document", label: "a document" }, { key: "discussion", label: "a live discussion" },
 ];

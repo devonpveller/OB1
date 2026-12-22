@@ -19,10 +19,17 @@
 .voices .vform-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
 .voices .vform h2 { margin: 0; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
 .voices .untested-pill { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-text); }
-.voices .f { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.voices .f label { display: flex; flex-direction: column; gap: 4px; }
-.voices .f-label { font-weight: 600; font-size: 13px; }
-.voices .f input[type="text"], .voices .f input[type="number"], .voices .f textarea { font: inherit; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 10px; width: 100%; min-width: 0; box-sizing: border-box; }
+/* the canvas's .f: the label in a 220px column, the control beside it, a rule under each row; one column at phone width */
+.voices .f { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 4px 16px; align-items: start; padding: 11px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.voices .f > label { display: contents; }
+.voices .f > .meta { grid-column: 2; }
+.voices .f-label { font-weight: 500; font-size: 13px; padding-top: 6px; grid-column: 1; overflow-wrap: anywhere; }
+.voices .f-ctl { display: flex; flex-direction: column; gap: 6px; min-width: 0; align-items: flex-start; }
+.voices .f > label > input, .voices .f > label > textarea { grid-column: 2; }
+.voices .fgroup { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.voices .fgroup .f { border-bottom: 0; padding: 0; }
+.voices .vsec { display: flex; flex-direction: column; min-width: 0; }
+.voices .f input[type="text"], .voices .f input[type="number"], .voices .f textarea { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 10px; width: 100%; min-width: 0; box-sizing: border-box; }
 .voices .f textarea { resize: vertical; }
 .voices fieldset.radios { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .voices fieldset.radios legend { font-weight: 600; font-size: 13px; padding: 0 6px; }
@@ -45,6 +52,10 @@
 .voices .last-ep-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 .voices .note-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; font-size: 13px; }
 @media (max-width: 760px) {
+  /* phone width: an open menu is a block in the flow under its button (never wider than the row), so nothing inside main is wider than the screen */
+  .voices .ctl.choice .menu { position: static; flex: 1 1 100%; width: auto; max-width: 100%; box-sizing: border-box; }
+  .voices .f { grid-template-columns: minmax(0, 1fr); }
+  .voices .f > .meta, .voices .f > label > input, .voices .f > label > textarea { grid-column: 1; }
   .voices .vgrid { grid-template-columns: minmax(0, 1fr); }
   .voices .vform { padding: 14px; }
   .voices .seat-btns { margin-left: 0; }
@@ -56,3 +67,37 @@
 .voices .arrival a { color: var(--amber-text); font-weight: 500; overflow-wrap: anywhere; }
 .voices .vtab[data-arrive="true"] { background: var(--amber-soft); color: var(--amber-text); outline: 2px solid var(--amber); outline-offset: 2px; }
 .voices .vrow[data-arrive="true"] { background: var(--amber-soft); outline: 2px solid var(--amber); outline-offset: 2px; }
+
+/* The fixed-set pickers (rwr-voices-pickers-r2). The segmented set is the canvas's .seg / .sg: ONE joined group, 1px border, 8px radius, 12.5px text,
+   the chosen one a solid accent fill; the radios inside are visually hidden but are the tab stop and take the arrow keys, so the focus ring is drawn on
+   the segment (:focus-within). The menu is the canvas's .dd / .menu / .mh / .mi. Wraps everywhere, so nothing is wider than the screen at 400 px. */
+.voices .segwrap { display: flex; flex-direction: column; gap: 4px; max-width: 100%; min-width: 0; align-items: flex-start; }
+.voices .seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.voices .seg-o { position: relative; display: inline-flex; align-items: center; padding: 6px 12px; border: 0; border-right: 1px solid var(--line-strong); border-radius: 0; background: var(--panel); color: var(--fg); font-size: 12.5px; cursor: pointer; min-width: 0; max-width: 100%; }
+.voices .seg-o:last-child { border-right: 0; }
+.voices .seg-o:hover { background: var(--sunken); }
+.voices .seg-o.on, .voices .seg-o.on:hover { background: var(--accent); color: var(--on-accent); }
+.voices .seg-o input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.voices .seg-o:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+.voices .seg-t { overflow-wrap: anywhere; min-width: 0; }
+.voices .ctl.choice { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; min-width: 0; }
+.voices .dd { min-width: 240px; max-width: 100%; height: 32px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--fg); font: inherit; font-size: 13px; display: flex; align-items: center; gap: 8px; padding: 0 10px; cursor: pointer; box-sizing: border-box; text-align: left; }
+.voices .dd:hover { border-color: var(--muted); }
+.voices .dd .dd-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voices .dd .caret { margin-left: auto; color: var(--muted); font-size: 10px; }
+.voices .menu { position: absolute; left: 0; top: 36px; z-index: 20; width: 300px; max-width: calc(100vw - 80px); max-height: 280px; overflow: auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 10px 30px rgba(29, 35, 39, .14); padding: 6px; box-sizing: content-box; }
+.voices .menu-q { width: 100%; box-sizing: border-box; margin: 0 0 4px; font: inherit; font-size: 13px; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 8px; }
+.voices .menu-none { padding: 6px 8px; margin: 0; }
+.voices .mh { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); padding: 8px 8px 4px; }
+.voices .mi { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; text-align: left; padding: 7px 8px; border-radius: 5px; cursor: pointer; box-sizing: border-box; min-width: 0; }
+.voices .mi:hover { background: var(--sunken); }
+.voices .mi.mion { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.voices .mi .mi-t { min-width: 0; overflow-wrap: anywhere; }
+.voices .mi .mi-n { margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+.voices .vvoice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; max-width: 100%; }
+.voices .vpitch { margin: 0; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.voices .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+.voices .chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--sunken); border: 1px solid var(--line); display: inline-flex; gap: 6px; align-items: center; max-width: 100%; min-width: 0; }
+.voices .chip .chip-t { overflow-wrap: anywhere; min-width: 0; }
+.voices .chips .dd { min-width: 170px; }
+.voices .chip button { border: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 0 2px; font-size: 14px; line-height: 1; }

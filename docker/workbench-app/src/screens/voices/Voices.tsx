@@ -8,15 +8,20 @@
 // Stored or not shown: every field here is one the server stores (schemas/cast.ts). There is no model route (phase J) and no
 // pitch control (the voice engine has none: a plain note says so). Not shown because not built: sharing (rwr-cast-share),
 // generating a presenter (rwr-cast-generate) and the audition that clears Untested (rwr-cast-audition).
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { TypedConfirm } from "../../shell/TypedConfirm";
 import { Link } from "../../shell/Link";
 import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
 import { replaceUrl } from "../../lib/router";
+import { stateEpoch } from "../../lib/state";
+import { signedState } from "../document-editor/editor-data";
+import { ChoiceMenu } from "../../components/ChoiceMenu";
+import { Segmented } from "../../components/Segmented";
 import {
   clearLastEpisodeNotes, createFormat, createPresenter, createTeam, createVoice, DEFAULT_ROUTE, deleteFormat, deletePresenter, deleteTeam, deleteVoice, fetchSample, FORMAT_KINDS,
-  FORMAT_USES, KOKORO_VOICES, MAX_SEATS, readFormats, readPresenters, readTeams, readVoices, SPEED_MAX, SPEED_MIN, updateFormat, updatePresenter, updateTeam,
-  updateVoice, type Format, type Listed, type Presenter, type PresenterFields, type Result, type Team, type Voice,
+  FORMAT_USES, FOCUS_CHOICES, KINDS_SHOWN, FOCUS_MAX, focusAdd, focusChips, focusRemove, LANGUAGES, MAX_SEATS, modelChoices, readFormats, readPresenters, readTeams, readVoices, ROLES, SEGMENT_CHOICES,
+  segmentsWord, SPEAKING_STYLES, SPEEDS, speedKey, speedWord, SPEED_MAX, SPEED_MIN, STANCES, TONES, updateFormat, updatePresenter, updateTeam, updateVoice, voiceChoices, voiceWords,
+  type Format, type Listed, type Presenter, type PresenterFields, type Result, type Team, type Voice,
 } from "./voices-data";
 import "./voices.css";
 
@@ -40,7 +45,7 @@ export function Voices({ subject, whoAnswered, onRetry = () => window.location.r
       </div>
     );
   }
-  return <VoicesScreen key={known} />;
+  return <VoicesScreen key={known} subject={known} />;
 }
 
 // One list: loads on mount, and again on reload(); a failed RE-read keeps what is on screen (never an empty list).
@@ -57,9 +62,42 @@ function useList<T>(read: () => Promise<Listed<T>>): [Load<T>, () => void] {
   return [s, go];
 }
 
-type Ctx = { voices: Voice[]; presenters: Presenter[]; teams: Team[]; formats: Format[]; reload: () => void };
+type Ctx = { voices: Voice[]; presenters: Presenter[]; teams: Team[]; formats: Format[]; reload: () => void; subject: string };
 
-function VoicesScreen() {
+// THE person guard of every awaited write on this screen (rwr-voices-pickers-r2). BEFORE each write: the server's own answer to "who is
+// signed in" must be the person this screen is for ("same") AND the page's state epoch must not have moved; otherwise nothing is sent, and
+// the sentence says which of the four it was (another person, nobody, could not be read). AFTER it: an answer that lands once the epoch
+// moved is dropped (never shown as that person's). A chain of writes calls this once per write, so the check is made again before EACH one.
+export const WHO_WORDS = {
+  other: "The person signed in changed, so nothing was saved.",
+  out: "You are signed out, so nothing was saved. Sign in again, then try again.",
+  unknown: "Could not check who is signed in, so nothing was saved. Try again.",
+  moved: "The person signed in changed while this was saving, so its answer was dropped.",
+  late: "The server did not answer in time. Look at the list to see whether it saved, then try again.",
+};
+// Nothing waits for ever: the "who is signed in" read counts as unreadable after WHO_MS, and a write that has not answered after WRITE_MS says
+// so (its late answer, if one comes, is dropped: it is never shown as Saved). A test shortens both.
+export const GUARD_MS = { who: 10000, write: 30000 };
+const NEVER = Symbol("no answer in time");
+function within<T>(p: Promise<T>, ms: number): Promise<T | typeof NEVER> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => resolve(NEVER), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+export async function guarded<T>(subject: string, run: () => Promise<Result<T>>): Promise<Result<T>> {
+  const epoch = stateEpoch();
+  const st = await within(signedState(subject), GUARD_MS.who);
+  if (st === NEVER) return { ok: false, message: WHO_WORDS.unknown };
+  if (st !== "same") return { ok: false, message: WHO_WORDS[st] };
+  if (stateEpoch() !== epoch) return { ok: false, message: WHO_WORDS.other };
+  const r = await within(run(), GUARD_MS.write);
+  if (r === NEVER) return { ok: false, message: WHO_WORDS.late };
+  if (stateEpoch() !== epoch) return { ok: false, message: WHO_WORDS.moved };
+  return r;
+}
+
+function VoicesScreen({ subject }: { subject: string }) {
   const [tab, setTab] = useState<Tab>("presenters");
   const [vs, reloadV] = useList(readVoices);
   const [ps, reloadP] = useList(readPresenters);
@@ -103,7 +141,7 @@ function VoicesScreen() {
   const loading = ps.state === "loading" && !all.some((x) => x.state === "failed");
   const failed = all.some((x) => x.state === "failed");
   const ok = (l: Load<any>) => (l.state === "ok" ? l.data.rows : []);
-  const ctx: Ctx = { voices: ok(vs), presenters: ok(ps), teams: ok(ts), formats: ok(fs), reload };
+  const ctx: Ctx = { voices: ok(vs), presenters: ok(ps), teams: ok(ts), formats: ok(fs), reload, subject };
   const cur = tab === "presenters" ? ps : tab === "teams" ? ts : fs;
   const rows: { id: string; name: string; meta: string[] }[] = tab === "presenters"
     ? ctx.presenters.map((p) => ({ id: p.id, name: p.name, meta: [p.role || "no role", "Untested", p.teams.length ? `in ${p.teams.length} team${p.teams.length === 1 ? "" : "s"}` : "in no team"] }))
@@ -279,13 +317,14 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   const [lastGone, setLastGone] = useState(false); // the notes from last episode were cleared here (the list is read again meanwhile)
   const [lastBusy, setLastBusy] = useState(false);
   const [lastError, setLastError] = useState("");
+  const busy = useRef(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const edit = (p: Partial<PD>) => { set(p); setSaved(false); setError(""); };
   async function clearLast() {
     if (!row || lastBusy) return;
     setLastBusy(true); setLastError("");
-    const r = await clearLastEpisodeNotes(row.id);
+    const r = await guarded(ctx.subject, () => clearLastEpisodeNotes(row.id));
     if (!live.current) return;
     setLastBusy(false);
     if (!r.ok) { setLastError(r.message); return; }
@@ -311,29 +350,34 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
     // an existing presenter's voice link is found in the voices list: without it a shared link cannot be told from its own, and nothing
     // would be written, so refuse the voice or speed change instead of showing "Saved"
     if (!isNew && voiceChanged && !link) { setSaved(false); setError("The voices could not be loaded, so the voice and speed cannot be changed now. Press Try again at the top, then save again."); return; }
+    if (busy.current) return;
+    busy.current = true; // locked from the first click to the last answer, on every path
+    try { await saveNow(); } finally { busy.current = false; }
+  }
+  async function saveNow() {
     setSaving(true); setError(""); setSaved(false);
     const speed = Number(d.speed);
     const route = row?.voice.route ?? ctx.voices[0]?.route ?? DEFAULT_ROUTE;
     let res: Result<Presenter>;
     let note = "";
     if (isNew) {
-      const v = await createVoice({ route, voice: d.voice, speed });
+      const v = await guarded(ctx.subject, () => createVoice({ route, voice: d.voice, speed }));
       if (!v.ok || !v.row) { done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
-      res = await createPresenter({ ...bodyOf(), name: d.name, voice_id: v.row.id });
-      if (!res.ok) await deleteVoice(v.row.id); // nothing is left behind
+      res = await guarded(ctx.subject, () => createPresenter({ ...bodyOf(), name: d.name, voice_id: v.row!.id }));
+      if (!res.ok) await guarded(ctx.subject, () => deleteVoice(v.row!.id)); // nothing is left behind
     } else {
       let voiceId: string | undefined;
       let newLink: string | undefined;
       if (voiceChanged && sharedLink) {
-        const v = await createVoice({ route, voice: d.voice, speed });
+        const v = await guarded(ctx.subject, () => createVoice({ route, voice: d.voice, speed }));
         if (!v.ok || !v.row) { done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
         voiceId = newLink = v.row.id;
       }
       const body: PresenterFields = { ...bodyOf(), ...(voiceId ? { voice_id: voiceId } : {}) };
-      res = Object.keys(body).length ? await updatePresenter(row!.id, body) : { ok: true, message: "Saved.", row: row! };
-      if (!res.ok && newLink) await deleteVoice(newLink);
+      res = Object.keys(body).length ? await guarded(ctx.subject, () => updatePresenter(row!.id, body)) : { ok: true, message: "Saved.", row: row! };
+      if (!res.ok && newLink) await guarded(ctx.subject, () => deleteVoice(newLink!));
       if (res.ok && voiceChanged && !sharedLink && link) {
-        const u = await updateVoice(link.id, { voice: d.voice, speed });
+        const u = await guarded(ctx.subject, () => updateVoice(link.id, { voice: d.voice, speed }));
         if (!u.ok) note = " The other changes are saved, but the voice was not changed: " + u.message;
       }
     }
@@ -350,10 +394,10 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   async function remove() {
     setConfirming(null);
     setSaving(true); setError("");
-    const r = await deletePresenter(row!.id);
+    const r = await guarded(ctx.subject, () => deletePresenter(row!.id));
     if (!r.ok) { done(r.message); return; }
     // its own voice link goes with it, unless another presenter uses it (best effort: the presenter is already gone)
-    if (link && link.usedBy.length === 1) await deleteVoice(link.id);
+    if (link && link.usedBy.length === 1) await guarded(ctx.subject, () => deleteVoice(link.id));
     if (live.current) setSaving(false);
     onGone();
   }
@@ -367,7 +411,6 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       {!isNew && <p className="meta">Untested: no practice run has been done with this presenter yet. The audition arrives in a later step.</p>}
       {!isNew && row!.origin === "on-capture" && <p className="meta">Came from an Open Notebook capture.</p>}
       <Field label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
-      <Field label="Language" value={d.language} onChange={(v) => edit({ language: v })} max={20} hint="A language tag such as en-US." />
 
       <fieldset className="radios">
         <legend>How the presenter is written for the show</legend>
@@ -381,17 +424,38 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
         </>
       ) : (
         <>
-          <Field label="Role" value={d.role} onChange={(v) => edit({ role: v })} max={500} />
+          <Pick label="Role">{(lid) => <Segmented labelledBy={lid} value={d.role} choices={ROLES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ role: v })} testId="pick-role" />}</Pick>
           <Field label="Personality" value={d.personality} onChange={(v) => edit({ personality: v })} area max={4000} />
           <Field label="Backstory" value={d.backstory} onChange={(v) => edit({ backstory: v })} area rows={4} max={8000} />
-          <Field label="Focus" value={d.focus} onChange={(v) => edit({ focus: v })} max={1000} hint="What they pay attention to." />
-          <Field label="Stance" value={d.stance} onChange={(v) => edit({ stance: v })} max={1000} hint="The position they argue from." />
-          <Field label="Tone" value={d.tone} onChange={(v) => edit({ tone: v })} max={500} />
-          <Field label="Speaking style" value={d.speakingStyle} onChange={(v) => edit({ speakingStyle: v })} max={1000} />
         </>
       )}
 
-      <div className="f">
+      {!isNew && (
+        <div className="fgroup" data-testid="grounded">
+          <span className="f-label">Grounded in</span>
+          {row!.grounded.length === 0 ? <span className="meta">No links.</span> : (
+            <ul className="plain">
+              {row!.grounded.map((g, i) => <li key={i}>{g.label}{g.kind === "topic" ? " (a topic)" : ""}{g.private && <span className="pill"> private to you</span>}</li>)}
+            </ul>
+          )}
+          <span className="meta">These links are kept with the presenter. They are not used by the show yet.</span>
+        </div>
+      )}
+      {!own && (
+        <>
+          <Pick label="Focus" hint="What they pay attention to.">{() => <FocusPick value={d.focus} onChange={(v) => edit({ focus: v })} />}</Pick>
+          <Pick label="Stance">{(lid) => <Segmented labelledBy={lid} value={d.stance} choices={STANCES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ stance: v })} testId="pick-stance" />}</Pick>
+          <Pick label="Tone">{(lid) => <Segmented labelledBy={lid} value={d.tone} choices={TONES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ tone: v })} testId="pick-tone" />}</Pick>
+          <Pick label="Speaking style">{() => (
+            <ChoiceMenu label="Speaking style" value={d.speakingStyle} testId="pick-style" choices={SPEAKING_STYLES.map((o) => ({ v: o.v, text: o.v, note: o.note }))}
+              onPick={(v) => edit({ speakingStyle: v })} />
+          )}</Pick>
+        </>
+      )}
+      <Pick label="Language">{() => <ChoiceMenu label="Language" value={d.language} testId="pick-language" choices={LANGUAGES.map((l) => ({ v: l, text: l }))} onPick={(v) => edit({ language: v })} />}</Pick>
+      <VoiceSection d={d} edit={edit} saved={base} voiceId={row?.voice.id ?? null} unsaved={voiceChanged} speedOk={speedOk} />
+
+      <div className="fgroup">
         <Field label="Notes (only you see these)" value={d.notes} onChange={(v) => edit({ notes: v })} area max={4000}
           hint="Your own notes, for example what to change after the last episode. The show does not read them." />
         {!own && (
@@ -401,7 +465,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       </div>
 
       {!isNew && (
-        <div className="f last-ep" data-testid="last-episode">
+        <div className="fgroup last-ep" data-testid="last-episode">
           <span className="f-label">Notes from last episode</span>
           {(row!.lastNotes !== "" || row!.lastDigest !== "") && !lastGone ? (
             <>
@@ -433,19 +497,6 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
         </div>
       )}
 
-      <VoiceSection d={d} edit={edit} saved={base} voiceId={row?.voice.id ?? null} unsaved={voiceChanged} speedOk={speedOk} />
-
-      {!isNew && (
-        <div className="f" data-testid="grounded">
-          <span className="f-label">Grounded in</span>
-          {row!.grounded.length === 0 ? <span className="meta">No links.</span> : (
-            <ul className="plain">
-              {row!.grounded.map((g, i) => <li key={i}>{g.label}{g.kind === "topic" ? " (a topic)" : ""}{g.private && <span className="pill"> private to you</span>}</li>)}
-            </ul>
-          )}
-          <span className="meta">These links are kept with the presenter. They are not used by the show yet.</span>
-        </div>
-      )}
       {!isNew && row!.teams.length > 0 && <p className="meta">In {row!.teams.map((t) => t.name).join(", ")}.</p>}
 
       <Footer target={row?.id ?? "new"} canSave={canSave} saving={saving} saved={saved} error={error} onSave={save} onDelete={remove} isNew={isNew}
@@ -455,30 +506,56 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   );
 }
 
-function VoiceSection({ d, edit, saved, voiceId, unsaved, speedOk }: { d: PD; edit: (p: Partial<PD>) => void; saved: PD; voiceId: string | null; unsaved: boolean; speedOk: boolean }) {
-  const listed = KOKORO_VOICES.some((g) => g.ids.includes(d.voice));
-  const groups = listed ? KOKORO_VOICES : [{ group: "Current voice", ids: [d.voice] }, ...KOKORO_VOICES];
+// One row of the form for a picker: the label (its id names the control for a screen reader), the control, and a line under it.
+function Pick({ label, hint, children }: { label: string; hint?: string; children: (labelId: string) => ReactNode }) {
+  const id = useId();
   return (
-    <fieldset className="radios voice" data-testid="voice-picker">
-      <legend>Voice</legend>
-      {groups.map((g) => (
-        <div key={g.group} className="vgroup">
-          <span className="meta">{g.group}</span>
-          <div className="vopts">
-            {g.ids.map((id) => (
-              <label key={id} className="opt"><input type="radio" name="voice" checked={d.voice === id} onChange={() => edit({ voice: id })} /> {id}</label>
-            ))}
-          </div>
-        </div>
+    <div className="f">
+      <span className="f-label" id={id}>{label}</span>
+      <div className="f-ctl">{children(id)}{hint && <span className="meta">{hint}</span>}</div>
+    </div>
+  );
+}
+
+// Focus: the saved text shown as chips (split on ", ": see focusParts) and a menu of the canvas's focuses to add. A saved focus that is
+// not on the menu is a chip like any other and is kept as it is; nothing is written until a chip is added or removed.
+function FocusPick({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const chips = focusChips(value);
+  const have = new Set(chips.map((c) => c.text.trim().toLowerCase()));
+  const fits = FOCUS_CHOICES.filter((f) => !have.has(f.toLowerCase())).filter((f) => focusAdd(value, f).length <= FOCUS_MAX);
+  return (
+    <div className="chips" data-testid="pick-focus">
+      {chips.map((c) => (
+        <span key={c.at} className="chip" data-testid="focus-chip">
+          <span className="chip-t">{c.text}</span>
+          <button type="button" aria-label={`Remove ${c.text.length > 60 ? c.text.slice(0, 60) + "..." : c.text}`} onClick={() => onChange(focusRemove(value, c.at))}>{"×"}</button>
+        </span>
       ))}
-      <div className="f">
-        <Field label="Speed" type="number" step="0.05" min={SPEED_MIN} mx={SPEED_MAX} value={d.speed} onChange={(v) => edit({ speed: v })} />
-        {!speedOk && <span className="note-err" role="alert" data-testid="speed-error">Speed is between {SPEED_MIN} and {SPEED_MAX}.</span>}
-      </div>
-      <p className="meta" data-testid="pitch-note">Pitch is not available on this voice engine.</p>
-      <Sample voiceId={voiceId} blocked={unsaved || voiceId === null || !speedOk} />
-      {saved.voice === "" && null}
-    </fieldset>
+      <ChoiceMenu label="Add a focus" triggerText="+ Add a focus" value="" testId="pick-focus-add" disabled={fits.length === 0}
+        choices={fits.map((f) => ({ v: f, text: f }))} onPick={(v) => onChange(focusAdd(value, v))} noMatch="Nothing matches." />
+      {fits.length === 0 && <span className="meta" data-testid="focus-none-left">{FOCUS_CHOICES.every((f) => have.has(f.toLowerCase())) ? "Every focus on the list is added." : `Focus can hold at most ${FOCUS_MAX} characters.`}</span>}
+    </div>
+  );
+}
+
+function VoiceSection({ d, edit, voiceId, unsaved, speedOk }: { d: PD; edit: (p: Partial<PD>) => void; saved: PD; voiceId: string | null; unsaved: boolean; speedOk: boolean }) {
+  return (
+    <div data-testid="voice-picker" className="vsec">
+      <Pick label="Voice" hint="Made on this server (Kokoro).">{() => (
+        <div className="vvoice">
+          <ChoiceMenu label="Voice" value={d.voice} testId="pick-voice" choices={voiceChoices()} oddText={voiceWords} groupOdd="Saved voice" onPick={(v) => edit({ voice: v })} />
+          <Sample voiceId={voiceId} blocked={unsaved || voiceId === null || !speedOk} />
+        </div>
+      )}</Pick>
+      <Pick label="Speed">{(lid) => (
+        <>
+          <Segmented labelledBy={lid} value={speedKey(d.speed)} choices={SPEEDS.map((o) => ({ v: String(o.v), text: o.text }))} onPick={(v) => edit({ speed: v })} testId="pick-speed"
+            oddText={speedWord} oddNote="The saved speed is not one of these. It stays as it is until you pick another." />
+          {!speedOk && <span className="note-err" role="alert" data-testid="speed-error">Speed is between {SPEED_MIN}× and {SPEED_MAX}×.</span>}
+        </>
+      )}</Pick>
+      <p className="meta vpitch" data-testid="pitch-note">Pitch is not available on this voice engine.</p>
+    </div>
   );
 }
 
@@ -534,6 +611,7 @@ const tdOf = (t: Team | null): TD => {
 function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGone }: EditorProps<Team>) {
   const isNew = row === null;
   const [d, set, dirty, rebase] = useDraft<TD>(tdOf(row));
+  const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(flash);
   const [error, setError] = useState("");
@@ -558,11 +636,16 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
   const canSave = dirty && d.name.trim() !== "" && members.length >= 1;
 
   async function save() {
+    if (busy.current) return;
+    busy.current = true; // locked from the first click to the last answer
+    try { await saveNow(); } finally { busy.current = false; }
+  }
+  async function saveNow() {
     setSaving(true); setError(""); setSaved(false);
     const user_seat = d.order.indexOf(YOU);
     const res = isNew
-      ? await createTeam({ name: d.name, description: d.description, members, user_seat })
-      : await updateTeam(row!.id, { name: d.name, description: d.description, members, user_seat });
+      ? await guarded(ctx.subject, () => createTeam({ name: d.name, description: d.description, members, user_seat }))
+      : await guarded(ctx.subject, () => updateTeam(row!.id, { name: d.name, description: d.description, members, user_seat }));
     if (!live.current) return;
     setSaving(false);
     if (!res.ok) { setError(res.message); return; }
@@ -572,7 +655,7 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
   }
   async function remove() {
     setConfirming(null); setSaving(true); setError("");
-    const r = await deleteTeam(row!.id);
+    const r = await guarded(ctx.subject, () => deleteTeam(row!.id));
     if (!live.current) return;
     setSaving(false);
     if (!r.ok) { setError(r.message); return; }
@@ -632,6 +715,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   const isNew = row === null;
   const base = fdOf(row);
   const [d, set, dirty, rebase] = useDraft<FD>(base);
+  const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(flash);
   const [error, setError] = useState("");
@@ -641,9 +725,14 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   const seg = Number(d.segments);
   const segOk = Number.isInteger(seg) && seg >= 1 && seg <= 50;
   const canSave = dirty && d.name.trim() !== "" && d.teamId !== "" && segOk;
-  const kinds = FORMAT_KINDS.some((k) => k.key === d.kind) ? FORMAT_KINDS : [...FORMAT_KINDS, { key: d.kind, label: d.kind, meaning: "" }];
+  const models = modelChoices(ctx.formats);
 
   async function save() {
+    if (busy.current) return;
+    busy.current = true; // locked from the first click to the last answer
+    try { await saveNow(); } finally { busy.current = false; }
+  }
+  async function saveNow() {
     setSaving(true); setError(""); setSaved(false);
     const b: Record<string, unknown> = {};
     const map: [keyof FD, string, (v: any) => unknown][] = [
@@ -653,7 +742,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
     for (const [k, wire, f] of map) {
       if (isNew ? (d[k] !== "" && !(Array.isArray(d[k]) && (d[k] as string[]).length === 0) && !(k === "isDefault" && !d[k]) && !(k === "scriptRoute" && d[k] === "")) : JSON.stringify(d[k]) !== JSON.stringify(base[k])) b[wire] = f(d[k]);
     }
-    const res = isNew ? await createFormat(b as any) : await updateFormat(row!.id, b as any);
+    const res = isNew ? await guarded(ctx.subject, () => createFormat(b as any)) : await guarded(ctx.subject, () => updateFormat(row!.id, b as any));
     if (!live.current) return;
     setSaving(false);
     if (!res.ok) { setError(res.message); return; }
@@ -663,7 +752,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   }
   async function remove() {
     setConfirming(null); setSaving(true); setError("");
-    const r = await deleteFormat(row!.id);
+    const r = await guarded(ctx.subject, () => deleteFormat(row!.id));
     if (!live.current) return;
     setSaving(false);
     if (!r.ok) { setError(r.message); return; }
@@ -675,16 +764,14 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
       <div className="vform-top"><h2 data-testid="editor-name">{isNew ? "New format" : row!.name}</h2></div>
       <Field label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
       <Field label="Description" value={d.description} onChange={(v) => edit({ description: v })} area max={2000} />
-      <fieldset className="radios">
-        <legend>Team</legend>
-        {ctx.teams.length === 0 && <span className="meta">You have no teams yet: make a team first.</span>}
-        {ctx.teams.map((t) => <label key={t.id} className="opt"><input type="radio" name="team" checked={d.teamId === t.id} onChange={() => edit({ teamId: t.id })} /> {t.name}</label>)}
-      </fieldset>
-      <fieldset className="radios">
-        <legend>Kind</legend>
-        {kinds.map((k) => <label key={k.key} className="opt" title={k.meaning}><input type="radio" name="kind" checked={d.kind === k.key} onChange={() => edit({ kind: k.key })} /> {k.label}</label>)}
-        <span className="meta">{kinds.find((k) => k.key === d.kind)?.meaning}</span>
-      </fieldset>
+      <Pick label="Kind" hint={FORMAT_KINDS.find((k) => k.key === d.kind) ? FORMAT_KINDS.find((k) => k.key === d.kind)!.meaning : undefined}>{(lid) => (
+        <Segmented labelledBy={lid} value={d.kind} choices={[...FORMAT_KINDS].sort((x, y) => KINDS_SHOWN.indexOf(x.key) - KINDS_SHOWN.indexOf(y.key)).map((k) => ({ v: k.key, text: k.label }))} onPick={(v) => edit({ kind: v })} testId="pick-kind"
+          oddNote="The saved kind is not one of these. It stays as it is until you pick another." />
+      )}</Pick>
+      <Pick label="Team" hint={ctx.teams.length === 0 ? "You have no teams yet: make a team first." : undefined}>{() => (
+        <ChoiceMenu label="Team" value={d.teamId} testId="pick-team" disabled={ctx.teams.length === 0} placeholder="Choose a team" oddText={() => "A team that is not in your list"}
+          choices={ctx.teams.map((t) => ({ v: t.id, text: t.name, note: `${t.members.length} ${t.members.length === 1 ? "voice" : "voices"}` }))} onPick={(v) => edit({ teamId: v })} />
+      )}</Pick>
       <fieldset className="radios">
         <legend>Use it for</legend>
         {FORMAT_USES.map((u) => (
@@ -695,10 +782,16 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
       </fieldset>
       <label className="opt"><input type="checkbox" checked={d.isDefault} onChange={(e) => edit({ isDefault: e.target.checked })} /> Make this my default format</label>
       <Field label="Briefing" value={d.briefing} onChange={(v) => edit({ briefing: v })} area rows={4} max={8000} />
-      <Field label="Segments" type="number" step="1" min={1} mx={50} value={d.segments} onChange={(v) => edit({ segments: v })} />
-      <Field label="Language" value={d.language} onChange={(v) => edit({ language: v })} max={20} />
-      <Field label="Script model route" value={d.scriptRoute} onChange={(v) => edit({ scriptRoute: v })} max={100}
-        hint="The name of the model that writes the script, as the gateway knows it. Leave blank for the server's default." />
+      <Pick label="Segments" hint="About 2 minutes each.">{() => (
+        <ChoiceMenu label="Segments" value={d.segments} testId="pick-segments" oddText={segmentsWord}
+          choices={SEGMENT_CHOICES.map((o) => ({ v: String(o.v), text: segmentsWord(String(o.v)), note: o.note }))} onPick={(v) => edit({ segments: v })} />
+      )}</Pick>
+      <Pick label="Language">{() => <ChoiceMenu label="Language" value={d.language} testId="pick-flanguage" choices={LANGUAGES.map((l) => ({ v: l, text: l }))} onPick={(v) => edit({ language: v })} />}</Pick>
+      <Pick label="Model that writes the script" hint={models.length === 0 && !isNew ? "No models are known to this screen." : undefined}>{() => (
+        <ChoiceMenu label="Model that writes the script" value={d.scriptRoute} testId="pick-model" placeholder="The server's default" groupOdd="Saved model"
+          choices={[...(isNew ? [{ v: "", text: "The server's default", note: "used when you choose nothing", group: "Server" }] : []), ...models.map((m) => ({ v: m, text: m, group: "Gateway models you use" }))]}
+          onPick={(v) => edit({ scriptRoute: v })} />
+      )}</Pick>
       <Footer target={row?.id ?? "new"} canSave={canSave} saving={saving} saved={saved} error={error} onSave={save} onDelete={remove} isNew={isNew}
         confirming={confirming} setConfirming={setConfirming} word="delete" what="format" hint={dirty && d.teamId === "" ? "Choose the team this format uses." : undefined} />
     </section>

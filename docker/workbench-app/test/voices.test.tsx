@@ -7,6 +7,7 @@ import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-li
 import { readFileSync } from "node:fs";
 import { App } from "../src/App";
 import { Voices } from "../src/screens/voices/Voices";
+import { KOKORO_VOICES } from "../src/screens/voices/voices-data";
 import { ToastProvider } from "../src/shell/Toast";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -64,6 +65,18 @@ const type = (label: string | RegExp, value: string) => {
   const els = screen.getAllByLabelText(label).filter((e) => e.tagName === "TEXTAREA" || (e.tagName === "INPUT" && !["radio", "checkbox"].includes((e as HTMLInputElement).type)));
   expect(els.length, String(label)).toBe(1);
   fireEvent.change(els[0], { target: { value } });
+};
+
+// the fixed-set pickers (rwr-voices-pickers-r2): a segmented set is a radio group named by its label; a menu is a button "<Label>: <chosen>"
+const seg = (label: string) => screen.getByRole("radiogroup", { name: label });
+const segPick = (label: string, text: string) => fireEvent.click(within(seg(label)).getByLabelText(text));
+const segOn = (label: string) => within(seg(label)).queryAllByRole("radio").filter((r) => (r as HTMLInputElement).checked).map((r) => r.closest("label")!.textContent!);
+const menuBtn = (label: string) => screen.getByRole("button", { name: new RegExp("^" + label + ":") });
+const choose = (label: string, text: string) => {
+  fireEvent.click(menuBtn(label));
+  const hit = within(screen.getByTestId("choice-panel")).getAllByTestId("choice").find((b) => b.querySelector(".mi-t")!.textContent === text);
+  expect(hit, `${label} / ${text}`).toBeTruthy();
+  fireEvent.click(hit!);
 };
 
 class FakeAudio {
@@ -144,15 +157,15 @@ describe("when the voices list did not load", () => {
     await open();
     await pick("Morgan");
     await waitFor(() => expect(screen.getByTestId("voices-failed")).toBeTruthy());
-    fireEvent.click(screen.getByLabelText("bf_emma"));
+    choose("Voice", "Emma");
     fireEvent.click(screen.getByTestId("save"));
     await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/voices could not be loaded/));
     expect(screen.queryByTestId("saved")).toBeNull();
     expect(writes()).toEqual([]);
     expect(fake.t.voices.get(ids.vMorgan)).toMatchObject({ voice: "bm_george" });
     // a speed change is refused the same way
-    fireEvent.click(screen.getByLabelText("bm_george"));
-    type("Speed", "1.5");
+    choose("Voice", "George");
+    segPick("Speed", "1.25\u00D7");
     fireEvent.click(screen.getByTestId("save"));
     await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/voices could not be loaded/));
     expect(screen.queryByTestId("saved")).toBeNull();
@@ -243,7 +256,10 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
   it("shows exactly the fields the server stores, a pitch note, and the Untested marker; no model route, no pitch control", async () => {
     await open();
     await pick("Morgan");
-    for (const l of ["Name", "Role", "Personality", "Backstory", "Language", "Focus", "Stance", "Tone", "Speaking style", "Notes (only you see these)"]) expect(screen.getByLabelText(l), l).toBeTruthy();
+    for (const l of ["Name", "Personality", "Backstory", "Notes (only you see these)"]) expect(screen.getByLabelText(l), l).toBeTruthy();
+    for (const l of ["Role", "Stance", "Tone", "Speed"]) expect(seg(l), l).toBeTruthy(); // a fixed set is a segmented group
+    for (const l of ["Language", "Speaking style", "Voice"]) expect(menuBtn(l), l).toBeTruthy(); // a longer set is a menu
+    expect(screen.getByTestId("pick-focus")).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("pitch-note").textContent).toBe("Pitch is not available on this voice engine."));
     await waitFor(() => expect(screen.getByTestId("untested").textContent).toMatch(/Untested/));
     const ed = screen.getByTestId("editor");
@@ -265,13 +281,13 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
   it("Save writes only what changed, and the list and editor then show the saved values", async () => {
     await open();
     await pick("Morgan");
-    type("Tone", "warm and unhurried");
+    segPick("Tone", "Lively");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
     await waitFor(() => expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]));
-    expect(JSON.parse(JSON.stringify(fake.handle("GET", `/workbench/contract/cast/presenters/${ids.morgan}`, undefined, "alice").body.tone))).toBe("warm and unhurried");
+    expect(JSON.parse(JSON.stringify(fake.handle("GET", `/workbench/contract/cast/presenters/${ids.morgan}`, undefined, "alice").body.tone))).toBe("Lively");
     await waitFor(() => expect(requestLog().filter((r) => r.method === "PATCH").length).toBe(1));
-    await waitFor(() => expect((screen.getByLabelText("Tone") as HTMLInputElement).value).toBe("warm and unhurried"));
+    await waitFor(() => expect(segOn("Tone")).toEqual(["Lively"]));
     expect(fake.t.presenters.get(ids.morgan).personality).toBe("Calm and precise");
   });
   it("Save is off until something changed; a refused name says why and keeps the draft", async () => {
@@ -327,14 +343,14 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
   it("Clear removes the notes with one write to this presenter, keeps an unsaved draft, and they stay gone after the list is read again", async () => {
     await open();
     await pick("Morgan");
-    type("Tone", "unsent tone");
+    segPick("Tone", "Sharp");
     fireEvent.click(screen.getByTestId("last-episode-clear"));
     await waitFor(() => expect(screen.queryByTestId("last-episode-text")).toBeNull());
     await waitFor(() => expect(screen.getByTestId("last-episode-empty")).toBeTruthy());
     await waitFor(() => expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]));
     expect(fake.t.presenters.get(ids.morgan).last_episode_notes).toBeNull();
-    await waitFor(() => expect((screen.getByLabelText("Tone") as HTMLInputElement).value).toBe("unsent tone"));
-    expect(fake.t.presenters.get(ids.morgan).tone).not.toBe("unsent tone");
+    await waitFor(() => expect(segOn("Tone")).toEqual(["Sharp"]));
+    expect(fake.t.presenters.get(ids.morgan).tone).not.toBe("Sharp");
     await pick("Sam"); await pick("Morgan");
     await waitFor(() => expect(screen.getByTestId("last-episode-empty")).toBeTruthy());
     expect(document.body.textContent).not.toContain(LAST_A);
@@ -409,7 +425,7 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     await open();
     fireEvent.click(screen.getByTestId("new"));
     type("Name", "Riley");
-    fireEvent.click(screen.getByLabelText("af_heart"));
+    choose("Voice", "Heart");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
     await waitFor(() => expect(writes().map((w) => w.replace(/^(\w+ \/\w+).*/, "$1"))).toEqual(["POST /voices", "POST /presenters"]));
@@ -427,34 +443,44 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
 });
 
 describe("the voice: picker, speed, and the sample", () => {
-  it("offers the Kokoro voices as a radio list (no select), keeps a voice that is not in the list, and says pitch is not available", async () => {
+  it("offers the Kokoro voices in a menu by name (no select), keeps a voice that is not in the list as its id, and says pitch is not available", async () => {
     fake.t.voices.get(ids.vMorgan).voice = "zz_custom";
     await open();
     await pick("Morgan");
     const v = screen.getByTestId("voice-picker");
-    expect(v.querySelectorAll("input[type=radio]").length).toBeGreaterThanOrEqual(24);
-    await waitFor(() => expect((within(v).getByLabelText("zz_custom") as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect(within(v).getByTestId("pick-voice").textContent).toContain("zz_custom"));
+    fireEvent.click(menuBtn("Voice"));
+    const rows = within(screen.getByTestId("choice-panel")).getAllByTestId("choice");
+    expect(rows.length).toBe(KOKORO_VOICES.flatMap((g) => g.ids).length + 1); // every voice the engine ships plus the saved one
+    expect(rows[0].getAttribute("aria-pressed")).toBe("true");
+    expect(rows[0].textContent).toContain("zz_custom");
+    expect(within(v).getByTestId("pitch-note").textContent).toBe("Pitch is not available on this voice engine.");
     expect(document.querySelectorAll("select, datalist").length).toBe(0);
   });
   it("changing the voice of a presenter whose voice link only it uses edits that link; a speed outside the range is refused before sending", async () => {
     await open();
     await pick("Morgan");
-    fireEvent.click(screen.getByLabelText("bf_emma"));
-    type("Speed", "1.25");
+    choose("Voice", "Emma");
+    segPick("Speed", "1.25\u00D7");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
     await waitFor(() => expect(writes()).toEqual([`PATCH /voices/${ids.vMorgan}`]));
     expect(fake.t.voices.get(ids.vMorgan)).toMatchObject({ voice: "bf_emma", speed: 1.25 });
-    clearRequestLog();
-    type("Speed", "9");
-    await waitFor(() => expect(screen.getByTestId("speed-error").textContent).toMatch(/between 0.5 and 2/));
-    await waitFor(() => expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true));
+  });
+  it("a stored speed outside the segments (and outside the range) is shown as its own choice, says the range, and is refused before sending until another is picked", async () => {
+    fake.t.voices.get(ids.vMorgan).speed = 3;
+    await open();
+    await pick("Morgan");
+    await waitFor(() => expect(segOn("Speed")).toEqual(["3\u00D7"]));
+    await waitFor(() => expect(screen.getByTestId("speed-error").textContent).toMatch(/between 0.5\u00D7 and 2\u00D7/));
+    segPick("Speed", "0.9\u00D7");
+    await waitFor(() => expect(screen.queryByTestId("speed-error")).toBeNull());
     expect(writes()).toEqual([]);
   });
   it("changing the voice of a presenter that shares its voice link makes it a link of its own: the other presenters keep theirs", async () => {
     await open();
     await pick("Sam");
-    fireEvent.click(screen.getByLabelText("am_michael"));
+    choose("Voice", "Michael");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
     await waitFor(() => expect(writes().map((w) => w.replace(/^(\w+ \/\w+).*/, "$1"))).toEqual(["POST /voices", "PATCH /presenters"]));
@@ -477,7 +503,7 @@ describe("the voice: picker, speed, and the sample", () => {
   it("an unsaved voice cannot be sampled: the button says to save first and sends nothing", async () => {
     await open();
     await pick("Morgan");
-    fireEvent.click(screen.getByLabelText("bf_emma"));
+    choose("Voice", "Emma");
     const b = screen.getByTestId("sample-play") as HTMLButtonElement;
     expect(b.disabled).toBe(true);
     await waitFor(() => expect(screen.getByTestId("sample-hint").textContent).toMatch(/Save to hear/));
@@ -574,7 +600,7 @@ describe("formats", () => {
     fireEvent.click(screen.getByLabelText("Debate"));
     fireEvent.click(screen.getByLabelText("a research run"));
     type("Briefing", "Take sides.");
-    type("Segments", "5");
+    choose("Segments", "5 segments");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
     expect(fake.t.formats.get(ids.fmt)).toMatchObject({ kind: "debate", use_for: ["daily", "research"], briefing: "Take sides.", segments: 5, is_default: true });
@@ -585,14 +611,16 @@ describe("formats", () => {
     await tab("formats");
     fireEvent.click(screen.getByTestId("new"));
     type("Name", "Weekend");
-    fireEvent.click(screen.getByLabelText("Morning team"));
+    fireEvent.click(menuBtn("Team"));
+    expect(within(screen.getByTestId("choice-panel")).queryByText("Bob's team")).toBeNull(); // only the caller's own teams are offered
+    fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("Morning team"));
     fireEvent.click(screen.getByLabelText("Make this my default format"));
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
     const w = [...fake.t.formats.values()].find((f) => f.name === "Weekend")!;
     expect(w).toMatchObject({ team_id: ids.team, is_default: true });
     expect(fake.t.formats.get(ids.fmt).is_default).toBe(false);
-    expect(screen.queryByLabelText("Bob's team")).toBeNull();
+    expect(document.body.textContent).not.toContain("Bob's team");
   });
 });
 
@@ -630,7 +658,7 @@ describe("a person switch, and nothing private is kept", () => {
     const view = render(<ToastProvider><Voices subject="u-alice" whoAnswered /></ToastProvider>);
     await waitFor(() => expect(rowNames().length).toBe(3));
     await pick("Morgan");
-    type("Tone", `${MARK_A} unsent draft`);
+    type("Personality", `${MARK_A} unsent draft`);
     fireEvent.click(screen.getByTestId("sample-play"));
     await waitFor(() => expect(FakeAudio.made.length).toBe(1));
     who = "bob";
@@ -645,7 +673,7 @@ describe("a person switch, and nothing private is kept", () => {
     const spies = (["log", "error", "warn"] as const).map((m) => vi.spyOn(console, m));
     await open();
     await pick("Morgan");
-    type("Tone", `${MARK_A} tone`);
+    type("Personality", `${MARK_A} personality`);
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
     await waitFor(() => expect(document.title).toBe("Cast and voices - Research workbench"));

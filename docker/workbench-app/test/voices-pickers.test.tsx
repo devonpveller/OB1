@@ -1,0 +1,543 @@
+// rwr-voices-pickers-r2: the Cast and voices screen uses segmented sets and menus for everything with a fixed set, names voices in
+// words, keeps every saved value (odd, empty, very long), writes exactly what the free-text boxes wrote, and judges every awaited
+// write for the person who clicked. The back end is e2e/voices-fake.mjs (held to the server source by test/voices-drift.test.ts).
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
+import { readFileSync, readdirSync } from "node:fs";
+import { Voices, GUARD_MS } from "../src/screens/voices/Voices";
+import { ToastProvider } from "../src/shell/Toast";
+import { ChoiceMenu } from "../src/components/ChoiceMenu";
+import { Segmented } from "../src/components/Segmented";
+import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
+import { resetState } from "../src/lib/state";
+import {
+  KOKORO_VOICES, LANGUAGES, ROLES, SEGMENT_CHOICES, SPEAKING_STYLES, SPEEDS, STANCES, TONES, FOCUS_CHOICES, focusAdd, focusChips, focusRemove, modelChoices, segmentsWord,
+  speedKey, speedWord, unknownVoices, voiceChoices, voiceName, voiceWords, VOICE_ACCENTS,
+} from "../src/screens/voices/voices-data";
+import { createFake, type Who } from "../e2e/voices-fake.mjs";
+
+let fake = createFake();
+let who: Who = "alice";
+let ids: Record<string, string> = {};
+let hooks: { whoami?: () => void; before?: (method: string, url: string) => void; after?: (method: string, url: string) => void; whoamiAs?: () => Who | "down" | "out" | undefined } = {};
+const sent: { method: string; url: string; body: Record<string, unknown> }[] = [];
+const LONG = "A very long role that goes on and on ".repeat(12).slice(0, 480); // within the server's 500
+
+function seed(extra?: (A: string) => void) {
+  fake = createFake();
+  ids = {};
+  const A = fake.people.alice.sub, B = fake.people.bob.sub;
+  ids.v1 = fake.seed.voice(A, { voice: "bm_george", speed: 1 });
+  ids.v2 = fake.seed.voice(A, { voice: "af_bella", speed: 1 });
+  ids.vb = fake.seed.voice(B, { voice: "am_adam", speed: 1 });
+  ids.bobP = fake.seed.presenter(B, { name: "Bobbie", voice_id: ids.vb });
+  ids.bobTeam = fake.seed.team(B, { name: "Bob's team", members: [ids.bobP], user_seat: 0 });
+  ids.bobFmt = fake.seed.format(B, { name: "Bob's format", team_id: ids.bobTeam, script_route: "bobs-private-model" });
+  extra?.(A);
+}
+function stub() {
+  setFetcher(async (u, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (u === "/workbench/workspace/whoami") {
+      hooks.whoami?.();
+      const w = hooks.whoamiAs?.();
+      if (w === "down") return new Response("{}", { status: 500 });
+      if (w === "out") return new Response("{}", { status: 401 });
+      return new Response(JSON.stringify(fake.handle("GET", u, undefined, w ?? who).body), { status: 200 });
+    }
+    if (method !== "GET") { sent.push({ method, url: u, body }); hooks.before?.(method, u); }
+    const a = fake.handle(method, u, body, who);
+    if (method !== "GET") hooks.after?.(method, u);
+    return new Response(JSON.stringify(a.body), { status: a.status });
+  });
+}
+const ui = () => render(<ToastProvider><Voices subject="u-alice" whoAnswered /></ToastProvider>);
+const pick = async (name: string) => {
+  fireEvent.click(screen.queryAllByTestId("row").find((r) => r.querySelector(".row-name")!.textContent === name)!);
+  await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe(name));
+};
+const tab = async (k: "presenters" | "teams" | "formats") => { fireEvent.click(screen.getByTestId("tab-" + k)); await waitFor(() => expect(screen.getByTestId("tab-" + k).getAttribute("aria-selected")).toBe("true")); };
+const writes = () => requestLog().filter((r) => r.method !== "GET").map((r) => r.method + " " + r.url.replace("/workbench/contract/cast", ""));
+const bodies = () => sent.map((r) => r.body);
+const seg = (label: string) => screen.getByRole("radiogroup", { name: label });
+const segPick = (label: string, text: string) => fireEvent.click(within(seg(label)).getByLabelText(text));
+const segOn = (label: string) => within(seg(label)).queryAllByRole("radio").filter((r) => (r as HTMLInputElement).checked).map((r) => r.closest("label")!.textContent!.replace(/ \(saved value.*$/, ""));
+const menuBtn = (label: string) => screen.getByRole("button", { name: new RegExp("^" + label + ":") });
+const choose = (label: string, text: string) => {
+  fireEvent.click(menuBtn(label));
+  const hit = within(screen.getByTestId("choice-panel")).getAllByTestId("choice").find((b) => b.querySelector(".mi-t")!.textContent === text);
+  expect(hit, `${label} / ${text}`).toBeTruthy();
+  fireEvent.click(hit!);
+};
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const open = async (n = 1) => { ui(); await waitFor(() => expect(screen.queryByTestId("voices-loading")).toBeNull()); await waitFor(() => expect(screen.queryAllByTestId("row").length).toBeGreaterThanOrEqual(n)); };
+
+beforeEach(() => {
+  cleanup(); clearRequestLog(); sent.length = 0; resetState(); who = "alice"; hooks = {}; seed(); stub();
+  (URL as any).createObjectURL = vi.fn(() => "blob:fake"); (URL as any).revokeObjectURL = vi.fn();
+  window.localStorage.clear(); window.sessionStorage.clear();
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe("voices in words: one table, unknown ids shown as themselves and listed", () => {
+  it("names every voice the engine list holds, and the voices the fakes and fixtures use", () => {
+    const all = KOKORO_VOICES.flatMap((g) => g.ids);
+    expect(all.length).toBeGreaterThanOrEqual(28);
+    expect(unknownVoices(all)).toEqual([]); // the test that lists the unknowns: none today
+    expect(unknownVoices(["bm_george", "af_bella", "am_adam", "af_heart", "bf_emma", "am_michael"])).toEqual([]);
+    expect(voiceName("af_heart")).toEqual({ name: "Heart", accent: "US", gender: "female", note: "US female" });
+    expect(voiceName("bm_george")).toMatchObject({ name: "George", note: "British male" });
+    expect(voiceWords("bf_emma")).toBe("Emma (British female)");
+    for (const c of voiceChoices()) { expect(c.text).not.toMatch(/_/); expect(c.note).toMatch(/ (female|male)$/); }
+  });
+  it("an id that does not fit is shown as its id and is listed; a prefix the table does not know is listed too", () => {
+    expect(voiceName("zz_custom")).toBeNull();
+    expect(voiceName("xf_voice")).toBeNull(); // accent letter x is not in the table
+    expect(voiceName("af_")).toBeNull();
+    expect(voiceName("AF_HEART")).toBeNull();
+    expect(voiceWords("zz_custom")).toBe("zz_custom");
+    expect(unknownVoices(["af_heart", "zz_custom", "xf_voice", "plain"])).toEqual(["zz_custom", "xf_voice", "plain"]);
+    expect(Object.keys(VOICE_ACCENTS)).toContain("a");
+  });
+});
+
+describe("the helpers keep a saved value byte for byte", () => {
+  it("focus: split and join on the same separator give the stored text back; only an add or a remove changes it", () => {
+    for (const s of ["", "Risks", "Risks, Costs", "supply chain; pricing", " odd , spaces ", "a, , b", "trailing, ", "x".repeat(1000)]) {
+      expect(focusChips(s).map((c) => c.text)).toEqual(s === "" ? [] : s.split(", ").filter((t) => t.trim() !== ""));
+    }
+    expect(focusRemove("a, b, c", 1)).toBe("a, c");
+    expect(focusRemove("only", 0)).toBe("");
+    expect(focusAdd("", "Risks")).toBe("Risks");
+    expect(focusAdd("a", "Risks")).toBe("a, Risks");
+    expect(focusAdd("a, ", "Risks")).toBe("a, Risks");
+  });
+  it("speed: 1 and 1.0 are the same speed; a number off the segments reads with its unit; a non-number stays as it is", () => {
+    expect(speedKey("1.0")).toBe("1"); expect(speedKey("1.25")).toBe("1.25"); expect(speedKey("")).toBe(""); expect(speedKey("abc")).toBe("abc");
+    expect(speedWord("1.05")).toBe("1.05×"); expect(speedWord("abc")).toBe("abc");
+    expect(SPEEDS.map((s) => s.text)).toEqual(["0.8×", "0.9×", "1.0×", "1.1×", "1.25×"]);
+    expect(segmentsWord("1")).toBe("1 segment"); expect(segmentsWord("4")).toBe("4 segments");
+  });
+  it("the script models offered are only the ones the person's formats already hold", () => {
+    expect(modelChoices([])).toEqual([]);
+    expect(modelChoices([{ scriptRoute: "b" }, { scriptRoute: "a" }, { scriptRoute: "b" }, { scriptRoute: "" }])).toEqual(["a", "b"]);
+  });
+});
+
+describe("Segmented: a fixed set as one joined radio group", () => {
+  const c = ["Host", "Guest", "Solo"].map((v) => ({ v, text: v }));
+  it("is one named group, one name for every radio (one tab stop, arrow keys), each choice spoken with its text", () => {
+    render(<><span id="l">Role</span><Segmented labelledBy="l" value="Guest" choices={c} onPick={() => {}} /></>);
+    const g = screen.getByRole("radiogroup", { name: "Role" });
+    const r = within(g).getAllByRole("radio") as HTMLInputElement[];
+    expect(r.map((x) => x.checked)).toEqual([false, true, false]);
+    expect(new Set(r.map((x) => x.name)).size).toBe(1); // native radios sharing a name: one tab stop, arrows move inside
+    expect(r.map((x) => x.closest("label")!.textContent)).toEqual(["Host", "Guest", "Solo"]);
+    expect(document.querySelectorAll("select, datalist").length).toBe(0);
+  });
+  it("empty: nothing is checked and nothing is added; odd: the saved value is its own checked choice with a note; very long: kept whole", () => {
+    const picked: string[] = [];
+    const { rerender } = render(<Segmented label="Role" value="" choices={c} onPick={(v) => picked.push(v)} />);
+    expect(within(screen.getByRole("radiogroup")).getAllByRole("radio").filter((x) => (x as HTMLInputElement).checked)).toEqual([]);
+    expect(screen.queryByTestId("seg-odd")).toBeNull();
+    rerender(<Segmented label="Role" value="co-host" choices={c} onPick={(v) => picked.push(v)} />);
+    const odd = screen.getByTestId("seg-odd");
+    expect((odd.querySelector("input") as HTMLInputElement).checked).toBe(true);
+    expect(odd.textContent).toContain("co-host");
+    expect(screen.getByTestId("seg-odd-note").textContent).toMatch(/not one of these/);
+    fireEvent.click(screen.getByLabelText("Solo"));
+    expect(picked).toEqual(["Solo"]);
+    rerender(<Segmented label="Role" value={LONG} choices={c} onPick={() => {}} />);
+    expect(screen.getByTestId("seg-odd").textContent).toContain(LONG);
+    rerender(<Segmented label="Role" value="Host" choices={[]} onPick={() => {}} />); // no choices at all
+    expect(screen.getByTestId("seg-odd").textContent).toContain("Host");
+  });
+  it("a disabled set takes no pick", () => {
+    const picked: string[] = [];
+    render(<Segmented label="Role" value="Host" choices={c} disabled onPick={(v) => picked.push(v)} />);
+    fireEvent.click(screen.getByLabelText("Solo"));
+    expect(picked).toEqual([]);
+  });
+});
+
+describe("ChoiceMenu: a menu for a closed list", () => {
+  const sixty = Array.from({ length: 60 }, (_, i) => ({ v: "v" + i, text: "Voice " + i, note: i % 2 ? "odd" : "even", group: i < 30 ? "First" : "Second" }));
+  it("opens on the chosen row, groups its rows, filters long lists, says when nothing matches, and picks with Enter / click", async () => {
+    const got: string[] = [];
+    render(<ChoiceMenu label="Voice" value="v7" choices={sixty} onPick={(v) => got.push(v)} testId="m" />);
+    expect(screen.getByTestId("m").textContent).toContain("Voice 7");
+    fireEvent.click(screen.getByTestId("m"));
+    const panel = screen.getByTestId("choice-panel");
+    expect(within(panel).getAllByTestId("choice").length).toBe(60);
+    expect(within(panel).getAllByTestId("choice-head").map((h) => h.textContent)).toEqual(["First", "Second"]);
+    expect(within(panel).getAllByTestId("choice").filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.getAttribute("data-v"))).toEqual(["v7"]);
+    fireEvent.change(within(panel).getByTestId("choice-filter"), { target: { value: "voice 5" } });
+    expect(within(panel).getAllByTestId("choice").length).toBe(11); // 5, 50..59
+    fireEvent.change(within(panel).getByTestId("choice-filter"), { target: { value: "zzz" } });
+    expect(within(panel).getByTestId("choice-none").textContent).toBe("Nothing matches.");
+    fireEvent.change(within(panel).getByTestId("choice-filter"), { target: { value: "voice 59" } });
+    fireEvent.click(within(panel).getByTestId("choice"));
+    expect(got).toEqual(["v59"]);
+    expect(screen.queryByTestId("choice-panel")).toBeNull();
+  });
+  it("keyboard: Down opens, arrows / Home / End move between rows, Esc closes and returns to the button, only one row is a tab stop", async () => {
+    render(<ChoiceMenu label="Language" value="en-US" choices={[{ v: "en-US", text: "en-US" }, { v: "en-GB", text: "en-GB" }, { v: "fr-FR", text: "fr-FR" }]} onPick={() => {}} testId="m" />);
+    const b = screen.getByTestId("m");
+    b.focus();
+    fireEvent.keyDown(b, { key: "ArrowDown" });
+    const panel = await screen.findByTestId("choice-panel");
+    const rows = within(panel).getAllByTestId("choice");
+    expect(rows.filter((r) => r.tabIndex === 0).length).toBe(1);
+    await waitFor(() => expect(document.activeElement).toBe(rows[0]));
+    fireEvent.keyDown(panel, { key: "ArrowDown" });
+    await waitFor(() => expect(document.activeElement).toBe(rows[1]));
+    fireEvent.keyDown(panel, { key: "End" });
+    await waitFor(() => expect(document.activeElement).toBe(rows[2]));
+    fireEvent.keyDown(panel, { key: "Home" });
+    await waitFor(() => expect(document.activeElement).toBe(rows[0]));
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(screen.queryByTestId("choice-panel")).toBeNull();
+    expect(document.activeElement).toBe(b);
+  });
+  it("a saved value outside the list is the first row and the button's text; a click outside closes; a disabled menu does not open", () => {
+    render(<div><ChoiceMenu label="Language" value="fr-FR" choices={LANGUAGES.map((l) => ({ v: l, text: l }))} onPick={() => {}} testId="m" /><p data-testid="away">elsewhere</p></div>);
+    expect(screen.getByTestId("m").textContent).toContain("fr-FR");
+    expect(screen.getByRole("button", { name: /^Language: fr-FR/ })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("m"));
+    const rows = within(screen.getByTestId("choice-panel")).getAllByTestId("choice");
+    expect(rows.map((r) => r.getAttribute("data-v"))).toEqual(["fr-FR", "en-US", "en-GB"]);
+    expect(rows[0].getAttribute("aria-pressed")).toBe("true");
+    expect(rows[0].textContent).toMatch(/not in the list/);
+    fireEvent.mouseDown(screen.getByTestId("away"));
+    expect(screen.queryByTestId("choice-panel")).toBeNull();
+    cleanup();
+    render(<ChoiceMenu label="Team" value="" choices={[]} disabled onPick={() => {}} testId="m" />);
+    fireEvent.click(screen.getByTestId("m"));
+    expect(screen.queryByTestId("choice-panel")).toBeNull();
+  });
+});
+
+describe("a presenter with saved values outside the sets (odd, empty, very long) opens and saves without losing them", () => {
+  const ODD = { role: LONG, stance: "Cautious, but curious", tone: "", speaking_style: "dry, with the odd pun", language: "fr-FR", focus: "supply chain, pricing", notes: "keep" };
+  beforeEach(() => {
+    seed((A) => {
+      const v = fake.seed.voice(A, { voice: "zz_custom", speed: 1.05 });
+      fake.seed.presenter(A, { name: "Odd", ...ODD, voice_id: v });
+    });
+  });
+  it("each saved value is its own checked choice and Save stays off until something is changed", async () => {
+    await open();
+    await pick("Odd");
+    await waitFor(() => expect(segOn("Role")).toEqual([LONG]));
+    expect(segOn("Stance")).toEqual(["Cautious, but curious"]);
+    expect(segOn("Tone")).toEqual([]); // empty stays empty: nothing chosen
+    expect(segOn("Speed")).toEqual(["1.05×"]);
+    expect(menuBtn("Speaking style").textContent).toContain("dry, with the odd pun");
+    expect(menuBtn("Language").textContent).toContain("fr-FR");
+    expect(menuBtn("Voice").textContent).toContain("zz_custom");
+    expect(within(screen.getByTestId("pick-focus")).getAllByTestId("focus-chip").map((c) => c.textContent!.replace("×", ""))).toEqual(["supply chain", "pricing"]);
+    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("changing only the name writes only the name: every odd, empty and long value is untouched on the server", async () => {
+    await open();
+    await pick("Odd");
+    await waitFor(() => expect(segOn("Role")).toEqual([LONG]));
+    type("Name", "Odd one");
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ name: "Odd one" }]);
+    const p = [...fake.t.presenters.values()].find((x) => x.name === "Odd one")!;
+    expect(p).toMatchObject(ODD);
+    expect(fake.t.voices.get(p.voice_id)).toMatchObject({ voice: "zz_custom", speed: 1.05 });
+    expect(writes()).toEqual([`PATCH /presenters/${p.id}`]);
+  });
+  it("picking another value replaces it; the odd one is then gone from the set and the empty one gets the choice", async () => {
+    await open();
+    await pick("Odd");
+    await waitFor(() => expect(segOn("Role")).toEqual([LONG]));
+    segPick("Role", "Host"); segPick("Stance", "Neutral"); segPick("Tone", "Calm"); choose("Speaking style", "Storyteller"); choose("Language", "en-GB");
+    for (const l of ["Role", "Stance"]) expect(within(seg(l)).queryByTestId("seg-odd"), l).toBeNull();
+    expect(within(seg("Speed")).getByTestId("seg-odd")).toBeTruthy(); // the speed was not touched: its saved value is still its own choice
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ role: "Host", stance: "Neutral", tone: "Calm", speaking_style: "Storyteller", language: "en-GB" }]);
+  });
+  it("focus: a chip is removed or one added; nothing else changes the stored text", async () => {
+    await open();
+    await pick("Odd");
+    const chips = () => within(screen.getByTestId("pick-focus")).getAllByTestId("focus-chip").map((c) => c.querySelector(".chip-t")!.textContent);
+    fireEvent.click(screen.getByRole("button", { name: "Remove supply chain" }));
+    expect(chips()).toEqual(["pricing"]);
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    const names = within(screen.getByTestId("choice-panel")).getAllByTestId("choice").map((b) => b.querySelector(".mi-t")!.textContent);
+    expect(names).toEqual(FOCUS_CHOICES);
+    fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("Risks"));
+    expect(chips()).toEqual(["pricing", "Risks"]);
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ focus: "pricing, Risks" }]);
+  });
+});
+
+describe("what a save writes is what it wrote before for the same choice", () => {
+  it("a new presenter with every picker set: the same fields and values the boxes wrote, nothing for what was left empty or default", async () => {
+    await open(0);
+    fireEvent.click(screen.getByTestId("new"));
+    type("Name", "Riley");
+    segPick("Role", "Argues the other side"); segPick("Stance", "Sceptical"); segPick("Tone", "Sharp");
+    choose("Speaking style", "Asks questions"); choose("Language", "en-GB"); choose("Voice", "Emma"); segPick("Speed", "1.25×");
+    fireEvent.click(screen.getByTestId("pick-focus-add")); fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("Costs"));
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(writes().map((w) => w.replace(/^(\w+ \/\w+).*/, "$1"))).toEqual(["POST /voices", "POST /presenters"]);
+    const b = bodies();
+    expect(b[0]).toEqual({ route: "local-tts", voice: "bf_emma", speed: 1.25 });
+    expect(b[1]).toMatchObject({ name: "Riley", role: "Argues the other side", stance: "Sceptical", tone: "Sharp", speaking_style: "Asks questions", language: "en-GB", focus: "Costs" });
+    expect(Object.keys(b[1]).sort()).toEqual(["focus", "language", "name", "role", "speaking_style", "stance", "tone", "voice_id"]);
+  });
+  it("a new presenter left on the defaults writes the name and the voice link only (en-US and the default voice send no field)", async () => {
+    await open(0);
+    fireEvent.click(screen.getByTestId("new"));
+    type("Name", "Plain");
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()[0]).toEqual({ route: "local-tts", voice: "af_heart", speed: 1 });
+    expect(Object.keys(bodies()[1]).sort()).toEqual(["name", "voice_id"]);
+  });
+});
+
+describe("formats: segments, language, kind, team and the script model", () => {
+  beforeEach(() => {
+    seed((A) => {
+      const a = fake.seed.presenter(A, { name: "P", voice_id: fake.seed.voice(A, {}) });
+      ids.team = fake.seed.team(A, { name: "Crew", members: [a], user_seat: 1 });
+      ids.team2 = fake.seed.team(A, { name: "Other crew", members: [a], user_seat: 0 });
+      ids.fOdd = fake.seed.format(A, { name: "Odd format", team_id: ids.team, segments: 4, language: "de-DE", script_route: "my-gateway-model:fast", kind: "debate" });
+      ids.fOne = fake.seed.format(A, { name: "One seg", team_id: ids.team, segments: 1, script_route: "local-large:nothink" });
+    });
+  });
+  it("shows the stored count, language and model as their own choices; a save of the name alone writes only the name", async () => {
+    await open();
+    await tab("formats");
+    await pick("Odd format");
+    await waitFor(() => expect(menuBtn("Segments").textContent).toContain("4 segments"));
+    expect(menuBtn("Language").textContent).toContain("de-DE");
+    expect(menuBtn("Model that writes the script").textContent).toContain("my-gateway-model:fast");
+    expect(segOn("Kind")).toEqual(["Debate"]);
+    expect(menuBtn("Team").textContent).toContain("Crew");
+    type("Name", "Odd format 2");
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ name: "Odd format 2" }]);
+    expect(fake.t.formats.get(ids.fOdd)).toMatchObject({ segments: 4, language: "de-DE", script_route: "my-gateway-model:fast", kind: "debate" });
+  });
+  it("1 segment reads as '1 segment'; the canvas's four counts carry their minutes; picking one writes the number", async () => {
+    await open();
+    await tab("formats");
+    await pick("One seg");
+    await waitFor(() => expect(menuBtn("Segments").textContent).toContain("1 segment"));
+    fireEvent.click(menuBtn("Segments"));
+    const rows = within(screen.getByTestId("choice-panel")).getAllByTestId("choice");
+    expect(rows.map((r) => r.textContent)).toEqual(["1 segmentnot in the list", ...SEGMENT_CHOICES.map((o) => `${segmentsWord(String(o.v))}${o.note}`)]);
+    fireEvent.click(rows[3]);
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ segments: 7 }]);
+  });
+  it("the script model menu offers only gateway names the person's own formats already hold (never another person's, never an invented one)", async () => {
+    await open();
+    await tab("formats");
+    await pick("Odd format");
+    fireEvent.click(menuBtn("Model that writes the script"));
+    const names = within(screen.getByTestId("choice-panel")).getAllByTestId("choice").map((b) => b.getAttribute("data-v"));
+    expect(names.sort()).toEqual(["local-large:nothink", "my-gateway-model:fast"]);
+    expect(document.body.textContent).not.toContain("bobs-private-model");
+    fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("local-large:nothink"));
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ script_route: "local-large:nothink" }]);
+  });
+  it("a new format may leave the model to the server (no script_route is sent) and picks a team from a menu of its own teams", async () => {
+    await open();
+    await tab("formats");
+    fireEvent.click(screen.getByTestId("new"));
+    type("Name", "Fresh");
+    fireEvent.click(menuBtn("Team"));
+    expect(within(screen.getByTestId("choice-panel")).getAllByTestId("choice").map((b) => b.querySelector(".mi-t")!.textContent)).toEqual(["Crew", "Other crew"]);
+    fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("Other crew"));
+    expect(menuBtn("Model that writes the script").textContent).toContain("The server's default");
+    segPick("Kind", "Interview");
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()[0]).toMatchObject({ name: "Fresh", team_id: ids.team2, kind: "interview" });
+    expect(bodies()[0]).not.toHaveProperty("script_route");
+  });
+  it("with no teams the team menu is off and says to make a team first", async () => {
+    who = "nobody";
+    fake.seed.presenter(fake.people.nobody.sub, { name: "Solo person", voice_id: fake.seed.voice(fake.people.nobody.sub, {}) });
+    await open();
+    await tab("formats");
+    fireEvent.click(screen.getByTestId("new"));
+    expect((menuBtn("Team") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("editor").textContent).toMatch(/make a team first/);
+  });
+});
+
+describe("sizes: 0, 1, 6 and 40 presenters and formats; every fixed-set field is a picker", () => {
+  for (const n of [0, 1, 6, 40]) {
+    it(`${n} presenters and ${n} formats`, async () => {
+      seed((A) => {
+        const t = n ? fake.seed.team(A, { name: "T", members: [fake.seed.presenter(A, { name: "Seed", voice_id: fake.seed.voice(A, {}) })], user_seat: 0 }) : null;
+        for (let i = 0; i < n; i++) {
+          fake.seed.presenter(A, { name: "P " + String(i).padStart(2, "0"), role: i % 3 === 0 ? "Host" : "co-host", tone: i % 2 ? "Calm" : "", voice_id: fake.seed.voice(A, { voice: i % 5 === 0 ? "zz_x" + i : "af_heart" }) });
+          if (t) fake.seed.format(A, { name: "F " + String(i).padStart(2, "0"), team_id: t, segments: 1 + (i % 12), script_route: "m" + (i % 4) });
+        }
+      });
+      stub();
+      ui();
+      await waitFor(() => expect(screen.queryByTestId("voices-loading")).toBeNull());
+      if (n === 0) { await waitFor(() => expect(screen.getByTestId("voices-empty-presenters")).toBeTruthy()); fireEvent.click(screen.getByTestId("new")); }
+      else await waitFor(() => expect(screen.queryAllByTestId("row").length).toBe(n + 1));
+      await waitFor(() => expect(screen.getByTestId("editor")).toBeTruthy());
+      for (const l of ["Role", "Stance", "Tone", "Speed"]) expect(seg(l), l).toBeTruthy();
+      for (const l of ["Language", "Speaking style", "Voice"]) expect(menuBtn(l), l).toBeTruthy();
+      for (const l of ["Role", "Stance", "Tone", "Language", "Speaking style", "Voice", "Speed"]) expect(screen.queryByRole("textbox", { name: l }), l).toBeNull();
+      await tab("formats");
+      if (n === 0) { fireEvent.click(screen.getByTestId("new")); }
+      else await waitFor(() => expect(screen.queryAllByTestId("row").length).toBe(n));
+      await waitFor(() => expect(screen.getByTestId("editor")).toBeTruthy());
+      for (const l of ["Kind"]) expect(seg(l), l).toBeTruthy();
+      for (const l of ["Team", "Segments", "Language", "Model that writes the script"]) expect(menuBtn(l), l).toBeTruthy();
+      for (const l of ["Segments", "Language", "Script model route", "Model that writes the script"]) expect(screen.queryByRole("textbox", { name: l }), l).toBeNull();
+      expect(screen.getByTestId("editor").querySelectorAll("input[type=number]").length).toBe(0);
+      expect(document.querySelectorAll("select, datalist").length).toBe(0);
+    });
+  }
+});
+
+describe("person guard: every awaited write is judged for the person who clicked, before EACH write", () => {
+  const dirty = async () => { await open(); await pick("Odd"); segPick("Role", "Host"); };
+  beforeEach(() => { seed((A) => { fake.seed.presenter(A, { name: "Odd", role: "co-host", voice_id: fake.seed.voice(A, {}) }); }); stub(); });
+
+  it("another person signed in: nothing is sent, and the sentence says so", async () => {
+    await dirty();
+    hooks.whoamiAs = () => "bob";
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toBe("The person signed in changed, so nothing was saved."));
+    expect(writes()).toEqual([]);
+  });
+  it("signed out, and a whoami that cannot be read, are not the same as another person: each has its own sentence and sends nothing", async () => {
+    await dirty();
+    hooks.whoamiAs = () => "out";
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/signed out/));
+    hooks.whoamiAs = () => "down";
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/Could not check who is signed in/));
+    expect(screen.getByTestId("form-error").textContent).not.toMatch(/person signed in changed/);
+    expect(writes()).toEqual([]);
+  });
+  it("the state epoch moving while the whoami answer is out: nothing is sent", async () => {
+    await dirty();
+    hooks.whoami = () => resetState(); // the shell reset the page for another person; whoami still says the same one
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error")).toBeTruthy());
+    expect(writes()).toEqual([]);
+  });
+  it("the epoch moving while the write is in flight: its answer is dropped, never shown as saved", async () => {
+    await dirty();
+    hooks.after = () => resetState();
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/changed while this was saving/));
+    expect(screen.queryByTestId("saved")).toBeNull();
+  });
+  it("a chain of writes asks again before each: a new presenter whose second write finds another person leaves nothing but the first", async () => {
+    await open();
+    fireEvent.click(screen.getByTestId("new"));
+    type("Name", "Chain");
+    let calls = 0;
+    hooks.whoamiAs = () => (++calls >= 2 ? "bob" : undefined); // the first check says alice, the second says bob
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/person signed in changed/));
+    expect(writes().map((w) => w.replace(/^(\w+ \/\w+).*/, "$1"))).toEqual(["POST /voices"]); // not the presenter, and not a delete under bob
+  });
+  it("a whoami that never answers and a write that never answers each end in a sentence (no spinner for ever), and a late answer is never shown as saved", async () => {
+    const was = { ...GUARD_MS };
+    GUARD_MS.who = 80; GUARD_MS.write = 120;
+    try {
+      await dirty();
+      let hold = true;
+      setFetcher(async (u, init) => {
+        if (hold && u === "/workbench/workspace/whoami") return new Promise<Response>(() => {});
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "PATCH") return new Promise<Response>((res) => setTimeout(() => res(new Response(JSON.stringify({ id: "x" }), { status: 200 })), 600));
+        const a = fake.handle(method, u, init?.body ? JSON.parse(String(init.body)) : undefined, who);
+        return new Response(JSON.stringify(a.body), { status: a.status });
+      });
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/Could not check who is signed in/));
+      expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false); // the button is live again
+      hold = false;
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/did not answer in time/), { timeout: 3000 });
+      await new Promise((r) => setTimeout(r, 700)); // the late answer arrives
+      expect(screen.queryByTestId("saved")).toBeNull();
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("Save locks from the first click: a second click while the first is out sends one request", async () => {
+    await dirty();
+    const save = screen.getByTestId("save") as HTMLButtonElement;
+    act(() => { save.click(); save.click(); }); // both clicks land before React re-renders the button as disabled
+    await screen.findByTestId("saved");
+    expect(writes().length).toBe(1);
+  });
+  it("teams and formats use the same guard (a save under another person sends nothing)", async () => {
+    seed((A) => { const p = fake.seed.presenter(A, { name: "P", voice_id: fake.seed.voice(A, {}) }); const t = fake.seed.team(A, { name: "Crew", members: [p], user_seat: 0 }); fake.seed.format(A, { name: "Fmt", team_id: t }); });
+    stub();
+    await open();
+    await tab("teams"); await pick("Crew"); type("Name", "Crew 2");
+    hooks.whoamiAs = () => "bob";
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/person signed in changed/));
+    await tab("formats"); await pick("Fmt"); type("Name", "Fmt 2");
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/person signed in changed/));
+    expect(writes()).toEqual([]);
+  });
+});
+
+describe("no private title or value reaches the title, storage or the console; no native select anywhere in the screen's sources", () => {
+  it("a planted private name is not in document.title or any storage after opening and saving", async () => {
+    const MARK = "PRIVATE-PLANT-77aa";
+    seed((A) => { fake.seed.presenter(A, { name: MARK, role: "co-host", voice_id: fake.seed.voice(A, {}) }); });
+    stub();
+    const spies = (["log", "error", "warn"] as const).map((m) => vi.spyOn(console, m));
+    await open();
+    await pick(MARK);
+    segPick("Role", "Host");
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(document.title).not.toContain(MARK);
+    expect(JSON.stringify({ ...window.localStorage, ...window.sessionStorage })).not.toContain(MARK);
+    expect(JSON.stringify({ ...window.localStorage })).toBe("{}");
+    for (const s of spies) expect(s).not.toHaveBeenCalled();
+  });
+  it("source scan: no <select>, <datalist>, listbox or option role in the Cast and voices screen or the two new components", () => {
+    const files = [...readdirSync("src/screens/voices").map((f) => `src/screens/voices/${f}`), "src/components/Segmented.tsx", "src/components/ChoiceMenu.tsx"].filter((f) => /\.(ts|tsx)$/.test(f));
+    expect(files.length).toBe(4);
+    for (const f of files) {
+      const src = readFileSync(f, "utf8");
+      expect(src, f).not.toMatch(/<select|<datalist|role=["']?(listbox|option|combobox)|aria-activedescendant/i);
+      expect(src, f).not.toMatch(/useLibrarySearch|SEARCH_URL|searchLibrary/);
+    }
+  });
+  it("the sets are the canvas's own words", () => {
+    expect(ROLES).toEqual(["Host", "Builder", "Argues the other side", "Guest", "Solo"]);
+    expect(STANCES).toEqual(["Supportive", "Neutral", "Sceptical"]);
+    expect(TONES).toEqual(["Calm", "Lively", "Sharp"]);
+    expect(SPEAKING_STYLES.map((s) => s.v)).toEqual(["Plain and short", "Explains with examples", "Asks questions", "Storyteller"]);
+    expect(LANGUAGES).toEqual(["en-US", "en-GB"]);
+    expect(SEGMENT_CHOICES.map((s) => s.v)).toEqual([3, 5, 7, 9]);
+  });
+});
