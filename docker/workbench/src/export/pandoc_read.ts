@@ -5,11 +5,14 @@
 // D9: pandoc stays a separate, unmodified process; its parsed form comes OUT and is only read. Nothing is
 // ever handed back to pandoc in that form, and no filter runs, so there is no round trip.
 //
-// The readers are the two a recipient's pandoc would use that give text attributes: `markdown` (its
-// default) and `commonmark_x`. Neither covers the other: a table's caption and a heading take attributes in
-// `markdown`, any text does in `commonmark_x`. The other dialects (gfm, commonmark, markdown_mmd,
-// markdown_phpextra, markdown_strict) keep raw HTML and links but read them where these two do (fuzzed:
-// findings rw-md-fence-linebreaks). auto_identifiers is off so that a header's id is one that was WRITTEN.
+// THE CONTRACT (round 4): the readers are these four, and an export that was served carries nothing active for
+// any of them, however the note is written. None covers another: `markdown` (pandoc's default) gives attributes
+// to a table's caption and a heading; `commonmark_x` to any text; `commonmark`, the base of most viewers, has no
+// maths, tables or footnotes, so what the others read as maths or a footnote is text and TAGS to it; `gfm` makes
+// links of bare addresses, which swallow the backslash that escaped the next character.
+// NOT COVERED: markdown_strict, markdown_phpextra, markdown_github, any other pandoc dialect, and any tool that is
+// not pandoc. The first two are looked at in md_readback_test.ts, but nothing here depends on them.
+// auto_identifiers is off so that a header's id is one that was WRITTEN (commonmark has none).
 //
 // Bounds: runPandoc's (one capability, -M2g, prlimit, killed with its children at the deadline), the tree's
 // size (MAX_TREE_BYTES), and the caller's time: what is left of the export's one verification budget. It
@@ -18,17 +21,20 @@
 import type { Session } from "./judge_pool.ts";
 import { PANDOC_RTS, runPandoc } from "./pandoc_run.ts";
 
-export const READERS = ["markdown", "commonmark_x"] as const;
-const WITHOUT_AUTO_IDS = { markdown: "-auto_identifiers", commonmark_x: "-gfm_auto_identifiers" };
+export const READERS = ["markdown", "commonmark_x", "commonmark", "gfm"] as const;
+const WITHOUT_AUTO_IDS = { markdown: "-auto_identifiers", commonmark_x: "-gfm_auto_identifiers", commonmark: "", gfm: "-gfm_auto_identifiers" };
 // The most of a parsed form that is read (about 13 MB for the densest 1 MB note measured); more is refused.
 export const MAX_TREE_BYTES = 128 * 1024 * 1024;
 
 export const readArgs = (reader: typeof READERS[number]) => [...PANDOC_RTS, "--sandbox", `--from=${reader}${WITHOUT_AUTO_IDS[reader]}`, "--to=json"];
 
-// The first reader's offence, in READERS order; `late` when the time ran out before every reader answered.
+// The first offence found, by whichever reader (they run together, and the others are stopped at once); `late`
+// when none found one but the time ran out before every reader answered. null only when ALL have answered.
 export type ReadBack = { offence: string } | { late: string } | null;
 
 export async function readBack(bytes: Uint8Array, msLeft: () => number, session: Session): Promise<ReadBack> {
+  const stop = new AbortController();
+  let first: { offence: string } | null = null;
   const one = async (reader: typeof READERS[number]): Promise<ReadBack> => {
     const ms = msLeft();
     const late = { late: `reading the file back with pandoc (${reader}) did not finish` };
@@ -36,11 +42,12 @@ export async function readBack(bytes: Uint8Array, msLeft: () => number, session:
     const wrong = (why: string) => ({ offence: `a file pandoc's ${reader} reader could not be shown to read safely (${why})` });
     let r;
     try {
-      r = await runPandoc(readArgs(reader), { timeoutMs: ms, stdin: bytes, maxStdout: MAX_TREE_BYTES });
+      r = await runPandoc(readArgs(reader), { timeoutMs: ms, stdin: bytes, maxStdout: MAX_TREE_BYTES, signal: stop.signal });
     } catch (e) {
       console.error("[export] pandoc read-back could not start:", (e as Error)?.message ?? e);
       return wrong("pandoc did not start");
     }
+    if (first) return first; // stopped: another reader has refused the export
     if (r.timedOut) return late;
     if (r.overflow) return wrong("its parsed form is too large");
     if (r.code !== 0) {
@@ -57,6 +64,13 @@ export async function readBack(bytes: Uint8Array, msLeft: () => number, session:
       return wrong("its answer was not understood");
     }
   };
-  const got = await Promise.all(READERS.map(one));
-  return got.find((g) => g && "offence" in g) ?? got.find((g) => g) ?? null;
+  const got = await Promise.all(READERS.map(async (reader) => {
+    const g = await one(reader);
+    if (g && "offence" in g && !first) {
+      first = g;
+      stop.abort();
+    }
+    return g;
+  }));
+  return first ?? got.find((g) => g) ?? null;
 }

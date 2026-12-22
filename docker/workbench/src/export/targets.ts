@@ -18,6 +18,12 @@ export function normaliseTarget(dest: string): string {
     .toLowerCase();
 }
 
+// What a READER of the written file may be given (pandoc_tree.ts): a target the export keeps, or one that begins
+// with `[`. A scheme begins with a letter, so such a target is a path to every browser whatever follows; it is
+// what a reader without footnotes makes of the footnote `[^1]: [Smith](https://..)`, a link definition.
+export const readTarget = (dest: string, image = false): boolean =>
+  safeTarget(dest, image) || (normaliseTarget(dest).startsWith("[") && !UNSAFE_SCHEME_TEXT.test(normaliseTarget(dest)));
+
 // A target the export keeps: http(s) or mailto; a fragment; a relative path that cannot be read as
 // a scheme or an entity (no `:` before the first `/`, `?` or `#`, no `&`, no backslash); and, for an
 // image only, an inline raster image.

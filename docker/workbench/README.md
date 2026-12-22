@@ -622,7 +622,7 @@ GPL source offer.
   the credential. The runtime image carries no `*_test.ts` and no test oracle (`credentials_oracle.ts`);
   the test stage runs them and the build gates on it.
 - **D9**: pandoc runs as a separate process over files (markdown, a JSON metadata file, a CSL-JSON
-  bibliography file and the verified style in, the document out), Typst as its child; no Lua/JSON filter, no AST round trip (a finished MD export is read back by pandoc's own `markdown` and `commonmark_x` readers and their parsed form checked before it is served: `pandoc_read.ts`, `pandoc_tree.ts`; it goes one way, out). The citekey grammar and
+  bibliography file and the verified style in, the document out), Typst as its child; no Lua/JSON filter, no AST round trip (a finished MD export is read back by pandoc's own `markdown`, `commonmark_x`, `commonmark` and `gfm` readers and their parsed form checked before it is served: `pandoc_read.ts`, `pandoc_tree.ts`; it goes one way, out). The citekey grammar and
   CSL clean-up are ported from manubot 859dd15 (BSD-2-Clause-Patent), not run. WeasyPrint, the
   former PDF engine, is gone from the runtime image; it lives only in the image's `parity` stage,
   which renders the parity fixture through both engines (`src/export/parity_fixture.ts`).

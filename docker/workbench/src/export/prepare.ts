@@ -3,7 +3,7 @@
 // file, no process. What it guarantees is described in markdown.ts; render.ts runs it in the worker.
 import { EXPORT_LINK_RE, splitFrontmatter } from "../contracts/logic/citations.ts";
 import { renderSafeCsl } from "./csl.ts";
-import { checkSourceLimits, checkTreeLimits, cleanTree, DEFAULT_LIMITS, type Limits, normaliseLineBreaks, parseMarkdown, serialiseMarkdown, type Wikilink } from "./markdown.ts";
+import { checkSourceLimits, checkTreeLimits, cleanTree, DEFAULT_LIMITS, doubleBackslashes, type Limits, markBackslashes, normaliseLineBreaks, parseMarkdown, serialiseMarkdown, TWO_BACKSLASHES, type Wikilink } from "./markdown.ts";
 import { defang } from "./schemes.ts";
 import type { FormatDef, RefItem } from "./render.ts";
 
@@ -47,6 +47,15 @@ const strings = (v: unknown, out: string[] = []): string[] => {
   return out;
 };
 
+// A reference's fields as the markdown writer needs them (markdown.ts doubleBackslashes); a URL and a DOI are
+// targets, and a type is a name of citeproc's.
+// deno-lint-ignore no-explicit-any
+const doubledFields = (v: unknown, key = ""): any =>
+  typeof v === "string" ? (["URL", "DOI", "type"].includes(key) ? v : doubleBackslashes(v))
+    : Array.isArray(v) ? v.map((x) => doubledFields(x, key))
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, doubledFields(x, k)]))
+    : v;
+
 // A nonce of letters only: the wikilink tokens are words the parser and the writer leave alone.
 const nonce = () => [...crypto.getRandomValues(new Uint8Array(10))].map((b) => String.fromCharCode(97 + (b % 16))).join("");
 
@@ -73,7 +82,9 @@ export function prepareDocument(md: string, refs: RefItem[], format: FormatDef, 
   const tree = parseMarkdown(src);
   checkTreeLimits(tree, limits);
   const c = cleanTree(tree, src, links, new RegExp(`zwl${n}q(\\d+)z`, "g"), (i) => `zwc${n}q${i}z`);
-  let out = serialiseMarkdown(c.tree);
+  const markdown = /^markdown(?![A-Za-z0-9])/.test(format.pandoc_to ?? "");
+  if (markdown) markBackslashes(c.tree, `zwb${n}z`); // (c.text, what is drawn, was taken before)
+  let out = serialiseMarkdown(c.tree).replaceAll(`zwb${n}z`, () => TWO_BACKSLASHES);
   for (const [marker, cite] of c.markers) out = out.replaceAll(marker, cite);
   const cited = c.cited;
   const nocite = refs.filter((r) => !cited.includes(r.key)).sort((a, b) => a.number - b.number).map((r) => r.key);
@@ -87,7 +98,8 @@ export function prepareDocument(md: string, refs: RefItem[], format: FormatDef, 
     "link-citations": false,
     ...(nocite.length ? { nocite: nocite.map((k) => `@${k}`).join(" ") } : {}),
   };
-  const references = [...refs].sort((a, b) => a.number - b.number).map((r) => ({ ...renderSafeCsl(r.csl), id: r.key }));
+  const references = [...refs].sort((a, b) => a.number - b.number)
+    .map((r) => ({ ...(markdown ? doubledFields(renderSafeCsl(r.csl)) : renderSafeCsl(r.csl)), id: r.key }));
   return {
     markdown: out, metadata, references, title, cited, nocite, dropped: c.dropped,
     text: [...c.text, shownTitle ?? "", "References", ...references.flatMap((r) => strings(r))],

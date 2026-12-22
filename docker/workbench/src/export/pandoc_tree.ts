@@ -9,8 +9,8 @@
 // image texts). A kind that is not listed, or a listed one of another shape, is an offence. So are:
 //   - document metadata of any key: the exporter writes none (`---` and `%` lines are written escaped);
 //   - an attribute (id, class, key) outside ALLOWED, per node kind;
-//   - a raw block or raw inline, but for oneLetterTex;
-//   - a link or image target targets.ts safeTarget refuses.
+//   - a raw block or raw inline, of any format and any content;
+//   - a link or image target targets.ts safeTarget refuses (but for one that begins with `[`: readTarget).
 //
 // ALLOWED is what the exporter and citeproc write, found by reading back every fixture, the three
 // registered styles and the generated ordinary notes (findings rw-md-fence-linebreaks lists each source):
@@ -24,7 +24,7 @@
 //              commonmark_x reads a plain code block that follows a list and a table as the list's text, so a
 //              code sample's `::: note` is a div for it (found by the generated ordinary notes)
 // Header ids are not here: the readers run without auto_identifiers, so an id a header has was written.
-import { LANG, safeTarget } from "./targets.ts";
+import { LANG, readTarget } from "./targets.ts";
 
 // deno-lint-ignore no-explicit-any
 type J = any;
@@ -43,12 +43,6 @@ export const ALLOWED: Record<string, Allow> = {
     keys: { "entry-spacing": /^[0-9]{1,3}$/, "line-spacing": /^[0-9]{1,3}$/ },
   },
 };
-
-// A backslash and ONE letter written as text (`D:\a`): the MD writer leaves it as it is and pandoc's
-// markdown reader calls it a raw TeX command. One-letter commands are TeX's accents: they name no file and
-// run nothing. The same line as markdownOffence's (a name of two letters or more is refused), on all that the
-// reader took with it (`\x{y}`), and no `^^` in it (TeX's own escape, which could spell a longer name).
-export const oneLetterTex = (s: string) => /^\\[A-Za-z]/.test(s) && !/\\[A-Za-z]{2}|\^\^/.test(s);
 
 const PLAIN_CLASS = /^[A-Za-z][\w-]{0,39}$/;
 
@@ -108,7 +102,6 @@ export function treeOffence(doc: J): string | null {
   };
   const raw = (n: J) => {
     const [format, s] = shape(n.c, 2, n.t);
-    if (n.t === "RawInline" && format === "tex" && oneLetterTex(text(s, n.t))) return null;
     return `${n.t === "RawBlock" ? "a raw block" : "raw text"} (${show(format)}) '${show(text(s, n.t))}'`;
   };
   const target = (n: J, image: boolean) => {
@@ -117,7 +110,7 @@ export function treeOffence(doc: J): string | null {
     text(title, n.t);
     const o = attrOffence(n.t, a);
     if (o) return o;
-    if (!safeTarget(text(url, n.t), image)) return `${image ? "an image from" : "a link to"} '${show(url)}'`;
+    if (!readTarget(text(url, n.t), image)) return `${image ? "an image from" : "a link to"} '${show(url)}'`;
     many("inline", kids, n.t);
     return null;
   };

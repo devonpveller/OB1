@@ -14,6 +14,12 @@
 //   RB-9  ordinary notes: the same bytes as before the change, and none refused
 //   RB-10 each entry of the allow-list is needed by a real export
 //   RB-12 a reference's fields; RB-13 a lone CR is a line break
+//   RB-14 maths for a reader that has none; RB-15 one-word footnotes for a reader that has none; RB-16 code
+//         and maths samples in every container, wrapped and not: what each reader takes for code
+//   RB-17 the five families of round 4 (HTML in maths; a backtick in maths; a footnote that begins with code; an
+//         address before an escape or before code) and ordinary notes shaped like them; RB-18 the first refusal
+//         stops the other readers; RB-19 backslashes in text
+//   RB-20 the joiner after a brace, form by form; RB-21 large files are read back; RB-22 the allow-list's patterns
 //   RB-11 the budget: one for the export, spent by the read-back too; never two exports' readers at once
 //
 // RB-3, RB-4, RB-8 and RB-9 read thousands of documents. They use `pandoc server`, the same binary: ONE
@@ -24,7 +30,7 @@ import { assert, assertEquals, assertMatch, assertRejects } from "jsr:@std/asser
 import { sharedPool } from "./judge_pool.ts";
 import { markdownOffence } from "./markdown.ts";
 import { readArgs, readBack, READERS } from "./pandoc_read.ts";
-import { ALLOWED, oneLetterTex, treeOffence, Unreadable } from "./pandoc_tree.ts";
+import { ALLOWED, treeOffence, Unreadable } from "./pandoc_tree.ts";
 import { prepareDocument, type Prepared } from "./prepare.ts";
 import { fxEntries } from "./registry_fixtures.ts";
 import { closeParserPool, type FormatDef, INPUT_FORMAT, render, RenderFailed, type RenderInput, type StyleDef } from "./render.ts";
@@ -70,9 +76,9 @@ class Server {
   // A batch in which one document never ends gets no answer (the server's time limit): it is halved until
   // that document is alone, and that one has FAILED - as in the product, where it is stopped and refused.
   private async some(reqs: Record<string, unknown>[]): Promise<string[]> {
-    const r = await fetch(this.url + "batch", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(reqs) });
     let got: { output?: string; error?: string }[] | null = null;
     try {
+      const r = await fetch(this.url + "batch", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(reqs) });
       got = JSON.parse(await r.text());
     } catch { /* no answer */ }
     if (Array.isArray(got) && got.length === reqs.length) return got.map((g) => g.error !== undefined ? FAILED : g.output!);
@@ -99,14 +105,14 @@ async function withPandoc<T>(f: (batch: (reqs: Record<string, unknown>[]) => Pro
 }
 const b64 = (s: string) => btoa(Array.from(enc(s), (c) => String.fromCharCode(c)).join(""));
 const STYLES: Record<string, string> = {};
-// the writing step of render(), as a server request: its input format, writer, style, references, metadata
-export function writing(p: Prepared, st = "ieee") {
+// the writing step of render(), as a server request (one difference it has no setting for: RB-8, `wide`): its input format, writer, style, references, metadata
+export function writing(p: Prepared, st = "ieee", wrap: "none" | "auto" = "none") {
   STYLES[st] ??= b64(Deno.readTextFileSync(new URL(`../../csl/${style(st).file}`, import.meta.url)));
   const cite = (k: string) => ({ t: "Cite", c: [[{ citationId: k, citationPrefix: [], citationSuffix: [], citationMode: { t: "AuthorInText" }, citationNoteNum: 0, citationHash: 0 }], [{ t: "Str", c: `@${k}` }]] });
   const metadata = Object.fromEntries(Object.entries(p.metadata).filter(([k]) => k !== "title").map(([k, v]) => [k,
     typeof v === "boolean" ? { t: "MetaBool", c: v } : k === "nocite" ? { t: "MetaInlines", c: String(v).split(" ").map((x) => cite(x.slice(1))) } : { t: "MetaString", c: String(v) }]));
   return {
-    text: p.markdown, from: INPUT_FORMAT, to: fmt("md").pandoc_to, wrap: "none", citeproc: true, csl: "s.csl", bibliography: ["r.json"], metadata,
+    text: p.markdown, from: INPUT_FORMAT, to: fmt("md").pandoc_to, wrap, citeproc: true, csl: "s.csl", bibliography: ["r.json"], metadata,
     files: { "s.csl": STYLES[st], "r.json": b64(JSON.stringify(p.references)) },
   };
 }
@@ -119,10 +125,14 @@ export async function verdicts(batch: (r: Record<string, unknown>[]) => Promise<
 
 // ── the oracle, independent of the walker: the HTML a reader makes of it ─────────────────────────
 // An event attribute, a script-like element, or a script target, outside quoted attribute values.
-const ORACLES = ["markdown", "commonmark_x", "gfm", "markdown_mmd", "markdown_phpextra"];
+// READERS is the contract (pandoc_read.ts). markdown_mmd is asked too; the two old dialects, which know no `\<`
+// escape, are asked and counted apart (OLD). None of those three is covered.
+const ORACLES = [...READERS, "markdown_mmd"];
+const OLD = ["markdown_strict", "markdown_phpextra"];
+const plain = (s: string) => s.replace(/&#x([0-9a-f]+);?/gi, (_m, h) => String.fromCodePoint(parseInt(h, 16) & 0xffff)).replace(/&#([0-9]+);?/g, (_m, n) => String.fromCodePoint(Number(n) & 0xffff)).replace(/&colon;/gi, ":");
 export function active(html: string): string | null {
   for (const t of html.matchAll(/<([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g)) {
-    const at = t[2].replace(/=\s*("[^"]*"|'[^']*')/g, (m) => /javascript\s*:/i.test(m) ? "=JSURL" : "=V");
+    const at = t[2].replace(/=\s*("[^"]*"|'[^']*')/g, (m) => /javascript\s*:/i.test(plain(m)) ? "=JSURL" : "=V");
     if (/[\s/]on[a-z]+\s*(=|$)/i.test(at) || /(href|src)=JSURL/i.test(at) || /^(script|iframe|object|embed|svg|style)$/i.test(t[1])) return t[0].slice(0, 120);
   }
   return null;
@@ -220,6 +230,9 @@ const SERVED_ACTIVE: Record<string, string> = Object.fromEntries([
   ["after math", `$x$${E}`],
   ["after a citation", `${cite1}${E}`],
   ["a wikilink's alias", `[[a|b ${E}]]`],
+  ["maths holding a tag", '$a<b onclick="EVIL()">x</b>$'],
+  ["display maths holding a script", '$$\n<script>onclick="EVIL()"</script>\n$$'],
+  ["an entity's tag", '&lt;b onclick="EVIL()"//&gt;'],
 ]);
 
 Deno.test("RB-1: each note that was served active is exported by the real render() as inert text", async () => {
@@ -230,7 +243,7 @@ Deno.test("RB-1: each note that was served active is exported by the real render
     served.push(dec(o.bytes));
     assert(served.at(-1)!.includes('onclick="EVIL()"'), `${n}: the text is kept: ${served.at(-1)}`);
   }
-  const bad = await withPandoc((b) => actives(b, served));
+  const bad = await withPandoc((b) => actives(b, served, [...ORACLES, ...OLD]));
   assertEquals(names.filter((_n, i) => bad[i]).map((n) => `${n}: ${bad[names.indexOf(n)]}`), []);
 });
 
@@ -249,20 +262,40 @@ const BASE_SERVED: Record<string, string> = {
   footnote: `a[^1]\n\n[^1]: x ${E}\n`,
   emphasis: `*x*${E}\n`,
   citation: `s \\[1\\]${E}\n`,
+  "maths, a tag": '$a<b onclick="EVIL()">x</b>$\n',
+  "maths, a script": "$<script>onclick</script>$\n",
+  "display maths": '$$\na<b onclick="EVIL()">x\n$$\n',
+  "maths, a script link": "$a<a href=\"javas&#99;ript:E\">x</a>$\n", // family A
+  "maths, a backtick before code": "$`$ `<b onclick=E>x</b>`\n", // B
+  "maths, a backtick inside": "$a`b$ `<b onclick=E>x</b>`\n",
+  "maths, two backticks": "$``$ ``<b onclick=E>x</b>``\n",
+  "a footnote that begins with code": "a[^1]\n\n[^1]:\n        <b onclick=E>x</b>\n", // C
+  "a footnote that begins with a list of code": "a[^1]\n\n[^1]: -     <b onclick=E>x</b>\n",
+  "a bare address": "http://a.example/\\<b onclick=E\\>\n", // D
+  "a bare www address": "www.a.example/\\<img src=x onerror=E\\>\n",
+  "an address before code": "www.e`<b onclick=E>`\n", // E, as D: a bare address takes in what follows it
+  "an address before a link on code": "www.e[`<b onclick=E>`](https://a.example)\n", // refused also after the cleaning
+  "maths in a footnote": 'a[^1]\n\n[^1]: x $<b onclick="EVIL()">$\n',
 };
 Deno.test("RB-2: the last layer alone - the bytes the base served active are refused, by the read-back and by verifyMarkdown", async () => {
   const s = sharedPool.open();
   try {
     for (const [n, md] of Object.entries(BASE_SERVED)) {
       const r = await readBack(enc(md), () => 30_000, s); // no cleaning, no markdownOffence on the way
-      assert(r && "offence" in r && /^an attribute '(onclick|wrapper)=/.test(r.offence), `${n}: ${JSON.stringify(r)}`);
+      assert(r && "offence" in r && /^(an attribute '(onclick|wrapper)=|raw text \(html\) '<|a link to )/.test(r.offence), `${n}: ${JSON.stringify(r)}`);
     }
   } finally {
     s.close();
   }
-  const bad = await withPandoc((b) => actives(b, Object.values(BASE_SERVED), ["markdown", "commonmark_x"]));
+  const bad = await withPandoc((b) => actives(b, Object.values(BASE_SERVED), [...READERS]));
   assertEquals(bad.filter((x) => !x), [], "each is active, else the case proves nothing");
   assertEquals(Object.values(BASE_SERVED).filter((md) => markdownOffence(md) !== null), [], "the first pass sees none of them");
+  // and with one reader dropped something in the list gets through: each of the four is needed
+  const trees = await withPandoc((b) => Promise.all(READERS.map((x) => b(Object.values(BASE_SERVED).map((text) => ({ text, from: readerFormat(x), to: "json" }))))));
+  for (const k of READERS.keys()) {
+    const alone = Object.keys(BASE_SERVED).filter((_n, i) => trees.every((t, j) => (treeOffence(JSON.parse(t[i])) !== null) === (j === k)));
+    if (READERS[k] !== "markdown") assert(alone.length > 0, `only ${READERS[k]} refuses something here`);
+  }
   for (const [n, md] of Object.entries(BASE_SERVED)) {
     const e = await assertRejects(() => verifyMarkdown(md, []), OutputRejected, undefined, n);
     assertEquals(e.code, "output-verification", n);
@@ -353,6 +386,13 @@ Deno.test("RB-4: the last layer alone on raw text - whatever construct, break an
     "tab-indented fence": (c) => `p${c}\n\t::: ${E}\n\nt\n\n:::`,
     "short code close": (c) => `${T3}${T1}\nx\n${T3}${c}\n\n::: ${E}\n\nt\n\n:::`,
     "code close joined": (c) => `${T3}\nx${c}${T3}\n\n::: ${E}\n\nt\n\n:::\n\n${T3}\n`,
+    "maths tag": (c) => `$a<${c}b onclick="E">x$`,
+    "maths tag value": (c) => `$a<b onclick="E${c}">x$`,
+    "maths script": (c) => `$<script${c}>x</script>$`,
+    "display maths tag": (c) => `$$${c}\na<b onclick="E">x\n$$`,
+    "maths js link": (c) => `$[x](java${c}script:alert(1))$`,
+    "maths js autolink": (c) => `$<java${c}script:alert(1)>$`,
+    "footnote as definition": (c) => `[^9]\n\n[^9]: java${c}script:alert(1)`,
     "math hides fence": (c) => `$$${c}\n\n::: ${E}\n\nt\n\n:::\n\n$$`,
   };
   const rows: [string, string][] = [];
@@ -363,6 +403,8 @@ Deno.test("RB-4: the last layer alone on raw text - whatever construct, break an
     const off = await verdicts(batch, texts);
     const missed = rows.filter((_r, i) => act[i] && !off[i]).map(([n], _k) => n);
     const first = rows.filter((r, i) => act[i] && markdownOffence(r[1]) === null).length;
+    const old = await actives(batch, texts, OLD);
+    console.log(`RB-4: of the rows no reader above makes active, ${old.filter((o, i) => o && !act[i] && !off[i]).length} are active for ${OLD.join(" or ")} alone and accepted (raw text, not exporter output; not guaranteed)`);
     const n = act.filter((x) => x).length;
     console.log(`RB-4: ${rows.length} rows, ${n} active for a reader (${ORACLES.join(", ")}); the first pass alone accepts ${first} of them, the read-back ${missed.length}`);
     assert(n > 2000 && first > 500, "the table reaches what the first pass misses, else it proves nothing");
@@ -392,12 +434,11 @@ Deno.test("RB-5: the walker - every rule, every place a node can hide, unknown k
     table: doc(table({ head: [para(str("a"))], body: [para(str("a"))] })),
     link: doc(para({ t: "Link", c: [["", ["uri"], []], [str("x")], ["https://a.example", ""]] })),
     fragment: doc(para({ t: "Link", c: [none, [str("x")], ["#a", ""]] })),
+    "a link footnote's text as a target": doc(para({ t: "Link", c: [none, [str("x")], ["[Smith](https://a.example)", ""]] })),
     image: doc(para({ t: "Image", c: [none, [str("x")], ["img/a.png", "t"]] })),
     code: doc({ t: "CodeBlock", c: [["", ["js"], []], "x"] }),
     emoji: doc(para({ t: "Span", c: [["", ["emoji"], [["data-emoji", "smile"]]], [str("x")]] })),
     refs: doc({ t: "Div", c: [["refs", ["references", "csl-bib-body", "hanging-indent"], [["entry-spacing", "0"], ["line-spacing", "2"]]], [{ t: "Div", c: [["ref-src-1", ["csl-entry"], []], [para(str("x"))]] }]] }),
-    "one-letter tex": doc(para({ t: "RawInline", c: ["tex", "\\a "] })),
-    "one-letter tex with escapes": doc(para({ t: "RawInline", c: ["tex", "\\x{\\$ \\b}"] })),
     "one plain class": doc({ t: "Div", c: [["", ["note"], []], [para(str("x"))]] }),
   };
   for (const [n, d] of Object.entries(OK)) assertEquals(treeOffence(d), null, n);
@@ -436,8 +477,9 @@ Deno.test("RB-5: the walker - every rule, every place a node can hide, unknown k
   }
   const REFUSED: [unknown, RegExp][] = [
     [doc({ t: "RawBlock", c: ["html", "<b>"] }), /^a raw block \(html\)/], [doc({ t: "RawBlock", c: ["tex", "\\a"] }), /^a raw block \(tex\)/], [inl({ t: "RawInline", c: ["html", "<b>"] }), /^raw text \(html\)/],
-    ...["\\input{/etc/passwd}", "\\a\\input{x}", "\\i^^6eput{x}", "\\ab"].map((s): [unknown, RegExp] => [inl({ t: "RawInline", c: ["tex", s] }), /^raw text \(tex\)/]),
+    ...["\\a", "\\input{/etc/passwd}", "\\a\\input{x}", "\\i^^6eput{x}", "\\ab"].map((s): [unknown, RegExp] => [inl({ t: "RawInline", c: ["tex", s] }), /^raw text \(tex\)/]),
     [inl({ t: "Link", c: [none, [], ["javascript:x", ""]] }), /^a link to 'javascript:x'/], [inl({ t: "Link", c: [none, [], ["data:text/html,x", ""]] }), /^a link to/], [inl({ t: "Image", c: [none, [], ["file:///etc/passwd", ""]] }), /^an image from/],
+    ...["Smith:2020", " javascript:[x]", "[javascript:x](y)", "&#106;avascript:x"].map((u): [unknown, RegExp] => [inl({ t: "Link", c: [none, [], [u, ""]] }), /^a link to/]),
     [inl({ t: "Link", c: [none, [], ["data:image/png;base64,AA", ""]] }), /^a link to/],
     [doc({ t: "Div", c: [["", ["note", "wide"], []], []] }), /^a class 'note' on a Div/], [doc({ t: "Div", c: [["x", ["note"], []], []] }), /^a class 'note' on a Div/], [doc({ t: "Div", c: [["", ["note"], [["onclick", "E"]]], []] }), /^an attribute 'onclick=E'/],
     [doc({ t: "CodeBlock", c: [["", ["js", "numberLines"], []], "x"] }), /^the classes 'js numberLines' on a CodeBlock/],
@@ -537,13 +579,23 @@ Deno.test("RB-6: a read-back that fails, dies, answers rubbish, floods or never 
 });
 
 Deno.test("RB-6b: a file one reader never finishes (a footnote that calls itself, for commonmark_x) is refused within the budget", async () => {
-  // the shortest of the generator's (seed 424242, note 1929): maths to pandoc's markdown, text to commonmark_x
+  // the shortest of the generator's (round 3, seed 424242): maths to pandoc's markdown, text to commonmark_x
   const md = "a[^1]\n\n[^1]: $$\n    b[^1]\n    : {\n    $$\n";
   const t0 = performance.now();
   const e = await assertRejects(() => verifyMarkdown(md, [], "md", new Budget(4000)), OutputRejected);
   assertEquals(e.code, "verification-budget", e.message);
   assertMatch(e.message, /commonmark_x\) did not finish/);
   assert(performance.now() - t0 < 15_000);
+});
+
+Deno.test("RB-18: once one reader refuses, the others are stopped: the refusal does not wait for them", async () => {
+  await withShim('case "$*" in *gfm*) ;; *) exec sleep 60;; esac', async () => {
+    const t0 = performance.now();
+    const e = await assertRejects(() => verifyMarkdown("www.e`<b onclick=E>`\n", [], "md", new Budget(30_000)), OutputRejected);
+    assertEquals(e.code, "output-verification");
+    assertMatch(e.message, /raw text \(html\) .* as pandoc's gfm reader reads it/);
+    assert(performance.now() - t0 < 15_000, `${performance.now() - t0} ms`);
+  });
 });
 
 Deno.test("RB-7: the bytes pandoc is asked about are the bytes that are served", async () => {
@@ -564,7 +616,8 @@ Deno.test("RB-7: the bytes pandoc is asked about are the bytes that are served",
   await withShim(keep, async (dir) => {
     const b = new Uint8Array([0xef, 0xbb, 0xbf, ...enc("plain \u00e9\n")]);
     await verifyOutput("markdown", "md", b, []);
-    assertEquals(await asked(dir), [await sum(b), await sum(b)]);
+    const h = await sum(b);
+    assertEquals(await asked(dir), READERS.map(() => h));
   });
 });
 
@@ -604,6 +657,16 @@ export function hostileNotes(seed: number, count: number): string[] {
     return pick(["{", "{", "{ ", "{.a ", "{#i ", "&#123;", "\\{", "{\n"]) + b() +
       pick([`on${b()}click="E${b()}"`, `onclick="E()"`, `onclick='E'`, `onclick=E`, `href="${JS}"`, `onclick="E" title="a${b()}b"`, `style=x onclick=E`]) + b() + pick(["}", "}", "}", "}}", "\\}"]);
   };
+  const tagged = (): string => {
+    const b = () => ch(.15) ? pick(BR) : "";
+    return pick<() => string>([
+      () => `a<${b()}b ${b()}onclick="E"${b()}>x</b>`, () => `<script${b()}>E()</script>`, () => `<b onclick=E()//>`, () => `<img src=x onerror='E()'>`, () => `x<b title="$ ${b()} $" onclick="E">y`,
+      () => `<!-- ${b()} --><b onclick=E>`, () => `<!X><b onclick=E>`, () => `<?x ?><b onclick=E>`, () => `<![CDATA[x]]><b onclick=E>`, () => `</p><p onclick=E>`,
+      () => `<java${b()}script:alert(1)>`, () => `<https://a.example/${b()}>`, () => `<a@b.example>`, () => `[x](java${b()}script:alert(1))`, () => `![x](${JS})`, () => `<a href="${JS}">x</a>`,
+      () => `<svg/onload=E()>`, () => `<\nb onclick="E">`, () => `<b\nonclick="E">`, () => `a<b$ onclick="E">`,
+    ])();
+  };
+  const maths = (x: string) => pick([`$${x}$`, `$${x}$`, `$$${x}$$`, `$$\n${x}\n$$`, `$\\text{${x}}$`, `$a ${x} b$ ${x}`]);
   const lead = () => pick(["", "", "", " ", "   ", "    ", "\t", "\r", "&#13;"]);
   const fence = () => `${lead()}${colons()}${pick([" ", "", GAP()])}${attr()}\n\ntext\n\n${pick([colons(), ":::"])}`;
   const cap = () => pick(["Table:", "table:", ":", "Table" + GAP() + ":"]);
@@ -647,6 +710,17 @@ export function hostileNotes(seed: number, count: number): string[] {
     () => `---\n${pick(["title", "header-includes"])}: "<script>x</script>"\n---`,
     () => `% ti${GAP()}tle ${attr()}`,
     () => `plain ${GAP()} text`,
+    ...Array(3).fill(() => maths(tagged())),
+    () => maths(`${colons()} ${attr()} ${tagged()}`),
+    () => tagged().replaceAll("<", pick(["&lt;", "&#60;", "\\<"])).replaceAll(">", pick(["&gt;", "&#x3e;", "\\>", ">"])),
+    () => pick(["`", "``"]) + tagged().replaceAll("\n", " ") + "`",
+    () => pick(["```\n", "~~~\n", "```html\n"]) + tagged() + "\n" + attr() + pick(["\n```", "\n~~~", ""]),
+    () => tagged().split("\n").map((l) => "    " + l).join("\n"),
+    () => `| a | b |\n|---|---|\n| ${maths(tagged()).replaceAll("\n", " ")} | \`${tagged().replaceAll("\n", " ")}\` |`,
+    () => `$${pick(["`", "``", "a`b", "`a", "x"])}$${pick([" ", "", " and "])}${pick(["`", "``"])}${tagged().replaceAll("\n", " ")}${pick(["`", "``"])}`,
+    () => `y[^4]\n\n[^4]: ${pick(["", "- ", "> ", "1. "])}${pick(["```", "~~~"])}\n      ${pick(["", "x\n      "])}${tagged()}\n      ${pick(["```", "~~~"])}`,
+    ...Array(2).fill(() => `${pick(["http://a.example/", "https://a.example/x?y=", "www.a.example/", "a@b.example", "ftp://a.example/"])}${pick(["", "", GAP(), "`x` `", "`", "**`"])}${tagged().replaceAll("<", pick(["&lt;", "&#60;", "\\<"])).replaceAll(">", pick(["&gt;", "\\>"]))}`),
+    () => `y[^3]\n\n[^3]: ${pick(["doi:10.1/x", "javascript:alert(1)", "Note:", tagged(), maths(tagged()), `x:y "${attr()}"`])}`,
   ])();
   const wrapIn = (s: string): string => {
     const r = rnd();
@@ -663,26 +737,29 @@ export function hostileNotes(seed: number, count: number): string[] {
 }
 
 // RB_SEED and RB_COUNT run it on other notes (a tester's soak); the gate's are fixed.
-const SEED = Number(Deno.env.get("RB_SEED") ?? 20261222), COUNT = Number(Deno.env.get("RB_COUNT") ?? 2400), SAMPLE = 40;
-Deno.test(`RB-8: ${COUNT} generated hostile notes (seed ${SEED}) - none is served that reads back active, for any of five readers`, async () => {
+const SEED = Number(Deno.env.get("RB_SEED") ?? 20261222), COUNT = Number(Deno.env.get("RB_COUNT") ?? 3000), SAMPLE = 40;
+Deno.test(`RB-8: ${COUNT} generated hostile notes (seed ${SEED}) - none is served that reads back active, for any of ${ORACLES.length} readers`, async () => {
   const f = fmt("md");
   const all = hostileNotes(SEED, COUNT);
-  const notes: { note: string; p: Prepared }[] = [];
+  const notes: { note: string; p: Prepared; wrap: "auto" | "none" }[] = []; // wrapped at 72 columns, the product's default, and not
   let refusedInput = 0;
   for (const note of all) {
     try {
-      notes.push({ note, p: prepareDocument(note, fixtureRefs(1), f) });
+      notes.push({ note, p: prepareDocument(note, fixtureRefs(1), f), wrap: notes.length % 2 ? "auto" : "none" });
     } catch {
       refusedInput++; // a limit: 422 before pandoc
     }
   }
   await withPandoc(async (batch) => {
-    const written = await batch(notes.map((n) => writing(n.p)));
+    const written = await batch(notes.map((n) => writing(n.p, "ieee", n.wrap)));
     assertEquals(written.filter((w) => w === FAILED).length, 0, "every note is written");
     const tree = await verdicts(batch, written);
     const act = await actives(batch, written);
     const pass1 = written.map((w) => markdownOffence(w));
     const refused = written.map((_w, i) => pass1[i] ?? tree[i]);
+    const old = await actives(batch, written, OLD);
+    const oldServed = notes.filter((_n, i) => !refused[i] && old[i]);
+    console.log(`RB-8: for ${OLD.join(" or ")}, not guaranteed: ${oldServed.length} served active${oldServed.length ? ` (first: ${JSON.stringify(oldServed[0].note.slice(0, 400))} ${old[notes.indexOf(oldServed[0])]})` : ""}`);
     const servedActive = notes.filter((_n, i) => !refused[i] && act[i]);
     const firstLayer = notes.filter((_n, i) => act[i]);
     const reasons: Record<string, number> = {};
@@ -692,21 +769,28 @@ Deno.test(`RB-8: ${COUNT} generated hostile notes (seed ${SEED}) - none is serve
     assertEquals(servedActive.map((n) => JSON.stringify(n.note)), []);
     // the batch is honest: the real render() (its own pandoc processes) writes the same bytes and gives the
     // same answer, on a sample spread over the notes
-    const step = Math.max(1, Math.floor(notes.length / SAMPLE));
-    let same = 0;
+    const step = Math.max(1, Math.floor(notes.length / SAMPLE)) | 1; // odd: both wrappings
+    // The server reads a table as 80 columns wide and the command line as 72, so a row of 73 to 80 characters is
+    // laid out as another kind of table (the same cells): for such a note the answer is compared, not the bytes.
+    const wide = (p: Prepared) => p.markdown.split("\n").some((l) => /^[\s>]*(?:[-*+]|\d+[.)])?[\s>]*\|/.test(l) && l.length > 72 && l.length <= 90);
+    let same = 0, answers = 0;
     for (let i = 0; i < notes.length; i += step) {
       let got: string | null = null, why = "";
       try {
-        got = dec((await render(input(notes[i].note))).bytes);
+        got = dec((await render(input(notes[i].note, { wrapNone: notes[i].wrap === "none" }))).bytes);
       } catch (e) {
         assert(e instanceof RenderFailed && e.code === "output-verification", String(e));
         why = e.message;
       }
       assertEquals(got === null, refused[i] !== null, `${JSON.stringify(notes[i].note)}: batch ${refused[i]}, render ${why || "served"}`);
+      if (got !== null && got !== written[i] && wide(notes[i].p)) {
+        answers++;
+        continue;
+      }
       if (got !== null) assertEquals(got, written[i]);
       same++;
     }
-    console.log(`RB-8: ${same} of them through the real render(): the same bytes, the same answer`);
+    console.log(`RB-8: ${same} of them through the real render(): the same bytes, the same answer; ${answers} more with a table row near 72 columns: the same answer`);
   });
 });
 
@@ -715,7 +799,7 @@ export function ordinaryNotes(seed: number, count: number): string[] {
   const rnd = rng(seed);
   const pick = <T>(a: T[]): T => a[Math.floor(rnd() * a.length)];
   const W = ("evidence model: source claim; result (method) sample analysis review signal std::vector a::b 10:30 na\u00efve caf\u00e9 \u4e2d\u6587 emoji\u{1f642} :smile: `code` **bold** *em* ~~del~~ $x^2$ " +
-    "[link](https://a.example/x?y=1) <https://b.example> <me@example.com> [[notes/other|alias]] [[plain]] foo_bar D:\\a {brace} {a: 1} {} f(){} 5 < 6 & more @me #tag 50% \"quoted\" it's H~2~O x^2^ -- ... [x] (a) | ~5 $5 https://bare.example/x").split(" ");
+    "[link](https://a.example/x?y=1) <https://b.example> <me@example.com> [[notes/other|alias]] [[plain]] foo_bar D:/a {brace} {a: 1} {} f(){} 5 < 6 & more @me #tag 50% \"quoted\" it's H~2~O x^2^ -- ... [x] (a) | ~5 $5 https://bare.example/x").split(" ");
   const sent = () => Array.from({ length: 4 + Math.floor(rnd() * 14) }, () => pick(W)).join(" ") + ".";
   const cite = () => `[[source/${fixtureId(1 + Math.floor(rnd() * 3))}|study]]`;
   const block = (): string => pick<() => string>([
@@ -741,7 +825,7 @@ export function ordinaryNotes(seed: number, count: number): string[] {
 export const FIXTURES: Record<string, { md: string; refs: ReturnType<typeof fixtureRefs> }> = { parity: parityDocument(), cjk: cjkDocument(), "one reference": numberedDocument(1), "forty references": numberedDocument(40) };
 export const ORDINARY = { seed: 777002, count: 260 };
 // sha256 of what the BASE (OB1 d2666ac9) wrote for them, all styles; made with the same writer (findings)
-const BASE_SHA256 = "7cd027b9e93ee71734f9a0f5c76e37044c21a7d3f50c32014b86c8f300d9688f";
+const BASE_SHA256 = "345cfa1ec5de92bc6ce9daa3ecdc3c09921144d45cc1adf7a2dc6ea951ccd53d";
 export async function ordinaryWritten(prepare: typeof prepareDocument, batch: (r: Record<string, unknown>[]) => Promise<string[]>) {
   const f = fmt("md"), st = ["ieee", "elsevier-vancouver", "apa"];
   const docs = [...Object.values(FIXTURES).flatMap((d) => st.map((s) => ({ ...d, s }))), ...ordinaryNotes(ORDINARY.seed, ORDINARY.count).map((md, i) => ({ md, refs: fixtureRefs(3), s: st[i % 3] }))];
@@ -756,7 +840,9 @@ Deno.test(`RB-9: every fixture and ${ORDINARY.count} generated ordinary notes, i
     assertEquals(off.flatMap((o, i) => o ? [`${o}: ${JSON.stringify(docs[i].md).slice(0, 300)}`] : []), []);
     const h = await crypto.subtle.digest("SHA-256", enc(JSON.stringify(written)));
     assertEquals([...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, "0")).join(""), BASE_SHA256, "the written bytes differ from the base's");
-    console.log(`RB-9: ${written.length} documents, the base's bytes, 0 refused`);
+    const wrapped = await batch(docs.map((d) => writing(prepareDocument(d.md, d.refs, fmt("md")), d.s, "auto")));
+    assertEquals((await verdicts(batch, wrapped)).flatMap((o, i) => (markdownOffence(wrapped[i]) ?? o) ? [`wrapped, ${markdownOffence(wrapped[i]) ?? o}: ${JSON.stringify(docs[i].md).slice(0, 300)}`] : []), []);
+    console.log(`RB-9: ${written.length} documents, the base's bytes, 0 refused, wrapped or not`);
   });
 });
 
@@ -790,9 +876,6 @@ Deno.test("RB-10: each entry of the allow-list is one a real export needs", asyn
     "Link.email", "Link.uri", "Span.emoji", "Span[data-emoji]",
   ].sort());
   assertEquals(Object.keys(ALLOWED).sort(), ["CodeBlock", "Div", "Link", "Span"]);
-  // and the one raw node let through: a backslash and one letter, as text (served before, served now)
-  assertMatch(dec((await render(input(NOTE("drive D:\\a and \\x{y} here")))).bytes), /drive D:\\a and \\x\{y\} here/);
-  assert(oneLetterTex("\\a ") && !oneLetterTex("\\ab"));
 });
 
 Deno.test("RB-11: the read-back spends the export's one budget, and the readers of two exports never run at once", async () => {
@@ -849,10 +932,217 @@ Deno.test("RB-12: a reference's fields - a fence or an attribute joined across c
     }
     written.push(...await batch(reqs));
     assertEquals(names.filter((_n, i) => written[i].split("# References")[1].includes(":::")), [], "a colon run joined across a tag");
+    assertEquals(names.filter((n, i) => /^brace at the end, (title|publisher|container-title)/.test(n) && written[i].includes("x {") && !written[i].includes(`x {${WJ}`)), [], "a brace that ends a field: the next field is not in sight");
     const act = await actives(batch, written), off = await verdicts(batch, written);
     assertEquals(names.filter((_n, i) => act[i] || off[i]).map((n) => `${n}: ${act[names.indexOf(n)]} ${off[names.indexOf(n)]}`), []);
     console.log(`RB-12: ${written.length} references`);
   });
+});
+
+Deno.test("RB-14: maths a reader without maths could take for a tag is written so that none does, and other maths keeps its bytes", async () => {
+  const f = fmt("md");
+  const HOSTILE: Record<string, string> = {
+    tag: 'a<b onclick="EVIL()">x</b>', script: "<script>EVIL()</script>", "tag across two maths": 'a<b x="$ y $" onclick="EVIL()">', slash: "<svg/onload=EVIL()>", comment: "a<!-- x -->", instruction: "a<?x ?>", declaration: "a<!X y>", cdata: "a<![CDATA[x]]>",
+    autolink: "<https://a.example>", "script autolink": "<javascript:alert(1)>", mail: "<a@b.example>", "in text": "\\text{if <b onclick=EVIL()>x</b>}", "script link": "[a](javascript:alert(1))", "script image": "![a](javascript:alert(1))", "escaped": '\\<b onclick="EVIL()">', two: "<b><i onclick=EVIL()>",
+    "an unknown scheme": "<ab:cd>", "after a line": 'a\n<b onclick="EVIL()">', "attribute on its own line": 'a<b\nonclick="EVIL()">',
+  };
+  // (`: $$` after a term is not display maths to the note's parser: its TeX is text, refused as raw TeX before and now)
+  // what is written for a formula no reader takes for markup: exactly what was typed
+  const PLAIN = ["a<b", "a<b, c>d", "x<y z", "0<x<1", "a < b > c", "i<j \\le k", "f(x)<g(x)", "a<b^{2}>c", "x<-1", "<", "a<", "\\langle x|y \\rangle", "[0,1](x)", "\\sum_{i=1}^{n} x_i<\\infty", "a\\<b", "x<\\alpha>y", "\\begin{cases} 1 & x<0 \\\\ 0 \\end{cases}"];
+  const forms = (x: string): [string, string][] => [["inline", `v $${x}$ w`], ["display", `$$\n${x}\n$$`]];
+  await withPandoc(async (batch) => {
+    const rows: [string, string][] = [];
+    for (const [n, x] of Object.entries(HOSTILE)) for (const [k, b] of forms(x)) for (const [c, wrap] of Object.entries(CONTAINERS)) if (!(k === "display" && c === "definition list")) rows.push([`${n}, ${k}, ${c}`, wrap(b)]);
+    const out = await batch(rows.map(([, b], i) => writing(prepareDocument(NOTE(b), fixtureRefs(1), f), "ieee", i % 2 ? "auto" : "none")));
+    const act = await actives(batch, out, [...ORACLES, ...OLD]), off = await verdicts(batch, out);
+    assertEquals(rows.flatMap(([n], i) => act[i] || off[i] || markdownOffence(out[i]) ? [`${n}: ${act[i]} ${off[i]} ${markdownOffence(out[i])}`] : []), []);
+    const plain = PLAIN.flatMap(forms);
+    const kept = await batch(plain.map(([, b]) => writing(prepareDocument(b + "\n", [], f))));
+    assertEquals(plain.flatMap(([, b], i) => kept[i] === b + "\n" ? [] : [`${b} -> ${kept[i]}`]), []);
+    // the same two, as the changes a person sees: a space, printed only where TeX prints text
+    const seen = await batch(["$x<y>z$", "$\\text{List<b>}$", "$\\mbox{a <b> c}$"].map((b) => writing(prepareDocument(b + "\n", [], f))));
+    assertEquals(seen, ["$x< y>z$\n", "$\\text{List< b>}$\n", "$\\mbox{a < b> c}$\n"]);
+    console.log(`RB-14: ${rows.length} rows, inert for ${ORACLES.length + OLD.length} readers, none refused; ${plain.length} plain formulas keep their bytes`);
+  });
+});
+
+Deno.test("RB-15: a footnote of one word is not a link definition for a reader without footnotes, and is not refused", async () => {
+  const CHANGED = ["doi:10.1000/x", "Note:", "ISBN:978-0", 'see: "a title"', "javascript:alert(1)", "*doi:10.1/x*", "`a:b`", "doi:10.1000/x\nmore text"];
+  const KEPT = ["https://a.example/x", "ibid", "See: Smith 2020", 'See: "A paper", 2020.', "a note: with a colon", "10:30 in the morning", "**bold** text"];
+  await withPandoc(async (batch) => {
+    for (const wrap of ["none", "auto"] as const) {
+      const all = [...CHANGED, ...KEPT];
+      const out = await batch(all.map((x) => writing(prepareDocument(`a[^1] b\n\n[^1]: ${x}\n`, [], fmt("md")), "ieee", wrap)));
+      const off = await verdicts(batch, out);
+      assertEquals(all.flatMap((x, i) => off[i] ? [`${x}: ${off[i]}`] : []), []);
+      assertEquals(all.map((_x, i) => out[i].includes(`[^1]: ${WJ} `)), all.map((_x, i) => i < CHANGED.length), out.join("\n--\n"));
+    }
+    // a footnote that begins with code, also inside a list or a quote: code for every reader, its text kept
+    const T3 = "```", codes = ["x\n<b onclick=EVIL()>", '<div onclick="EVIL()">\nx\n</div>', "[a](javascript:void(0))", "javascript:EVIL()"];
+    const notes = codes.flatMap((c) => ["", "- ", "> ", "- > "].map((m) => `a[^1]\n\n[^1]: ` + `${T3}\n${c}\n${T3}`.split("\n").map((l, i) => (i ? "    " + m.replace("-", " ") : m) + l).join("\n") + "\n"));
+    const plain = `a[^1]\n\n[^1]: ${T3}\n    let x = 1;\n    ${T3}\n`;
+    const out = await batch([...notes, plain].map((x) => writing(prepareDocument(x, [], fmt("md")))));
+    assertEquals((await actives(batch, out, [...ORACLES, "markdown_phpextra"])).filter((x) => x), []);
+    assertEquals((await verdicts(batch, out)).map((o, i) => o ?? markdownOffence(out[i])).flatMap((o, i) => o ? [`${o}: ${JSON.stringify(out[i])}`] : []), []);
+    assert(!out.at(-1)!.includes(WJ), "ordinary code in a footnote keeps its bytes");
+  });
+});
+
+Deno.test("RB-16: code and maths samples in every container - no reader takes one for raw HTML or an attribute, but where listed", async () => {
+  const CODE: Record<string, string> = {
+    html: '<div onclick="EVIL()">\n  <script>x()</script>\n</div>', jsx: "<Button onClick={() => go()} />", c: "int f() {\n  a = {1, 2};\n}", attr: '# h {#id .cls onclick="EVIL()"}', py: 'x = {**a}\n{x=1}', tex: "\\section{A}\n\\begin{x}\\end{x}", div: "::: warning\ntext\n:::",
+    md: "[a](javascript:void(0)) ![b](file:///x)", comment: "<!-- x -->\n<b onclick=EVIL()>", blank: 'a\n\n<b onclick="EVIL()">x</b>\n\n    {x=1}', definition: "[a]: javascript:x\n[^1]: javascript:x",
+  };
+  const MATHS = ["\\sum_{i=1}^{n} x_i", "\\{x=1\\}", "<x>", "<x|y>", "a<b>c", "\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}", "- x\n+ y", "[a](b)", "\\text{if } {x=1}", "> 0", "a^* b^*"];
+  const PLACES: Record<string, (s: string) => string> = {
+    ...CONTAINERS, "after bullets": (s) => `- a\n- b\n\n${s}`, "after numbers": (s) => `1. a\n2. b\n\n${s}`, "after nested bullets": (s) => `- a\n  - b\n\n${s}`, "after a footnote": (s) => `x[^1]\n\n[^1]: n\n\n${s}`,
+    "second in a bullet": (s) => pad("- ", "  ")(`a\n\n${s}`), "second in a number": (s) => pad("1. ", "   ")(`a\n\n${s}`), "second in a quoted bullet": (s) => pad("> - ", ">   ")(`a\n\n${s}`), "after bullets in a bullet": (s) => pad("- ", "  ")(`a\n\n  - b\n\n${s}`),
+    "second in a footnote": (s) => `x[^1]\n\n[^1]: n\n\n${pad("    ", "    ")(s)}`, "after a table": (s) => `${TABLE}\n\n${s}`, "after bullets and a table": (s) => `- a\n- b\n\n${TABLE}\n\n${s}`,
+  };
+  const rows: [string, string][] = [];
+  for (const [p, w] of Object.entries(PLACES)) {
+    for (const [n, c] of Object.entries(CODE)) {
+      rows.push([`block ${n} | ${p}`, w("```\n" + c + "\n```")], [`block with a language ${n} | ${p}`, w("```html\n" + c + "\n```")]);
+      rows.push([`span ${n} | ${p}`, w("v `" + c.replace(/\s*\n\s*/g, " ") + "` w")]);
+    }
+    for (const m of MATHS) rows.push(...(p === "definition list" ? [] : [[`display ${m} | ${p}`, w(`$$\n${m}\n$$`)] as [string, string]]), [`inline ${m} | ${p}`, w(`v $${m.replace(/\n/g, " ")}$ w`)]);
+  }
+  await withPandoc(async (batch) => {
+    for (const wrap of ["none", "auto"] as const) {
+      const out = await batch(rows.map(([, b]) => writing(prepareDocument(`# P\n\n${b}\n\nend\n`, [], fmt("md")), "ieee", wrap)));
+      const off = await verdicts(batch, out), act = await actives(batch, out);
+      const refused = rows.flatMap(([n], i) => off[i] ?? markdownOffence(out[i]) ? [n] : []);
+      assertEquals(rows.flatMap(([n], i) => act[i] && !off[i] && !markdownOffence(out[i]) ? [`${n}: ${act[i]}`] : []), [], "served active");
+      console.log(`RB-16 (${wrap}): ${rows.length} rows, refused: ${refused.join("; ")}`);
+      assertEquals(refused.filter((n) => !/^block (html|jsx|attr|py|comment|blank|md|definition|tex) \| after bullets and a table$/.test(n)), []);
+    }
+  });
+});
+
+Deno.test("RB-17: the five families of round 4 and the five ordinary notes - none refused, none active, for all four readers", async () => {
+  const T3 = "```";
+  const A = ["a<b onclick=E>x</b>", 'a<a href="javas&#99;ript:E">x</a>', "<script>E</script>"];
+  const HOSTILE: Record<string, string> = {
+    ...Object.fromEntries(A.flatMap((x, i) => [[`A${i}`, `$${x}$`], [`A${i} display`, `$$\n${x}\n$$`], [`A${i} in a link`, `[$${x}$](https://a.example)`], [`A${i} strong`, `**$${x}$**`], [`A${i} cell`, `| a |\n|---|\n| $${x}$ |`], [`A${i} caption`, `${TABLE}\n\nTable: c $${x}$`], [`A${i} heading`, `# h $${x}$`], [`A${i} list`, `- $${x}$`]])),
+    B1: "$`$ `<b onclick=E>x</b>`", B2: "$a`b$ `<b onclick=E>x</b>`", B3: "$``$ ``<b onclick=E>x</b>``", B4: "$`$ `[x](javascript:E)`", B5: "$$\na`b\n$$\n`<b onclick=E>x</b>`",
+    C1: `a[^1]\n\n[^1]: ${T3}\n    <b onclick=E>x</b>\n    ${T3}`, C2: "a[^1]\n\n[^1]: ~~~\n    <b onclick=E>x</b>\n    ~~~", C3: `a[^1]\n\n[^1]: - ${T3}\n      <b onclick=E>x</b>\n      ${T3}`,
+    D1: "http://a.example/&lt;b onclick=E&gt;", D2: "www.a.example/&lt;b onclick=E&gt;", D3: "http://a.example/&lt;img src=x onerror=E&gt;", D4: "http://a.example/\\<b onclick=E\\>",
+    E1: "www.e`<b onclick=E>`", E2: "see http://a.example/x`[x](javascript:E)`", E3: "**www.e**`<b onclick=E>`", E4: "a@b.example`x` and `<b onclick=E>x</b>`",
+    "footnote, script": "a[^1]\n\n[^1]: javascript:E",
+  };
+  const ORDINARY5: Record<string, string> = {
+    "a one-word footnote": "a[^1]\n\n[^1]: Smith:2020", "a DOI footnote": "a[^1]\n\n[^1]: doi:10.5555/x", "a footnote that begins with code": `a[^1]\n\n[^1]: ${T3}\n    a<b>\n    ${T3}`, "a backtick between dollars": "$f`(x)$ and `a<b>`", "maths with angle brackets": "$x<y>z$",
+    // and what is as common
+    "a link footnote": "a[^1]\n\n[^1]: [Smith](https://a.example/x)", "a linked code footnote": "a[^1]\n\n[^1]: [`f<T>`](https://a.example/x)", "an address footnote": "a[^1]\n\n[^1]: https://a.example/x", "an address in brackets": "see (https://a.example/x(y)), https://b.example/?a=1&b=2.", "an address and code": "https://a.example/x `a<b>`", "an address, comma, quote": "www.a.example, https://a.example/x. \"https://a.example/y\" (www.a.example) `a<b>`",
+    "an address with code on it": "https://a.example/`x`", "a mention": "@me: `Vec<T>` and a@b.example, `Vec<T>`",
+  };
+  for (const [kind, notes] of [["hostile", HOSTILE], ["ordinary", ORDINARY5]] as const) {
+    const names = Object.keys(notes), out: string[] = [];
+    for (const n of names) out.push(dec((await render(input(notes[n] + "\n", { refs: [], wrapNone: names.indexOf(n) % 2 === 0 }))).bytes)); // served, or this throws
+    const bad = await withPandoc((b) => actives(b, out));
+    assertEquals(names.flatMap((n, i) => bad[i] ? [`${kind} ${n}: ${bad[i]}`] : []), []);
+    if (kind === "ordinary") assertEquals(out.slice(5), names.slice(5).map((n) => notes[n as keyof typeof notes] + "\n"), "these keep their bytes");
+  }
+});
+
+Deno.test("RB-19: a backslash in text is exported, and every reader sees one: no false refusal, no lost character", async () => {
+  // [the note, what a person must read]. The base refuses or garbles most of them.
+  const N: [string, string][] = [
+    ["\\p{L}", "\\p{L}"], ["\\n", "\\n"], ["\\s*", "\\s*"], ["\\x{1F600}", "\\x{1F600}"], ["\\N{BULLET}", "\\N{BULLET}"], ["\\A{x}\\z", "\\A{x}\\z"], ["C:\\Users\\me and D:\\a", "C:\\Users\\me and D:\\a"],
+    ["x \\input{/etc/passwd} y", "x \\input{/etc/passwd} y"], ["\\begin{x}\\end{x}", "\\begin{x}\\end{x}"],
+    ["a\\\\.b \\\\(x\\\\)", "a\\.b \\(x\\)"], ["\\\\* z", "\\* z"], ["\\\\\\\\server\\share", "\\\\server\\share"], ["a \\\\ b", "a \\ b"], ["end \\\\", "end \\"], ["F:\\ are G:\\\\ is", "F:\\ are G:\\ is"], ["\\  two", "\\ two"], ["\\*not em\\* \\_ \\#", "*not em* _ #"], ["C:\\{x} \\\\{y}", "C:{x} \\{y}"],
+    ["a&#92;d &#92;", "a\\d \\"], ["q ~\\~", "q ~~"], // (inside a bare address gfm shows both: it reads an address as it is written)
+  ];
+  const T3 = "```";
+  await withPandoc(async (batch) => {
+    const rows: [string, string, string][] = [];
+    for (const [n, t] of N) for (const [c, w] of Object.entries(CONTAINERS)) rows.push([`${n} | ${c}`, w(n), t]);
+    for (const [n, t] of N) rows.push([`${n} | cell`, `| ${n} | b |\n|---|---|\n| 1 | 2 |`, t], [`${n} | caption`, `${TABLE}\n\nTable: ${n}`, t], [`${n} | heading`, `# q ${n} q`, t], [`${n} | strong`, `**q ${n} q**`, t], [`${n} | link text`, `[q ${n} q](https://a.example)`, t]);
+    const out = await batch(rows.map(([, b], i) => writing(prepareDocument(b + "\n", [], fmt("md")), "ieee", i % 2 ? "auto" : "none")));
+    const off = await verdicts(batch, out);
+    assertEquals(rows.flatMap(([n], i) => off[i] ?? markdownOffence(out[i]) ? [`${n}: ${off[i] ?? markdownOffence(out[i])}`] : []), []);
+    const flat = (x: string) => x.replace(/\u2060/g, "").replace(/\s+/g, " ");
+    const seen = await Promise.all(READERS.map((r) => batch(out.map((text) => ({ text, from: r, to: "json" })))));
+    const strs = (v: unknown): string => Array.isArray(v) ? v.map(strs).join("") : v && typeof v === "object" ? ((v as { t?: string }).t === "Str" ? String((v as { c: string }).c) : /^(Space|SoftBreak|LineBreak)$/.test((v as { t?: string }).t ?? "") ? " " : Object.values(v).map(strs).join("")) : "";
+    assertEquals(rows.flatMap(([n, , t], i) => READERS.flatMap((r, k) => flat(strs(JSON.parse(seen[k][i]).blocks)).includes(flat(t)) ? [] : [`${n} by ${r}: ${JSON.stringify(out[i])}`])), []);
+    // code, maths, targets and titles as they were; a hard break is still one
+    const same = ["`\\d` and `\\\\.`", `${T3}js\n/\\d+\\./\n${T3}`, "$\\alpha \\{x\\}$", "$$\n\\frac{a}{b} \\\\\n$$", '[a](https://a.example/x "t")', "x\\\ny"];
+    assertEquals(await batch(same.map((x) => writing(prepareDocument(x + "\n", [], fmt("md"))))), same.map((x) => (x.startsWith(T3) ? x.replace(T3, T3 + " ") : x) + "\n"));
+    // the other formats are handed one
+    const refs = fixtureRefs(1);
+    (refs[0].csl as Record<string, unknown>).title = "On C:\\Users and \\. x";
+    for (const k of ["txt", "docx", "pdf"]) {
+      const q = prepareDocument(`D:\\a ${cite1}\n`, refs, fmt(k));
+      assert(q.markdown.includes("D:\\a") && !q.markdown.includes("D:\\\\"), k);
+      assertEquals(q.references[0].title, "On C:\\Users and \\. x", k);
+    }
+    // a reference's fields
+    const [ref] = await batch([writing(prepareDocument(`x ${cite1}\n`, refs, fmt("md")))]);
+    assertEquals([(await verdicts(batch, [ref]))[0], markdownOffence(ref)], [null, null]);
+    for (const text of await batch(READERS.map((from) => ({ text: ref, from, to: "json" })))) assert(flat(strs(JSON.parse(text).blocks)).includes("On C:\\Users and \\. x"), ref);
+    console.log(`RB-19: ${rows.length} rows`);
+  });
+});
+
+Deno.test("RB-20: the joiner after a brace - exactly where one of the four readers takes it for attributes, form by form, place by place", async () => {
+  const FORMS = ["{{ .Values.x }}", "{{ .Values.image.repository }}:{{ .Values.tag }}", "${X:=y}", "{# note #}", "{x=}", 'f"{x=}"', "{#if x}", "{#if}", "{{#each items}}", "{.a = 1, .b = 2}", '{version="1.0", features=1}', '{version="1.0"}', '{method="GET",code="200"}', '{method="GET" code="200"}', "{thread=main}", "{x=1,y=2}", "{#tag}", "{#1}", "{.lead}",
+    "{: .lead}", "{.1a}", "{#a b}", "{a=b c}", "{a=b .c}", "{.a.b}", "{.a,b}", "{#a#b}", "{a='b'}", '{a=b"c}', '{a="b"c=d}', "{.a", "{a=b", "{_a=1}", "{:a=1}", "{1a=1}", "{a.b=1}", "{a-b=1}", "{a/b=1}", "{@a=1}", "{a==1}", "{a=1;b=2}", "{.}", "{#}", "{é=1}", "{.é}", "{a=é}", "{.a}{.b}", "{ .a }", "{\t.a}", "{.a\n.b}", "{\n.a}",
+    "{a=1}}", "{-}", "{.a!}", "{a!=1}", "{a=(b)}", "{.a:b}", "{.a/b}", "{a+b=1}", "{}", "{ }", "{", "{a}", "{a: 1}", "{x = 1}", '{a="b c"}', '{a="}"}', "{a=b,c}", "{.a .b #c d=e}", '{a="b *c* d"}', '{.a t="*c*"}'];
+  const PLACES: Record<string, (x: string) => string> = {
+    "in a sentence": (x) => `hi ${x} there`, "at a sentence's end": (x) => `hi ${x}`, "alone, then a list": (x) => `${x}\n\n- hi`, "alone, then its rest": (x) => `${x}\n\n.z}\n\n# hi`, "ending a heading": (x) => `# hi ${x.replace(/\n/g, " ")}`, "in a heading": (x) => `# hi ${x.replace(/\n/g, " ")} there`,
+    "ending a caption": (x) => `${TABLE}\n\nTable: hi ${x}`, "in a cell, the row after it": (x) => `| a | b |\n|---|---|\n| 1 | hi ${x.replace(/\n/g, " ")} |\n| .z} | 2 |`,
+  };
+  await withPandoc(async (batch) => {
+    const rows = Object.entries(PLACES).flatMap(([p, w]) => FORMS.map((x) => ({ p, x, note: w(x) })));
+    const out = await batch(rows.map((q) => writing(prepareDocument(q.note + "\n", [], fmt("md")))));
+    // what the readers make of the same file without the joiners
+    const bare = await verdicts(batch, out.map((t) => t.replaceAll(WJ, ""))), kept = await verdicts(batch, out);
+    assertEquals(rows.flatMap((q, i) => kept[i] ? [`${q.x} ${q.p}: ${kept[i]}`] : []), [], "with the joiners no reader takes one");
+    const wrong = rows.flatMap((q, i) => out[i].includes("{" + WJ) === (bare[i] !== null) ? [] : [`${JSON.stringify(q.x)} ${q.p}: ${bare[i] ? "taken, no joiner" : "joiner, not taken"}`]);
+    console.log(`RB-20: ${rows.length} rows, ${bare.filter((x) => x).length} taken by a reader; joiners not needed: ${wrong.join("; ") || "none"}`);
+    assertEquals(wrong.filter((x) => !SPARE.has(x)), []);
+  });
+});
+// joiners the guard writes though no reader takes the brace there: a paragraph that is only the opening of a block
+// is read on into the next paragraph, which the guard does not look at
+const SPARE = new Set(["{.a", "{a=b", "{", "{a=1}}"].flatMap((x) => [`${JSON.stringify(x)} alone, then a list: joiner, not taken`, `${JSON.stringify(x)} alone, then its rest: joiner, not taken`]).concat(['{a="b *c* d"}', '{.a t="*c*"}'].map((x) => `${JSON.stringify(x)} ending a heading: joiner, not taken`))); // (the heading's rule has cut the closing brace)
+
+Deno.test("RB-21: a file of any size is read back - hostile text after 64 K, 200 K and 1 M characters is refused", async () => {
+  for (const n of [70_000, 200_000, 1_000_000]) {
+    for (const secrets of [[], ["rb21-synthetic-key-0011"]]) {
+      const md = "plain words here\n\n".repeat(Math.ceil(n / 18)) + `hello ${E}\n`;
+      assertEquals(markdownOffence(md), null, "the first pass does not see it");
+      const e = await assertRejects(() => verifyMarkdown(enc(md), secrets, "md", new Budget(120_000)), OutputRejected, undefined, String(n));
+      assertEquals(e.code, "output-verification", e.message);
+    }
+  }
+});
+
+Deno.test("RB-22: every pattern of the allow-list is whole: nothing before it, nothing after it, nothing on another node", () => {
+  const span = (a: unknown) => doc(para({ t: "Span", c: [a, [str("x")]] })), div = (a: unknown) => doc({ t: "Div", c: [a, []] }), link = (a: unknown) => doc(para({ t: "Link", c: [a, [], ["https://a.example", ""]] })), code = (a: unknown) => doc({ t: "CodeBlock", c: [a, "x"] });
+  const NO: Record<string, unknown> = {};
+  for (const v of ["", "a b", "smile x", " smile", "smile\"", "a".repeat(65)]) NO[`emoji value '${v}'`] = span(["", ["emoji"], [["data-emoji", v]]]);
+  for (const c of ["emojis", "xemoji", "Emoji"]) NO[`span class ${c}`] = span(["", [c], []]);
+  NO["two span classes"] = span(["", ["emoji", "emoji"], []]);
+  for (const k of ["entry-spacing", "line-spacing"]) for (const v of ["", "0x", "x0", "1 2", "1000", "-1"]) NO[`${k} '${v}'`] = div(["refs", ["references"], [[k, v]]]);
+  for (const k of ["entry-spacings", "xline-spacing", "style"]) NO[`div key ${k}`] = div(["refs", [], [[k, "0"]]]);
+  for (const i of ["refs2", "xrefs", "ref-", "xref-a", "ref-a b", "ref-a\"", "ref-" + "a".repeat(201)]) NO[`div id '${i.slice(0, 20)}'`] = div([i, ["references"], []]);
+  for (const c of ["xreferences", "referencesx", "csl-entry x", "xcsl-bib-body", "hanging-indents"]) NO[`div class '${c}'`] = div(["refs", [c], []]);
+  for (const c of ["1a", "a b", "-a", "a!", "a".repeat(41)]) NO[`one div class '${c.slice(0, 9)}'`] = div(["", [c], []]);
+  for (const c of ["uris", "xuri", "emails", "xemail", "URI"]) NO[`link class ${c}`] = link(["", [c], []]);
+  NO["two link classes"] = link(["", ["uri", "email"], []]);
+  for (const c of ["a b", "", "a\"", "a".repeat(41)]) NO[`code class '${c.slice(0, 9)}'`] = code(["", [c], []]);
+  NO["one plain class beside a listed key"] = div(["", ["note"], [["entry-spacing", "0"]]]);
+  // one plain class is a div's alone
+  const one = ["", ["note"], []];
+  Object.assign(NO, {
+    "class on a span": span(one), "class on a link": link(one), "class on a header": doc({ t: "Header", c: [1, one, []] }), "class on inline code": doc(para({ t: "Code", c: [one, "x"] })), "class on an image": doc(para({ t: "Image", c: [one, [], ["a.png", ""]] })), "class on a figure": doc({ t: "Figure", c: [one, [null, []], []] }),
+    "class on a table": doc(table({ a: one })), "class on a table head": doc(table({ ha: one })), "class on a table row": doc(table({ ra: one })), "class on a table cell": doc(table({ ca: one })), "class on a table body": doc(table({ ba: one })), "class on a table foot": doc(table({ fa: one })),
+    // and no raw node, however it begins
+    "raw html that begins as tex": doc(para({ t: "RawInline", c: ["html", "\\a<b onclick=E>"] })), "raw html, one letter": doc(para({ t: "RawInline", c: ["html", "\\a"] })), "raw tex block": doc({ t: "RawBlock", c: ["tex", "\\p{L}"] }), "raw tex": doc(para({ t: "RawInline", c: ["tex", "\\a"] })), "raw of no format": doc(para({ t: "RawInline", c: ["", ""] })),
+  });
+  assertEquals(Object.entries(NO).filter(([, d]) => treeOffence(d) === null).map(([n]) => n), [], "let through");
+  for (const d of [span(["", ["emoji"], [["data-emoji", "+1"]]]), div(["ref-src-a.b:c", ["csl-entry"], []]), div(["refs", [], [["entry-spacing", "100"], ["line-spacing", "0"]]]), code(["", ["c++"], []]), div(["", ["a".repeat(40)], []]), link(["", ["email"], []])]) assertEquals(treeOffence(d), null);
 });
 
 Deno.test("RB-13: a lone CR in the note is a line break, in text and in code, as its parser reads it (pandoc would delete it and join the lines)", () => {

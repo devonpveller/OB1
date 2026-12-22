@@ -36,6 +36,7 @@ export interface PandocRun {
   cwd?: string; // the scratch directory, also pandoc's HOME; none for a run that touches no file
   timeoutMs: number;
   stdin?: Uint8Array; // the bytes pandoc reads (default: none)
+  signal?: AbortSignal; // aborted: pandoc is killed, as at the timeout (its result means nothing)
   maxStdout?: number; // most bytes of standard output kept; past it pandoc is killed and `overflow` is set
 }
 export interface PandocResult {
@@ -72,6 +73,8 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
     timedOut = true;
     kill();
   }, Math.max(0, o.timeoutMs));
+  o.signal?.addEventListener("abort", kill, { once: true });
+  if (o.signal?.aborted) kill();
   const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
   const drain = async (s: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array> => {
     const r = s.getReader();
@@ -123,5 +126,6 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
     return { code: status.code, stdout, stderr: new TextDecoder().decode(stderr), timedOut, overflow };
   } finally {
     clearTimeout(timer);
+    o.signal?.removeEventListener("abort", kill);
   }
 }

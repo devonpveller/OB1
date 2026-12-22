@@ -46,9 +46,9 @@ import { gfmTableFromMarkdown, gfmTableToMarkdown } from "mdast-util-gfm-table";
 import { gfmTaskListItemFromMarkdown, gfmTaskListItemToMarkdown } from "mdast-util-gfm-task-list-item";
 import { math } from "micromark-extension-math";
 import { mathFromMarkdown, mathToMarkdown } from "mdast-util-math";
-import { defang, noAttrOpen, noColonRuns, UNSAFE_SCHEME_TEXT } from "./schemes.ts";
+import { defang, noAttrEnd, noAttrOpen, noColonRuns, noTagOpen, UNSAFE_SCHEME_TEXT } from "./schemes.ts";
 import { decodeEntities } from "./credentials.ts";
-import { LANG, normaliseTarget, safeTarget } from "./targets.ts";
+import { LANG, normaliseTarget, readTarget, safeTarget } from "./targets.ts";
 
 // deno-lint-ignore no-explicit-any
 export type MdNode = { type: string; children?: MdNode[]; value?: string; url?: string; title?: string | null; alt?: string | null; [k: string]: any };
@@ -120,7 +120,17 @@ export const normaliseLineBreaks = (s: string) => s.replace(/\r(?!\n)/g, "\n");
 // nodes are resolved (cleanChildren joinText); it changes nothing the second time where nothing joined.
 // A lone CR here was written as an entity (`&#13;`; the note's own are LF by now): pandoc's reader deletes it,
 // so it is deleted first, or what stood on its two sides would join after the guards.
-export const textSafe = (s: string) => noAttrOpen(noColonRuns(defang(s.replace(/\r(?!\n)/g, ""))));
+// `<` is written `\<`, which every CommonMark reader takes as text; the old dialects (markdown_strict,
+// markdown_phpextra) know no such escape, so the joiner goes after a `<` that would open a tag for them.
+export const textSafe = (s: string) => noTagOpen(noAttrOpen(noColonRuns(defang(s.replace(/\r(?!\n)/g, "")))), "\u2060");
+
+// Maths, for a reader that has none and reads its source as text (round 4): a SPACE after a `<` that would open
+// a tag, and between `]` and `(` where they would make a link to a target the export refuses. TeX ignores both
+// in maths mode; inside `\text{..}` the space is printed. A backtick is written as the quote TeX prints for it
+// (U+2018): to such a reader it opens a code span that ends at the NEXT code span's first backtick, and what
+// that code holds is then text and tags. Maths no reader takes for markup keeps its bytes.
+export const mathSafe = (s: string) =>
+  noTagOpen(defang(s), " ", true).replaceAll("`", "‘").replace(/\]\((?=\s*([^()\s]*))/g, (m, target) => safeTarget(target) ? m : "] (");
 
 // ── attribute blocks ───────────────────────────────────────────────────────────────────────────
 // `{...}` from the brace to its matching close (quotes respected); the index after it, or -1.
@@ -308,6 +318,31 @@ export function htmlText(html: string): string {
 const toText = (n: MdNode): string =>
   n.type === "text" || n.type === "inlineCode" || n.type === "inlineMath" ? n.value ?? "" : n.type === "image" ? n.alt ?? "" : (n.children ?? []).map(toText).join("");
 
+// gfm makes a link of a bare address, and the link takes in everything up to the next space or `<`: the backslash
+// that escaped a character, and the backtick that opened a code span, whose code is then read as text and TAGS
+// (and its closing backtick opens the next one). The first is met by the guards on text (textSafe: a `<` that
+// would open a tag is followed by a joiner, escaped or not). The second here: in a block where some code span
+// holds anything a reader would act on, one that directly follows an address has a space put before it.
+const ADDRESS = /:\/\/|www\.|@|mailto:|xmpp:/i;
+function separateAddresses(block: MdNode) {
+  const spans: { parent: MdNode; node: MdNode; after: boolean }[] = [];
+  let acts = false, word = ""; // the word so far, across every inline node, since the last space
+  const walk = (n: MdNode) => {
+    for (const k of n.children ?? []) {
+      if (k.type === "inlineCode") {
+        spans.push({ parent: n, node: k, after: ADDRESS.test(word) });
+        if (/[<\[]/.test(k.value ?? "")) acts = true;
+        word = "";
+      } else if (k.type === "break") word = "";
+      else if (k.children) walk(k);
+      else word = (word + (k.value ?? k.alt ?? "")).split(/\s/).pop()!;
+    }
+  };
+  walk(block);
+  if (!acts) return;
+  for (const s of spans) if (s.after) s.parent.children!.splice(s.parent.children!.indexOf(s.node), 0, { type: "text", value: " " });
+}
+
 // Clean the parsed note. `src` is the exact string that was parsed (positions index it), `links`
 // the wikilinks its tokens stand for, `token` the token pattern.
 export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: RegExp, markerOf: (i: number) => string): Cleaned {
@@ -378,12 +413,12 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
         if (n.meta || (n.lang && !LANG.test(n.lang))) dropped.attributes++;
         return [{ type: "code", lang: n.lang && LANG.test(n.lang) ? n.lang : null, meta: null, value: defang(restore(n.value ?? "")) }];
       case "inlineMath":
-        if (inlineMathOk(n)) return [{ type: "inlineMath", value: defang(restore(n.value ?? "")) }];
+        if (inlineMathOk(n)) return [{ type: "inlineMath", value: mathSafe(restore(n.value ?? "")) }];
         return textNodes(src.slice(n.position.start.offset, n.position.end.offset));
       case "math": {
         const v = defang(restore(n.value ?? ""));
         if (v.includes("$$") || /\n\s*\n/.test(v) || !v.trim()) return [{ type: "code", lang: null, meta: null, value: v }];
-        return [{ type: "math", meta: null, value: v }];
+        return [{ type: "math", meta: null, value: mathSafe(v) }];
       }
       case "image":
       case "imageReference": {
@@ -422,7 +457,33 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
         const out: MdNode = { ...n, children: n.children ? cleanChildren(n) : undefined };
         delete out.position;
         if (out.children === undefined) delete out.children;
+        if (n.type === "footnoteDefinition") guardDefinition(out);
         return [out];
+      }
+    }
+  };
+
+  // `[^1]: doi:10.1/x`, a footnote of one word (or one word and a quoted title), is a link DEFINITION for a
+  // reader without footnotes (commonmark), and every `[^1]` a link to that word (round 4). Where the word is a
+  // target the export refuses, a joiner and a space stand before it: the line then defines nothing.
+  // One that begins with a code block is worse: the code stands on the definition's own lines, so its first word
+  // is the target and the rest is read as text and TAGS. Where the code holds anything such a reader would act
+  // on, a paragraph of a joiner alone stands before it, and the code is code again.
+  const guardDefinition = (f: MdNode) => {
+    let first = f.children?.[0];
+    while (first && ["list", "listItem", "blockquote"].includes(first.type)) first = first.children?.[0];
+    if (first?.type === "code" && (/[<\[\]]/.test(first.value ?? "") || !safeTarget((first.value ?? "").trim().split(/\s/)[0]))) {
+      f.children!.unshift({ type: "paragraph", children: [{ type: "text", value: "⁠" }] });
+      return;
+    }
+    const p = f.children?.[0];
+    if (p?.type !== "paragraph" || !p.children?.length) return;
+    const whole = serialiseMarkdown({ type: "root", children: [p] }).trim(); // as written: `[x](https://..)` is one word
+    for (const t of [whole, whole.split("\n")[0]]) {
+      const m = /^(\S+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*$/.exec(t);
+      if (m && !readTarget(m[1])) {
+        p.children = joinText([{ type: "text", value: "\u2060 " }, ...p.children]);
+        return;
       }
     }
   };
@@ -459,14 +520,22 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
       }
     }
     out = joinText(out); // what the two rules above cut can leave an empty text
-    // a `{` that ends a block's text is guarded too: commonmark_x reads an attribute block on over a blank
-    // line, and without simple tables it joins a cell's text to the next row's
+    // the text that ends a block: what a reader reads on into, and a caption's own attribute block (a heading's was cut above)
     const last = out[out.length - 1];
-    if (["paragraph", "heading", "tableCell"].includes(n.type) && last?.type === "text") last.value = last.value!.replace(/\{(\s*)$/, "{\u2060$1");
+    if (last?.type === "text") {
+      const whole = out.length === 1 && n.type === "paragraph" && /^\s*\{/.test(last.value!);
+      const caption = n.type === "paragraph" && /^\s*(?:table)?\s*:/i.test(toText({ type: "paragraph", children: out }));
+      last.value = noAttrEnd(last.value!, { caption, runsOn: whole || n.type === "tableCell" });
+    }
     return out;
   };
 
   const root: MdNode = { type: "root", children: cleanChildren(tree) };
+  const separate = (n: MdNode) => {
+    if (n.type === "paragraph" || n.type === "heading" || n.type === "tableCell") separateAddresses(n);
+    else for (const k of n.children ?? []) separate(k);
+  };
+  separate(root);
   // every string the PDF will draw
   const gather = (n: MdNode) => {
     for (const v of [n.value, n.alt, n.title]) if (typeof v === "string" && v) text.push(v);
@@ -475,6 +544,22 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
   gather(root);
   return { tree: root, cited, markers, text: text.map((t) => [...markers.keys()].reduce((s, m) => s.replaceAll(m, ""), t)), dropped };
 }
+
+// pandoc's markdown writer (raw_tex off, as the md format has it) writes a backslash in text once: before a
+// letter that is a raw TeX command to its own reader (`\p{L}` alone is a raw BLOCK, `C:\Users` a command), and
+// before punctuation it DROPS the character that follows (`\.` is written `\\`; measured, 3.11). Handed two, it
+// writes two, and every reader reads one. So where markdown is written - only there: another writer would show
+// both - each backslash of the text is doubled. Text and image alts; never code, maths, a target or a title.
+// The tree carries a marker for each (a word of letters, as a citation's), and the two are written, each with its
+// own escape, once the text is serialised: the serialiser leaves a backslash before a space as it is, and pandoc
+// reads that pair as a no-break space.
+export const doubleBackslashes = (s: string) => s.replaceAll("\\", "\\\\");
+export function markBackslashes(n: MdNode, marker: string) {
+  if (n.type === "text" && n.value) n.value = n.value.replaceAll("\\", marker);
+  if (n.type === "image" && n.alt) n.alt = n.alt.replaceAll("\\", marker);
+  for (const k of n.children ?? []) markBackslashes(k, marker);
+}
+export const TWO_BACKSLASHES = "\\\\\\\\"; // as pandoc's input writes two: four characters
 
 // ── the output check (the MD export, read back by the same parser) ───────────────────────────────
 // What a markdown reader could still build from the produced MD: a link, image or definition with
