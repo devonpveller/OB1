@@ -12,6 +12,7 @@
 //   A4  10 s pass BETWEEN the checks (uncounted); a 50 ms check leaves the next one able to pass
 //       (kills a deadline taken from the construction time without `used`)
 //   A5  a check that throws still counts its time
+//   A6  roomy: three throwing checks of 1500 ms on Budget(4000), 10 s between them: the next check passes twice, then refuses
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { secretForms } from "./credentials.ts";
 import { Budget, OutputRejected, verifyText } from "./verify.ts";
@@ -92,4 +93,30 @@ Deno.test("A5 a check that throws still counts its time", () =>
     );
     assertEquals(e, "output-verification");
     assert(await code(() => verifyText(TEXT, SECRETS, "txt", b)) === "verification-budget");
+  }));
+
+// A6 roomy: a throwing check counts its time and releases the clock (no stuck `since`), with room for the
+// worker start so no verdict depends on it. 10 s pass between the checks (uncounted): a rejected check that
+// never stopped its clock leaves `since` set, the next deadline is in the past, and the check after it
+// rejects with a whole budget left (mutant N1b).
+Deno.test("A6 a throwing check counts its time, and the budget it leaves is exactly what is left", () =>
+  withClock(async () => {
+    const b = new Budget(4000);
+    const throwing = (ms: number) =>
+      code(() =>
+        b.check("txt", SECRETS, async () => {
+          await Promise.resolve();
+          offset += ms;
+          throw new OutputRejected("output-verification", "txt", "probe");
+        })
+      );
+    assertEquals(await throwing(1500), "output-verification"); // 1500 used
+    offset += 10_000;
+    assertEquals(await code(() => verifyText(TEXT, SECRETS, "txt", b)), "ok"); // 2500 left
+    assertEquals(await throwing(1500), "output-verification"); // 3000 used
+    offset += 10_000;
+    assertEquals(await code(() => verifyText(TEXT, SECRETS, "txt", b)), "ok"); // 1000 left
+    assertEquals(await throwing(1500), "output-verification"); // 4500 used of 4000
+    offset += 10_000;
+    assertEquals(await code(() => verifyText(TEXT, SECRETS, "txt", b)), "verification-budget");
   }));
