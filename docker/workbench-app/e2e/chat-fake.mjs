@@ -257,15 +257,25 @@ export function createChatFake(opts = {}) {
     return { status: 200, body: { by_id, by_url: {} } };
   }
 
+  // an injected failure (a status, a dropped connection, no answer at all) for the next request(s) that match; `after: true` lets the request RUN and then
+  // drops the answer (the server saved it, the page never hears: the case a flag must not be doubled in)
   function handle(method, url, body, who = state.mode) {
+    const u = new URL(url, "http://x");
+    void u;
+    const hit = state.inject.find((x) => (!x.method || x.method === method) && (!x.url || new RegExp(x.url).test(url)) && (!x.body || JSON.stringify(body ?? {}).includes(x.body)) && x.times > 0);
+    if (hit) {
+      hit.times--;
+      if (hit.after) { handleCore(method, url, body, who); return { drop: true, status: 0, body: {} }; }
+      return hit.drop ? { drop: true, status: 0, body: {} } : hit.hang ? { hang: true, status: 0, body: {} } : { status: hit.status, body: hit.reply ?? { error: "injected" } };
+    }
+    return handleCore(method, url, body, who);
+  }
+  function handleCore(method, url, body, who = state.mode) {
     method = method.toUpperCase();
     const u = new URL(url, "http://x");
     const p = u.pathname;
     const sub = subOf(who);
     state.log.push({ method, url, who, body });
-    // an injected failure (a status, a dropped connection, no answer at all) for the next request(s) that match; nothing else changes
-    const hit = state.inject.find((x) => (!x.method || x.method === method) && (!x.url || new RegExp(x.url).test(url)) && (!x.body || JSON.stringify(body ?? {}).includes(x.body)) && x.times > 0);
-    if (hit) { hit.times--; return hit.drop ? { drop: true, status: 0, body: {} } : hit.hang ? { hang: true, status: 0, body: {} } : { status: hit.status, body: hit.reply ?? { error: "injected" } }; }
     const person = PEOPLE[who] ? { sub: PEOPLE[who].sub, key: PEOPLE[who].key } : null;
     if (person && (p === "/workbench/contract/saved" || p.startsWith("/workbench/contract/saved/"))) return saved.handle(person, method, url, body ?? {});
     if (person && p.startsWith("/workbench/contract/flags")) return flags.handle(person, method, url, body ?? {});
@@ -304,6 +314,7 @@ export function createChatFake(opts = {}) {
     if (name === "fail-list") { state.failList = !!arg.on; return {}; }
     if (name === "answer-cites") { state.answerCites = Number(arg.n); return {}; }
     if (name === "plant-entry") { const r = rooms.get(arg.room); addEntry(r, arg.kind ?? "dossier", arg.body ?? "", arg.context ?? []); return {}; }
+    if (name === "plant-rooms") { for (let i = 0; i < Number(arg.n); i++) addRoom(people.alice.sub, "library", NIL, { age: 10_000 + i }); return {}; }
     if (name === "inject") { state.inject.push({ times: 1_000_000, ...arg }); return {}; }
     if (name === "inject-clear") { state.inject.length = 0; return {}; }
     if (name === "source-state") { lifecycles.set(String(arg.id).toLowerCase(), arg.lifecycle); return {}; }

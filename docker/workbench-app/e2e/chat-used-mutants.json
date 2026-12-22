@@ -1,6 +1,6 @@
 {
   "_howto": "rwr-chat-used-panel mutants. Each one edits ONE file of src/ (find -> replace, find must occur exactly once), runs the named vitest cases and must make at least one of them go RED. node e2e/run-chat-used-mutants.mjs [id ...]  (from OB1/docker/workbench-app; restores every file, also on a crash). A mutant that hangs the run is not a pass: each run has a hard time limit.",
-  "tests": "test/chat-used.test.tsx",
+  "tests": "test/chat-used.test.tsx test/chat-used-r2.test.tsx test/chat.test.tsx test/chat-css-scope.test.ts",
   "mutants": [
     {
       "id": "M-epoch",
@@ -38,8 +38,8 @@
       "id": "M-lock",
       "why": "the lock is never taken (the ref is not set), so a second press, a row Flag or the question's button can start a second write while one is out",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "    busyRef.current = action; setBusy(action); setNote(\"\");",
-      "replace": "    setBusy(action); setNote(\"\");",
+      "find": "    busyRef.current = action; lastAction.current = action; setBusy(action); setNote(\"\");",
+      "replace": "    lastAction.current = action; setBusy(action); setNote(\"\");",
       "expect": "locked on every path|never comes"
     },
     {
@@ -117,8 +117,8 @@
       "id": "M-flag-twice",
       "why": "a row's Flag is sent again after it was flagged (both the row guard and the page's memory of what went through are gone: either alone is covered by the other)",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "  const flagOne = (r: UsedRow) => { if (!busyRef.current && !flagged.has(r.key)) void run(\"flag\", [r], null); };",
-      "replace": "  const flagOne = (r: UsedRow) => { if (!busyRef.current) void run(\"flag\", [r], null); };",
+      "find": "  const flagOne = (r: UsedRow) => { if (!busyRef.current && flagsRead === \"ok\" && !flagged.has(r.key)) void run(\"flag\", [r], null); };",
+      "replace": "  const flagOne = (r: UsedRow) => { if (!busyRef.current && flagsRead === \"ok\") void run(\"flag\", [r], null); };",
       "expect": "never twice",
       "also": [
         {
@@ -132,8 +132,8 @@
       "id": "M-failcard-false-retry",
       "why": "a gone item offers Retry (it would not help)",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "const RETRYABLE = new Set<Why>([\"failed\", \"signed-out\", \"unknown\"]);",
-      "replace": "const RETRYABLE = new Set<Why>([\"failed\", \"signed-out\", \"unknown\", \"gone\", \"full\"]);",
+      "find": "const RETRYABLE = new Set<Why>([\"failed\", \"maybe\", \"signed-out\", \"unknown\"]);",
+      "replace": "const RETRYABLE = new Set<Why>([\"failed\", \"maybe\", \"signed-out\", \"unknown\", \"gone\", \"full\"]);",
       "expect": "gone item"
     },
     {
@@ -167,6 +167,258 @@
       "find": "{isSharedCite(c) ? <Link to={itemUrl(\"source\", c.sourceId)} data-testid=\"cite-link\">{label}</Link>",
       "replace": "{true ? <Link to={itemUrl(\"source\", c.sourceId)} data-testid=\"cite-link\">{label}</Link>",
       "expect": "chip"
+    },
+    {
+      "id": "T-from",
+      "why": "a flag from a document chat is recorded as from the source, not the document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "(own ? { kind: \"document\", ref: own.path } : { kind: \"source\", ref: r.sourceId })",
+      "replace": "({ kind: \"source\", ref: r.sourceId })"
+    },
+    {
+      "id": "T-doc-locked-wins",
+      "why": "a document chat's references go to the LOCKED document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const refsTarget: Doc | null = own ?? (",
+      "replace": "const refsTarget: Doc | null = (room.kind === \"document\" && locked ? { path: locked.id, title: locked.title } : null) ?? own ?? ("
+    },
+    {
+      "id": "T-doc-cov-locked-wins",
+      "why": "a document chat's Coverage goes to the LOCKED document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const covTarget: Doc | null = own ?? (",
+      "replace": "const covTarget: Doc | null = (room.kind === \"document\" ? lockedDoc : null) ?? own ?? ("
+    },
+    {
+      "id": "T-run-cov",
+      "why": "a run or source chat offers Coverage to the locked document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "room.kind === \"library\" ? lockedDoc : null);",
+      "replace": "lockedDoc);"
+    },
+    {
+      "id": "T-idea-wait",
+      "why": "an idea chat does not wait for the idea's document: a fast press asks for another document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const refsWaiting = room.kind === \"idea\" && ideaDoc === \"loading\";",
+      "replace": "const refsWaiting = false;"
+    },
+    {
+      "id": "T-epoch-after-who",
+      "why": "the epoch is not checked again after the whoami answer",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "    const st = await signedState(subject);\n    if (stale()) return \"stale\";",
+      "replace": "    const st = await signedState(subject);"
+    },
+    {
+      "id": "T-any-chunk",
+      "why": "claims of every passage of a cited source are listed, not only the cited passage's",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "for (const cl of r.byChunk.get(c.chunk) ?? []) {",
+      "replace": "for (const cl of [...r.byChunk.values()].flat()) {"
+    },
+    {
+      "id": "T-reference-kind",
+      "why": "a document's reference is not a shared source, so it has no usable row",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "(c.kind === \"source\" || c.kind === \"reference\") &&",
+      "replace": "c.kind === \"source\" &&"
+    },
+    {
+      "id": "T-held-shared",
+      "why": "a held source without the private mark is treated as shared (parse and model both)",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "!c.private && !c.held && c.sourceId",
+      "replace": "!c.private && c.sourceId",
+      "also": [
+        {
+          "file": "src/screens/chat/chat-data.ts",
+          "find": "private: c?.private === true || c?.held === true,",
+          "replace": "private: c?.private === true,"
+        }
+      ]
+    },
+    {
+      "id": "T-private-reader",
+      "why": "the claims of a reader answer marked private are listed",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "    if (r.isPrivate) return { state: \"gone\" }; // a private source is named by state only: its claims are never listed\n",
+      "replace": ""
+    },
+    {
+      "id": "T-save-favourite",
+      "why": "Save for reading saves a favourite",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "\"reading\");",
+      "replace": "\"favourite\");"
+    },
+    {
+      "id": "T-added-from",
+      "why": "the reference is recorded as added from the library",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "{ kind: r.kind, id: r.id }, \"chat\")",
+      "replace": "{ kind: r.kind, id: r.id }, \"library\")"
+    },
+    {
+      "id": "T-claims-unknown",
+      "why": "claims are read for a source whose state could not be checked",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "=== \"active\"), [entries, stateOf]);",
+      "replace": "!== \"suppressed\" && stateOf[id.toLowerCase()] !== undefined), [entries, stateOf]);"
+    },
+    {
+      "id": "T-lock-after-ask",
+      "why": "the question's button sends to the document that is locked NOW, not the one chosen",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "void run(\"refs\", tickedRows, pickedDoc); }",
+      "replace": "void run(\"refs\", tickedRows, lockedDoc ?? pickedDoc); }"
+    },
+    {
+      "id": "T-goes-lock",
+      "why": "the library header names no locked document",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "return ctx.lockedTitle ? ",
+      "replace": "return false ? "
+    },
+    {
+      "id": "T-bound-everywhere",
+      "why": "every chat says it is bound to a document",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "{room.kind === \"document\" && !s.gone && <span className=\"meta chat-bound\"",
+      "replace": "{<span className=\"meta chat-bound\""
+    },
+    {
+      "id": "R2-flag-reason",
+      "why": "the flag's reason is not 'other'",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "item_id: r.id, reason: \"other\"",
+      "replace": "item_id: r.id, reason: \"low_quality\""
+    },
+    {
+      "id": "R2-maybe-as-failed",
+      "why": "a lost answer is told as 'not flagged' (a plain failure)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "    return { ok: false, why: \"maybe\" };\n  }\n}",
+      "replace": "    return { ok: false, why: \"failed\" };\n  }\n}"
+    },
+    {
+      "id": "R2-retry-no-read",
+      "why": "Retry sends the flag again without reading the person's own flags",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "      const s = await readFlagged();\n      if (stale()) return;",
+      "replace": "      const s = new Set<string>();\n      if (stale()) return;"
+    },
+    {
+      "id": "R2-flags-not-seeded",
+      "why": "flags read from the server are not remembered as done (the bar flags them again)",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "s.forEach((k) => doneRef.current.add(\"flag|\" + k)); ",
+      "replace": ""
+    },
+    {
+      "id": "R2-flags-unread-ok",
+      "why": "a failed read of the person's flags leaves Flag it on",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "flag: nT === 0 || flagsRead !== \"ok\",",
+      "replace": "flag: nT === 0,"
+    },
+    {
+      "id": "R2-cov-title",
+      "why": "Coverage is sent the shortened title",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "const text = cleanText(r.text);",
+      "replace": "const text = cleanText(r.title);"
+    },
+    {
+      "id": "R2-cov-long",
+      "why": "a claim at 2,000 characters or more is sent (cut by the reader)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  if (chars(text) >= GAP_MAX) return { ok: false, why: \"too-long\" };",
+      "replace": ""
+    },
+    {
+      "id": "R2-epoch-key",
+      "why": "the screen does not start afresh when the page state is reset for the same person",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "key={known + \"|\" + epochNow}",
+      "replace": "key={known}"
+    },
+    {
+      "id": "R2-idea-failed-as-none",
+      "why": "an unreadable idea document is shown as 'none'",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "catch { return \"failed\"; }",
+      "replace": "catch { return null; }"
+    },
+    {
+      "id": "R2-gone-not-blocked",
+      "why": "a gone document does not stop references",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const docBlocked = room.kind === \"document\" && !own;",
+      "replace": "const docBlocked = false;"
+    },
+    {
+      "id": "R2-lock-follow",
+      "why": "the selection does not follow the lock while the question is open",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "if (askRef && !manualPick.current) setChosen(locked?.id ?? null);",
+      "replace": ""
+    },
+    {
+      "id": "R2-sentence-always",
+      "why": "the question says the locked one is chosen even when it is not",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "lockedDoc && chosen === lockedDoc.path ?",
+      "replace": "lockedDoc ?"
+    },
+    {
+      "id": "R2-focus",
+      "why": "focus is not sent anywhere after the question, Cancel or OK",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "if (focusReq) { barEls.current[focusReq.a]?.focus(); setFocusReq(null); }",
+      "replace": "if (focusReq) { setFocusReq(null); }"
+    },
+    {
+      "id": "R2-new-chat",
+      "why": "+ New chat can shrink",
+      "file": "src/screens/chat/chat.css",
+      "find": ".chat .chat-new { margin: 4px 0 8px; flex: none; height: 36px; }",
+      "replace": ".chat .chat-new { margin: 4px 0 8px; }"
+    },
+    {
+      "id": "R2-say-gap",
+      "why": "an empty live region adds the row gap",
+      "file": "src/screens/chat/chat.css",
+      "find": ".chat .msg-say:empty { margin-top: -6px; }",
+      "replace": ""
+    },
+    {
+      "id": "R2-back-words",
+      "why": "the library back button says the old words",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "label: \"Open in the library\"",
+      "replace": "label: \"Back to the Library\""
+    },
+    {
+      "id": "R2-idea-see",
+      "why": "an idea chat says only the shared library",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "\"the whole shared library, plus this idea's own held sources (only you)\"",
+      "replace": "\"the whole shared library\""
+    },
+    {
+      "id": "R2-notick-reason",
+      "why": "every untickable row says only you can see it",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "`${r.title}: ${r.noTick ?? \"it cannot be ticked\"}, so it cannot be ticked`",
+      "replace": "`${r.title}: only you can see this, so it cannot be ticked`"
+    },
+    {
+      "id": "R2-flagged-blind",
+      "why": "a row can be flagged while the flags are unread",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "flagsRead === \"ok\" && !flagged.has(r.key)",
+      "replace": "!flagged.has(r.key)"
     }
   ]
 }

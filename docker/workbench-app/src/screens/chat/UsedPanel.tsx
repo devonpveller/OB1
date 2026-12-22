@@ -23,7 +23,7 @@ import { FailureCard, words, wordsTable } from "../../components/failure";
 import type { FailureCardProps } from "../../components/failure";
 import type { Entry, Room } from "./chat-data";
 import {
-  ACTION_WORD, readClaimsBatch, runBatch, writeCoverage, writeFlag, writeRefs, writeSave,
+  ACTION_WORD, readClaimsBatch, readFlagged, runBatch, writeCoverage, writeFlag, writeRefs, writeSave,
   type Action, type Guard, type RowResult, type Why,
 } from "./used-data";
 import { came, claimRows, keepTicks, sharedSourceIds, sourceRows, type ClaimsRead, type StateOf, type UsedRow } from "./used-model";
@@ -34,7 +34,7 @@ type Last = { action: Action; target: Doc | null; keys: string[]; why: Why };
 
 const ROW_WHY: Record<Why, string> = {
   gone: "it is no longer available", full: "that list is full", "no-document": "that document is not available", refused: "it was not accepted",
-  failed: "it could not be sent just now", "not-claim": "only claims go to Coverage", changed: "not sent: the person signed in changed",
+  failed: "it could not be sent just now", maybe: "the answer was lost, so it is not known whether it was saved", "too-long": "this claim is 2,000 characters or longer, so it may be longer than Coverage takes: nothing was sent", "not-claim": "only claims go to Coverage", changed: "not sent: the person signed in changed",
   "signed-out": "not sent: you are signed out", unknown: "not sent: could not tell who is signed in",
 };
 const ALREADY_WORD: Record<Action, string> = { refs: "already there", coverage: "already on its list", save: "already saved for reading", flag: "already flagged" };
@@ -46,6 +46,8 @@ const WHAT = wordsTable({
   "coverage:failed": words("Some of the ticked claims were not added to Coverage: the server did not take them just now."),
   "save:failed": words("Some of the ticked items were not saved for reading: the server did not take them just now."),
   "flag:failed": words("Some of the ticked items were not flagged: the server did not take them just now."),
+  "flag:maybe": words("Some of the ticked items may or may not have been flagged: the answer did not come back."),
+  "coverage:too-long": words("Some of the ticked claims are 2,000 characters or longer, so they may be longer than Coverage takes and were not sent."),
   "refs:gone": words("Some of the ticked items are no longer available, so they were not added to the references."),
   "coverage:gone": words("Some of the ticked claims are no longer available, so they were not added to Coverage."),
   "save:gone": words("Some of the ticked items are no longer available, so they were not saved for reading."),
@@ -73,6 +75,8 @@ const WHAT = wordsTable({
 }, words("Some of the ticked items were not handled."));
 const NO_FIX = wordsTable({
   failed: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
+  maybe: words("No. It is not something in your settings: the connection dropped or the server was busy, and the server may have saved the flag."),
+  "too-long": words("No. Coverage takes shorter texts; this claim cannot be added there from here."),
   gone: words("No. Those items are gone, or were never yours to use."),
   full: words("Not from here. Make room first (place or remove some references in that document's References tab, or take items off your Saved list), then press the button again."),
   "no-document": words("No. The document may have been moved or removed."),
@@ -83,6 +87,8 @@ const NO_FIX = wordsTable({
 }, words("No. It is not something in your settings."));
 const NEXT = wordsTable({
   failed: words("The ones that went through are done and are not sent again. The rest stay ticked; Retry sends only those."),
+  maybe: words("Retry first reads your own flags and sends only the ones that are not there; if your flags cannot be read, it sends nothing."),
+  "too-long": words("Nothing was cut and sent in its place. The rows stay ticked; untick them."),
   gone: words("They stay ticked so you can see which. Untick them: Retry would not bring them back."),
   full: words("The ones that fitted are done. The rest stay ticked; add them again once there is room."),
   "no-document": words("Nothing more was sent. The rows stay ticked; choose another document and try again."),
@@ -91,7 +97,7 @@ const NEXT = wordsTable({
   "signed-out": words("Nothing more was sent. The rest stay ticked; Retry checks again once you are signed in."),
   unknown: words("Nothing more was sent. The rest stay ticked; Retry checks again."),
 }, words("The rest stay ticked."));
-const RETRYABLE = new Set<Why>(["failed", "signed-out", "unknown"]);
+const RETRYABLE = new Set<Why>(["failed", "maybe", "signed-out", "unknown"]);
 
 function CheckBox({ on, label, disabled, onToggle, id }: { on: boolean; label: string; disabled?: boolean; onToggle: () => void; id: string }) {
   return (
@@ -102,7 +108,7 @@ function CheckBox({ on, label, disabled, onToggle, id }: { on: boolean; label: s
 
 export const rowDomId = (key: string) => "used-" + key.replace(/[^A-Za-z0-9_-]/g, "_");
 
-export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, stateOf, retryStates, stale }: { room: Room; entries: Entry[]; subject: string; titleOf: Record<string, string | null>; ideaDoc: "loading" | Doc | null; stateOf: StateOf; retryStates: () => void; stale: () => boolean }) {
+export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaDoc, stateOf, retryStates, stale }: { room: Room; entries: Entry[]; subject: string; titleOf: Record<string, string | null>; ideaDoc: "loading" | "failed" | Doc | null; retryIdeaDoc: () => void; stateOf: StateOf; retryStates: () => void; stale: () => boolean }) {
   const uid = useId();
   const [ticked, setTicked] = useState<Set<string>>(() => new Set());
   const [claims, setClaims] = useState<ReadonlyMap<string, ClaimsRead>>(() => new Map());
@@ -119,6 +125,12 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, stateOf, r
   const [docs, setDocs] = useState<Doc[] | "failed" | null>(null);
   const [open, setOpen] = useState(true);
   const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
+  const [flagsRead, setFlagsRead] = useState<"loading" | "ok" | "failed">("loading");
+  const manualPick = useRef(false);
+  const lastAction = useRef<Action | null>(null);
+  const barEls = useRef<Partial<Record<Action, HTMLButtonElement | null>>>({});
+  const askSearchEl = useRef<HTMLInputElement | null>(null);
+  const [focusReq, setFocusReq] = useState<{ a: Action; n: number } | null>(null);
   const doneRef = useRef<Set<string>>(new Set());
   const inflight = useRef<Set<string>>(new Set());
   const locked = useSyncExternalStore(subscribeState, getLockedDocument);
@@ -155,22 +167,40 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, stateOf, r
     setRetryTick((n) => n + 1);
   };
 
+  // what the person has already flagged (from this visit or an earlier one): read once here, and again before a retry. The page's memory of its own
+  // writes goes with the panel; the server's list does not.
+  const seedFlags = (s: Set<string>) => { s.forEach((k) => doneRef.current.add("flag|" + k)); setFlagged((f) => new Set([...f, ...s])); setFlagsRead("ok"); };
+  const readFlagsNow = () => { setFlagsRead("loading"); void readFlagged().then((s) => { if (stale()) return; if (s) seedFlags(s); else setFlagsRead("failed"); }); };
+  useEffect(() => { readFlagsNow(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+
+  // keyboard: focus goes somewhere sensible after the question, Cancel and the note's OK
+  useEffect(() => { if (focusReq) { barEls.current[focusReq.a]?.focus(); setFocusReq(null); } }, [focusReq]);
+  useEffect(() => { if (askRef) askSearchEl.current?.focus(); }, [askRef]);
+  // the lock changes while the question is open: unless the person picked a document themselves, the selection follows the lock, so the sentence and the choice agree
+  useEffect(() => { if (askRef && !manualPick.current) setChosen(locked?.id ?? null); }, [locked?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // where each action goes (the artboard: a document chat is bound to its document; an idea's goes to the idea's document; a library chat
   // asks, with the locked one chosen for the person; a run, choice or source chat asks and has no Coverage)
   const own: Doc | null = room.kind === "document" && room.subject.path ? { path: room.subject.path, title: room.subject.title } : null;
-  const refsTarget: Doc | null = own ?? (room.kind === "idea" && ideaDoc && ideaDoc !== "loading" ? ideaDoc : null);
+  const ideaD: Doc | null = typeof ideaDoc === "object" && ideaDoc ? ideaDoc : null;
+  const docBlocked = room.kind === "document" && !own; // the chat's own document is gone: nothing goes to it, and nothing goes to another document from here
+  const ideaFailed = room.kind === "idea" && ideaDoc === "failed";
+  const refsTarget: Doc | null = own ?? (room.kind === "idea" ? ideaD : null);
   const lockedDoc: Doc | null = locked ? { path: locked.id, title: locked.title } : null;
-  const covTarget: Doc | null = own ?? (room.kind === "idea" ? (ideaDoc && ideaDoc !== "loading" ? ideaDoc : null) : room.kind === "library" ? lockedDoc : null);
+  const covTarget: Doc | null = own ?? (room.kind === "idea" ? ideaD : room.kind === "library" ? lockedDoc : null);
   const refsWaiting = room.kind === "idea" && ideaDoc === "loading";
 
   // ── the hint and which buttons are on ──
   const off = {
-    refs: nT === 0 || refsWaiting, coverage: nClaims === 0 || !covTarget, save: nT === 0, flag: nT === 0,
+    refs: nT === 0 || refsWaiting || docBlocked, coverage: nClaims === 0 || !covTarget, save: nT === 0, flag: nT === 0 || flagsRead !== "ok",
   } satisfies Record<Action, boolean>;
   const hint = nT === 0 ? "Tick sources or claims; the buttons act on the ticked ones only."
     : refsWaiting ? "Looking up the idea's document..."
-      : !covTarget ? "Add to Coverage needs a document: this chat has none, so it is off."
-        : nClaims === 0 ? "Add to Coverage works on ticked claims." : `Ready: acting on ${nT} ticked.`;
+      : docBlocked ? "This chat's document is no longer available, so nothing can be added to it from here, and nothing is sent to another document."
+        : ideaFailed ? "The idea's document could not be read, so Add to Coverage is off. Retry reads it again."
+          : !covTarget ? "Add to Coverage needs a document: this chat has none, so it is off."
+            : flagsRead === "failed" ? "Flag it is off: your own flags could not be read, so a second flag could not be told from the first."
+              : nClaims === 0 ? "Add to Coverage works on ticked claims." : `Ready: acting on ${nT} ticked.`;
 
   // ── the guard and the one write path ──
   const guard: Guard = async () => {
@@ -183,7 +213,7 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, stateOf, r
 
   const run = async (action: Action, rows: UsedRow[], target: Doc | null): Promise<void> => {
     if (busyRef.current || rows.length === 0) return; // locked from the first press (a ref: two presses in one tick cannot both start)
-    busyRef.current = action; setBusy(action); setNote("");
+    busyRef.current = action; lastAction.current = action; setBusy(action); setNote("");
     const write = (r: UsedRow) => action === "refs" ? writeRefs(target!.path, r) : action === "coverage" ? writeCoverage(target!.path, r) : action === "save" ? writeSave(r) : writeFlag(r, fromOf(r));
     const tag = action === "refs" ? "refs|" + target!.path : action === "coverage" ? "cov|" + target!.path : action;
     const res = await runBatch(rows, write, guard, doneRef.current, tag);
@@ -219,12 +249,21 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, stateOf, r
     const rows = action === "coverage" ? tickedRows.filter((r) => r.kind === "claim") : tickedRows;
     if (action === "refs") {
       if (refsTarget) { void run("refs", rows, refsTarget); return; }
-      setAskRef(true); setQ(""); setChosen(lockedDoc?.path ?? null); return; // asks which document BEFORE anything is sent
+      manualPick.current = false; setAskRef(true); setQ(""); setChosen(lockedDoc?.path ?? null); return; // asks which document BEFORE anything is sent
     }
     void run(action, rows, action === "coverage" ? covTarget : null);
   };
-  const flagOne = (r: UsedRow) => { if (!busyRef.current && !flagged.has(r.key)) void run("flag", [r], null); };
-  const retry = (l: Last) => run(l.action, keysToRows(l.keys), l.target);
+  const flagOne = (r: UsedRow) => { if (!busyRef.current && flagsRead === "ok" && !flagged.has(r.key)) void run("flag", [r], null); };
+  // a flag has no dedupe on the server: before a retry the person's own flags are read, and only the rows that are not there are sent again
+  const retry = async (l: Last) => {
+    if (l.action === "flag") {
+      const s = await readFlagged();
+      if (stale()) return;
+      if (!s) { setFlagsRead("failed"); setNote("Your own flags could not be read, so nothing was sent: a second flag could not be told from the first."); return; }
+      seedFlags(s);
+    }
+    return run(l.action, keysToRows(l.keys), l.target);
+  };
 
   // ── the document question ──
   useEffect(() => {
@@ -252,7 +291,7 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, stateOf, r
     const p = placed.get(r.key);
     return (
       <li key={r.key} className="used-row" data-testid="used-row" data-key={r.key} data-kind={r.kind} data-private={r.priv ? "true" : undefined}>
-        <CheckBox id={rowDomId(r.key)} on={live.has(r.key)} disabled={r.priv} label={r.priv ? `${r.title}: only you can see this, so it cannot be ticked` : `Tick ${r.title}`} onToggle={() => toggle(r.key)} />
+        <CheckBox id={rowDomId(r.key)} on={live.has(r.key)} disabled={r.priv} label={r.priv ? `${r.title}: ${r.noTick ?? "it cannot be ticked"}, so it cannot be ticked` : `Tick ${r.title}`} onToggle={() => toggle(r.key)} />
         <span className="used-main">
           <span data-testid="used-title">{r.title}</span>
           <span className="meta used-came" data-testid="used-came">came up in {came(r)}</span>
@@ -260,7 +299,7 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, stateOf, r
           {p && p.state !== "done" && p.state !== "already" && <span className="used-line err" data-testid="used-row-line">{ACTION_WORD[p.action]}: {ROW_WHY[p.why ?? "failed"]}.</span>}
           {p && (p.state === "done" || p.state === "already") && <span className="used-line meta" data-testid="used-row-line">{p.state === "already" ? "Already " : ""}{p.action === "refs" ? "added to references" : p.action === "coverage" ? "added to Coverage" : p.action === "save" ? "saved for reading" : "flagged"}.</span>}
         </span>
-        {!r.priv && <button type="button" className="fl used-flag" data-testid="used-flag" aria-disabled={busy !== null || flagged.has(r.key) ? true : undefined}
+        {!r.priv && <button type="button" className="fl used-flag" data-testid="used-flag" aria-disabled={busy !== null || flagsRead !== "ok" || flagged.has(r.key) ? true : undefined}
           aria-label={`${flagged.has(r.key) ? "Flagged ✓" : "Flag it"}: ${r.title}`} onClick={() => flagOne(r)}>{flagged.has(r.key) ? "Flagged ✓" : "Flag it"}</button>}
       </li>
     );
@@ -288,21 +327,21 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, stateOf, r
       <div className="used-body" id={uid + "-body"}>
         <div className="used-bar" role="group" aria-label="What to do with the ticked rows" data-testid="used-bar">
           {bar.map((b) => (
-            <button key={b.a} type="button" className={b.cls} data-testid={b.id} aria-disabled={off[b.a] || busy !== null ? true : undefined} aria-describedby={uid + "-hint"}
+            <button key={b.a} ref={(el) => { barEls.current[b.a] = el; }} type="button" className={b.cls} data-testid={b.id} aria-disabled={off[b.a] || busy !== null ? true : undefined} aria-describedby={uid + "-hint"}
               onClick={() => press(b.a)}>{ACTION_WORD[b.a]}</button>
           ))}
         </div>
         <span className="meta used-hint" id={uid + "-hint"} data-testid="used-hint">{busy ? "Working on the ticked rows..." : hint}</span>
         {askRef && nT > 0 && (
           <div className="used-ask" role="group" aria-labelledby={uid + "-askq"} data-testid="used-ask">
-            <span className="meta used-ask-q" id={uid + "-askq"}>Which document gets these references?{lockedDoc ? " The locked one is chosen for you." : ""}</span>
-            <input type="search" className="used-search" data-testid="used-ask-search" aria-label="Search your documents" placeholder="Search your documents" value={q} onChange={(e) => setQ(e.target.value)} />
+            <span className="meta used-ask-q" id={uid + "-askq"}>Which document gets these references?{lockedDoc && chosen === lockedDoc.path ? " The locked one is chosen for you." : ""}</span>
+            <input ref={askSearchEl} type="search" className="used-search" data-testid="used-ask-search" aria-label="Search your documents" placeholder="Search your documents" value={q} onChange={(e) => setQ(e.target.value)} />
             <div role="radiogroup" aria-label="Which document" className="used-radios" data-testid="used-radios">
               {docs === null && <span className="meta" role="status">Looking for your documents...</span>}
               {docs === "failed" && <span className="err" role="alert">Your documents could not be read just now. Nothing was added.</span>}
               {choices.slice(0, SHOWN).map((d) => (
                 <label key={d.path} className="used-radio" data-testid="used-doc">
-                  <input type="radio" name={uid + "-doc"} checked={chosen === d.path} onChange={() => setChosen(d.path)} />
+                  <input type="radio" name={uid + "-doc"} checked={chosen === d.path} onChange={() => { manualPick.current = true; setChosen(d.path); }} />
                   <span className="used-doc-name">{d.title}{lockedDoc?.path === d.path ? " (locked)" : ""}</span>
                 </label>
               ))}
@@ -311,17 +350,35 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, stateOf, r
             </div>
             <div className="used-ask-actions">
               <button type="button" className="btn sm pri" data-testid="used-ask-ok" aria-disabled={!pickedDoc || busy !== null ? true : undefined}
-                onClick={() => { if (pickedDoc && !busyRef.current) { setAskRef(false); void run("refs", tickedRows, pickedDoc); } }}>{pickedDoc ? `Add to “${pickedDoc.title}”` : "Add to the document"}</button>
-              <button type="button" className="btn sm" data-testid="used-ask-cancel" onClick={() => setAskRef(false)}>Cancel</button>
+                onClick={() => { if (pickedDoc && !busyRef.current) { setAskRef(false); setFocusReq({ a: "refs", n: Date.now() }); void run("refs", tickedRows, pickedDoc); } }}>{pickedDoc ? `Add to “${pickedDoc.title}”` : "Add to the document"}</button>
+              <button type="button" className="btn sm" data-testid="used-ask-cancel" onClick={() => { setAskRef(false); setFocusReq({ a: "refs", n: Date.now() }); }}>Cancel</button>
             </div>
           </div>
         )}
         <div role="status" aria-live="polite" className="used-live">
           {note && (
-            <div className="used-note" data-testid="used-note"><span>{note}</span><button type="button" className="fl" data-testid="used-note-ok" onClick={() => setNote("")}>OK</button></div>
+            <div className="used-note" data-testid="used-note"><span>{note}</span><button type="button" className="fl" data-testid="used-note-ok" onClick={() => { setNote(""); setFocusReq({ a: lastAction.current ?? "save", n: Date.now() }); }}>OK</button></div>
           )}
         </div>
         {failCards}
+        {ideaFailed && nT > 0 && (() => {
+          const props: FailureCardProps = {
+            what: words("The idea's document could not be read, so its references and Coverage cannot go there directly."), fixable: false,
+            noFixLine: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
+            next: words("Add to references asks which document in the meantime. Retry reads the idea's document again."),
+            testid: "used-idea-failure", onRetry: async () => retryIdeaDoc(),
+          };
+          return <FailureCard {...props} />;
+        })()}
+        {flagsRead === "failed" && (() => {
+          const props: FailureCardProps = {
+            what: words("Your own flags could not be read, so Flag it is off: a second flag could not be told from the first."), fixable: false,
+            noFixLine: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
+            next: words("Nothing was flagged. Retry reads your flags again; the other buttons are not affected."),
+            testid: "used-flags-failure", onRetry: async () => { setFlagsRead("loading"); const s = await readFlagged(); if (!stale()) { if (s) seedFlags(s); else setFlagsRead("failed"); } },
+          };
+          return <FailureCard {...props} />;
+        })()}
         <div className="used-lists" data-testid="used-lists" tabIndex={-1}>
           <span className="lab">Sources {"·"} <span data-testid="used-n-sources">{sources.length}</span></span>
           <ul className="plain used-ul" data-testid="used-sources" aria-label="Sources used">{sources.map(rowView)}</ul>

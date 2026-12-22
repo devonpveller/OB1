@@ -21,12 +21,15 @@ export type UsedRow = {
   sourceId: string;       // the source the row is (a source) or was drawn from (a claim)
   priv: boolean;          // named by state (private, or hidden / cut loose / erased); not tickable
   note: string | null;    // why it has no tick, in the app's words
+  noTick: string | null;  // the short true reason it cannot be ticked (a label), null when it can
+  text: string;           // the item's FULL text as the server holds it (a claim's words; what Coverage is sent), never the shortened title
 };
 // the lifecycle of each cited shared source by lower-cased id, as the source-states route answered it
 export type StateOf = Readonly<Record<string, ChipState | undefined>>;
 export const HIDDEN_STATES: readonly ChipState[] = ["suppressed", "unlinked", "erased", "unavailable"];
 export const isHiddenState = (s: ChipState | undefined): boolean => !!s && HIDDEN_STATES.includes(s);
 const PRIVATE_NOTE = "Only you can see this. It cannot be added, saved or flagged here.";
+const NO_TICK: Record<string, string> = { suppressed: "this source is hidden", unlinked: "this source was cut loose from the library", erased: "this source was erased", unavailable: "this source is no longer available to you" };
 export const CLAIM_TITLE_MAX = 300;
 export const FALLBACK_TITLE = "A source in the library";
 
@@ -71,14 +74,14 @@ export function sourceRows(entries: readonly Entry[], titleOf: Readonly<Record<s
         const st = stateOf[lc(c.sourceId)];
         // a hidden, cut-loose, erased or unavailable source is named by its state INSTEAD of its title, and cannot be ticked; a state that could not
         // be read is "unknown": named so, never by a remembered title
-        if (isHiddenState(st)) out.push({ key, kind: "source", id: c.sourceId, title: chipLabel({ kind: "source", id: c.sourceId }, st!), answer, n: c.n, sourceId: c.sourceId, priv: true, note: STATE_TEXT[st!] ?? null });
-        else if (st === "unknown") out.push({ key, kind: "source", id: c.sourceId, title: chipLabel({ kind: "source", id: c.sourceId }, "unknown"), answer, n: c.n, sourceId: c.sourceId, priv: false, note: null });
-        else out.push({ key, kind: "source", id: c.sourceId, title: titleOf[c.sourceId] || FALLBACK_TITLE, answer, n: c.n, sourceId: c.sourceId, priv: false, note: null });
+        if (isHiddenState(st)) out.push({ key, kind: "source", id: c.sourceId, title: chipLabel({ kind: "source", id: c.sourceId }, st!), answer, n: c.n, sourceId: c.sourceId, priv: true, note: STATE_TEXT[st!] ?? null, noTick: NO_TICK[st!] ?? "this source cannot be used here", text: "" });
+        else if (st === "unknown") out.push({ key, kind: "source", id: c.sourceId, title: chipLabel({ kind: "source", id: c.sourceId }, "unknown"), answer, n: c.n, sourceId: c.sourceId, priv: false, note: null, noTick: null, text: "" });
+        else out.push({ key, kind: "source", id: c.sourceId, title: titleOf[c.sourceId] || FALLBACK_TITLE, answer, n: c.n, sourceId: c.sourceId, priv: false, note: null, noTick: null, text: "" });
       } else if (c.sourceId !== "") {
         const key = `private:${c.kind}:${lc(c.sourceId)}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        out.push({ key, kind: "source", id: c.sourceId, title: stateName(c), answer, n: c.n, sourceId: c.sourceId, priv: true, note: PRIVATE_NOTE });
+        out.push({ key, kind: "source", id: c.sourceId, title: stateName(c), answer, n: c.n, sourceId: c.sourceId, priv: true, note: PRIVATE_NOTE, noTick: "only you can see this", text: "" });
       }
     }
   }
@@ -102,7 +105,7 @@ export function claimRows(entries: readonly Entry[], reads: ReadonlyMap<string, 
         const key = claimKey(cl.id);
         if (seen.has(key)) continue;
         seen.add(key);
-        out.push({ key, kind: "claim", id: cl.id, title: clip(cl.text) || "A claim", answer, n: c.n, sourceId: c.sourceId, priv: false, note: null });
+        out.push({ key, kind: "claim", id: cl.id, title: clip(cl.text) || "A claim", answer, n: c.n, sourceId: c.sourceId, priv: false, note: null, noTick: null, text: cl.text });
       }
     }
   }

@@ -39,6 +39,9 @@ const ASK_WHY: Record<string, string> = {
 };
 
 export function Chat({ subject, whoAnswered, onRetry = () => window.location.reload() }: { subject: string | null; whoAnswered: boolean; onRetry?: () => void }) {
+  // the page's state was reset (a sign-out and back in as the SAME person raises the epoch): the screen starts afresh, as it does for a new person, so nothing
+  // here keeps an old epoch and goes dead (a panel that answers "sign in again" after the person has signed in)
+  const epochNow = useSyncExternalStore(subscribeState, stateEpoch);
   const last = useRef<string | null>(null);
   if (subject) last.current = subject;
   const known = subject ?? last.current;
@@ -57,7 +60,7 @@ export function Chat({ subject, whoAnswered, onRetry = () => window.location.rel
       </div>
     );
   }
-  return <ChatScreen key={known} switched={switched} subject={known} />;
+  return <ChatScreen key={known + "|" + epochNow} switched={switched} subject={known} />;
 }
 
 const params = () => new URLSearchParams(window.location.search);
@@ -284,12 +287,14 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
   const [entries, setEntries] = useState<Entry[]>(room.entries);
   const [titleOf, setTitleOf] = useState<Record<string, string | null>>({});
   const locked = useSyncExternalStore(subscribeState, getLockedDocument);
-  const [ideaDoc, setIdeaDoc] = useState<"loading" | { path: string; title: string } | null>(room.kind === "idea" ? "loading" : null);
+  const [ideaDoc, setIdeaDoc] = useState<"loading" | "failed" | { path: string; title: string } | null>(room.kind === "idea" ? "loading" : null);
+  const [ideaTick, setIdeaTick] = useState(0);
   useEffect(() => {
     if (room.kind !== "idea" || !room.subject.id) { setIdeaDoc(null); return; }
     void ideaDocument(room.subject.id).then((d) => { if (!stale()) setIdeaDoc(d); });
+    // (Retry sets the state back to "loading" and raises ideaTick)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [ideaTick]);
   const [stateOf, setStateOf] = useState<Record<string, ChipState | undefined>>({});
   const [statesTick, setStatesTick] = useState(0);
   const [text, setText] = useState("");
@@ -401,8 +406,8 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
           <span className="chat-head-title" data-testid="head-title">{subjectTitle}</span>
           {s.private && <span className="meta" data-testid="head-private">Private to you.</span>}
           <span className="meta">It can see: <span data-testid="head-see">{canSee(room)}</span></span>
-          <span className="meta">Citations go to: <b data-testid="head-goes">{goesToText(room, { lockedTitle: locked?.title, ideaDocTitle: ideaDoc && ideaDoc !== "loading" ? ideaDoc.title : null })}</b></span>
-          {room.kind === "document" && <span className="meta chat-bound" data-testid="head-bound">Bound to this document; locking another document does not change it.</span>}
+          <span className="meta">Citations go to: <b data-testid="head-goes">{goesToText(room, { lockedTitle: locked?.title, ideaDocTitle: typeof ideaDoc === "object" && ideaDoc ? ideaDoc.title : null })}</b></span>
+          {room.kind === "document" && !s.gone && <span className="meta chat-bound" data-testid="head-bound">Bound to this document; locking another document does not change it.</span>}
         </div>
         <div className="chat-head-actions">
           {back && <Link to={back.to} className="btn sm" data-testid="head-back">{back.label}</Link>}
@@ -452,7 +457,7 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
                     </div>
                   </div>
                 )}
-                <div role="status" aria-live="polite" data-testid={"say"}>{say && say.entry === e.id && <p className={say.tone === "err" ? "err" : "meta"} data-testid="say-text">{say.text}</p>}</div>
+                <div role="status" aria-live="polite" className="msg-say" data-testid={"say"}>{say && say.entry === e.id && <p className={say.tone === "err" ? "err" : "meta"} data-testid="say-text">{say.text}</p>}</div>
               </li>
             ))}
           </ol>
@@ -479,7 +484,7 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
           </form>
         </section>
 
-        <UsedPanel room={room} entries={entries} subject={subject} titleOf={titleOf} ideaDoc={ideaDoc} stateOf={stateOf} retryStates={retryStates} stale={stale} />
+        <UsedPanel room={room} entries={entries} subject={subject} titleOf={titleOf} ideaDoc={ideaDoc} retryIdeaDoc={() => { setIdeaDoc("loading"); setIdeaTick((n) => n + 1); }} stateOf={stateOf} retryStates={retryStates} stale={stale} />
       </div>
 
       {mode === "search" && asked && (

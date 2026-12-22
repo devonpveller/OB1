@@ -747,7 +747,7 @@ describe("the panel's shape and source rules", () => {
 });
 
 describe("runBatch (the one write path): the guard is asked before EACH write", () => {
-  const row = (n: number) => ({ key: "source:" + n, kind: "source" as const, id: String(n), title: "t", answer: 1, n, sourceId: String(n), priv: false, note: null });
+  const row = (n: number) => ({ key: "source:" + n, kind: "source" as const, id: String(n), title: "t", answer: 1, n, sourceId: String(n), priv: false, note: null, noTick: null, text: "" });
   it("stops at the first guard that says no and writes nothing after it", async () => {
     const wrote: string[] = [];
     let asks = 0;

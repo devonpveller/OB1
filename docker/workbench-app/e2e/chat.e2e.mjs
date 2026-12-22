@@ -78,11 +78,13 @@ await scheme("light");
 const heads = {};
 for (const [k, room] of [["library", ids.rLibrary], ["document", ids.rDoc], ["idea", ids.rIdea], ["session", ids.rSession], ["source", ids.rSource], ["choice", ids.rChoice]]) {
   await openRoom(room);
-  heads[k] = await ev(`JSON.stringify({kind:document.querySelector('[data-testid=head-kind]').textContent,title:document.querySelector('[data-testid=head-title]').textContent,see:document.querySelector('[data-testid=head-see]').textContent,goes:document.querySelector('[data-testid=head-goes]').textContent,change:!!document.querySelector('[data-testid=change-about]')})`).then(JSON.parse);
+  heads[k] = await ev(`JSON.stringify({kind:document.querySelector('[data-testid=head-kind]').textContent,title:document.querySelector('[data-testid=head-title]').textContent,see:document.querySelector('[data-testid=head-see]').textContent,goes:document.querySelector('[data-testid=head-goes]').textContent,back:document.querySelector('[data-testid=head-back]')?.textContent,change:!!document.querySelector('[data-testid=change-about]')})`).then(JSON.parse);
 }
 ok(Object.values(heads).every((h) => h.kind && h.title && h.see && h.goes && h.change), `every header states what it is about, what it can see, where citations go, and offers Change what it is about`);
 ok(/Document/.test(heads.document.kind) && /ALPHA Upgrading the CPU/.test(heads.document.title) && /references it holds/.test(heads.document.see), `the document header: ${JSON.stringify(heads.document)}`);
 ok(/run \(an answer used as a steer/.test(heads.choice.goes), "the choice header says its citations go to the run");
+ok(heads.library.back === "Open in the library" && heads.idea.back === "Back to the idea" && heads.source.back === "Open the source" && heads.document.back === "Back to the document" && heads.session.back === "Back to the run", `the back buttons use the canvas's words: ${JSON.stringify(Object.fromEntries(Object.entries(heads).map(([k, h]) => [k, h.back])))}`);
+ok(/held sources/.test(heads.idea.see), "an idea chat says the server also reads the idea's held sources");
 ok(heads.library.goes === "asks which document" && heads.session.goes === "asks which document when you add a reference" && heads.source.goes === "asks which document when you add a reference" && /^ALPHA Upgrading the CPU \(this document\)$/.test(heads.document.goes) && /what each option would change/.test(heads.choice.see) && /^the document text and the references it holds$/.test(heads.document.see), `the headers use the canvas's words where they are true: ${JSON.stringify({ lib: heads.library.goes, run: heads.session.goes, src: heads.source.goes, doc: heads.document.goes })}`);
 await openRoom(ids.rDoc);
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} an open document chat`); }
@@ -146,7 +148,7 @@ await pin("Chat frame at 1440", [
   [".chat-body", { columnGap: "12px" }],
   [".chat-talk", { w: 510, paddingTop: "16px", paddingLeft: "20px", borderTopLeftRadius: "10px", rowGap: "12px" }],
   [".chat-msgs", { rowGap: "12px" }],
-  [".msg.user", { backgroundColor: "rgb(240, 238, 232)", paddingTop: "10px", paddingLeft: "14px", borderTopLeftRadius: "12px" }],
+  [".msg.user", { h: 41, backgroundColor: "rgb(240, 238, 232)", paddingTop: "10px", paddingLeft: "14px", borderTopLeftRadius: "12px" }],
   [".msg.assistant .cite", { fontSize: "11px", paddingTop: "1px", paddingLeft: "5px", borderTopLeftRadius: "4px", backgroundColor: "rgb(227, 241, 240)", color: "rgb(11, 85, 85)" }],
   [".chat-replybar", { h: 52, paddingTop: "10px", paddingLeft: "12px", borderTopLeftRadius: "10px", columnGap: "8px", borderTopColor: "rgb(207, 203, 192)" }],
   [".chat-replybar label", { fontSize: "12px", color: "rgb(91, 102, 112)" }],
@@ -406,6 +408,18 @@ const privRow = await ev(`JSON.stringify((()=>{const r=document.querySelector('[
 ok(/Your private source/.test(privRow.txt) && privRow.tick === "true" && !privRow.flag && !/ALPHA my private/.test(await ev(`document.documentElement.outerHTML`)), `a private source is named by state, has no tick and no Flag, and its title is not in the page: ${JSON.stringify(privRow)}`);
 ok(!(await stub("/__log")).some((x) => x.url.includes(ids.privSrc)), "no request names the private source (no title read, no claims read, no write)");
 ok((await ev(`document.title`)) === "Chat - Research workbench" && !(await ev(`location.href`)).includes(ids.privSrc), "the page title and the address name no private item");
+
+// ---- 11c. a long list of chats: + New chat keeps the canvas's 36 px, at both widths
+await hook("plant-rooms", { n: 30 });
+for (const [w, h] of [[1440, 900], [400, 800]]) {
+  await viewport(w, h);
+  await go("/chat");
+  await waitFor(`document.querySelectorAll('[data-testid=chat-row]').length>=36`);
+  await pin(`+ New chat with 36 chats at ${w} px`, [["[data-testid=new-chat]", { h: 36, marginTop: "4px", marginBottom: "8px", fontSize: "13px" }]]);
+  const bad = await ev(overflowExpr({ scroll: "any", edge: "right" }));
+  ok(bad.length === 0, `36 chats at ${w} px: nothing inside main overflows` + (bad.length ? " " + JSON.stringify(bad) : ""));
+}
+await viewport(1440, 900);
 
 // ---- 12. nothing kept
 await go("/chat");

@@ -6,7 +6,9 @@
 .chat h1 { margin: 0; }
 .chat .chat-grid { display: grid; grid-template-columns: 270px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 20px; align-items: stretch; min-width: 0; flex: 1; min-height: 0; }
 .chat .chat-list { min-width: 0; min-height: 0; padding: 10px; gap: 2px; overflow: auto; }
-.chat .chat-new { margin: 4px 0 8px; }
+.chat .chat-new { margin: 4px 0 8px; flex: none; height: 36px; }
+.chat .chat-list > * { flex-shrink: 0; }
+.chat .msg-say:empty { margin-top: -6px; } /* an empty live region must not add the row gap under the text (the canvas: one line = 41 px) */
 .chat .chat-help { padding: 0 10px 6px; }
 .chat ul.plain, .chat ol.plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .chat .conv { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; white-space: normal; height: auto; font: inherit; }

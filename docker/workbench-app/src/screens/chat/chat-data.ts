@@ -155,7 +155,8 @@ export function canSee(room: Room): string {
       : "the shared library, plus your own private sources and thoughts (only you)";
     case "choice": return "the run, the choice that is waiting, and what each option would change";
     case "source": return "this one source, nothing else";
-    case "idea": return s;
+    // the server also reads the idea's own held sources (rooms/context.ts: the refinery's held sources join the library), unless the person listed sources
+    case "idea": return room.scopeOn ? s : "the whole shared library, plus this idea's own held sources (only you)";
     default: return s;
   }
 }
@@ -164,7 +165,7 @@ export type GoesCtx = { lockedTitle?: string | null; ideaDocTitle?: string | nul
 export function goesToText(room: Room, ctx: GoesCtx = {}): string {
   const asks = "asks which document when you add a reference";
   switch (room.kind) {
-    case "document": return room.subject.title && !room.subject.gone ? room.subject.title + " (this document)" : "this document";
+    case "document": return room.subject.gone ? "nowhere: this chat's document is no longer available" : room.subject.title ? room.subject.title + " (this document)" : "this document";
     case "library": return ctx.lockedTitle ? `asks which document; your locked one (${ctx.lockedTitle}) is chosen for you` : "asks which document";
     case "idea": return ctx.ideaDocTitle ? `${ctx.ideaDocTitle} (the idea's document)` : asks;
     case "choice": return "this research run (an answer used as a steer lands here); Add to references asks which document";
@@ -175,11 +176,11 @@ export function goesToText(room: Room, ctx: GoesCtx = {}): string {
 export function backTo(room: Room): { to: string; label: string } | null {
   const id = room.subject.id;
   switch (room.kind) {
-    case "idea": return { to: "/ideas", label: "Back to Ideas" };
+    case "idea": return { to: id ? "/ideas?idea=" + enc(id) : "/ideas", label: "Back to the idea" };
     case "session": case "choice": return id ? { to: "/research?run=" + enc(id), label: "Back to the run" } : null;
     case "document": return id ? { to: "/documents/d/" + enc(id), label: "Back to the document" } : null;
-    case "source": return id ? { to: "/library?source=" + enc(id) + "&from=chat", label: "Back to the source" } : null;
-    default: return { to: "/library", label: "Back to the Library" };
+    case "source": return id ? { to: "/library?source=" + enc(id) + "&from=chat", label: "Open the source" } : null;
+    default: return { to: "/library", label: "Open in the library" };
   }
 }
 
