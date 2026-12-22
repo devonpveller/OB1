@@ -2,8 +2,11 @@
 // trusted the outputs to follow; the tester found `javascript:` targets in DOCX relationships and
 // PDF /URI actions, boxes in a 200 PDF and a credential in every format. So every rendered file is
 // read back BEFORE it is served, by what it is:
-//   MD    re-parsed by the same parser (markdown.ts markdownOffence): no unsafe target, no raw node,
-//         no attribute block, no fenced div, no raw TeX command;
+//   MD    re-parsed by the same parser (markdown.ts markdownOffence, the cheap first pass): no unsafe
+//         target, no raw node, no attribute block, no fenced div, no raw TeX command; then - the check
+//         that decides - the bytes to be served read by pandoc's own readers and the parsed document
+//         walked (pandoc_read.ts, pandoc_tree.ts): only known nodes, only the listed attributes, no raw
+//         node, no unsafe target, or it is refused (rw-md-fence-linebreaks);
 //   DOCX  unzipped: every relationship with a scheme (and every External one) is http(s)/mailto
 //         and a hyperlink; every field code's HYPERLINK target is too, and no field fetches or links
 //         content (INCLUDETEXT, INCLUDEPICTURE, DDE, LINK, IMPORT);
@@ -37,13 +40,16 @@
 import { base64Forms, credentialKind, decodeEntities, INVISIBLE, type Verdict } from "./credentials.ts";
 import { type Session, sharedPool, verificationSlot, VerifyBusy } from "./judge_pool.ts";
 import { UNSAFE_SCHEME_TEXT } from "./markdown.ts";
+import { readBack } from "./pandoc_read.ts";
 import { type PdfDict, PdfDocument, PdfName, type PdfObject, PdfRef, type PdfValue } from "./pdf_read.ts";
 import { zipEntries } from "./zip_read.ts";
 
 export type RejectCode = "output-verification" | "credential" | "verification-budget" | "verification-busy";
 export class OutputRejected extends Error {
-  constructor(public code: RejectCode, public format: string, public offence: string) {
-    super(code === "credential"
+  constructor(public code: RejectCode, public format: string, public offence: string, readingBack = false) {
+    super(readingBack
+      ? `the ${format} export was not served: it could not be checked within the verification budget (${offence})`
+      : code === "credential"
       ? `the ${format} export was not served: it would carry the configured service credential (${offence})`
       : code === "verification-budget"
       ? `the ${format} export was not served: it could not be checked for the configured service credential within the verification budget (${offence})`
@@ -72,9 +78,10 @@ export class Budget {
   pending: Pending[] = [];
   constructor(public ms = VERIFY_BUDGET.ms, public textChars = VERIFY_BUDGET.textChars) {}
   // a whole check: the slot first (waiting for it is not the check's time), then the counted, settled
-  // check; with no secret configured there is nothing to judge and no slot is taken
+  // check; with no secret configured there is nothing to judge and no slot is taken - unless `slot` says
+  // the check costs whatever the secrets (the MD read-back's pandoc runs: one export's at a time)
   // `pre` (round 2: the MD re-parse) runs in the pool after the slot is taken and before the clock starts
-  async check(format: string, secrets: string[], check: () => void | Promise<void>, pre?: (s: Session) => Promise<void>): Promise<void> {
+  async check(format: string, secrets: string[], check: () => void | Promise<void>, pre?: (s: Session) => Promise<void>, slot = false): Promise<void> {
     const before = async () => {
       if (!pre) return;
       if (this.pool) return await pre(this.pool);
@@ -85,7 +92,7 @@ export class Budget {
         s.close();
       }
     };
-    if (!secrets.length || this.pool) {
+    if ((!secrets.length && !slot) || this.pool) {
       await before();
       return await this.run(() => this.settle(check));
     }
@@ -194,11 +201,24 @@ export async function verifyDrawnText(texts: string[], secrets: string[], format
 // ── per format ─────────────────────────────────────────────────────────────────────────────────
 // round 2 (tester t-p6a-fu, Case 5): the re-parse runs in a worker too - 4 concurrent 1 MB MD exports stacked
 // ~300 ms each on the export's thread (/health 1.75 s)
-export async function verifyMarkdown(md: string, secrets: string[], format = "md", budget = new Budget()) {
-  await budget.check(format, secrets, () => checkText(format, md, secrets, budget), async (s) => {
+// rw-md-fence-linebreaks: then pandoc's own readers, on `served` - the bytes themselves, never the decoded
+// string or an earlier copy - inside the check, so their time is the export's one budget's, beside the
+// credential judging (in the workers meanwhile). Up to READ_AFTER characters the verdict is waited for first:
+// it takes milliseconds, and an export already refused starts no pandoc. A string (the tests) is its UTF-8 bytes.
+export const READ_AFTER = 64 * 1024;
+export async function verifyMarkdown(served: Uint8Array | string, secrets: string[], format = "md", budget = new Budget()) {
+  const bytes = typeof served === "string" ? new TextEncoder().encode(served) : served;
+  const md = typeof served === "string" ? served : new TextDecoder("utf-8", { fatal: false }).decode(served);
+  await budget.check(format, secrets, async () => {
+    checkText(format, md, secrets, budget);
+    if (md.length <= READ_AFTER && (await Promise.all(budget.pending.map((j) => j.p))).some((v) => v)) return; // settle throws that verdict
+    const r = await readBack(bytes, () => budget.deadline - performance.now(), budget.pool!);
+    if (r && "offence" in r) throw new OutputRejected("output-verification", format, r.offence);
+    if (r) throw new OutputRejected("verification-budget", format, `${r.late}; the budget is ${budget.ms / 1000} s per export`, true);
+  }, async (s) => {
     const o = await s.offence(md);
     if (o) throw new OutputRejected("output-verification", format, o);
-  });
+  }, true);
 }
 
 export async function verifyText(txt: string, secrets: string[], format = "txt", budget = new Budget()) {
@@ -377,8 +397,8 @@ export async function verifyOutput(pandocTo: string, format: string, bytes: Uint
   const w = writerOf(pandocTo);
   if (w === "pdf") return await verifyPdf(bytes, secrets, format, budget);
   if (w === "docx") return await verifyDocx(bytes, secrets, format, budget);
+  if (w === "markdown") return await verifyMarkdown(bytes, secrets, format, budget);
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  if (w === "markdown") return await verifyMarkdown(text, secrets, format, budget);
   if (w === "plain") return await verifyText(text, secrets, format, budget);
   throw new OutputRejected("output-verification", format, `a writer ('${w}') the export cannot verify`);
 }

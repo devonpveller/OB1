@@ -5,7 +5,8 @@
 // of the unmodified CSL style - and writes the output file; Typst is pandoc's PDF engine, a separate
 // process pandoc starts. No Lua filter, no JSON filter, no JSON-AST round trip, no in-process
 // binding: the arguments are built here and nowhere else, and the tests check the argument list and
-// the source tree.
+// the source tree. (The MD output's last check, pandoc_read.ts, has pandoc read the finished file and hand
+// its parsed form OUT; it is judged and thrown away, never given back.)
 //
 // What the renderer knows about a format or a style comes from its registry entry (export_formats,
 // citation_styles); there is no switch on a format or style key.
@@ -44,8 +45,11 @@
 import type { CslItem } from "./csl.ts";
 import { describe, uncovered } from "./glyphs.ts";
 import { DEFAULT_LIMITS, type Limits, TooComplex } from "./markdown.ts";
+import { PANDOC_RTS, runPandoc } from "./pandoc_run.ts";
 import { type Prepared, UnnumberedCitation } from "./prepare.ts";
 import { Budget, OutputRejected, unverifiableWriter, verifyDrawnText, verifyOutput } from "./verify.ts";
+// the bounded pandoc run (pandoc_run.ts), shared with the MD output's read-back (pandoc_read.ts)
+export { PANDOC, PANDOC_RTS } from "./pandoc_run.ts";
 // the pandoc input (prepare.ts), re-exported where the tests and the exporter have always found it
 export { citeKey, frontmatterTitle, literalMarkdown, type Prepared, prepareDocument, UnnumberedCitation } from "./prepare.ts";
 
@@ -124,11 +128,6 @@ export interface RenderOutput {
   stderr: string;
 }
 
-export const PANDOC = "pandoc";
-
-// pandoc's resource bounds: one capability (one core of CPU at most, no parallel GC) and a heap cap.
-export const PANDOC_RTS = ["+RTS", "-N1", "-M2g", "-RTS"];
-
 export function pandocArgs(dir: string, i: RenderInput): string[] {
   return [
     ...PANDOC_RTS,
@@ -190,69 +189,10 @@ export function checkWriter(format: FormatDef) {
   if (bad) throw new RenderFailed(`the export format '${format.key}' uses a writer the export cannot verify (${bad})`, "", "format", { format: format.key });
 }
 
-// Every process `pid` started, children first (from /proc; Linux).
-function descendants(pid: number): number[] {
-  const kids = new Map<number, number[]>();
-  try {
-    for (const e of Deno.readDirSync("/proc")) {
-      if (!/^\d+$/.test(e.name)) continue;
-      try {
-        const stat = Deno.readTextFileSync(`/proc/${e.name}/stat`);
-        const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-        kids.set(ppid, [...(kids.get(ppid) ?? []), Number(e.name)]);
-      } catch { /* gone */ }
-    }
-  } catch {
-    return [];
-  }
-  const out: number[] = [];
-  const walk = (p: number) => {
-    for (const k of kids.get(p) ?? []) {
-      walk(k);
-      out.push(k);
-    }
-  };
-  walk(pid);
-  return out;
-}
-
 export const pandocTimeoutMs = () => {
   const v = parseInt(Deno.env.get("EXPORT_PANDOC_TIMEOUT_MS") ?? "", 10);
   return Number.isFinite(v) && v > 0 ? v : 60_000;
 };
-
-// One pandoc run, bounded: wall clock, a CPU-time limit on its process (prlimit, inherited by
-// Typst), and on timeout pandoc and every process it started are killed.
-async function runPandoc(args: string[], cwd: string, timeoutMs: number): Promise<{ code: number; stderr: string; timedOut: boolean }> {
-  // a CLEAN environment: pandoc and Typst get the path, a home in the scratch directory and a locale -
-  // never the workbench's own variables (the OpenAlex key, the Crossref mailto, the database password)
-  const env: Record<string, string> = { PATH: Deno.env.get("PATH") ?? "/usr/local/bin:/usr/bin:/bin", HOME: cwd, LANG: "C.UTF-8" };
-  const fonts = Deno.env.get("TYPST_FONT_PATHS");
-  if (fonts) env.TYPST_FONT_PATHS = fonts;
-  const child = new Deno.Command(PANDOC, { args, cwd, clearEnv: true, env, stdin: "null", stdout: "piped", stderr: "piped" }).spawn();
-  const cpu = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
-  try {
-    await new Deno.Command("prlimit", { args: ["--pid", String(child.pid), `--cpu=${cpu}:${cpu}`], stdin: "null", stdout: "null", stderr: "null" }).output();
-  } catch { /* no prlimit outside the image: the wall clock still bounds the run */ }
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    for (const p of descendants(child.pid)) {
-      try {
-        Deno.kill(p, "SIGKILL");
-      } catch { /* gone */ }
-    }
-    try {
-      child.kill("SIGKILL");
-    } catch { /* gone */ }
-  }, timeoutMs);
-  try {
-    const { code, stderr } = await child.output();
-    return { code, stderr: new TextDecoder().decode(stderr), timedOut };
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 export const parseTimeoutMs = () => {
   const v = parseInt(Deno.env.get("EXPORT_PARSE_TIMEOUT_MS") ?? "", 10);
@@ -380,7 +320,7 @@ export async function render(i: RenderInput): Promise<RenderOutput> {
     const timeoutMs = i.timeoutMs ?? pandocTimeoutMs();
     for (let pass = 0; ; pass++) {
       await Deno.writeTextFile(`${dir}/in.md`, markdown);
-      const { code, stderr: err, timedOut } = await runPandoc(args, dir, timeoutMs);
+      const { code, stderr: err, timedOut } = await runPandoc(args, { cwd: dir, timeoutMs });
       if (timedOut) {
         throw new RenderFailed(`the document could not be converted within ${Math.round(timeoutMs / 1000)} s (pandoc was stopped)`, err.slice(0, 2000), "too-complex", { limit: "pandoc's time", max: timeoutMs });
       }

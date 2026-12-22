@@ -25,6 +25,8 @@
 //     a link, a raw node, a citation or an attribute from it; `$...$` stays math only where pandoc
 //     itself reads math (no space inside the dollars, no digit after, no `$` inside), otherwise it is
 //     text; display math holds no blank line;
+//   - text never opens an attribute block or a fenced div for a reader of the MD, also where a dropped or
+//     replaced node leaves two texts side by side (joinText, schemes.ts noAttrOpen and noColonRuns);
 //   - an unsafe-scheme string written as text (`javascript:`, `vbscript:`, `data:<type>/`, `file://`)
 //     is defanged to `javascript[:]` so no reader can make it a link;
 //   - the source wikilinks become citations of their reference keys (the only `[@key]` pandoc sees),
@@ -44,8 +46,9 @@ import { gfmTableFromMarkdown, gfmTableToMarkdown } from "mdast-util-gfm-table";
 import { gfmTaskListItemFromMarkdown, gfmTaskListItemToMarkdown } from "mdast-util-gfm-task-list-item";
 import { math } from "micromark-extension-math";
 import { mathFromMarkdown, mathToMarkdown } from "mdast-util-math";
-import { defang, noColonRuns, UNSAFE_SCHEME_TEXT } from "./schemes.ts";
+import { defang, noAttrOpen, noColonRuns, UNSAFE_SCHEME_TEXT } from "./schemes.ts";
 import { decodeEntities } from "./credentials.ts";
+import { LANG, normaliseTarget, safeTarget } from "./targets.ts";
 
 // deno-lint-ignore no-explicit-any
 export type MdNode = { type: string; children?: MdNode[]; value?: string; url?: string; title?: string | null; alt?: string | null; [k: string]: any };
@@ -77,31 +80,9 @@ export function serialiseMarkdown(tree: MdNode): string {
 }
 
 // ── link targets ─────────────────────────────────────────────────────────────────────────────
-// The target as a browser would read it: entities, backslash escapes and the whitespace/control
-// characters browsers ignore are undone, lower-cased.
-function normaliseTarget(dest: string): string {
-  return dest.trim().replace(/^<|>$/g, "")
-    .replace(/&#x([0-9a-f]+);?/gi, (_m, h) => String.fromCodePoint(Math.min(parseInt(h, 16) || 0x20, 0x10ffff)))
-    .replace(/&#([0-9]+);?/g, (_m, n) => String.fromCodePoint(Math.min(Number(n) || 0x20, 0x10ffff)))
-    .replace(/&(colon|tab|newline|nbsp|amp);?/gi, (_m, n) => ({ colon: ":", tab: "\t", newline: "\n", nbsp: " ", amp: "&" })[(n as string).toLowerCase()]!)
-    .replace(/\\([!-/:-@[-`{-~])/g, "$1")
-    .replace(/[\u0000-\u0020\u007f-\u00a0\u00ad\u200b-\u200f\u2028\u2029\u2060\ufeff]/g, "")
-    .toLowerCase();
-}
-
-// A target the export keeps: http(s) or mailto; a fragment; a relative path that cannot be read as
-// a scheme or an entity (no `:` before the first `/`, `?` or `#`, no `&`, no backslash); and, for an
-// image only, an inline raster image.
-export function safeTarget(dest: string, image = false): boolean {
-  if (typeof dest !== "string") return false;
-  const d = normaliseTarget(dest);
-  if (UNSAFE_SCHEME_TEXT.test(d)) return false; // also inside an http(s) URL: the text checks would refuse it
-  if (/^(https?:\/\/|mailto:)/.test(d)) return /^(https?:\/\/[^\s]|mailto:[^\s])/.test(d) || d === "";
-  if (image && /^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+/=]*$/i.test(d)) return true;
-  if (/[&\\]/.test(d)) return false;
-  const head = d.split(/[/?#]/)[0];
-  return !head.includes(":");
-}
+// normaliseTarget and safeTarget, the one rule for a target, are in targets.ts (rw-md-fence-linebreaks: a worker
+// that only judges a parsed tree does not load the markdown parser for them).
+export { safeTarget };
 
 // What an image may load (rw-p6a-resolve attempt 3, found while verifying the DOCX): pandoc READS a
 // local image path and embeds the bytes, and FETCHES an http(s) one, from the workbench itself - so
@@ -134,8 +115,12 @@ export { defang, UNSAFE_SCHEME_TEXT };
 // deletion, and a CR in a code block stays what CommonMark says it is, a line break. CRLF is untouched.
 export const normaliseLineBreaks = (s: string) => s.replace(/\r(?!\n)/g, "\n");
 
-// Text (not code): defanged, and never three colons in a row (schemes.ts noColonRuns).
-export const textSafe = (s: string) => noColonRuns(defang(s));
+// Text (not code): defanged, never three colons in a row, never an attribute block's opening (schemes.ts).
+// Applied to each text as it is cleaned and AGAIN to the text the neighbours make once dropped and replaced
+// nodes are resolved (cleanChildren joinText); it changes nothing the second time where nothing joined.
+// A lone CR here was written as an entity (`&#13;`; the note's own are LF by now): pandoc's reader deletes it,
+// so it is deleted first, or what stood on its two sides would join after the guards.
+export const textSafe = (s: string) => noAttrOpen(noColonRuns(defang(s.replace(/\r(?!\n)/g, ""))));
 
 // ── attribute blocks ───────────────────────────────────────────────────────────────────────────
 // `{...}` from the brace to its matching close (quotes respected); the index after it, or -1.
@@ -280,7 +265,25 @@ const KNOWN = new Set([
   "footnoteDefinition", "footnoteReference", "table", "tableRow", "tableCell", "math", "inlineMath",
 ]);
 const PHRASING_CONTAINERS = new Set(["paragraph", "heading", "emphasis", "strong", "delete", "link", "tableCell"]);
-const LANG = /^[A-Za-z0-9_+#.-]{1,40}$/;
+const STYLED = new Set(["emphasis", "strong", "delete"]);
+
+// The children of a cleaned node as they will be WRITTEN (rw-md-fence-linebreaks, test 1): a node the
+// cleaning dropped or replaced leaves its neighbours side by side, and two harmless texts make markup
+// together (`::` + a dropped tag + `:` is a fence, `java` + `script:` a scheme, `{` + `onclick=".."}` an
+// attribute block). So an empty text, and an emphasis with nothing left in it, are taken out first, texts
+// that then touch become ONE text, and only that text is guarded. Every drop and replacement passes here:
+// cleanChildren ends with it, for every parent.
+function joinText(kids: MdNode[]): MdNode[] {
+  const out: MdNode[] = [];
+  for (const k of kids) {
+    if (k.type === "text" && !k.value) continue;
+    if (STYLED.has(k.type) && !k.children?.length) continue;
+    const prev = out[out.length - 1];
+    if (k.type === "text" && prev?.type === "text") out[out.length - 1] = { type: "text", value: prev.value! + k.value! };
+    else out.push(k);
+  }
+  return out.map((k) => k.type === "text" ? { ...k, value: textSafe(k.value!) } : k);
+}
 
 export interface Cleaned {
   tree: MdNode;
@@ -385,17 +388,17 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
       case "image":
       case "imageReference": {
         const def = n.type === "imageReference" ? defs.get(n.identifier) : { url: restore(n.url ?? ""), title: n.title ? restore(n.title) : null };
-        const alt = defang(restore(n.alt ?? ""));
+        const alt = textSafe(restore(n.alt ?? "")); // pandoc reads an alt text as inline markdown
         const kind = def ? imageSource(def.url) : null;
         if (kind === "remote") { // pandoc would FETCH it from the workbench: a link instead, never a request
           dropped.images++;
-          return [{ type: "link", url: def!.url, title: def!.title ? defang(def!.title) : null, children: [{ type: "text", value: textSafe(alt || def!.url) }] }];
+          return [{ type: "link", url: def!.url, title: def!.title ? textSafe(def!.title) : null, children: [{ type: "text", value: textSafe(alt || def!.url) }] }];
         }
         if (!def || !kind) {
           dropped.images++;
           return alt ? [{ type: "text", value: textSafe(alt) }] : [];
         }
-        return [{ type: "image", url: def.url, title: def.title ? defang(def.title) : null, alt }];
+        return [{ type: "image", url: def.url, title: def.title ? textSafe(def.title) : null, alt }];
       }
       case "link":
       case "linkReference": {
@@ -413,7 +416,7 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
           const autolink = def && (shown === def.url || `mailto:${shown}` === def.url);
           return autolink ? [{ type: "text", value: "(link removed)" }] : kids;
         }
-        return [{ type: "link", url: def.url, title: def.title ? defang(def.title) : null, children: kids }];
+        return [{ type: "link", url: def.url, title: def.title ? textSafe(def.title) : null, children: kids }];
       }
       default: {
         const out: MdNode = { ...n, children: n.children ? cleanChildren(n) : undefined };
@@ -426,7 +429,7 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
 
   const cleanChildren = (n: MdNode): MdNode[] => {
     const kids = n.children ?? [];
-    const out: MdNode[] = [];
+    let out: MdNode[] = [];
     for (let i = 0; i < kids.length; i++) {
       let k = kids[i];
       // an attribute block right after a link, an image or a code span (pandoc's link_attributes,
@@ -438,6 +441,7 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
       }
       out.push(...clean(k, n));
     }
+    out = joinText(out); // before the attribute rules below: they judge what will stand side by side
     // a heading's trailing attribute block (pandoc's header_attributes)
     if (n.type === "heading") {
       const lastText = [...out].reverse().find((x) => x.type === "text");
@@ -454,7 +458,12 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
         out[i] = { ...out[i], value: stripLeadingAttr(out[i].value ?? "") };
       }
     }
-    return out.filter((x) => !(x.type === "text" && x.value === "" && PHRASING_CONTAINERS.has(n.type)));
+    out = joinText(out); // what the two rules above cut can leave an empty text
+    // a `{` that ends a block's text is guarded too: commonmark_x reads an attribute block on over a blank
+    // line, and without simple tables it joins a cell's text to the next row's
+    const last = out[out.length - 1];
+    if (["paragraph", "heading", "tableCell"].includes(n.type) && last?.type === "text") last.value = last.value!.replace(/\{(\s*)$/, "{\u2060$1");
+    return out;
   };
 
   const root: MdNode = { type: "root", children: cleanChildren(tree) };
@@ -472,6 +481,9 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
 // an unsafe target, a raw HTML node, an attribute block (after a link, an image or a code span; a
 // heading's trailing one; a fenced code info string with a brace; a bracketed span), a fenced-div
 // line, or a raw-TeX command outside code and math. The first offence is returned, or null.
+// rw-md-fence-linebreaks: this is the cheap FIRST pass, by another parser and by patterns, and it is known to
+// miss what they cannot see (a fence in a container, a caption, `{..}` after plain text, a lone CR before an
+// attribute); the check that decides is pandoc's own reading (pandoc_read.ts).
 export function markdownOffence(md: string): string | null {
   const tree = parseMarkdown(md);
   const codeLines = new Set<number>();

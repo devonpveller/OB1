@@ -29,3 +29,20 @@ const WJ = String.fromCharCode(0x2060);
 // is a fence for it. A run is therefore judged with CRs ignored: the joiner goes after the second colon
 // of any three that only CRs separate, and the CRs stay where they were.
 export const noColonRuns = (s: string) => s.replace(/(:\r*:)(?=\r*:)/g, "$1" + WJ);
+
+// Text (not code) never opens an attribute block (rw-md-fence-linebreaks, test 1 and after). pandoc's
+// markdown writer does not escape a `{` in text, and a reader gives the attributes of `{onclick=".."}` to
+// what stands before it - commonmark_x to ANY text, on its own line to the next block; pandoc's markdown to
+// a table's caption and a heading - so a plain sentence `hello {onclick="x"}` came back as an active
+// element. A word joiner goes after a `{` whose first token could be an attribute (`#id`, `.class`,
+// `key=`; measured with pandoc 3.11: any other first token leaves the braces text for both readers).
+// `{a}`, `{a: 1}` and `{}` are left alone.
+export const noAttrOpen = (s: string) => s.replace(new RegExp(`\\{(?!${WJ})(?=\\s*(?:[#.]|[^\\s{}=]+=))`, "g"), "{" + WJ);
+
+// A CSL string keeps citeproc's own tags (csl.ts), and a tag that prints nothing (`<span class="nocase">`)
+// joins its neighbours when the reference is written: the two guards look through tags. A `{` that ends a
+// field is guarded too (the next field is not in sight).
+const TAGS = "(?:\\r|<[^<>]*>)*";
+export const guardAcrossTags = (s: string) =>
+  s.replace(new RegExp(`(:${TAGS}:)(?=${TAGS}:)`, "g"), "$1" + WJ)
+    .replace(new RegExp(`\\{(?!${WJ})(?=(?:\\s|<[^<>]*>)*(?:[#.]|[^\\s{}=<>]+=|$))`, "g"), "{" + WJ);
