@@ -156,12 +156,24 @@ Deno.test("cap: a recovered database is used straight away, even if the old atte
   assertEquals(w.calls, 4);
 });
 
-Deno.test("cap: only one probe at a time while capped", async () => {
+Deno.test("cap: only one probe at a time while capped, even when the interval has passed but the probe is still in flight", async () => {
   const { w, factory } = silentWorld();
-  const pool = new ResilientPool(factory, 8, { connectBoundMs: 60, maxUnanswered: 1, probeIntervalMs: 1 });
-  await assertRejects(() => pool.connect(), Error, "did not answer");
-  await sleep(5);
+  const pool = new ResilientPool(factory, 8, { connectBoundMs: 150, maxUnanswered: 1, probeIntervalMs: 5 });
+  const first = pool.connect().then(() => "ok", (e: Error) => e.message); // the attempt that fills the cap: hangs for 150 ms
+  await sleep(10);
+  assertEquals(w.calls, 1);
   const results = await Promise.all([1, 2, 3, 4].map(() => pool.connect().then(() => "ok", (e: Error) => e.message)));
-  assertEquals(w.calls, 2, "the first attempt plus ONE probe");
-  assertEquals(results.filter((m) => m.includes("not opening another")).length, 3);
+  // the first attempt is not abandoned yet, so nothing is capped: all four open their own attempt (this is the first wave)
+  assertEquals(w.calls, 5);
+  await first;
+  void results;
+  // now the cap holds (5 unanswered); the interval passes; ONE probe goes out and stays in flight; the callers behind it are refused
+  await sleep(10);
+  const calls0 = w.calls;
+  const probe = pool.connect().then(() => "ok", (e: Error) => e.message);
+  await sleep(20); // the interval (5 ms) has passed again, the probe (150 ms) is still in flight
+  const behind = await Promise.all([1, 2, 3].map(() => pool.connect().then(() => "ok", (e: Error) => e.message)));
+  assertEquals(w.calls - calls0, 1, "only the probe opened an attempt"); // q10
+  assertEquals(behind.filter((m) => m.includes("not opening another")).length, 3);
+  await probe;
 });

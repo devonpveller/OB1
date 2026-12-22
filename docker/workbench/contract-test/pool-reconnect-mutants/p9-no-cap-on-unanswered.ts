@@ -1,3 +1,4 @@
+// MUTANT p9-no-cap-on-unanswered of src/db/resilient_pool.ts (fix round 4)
 // rw-wb-db-pool-reconnect: a pool that survives its database restarting.
 //
 // WHY (read from deno-postgres v0.19.3 and reproduced in the lab: contract-test/run-pool-reconnect-lab.ps1, red run on the base tree):
@@ -36,8 +37,13 @@ export const CONNECT_BOUND_MS = 10_000;
 // request (179 in a minute, 87 backends at once when it woke), and Postgres' connection limit is shared with every other service. So past
 // MAX_UNANSWERED_CONNECTS unanswered attempts a new caller fails AT ONCE with the same clean error instead of opening another. The cap cannot
 // wedge the pool: an attempt that settles (answers late, fails, or is closed by the peer) frees its place; ONE probe attempt is let through every
-// PROBE_INTERVAL_MS while the cap holds, and the first attempt that is answered clears the count, so a recovered database is used straight away.
-// 4 = half the default pool of 8: a healthy pool never has an unanswered attempt, and a silent one then costs at most 4 sockets plus one probe per 10 s.
+// PROBE_INTERVAL_MS while the cap holds, and the first attempt that is answered clears the count. A recovered database is used again at once when the old
+// attempts settle or the probe is answered; when the old sockets never settle and the probe itself hangs it takes up to about 20 s (a hanging probe takes
+// the 10 s bound, and the next is due 10 s after it was abandoned; 18.4 s measured), inside the anchor's 30 s.
+// 4 = half the default pool of 8: a healthy pool never has an unanswered attempt. A silent database then costs the first wave in flight (up to the pool
+// size, 8, callers that all pass before any times out) + up to 3 more below the cap = up to 11 sockets, then about one per 20 s while the probes hang
+// (12-14 measured in 60 s). Known limit: while capped, healthy idle connections are not used (it ends by itself after one probe interval).
+// All the pool's timing uses the monotonic clock (performance.now): the wall clock jumps under WSL, and a jump back made every caller wait or be refused.
 export const MAX_UNANSWERED_CONNECTS = 4;
 export const PROBE_INTERVAL_MS = CONNECT_BOUND_MS;
 
@@ -139,13 +145,13 @@ export class ResilientPool {
   }
 
   async connect(): Promise<PoolClient> {
-    const t0 = Date.now();
+    const t0 = performance.now();
     await this.#acquire(this.#bound);
-    this.#t(`connect: permit after ${Date.now() - t0} ms (waiting ${this.#waiters.length})`);
+    this.#t(`connect: permit after ${performance.now() - t0} ms (waiting ${this.#waiters.length}, unanswered ${this.#unanswered.size})`);
     let probe = false;
     if (this.#unanswered.size >= this.#maxUnanswered) {
-      const now = Date.now();
-      if (false) { // MUTANT P9: no cap
+      const now = performance.now();
+      if (false) { // MUTANT P9
         this.#giveBackPermit();
         this.#t(`connect: refused at once, ${this.#unanswered.size} attempts unanswered`);
         throw new Error(`database pool: connect did not answer within ${this.#bound} ms (${this.#unanswered.size} earlier attempts are still unanswered; not opening another)`);
@@ -163,28 +169,30 @@ export class ResilientPool {
       timer = setTimeout(() => {
         timedOut = true;
         this.#unanswered.add(token); // abandoned, not settled: its socket is still open
-        this.#lastProbeAt = Date.now(); // the next probe is one interval after the latest abandoned attempt
+        this.#lastProbeAt = performance.now(); // the next probe is one interval after the latest abandoned attempt
         reject(new Error(`database pool: connect did not answer within ${this.#bound} ms`));
-      }, Math.max(1, this.#bound - (Date.now() - t0))); // what is LEFT of the caller's bound: waiting and connecting share one
+      }, Math.max(1, this.#bound - (performance.now() - t0))); // what is LEFT of the caller's bound: waiting and connecting share one
     });
     // a client that arrives after its caller gave up: closed and handed back to its (retired) generation, never leaked
     attempt.then((late) => {
       this.#unanswered.delete(token);
       if (!timedOut) return;
+      this.#t(`connect: an abandoned attempt answered late (unanswered now ${this.#unanswered.size})`);
       this.#t(`connect: late client closed (gen ${gen.id})`);
       late.end().catch(() => {}).finally(() => {
         try {
           late.release();
         } catch { /* the library's stack is gone */ }
       });
-    }, () => {
+    }, (e) => {
+      if (timedOut) this.#t(`connect: an abandoned attempt failed late (unanswered now ${this.#unanswered.size - (this.#unanswered.has(token) ? 1 : 0)}): ${String(e).slice(0, 60)}`);
       this.#unanswered.delete(token);
     });
     let c: PoolClient;
     try {
       c = await Promise.race([attempt, bound]);
     } catch (e) {
-      this.#t(`connect: failed after ${Date.now() - t0} ms in gen ${gen.id}: ${String(e).slice(0, 80)}`);
+      this.#t(`connect: failed after ${performance.now() - t0} ms in gen ${gen.id}: ${String(e).slice(0, 80)}`);
       this.#giveBackPermit();
       this.#retire(gen); // the slot the library took for this connect is gone with its generation
       throw e;
@@ -193,7 +201,7 @@ export class ResilientPool {
       if (probe) this.#probing = false;
     }
     this.#unanswered.clear(); // the database answered: whatever is still unanswered is dead or will settle on its own
-    this.#t(`connect: ok after ${Date.now() - t0} ms in gen ${gen.id}`);
+    this.#t(`connect: ok after ${performance.now() - t0} ms in gen ${gen.id}`);
     gen.clients.add(c);
     gen.busy.add(c);
     const st = this.#state.get(c) ?? this.#instrument(c);
@@ -231,13 +239,13 @@ export class ResilientPool {
     for (const m of ["queryObject", "queryArray"]) {
       const orig = anyc[m].bind(c);
       anyc[m] = async (...a: unknown[]) => {
-        const q0 = Date.now();
+        const q0 = performance.now();
         try {
           const r = await orig(...a);
           return r;
         } catch (e) {
           if (isConnectionBroken(e)) st.broken = true;
-          this.#t(`query failed after ${Date.now() - q0} ms (gen ${st.gen.id}, broken=${st.broken}): ${String(e).slice(0, 80)}`);
+          this.#t(`query failed after ${performance.now() - q0} ms (gen ${st.gen.id}, broken=${st.broken}): ${String(e).slice(0, 80)}`);
           throw e;
         }
       };

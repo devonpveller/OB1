@@ -22,6 +22,7 @@ g.clearTimeout = (id: number) => {
   timers.delete(id);
 };
 Date.now = () => now;
+performance.now = () => now; // the pool's clock is monotonic (performance.now)
 const flush = async () => {
   for (let i = 0; i < 600; i++) await Promise.resolve();
 };
@@ -223,7 +224,7 @@ async function run(seed: number, STEPS: number, HOSTILE: boolean) {
 const SEEDS = [20261222, 20261223, 20261224, 20261225, 20261226, 20261227, 20261228, 20261229];
 const STEPS = 1500;
 Deno.test(`permit model: ${SEEDS.length} seeds x ${STEPS} steps keep every permit accounted for (bound ${CONNECT_BOUND_MS} ms in production, 100 virtual ms here)`, async () => {
-  const realSet = g.setTimeout, realClear = g.clearTimeout, realNow = Date.now;
+  const realSet = g.setTimeout, realClear = g.clearTimeout, realNow = Date.now, realPerf = performance.now;
   const fails: number[] = [];
   try {
     for (const s of SEEDS) {
@@ -231,7 +232,7 @@ Deno.test(`permit model: ${SEEDS.length} seeds x ${STEPS} steps keep every permi
       if (!(await run(s, STEPS, false))) fails.push(s);
     }
   } finally {
-    g.setTimeout = realSet; g.clearTimeout = realClear; Date.now = realNow;
+    g.setTimeout = realSet; g.clearTimeout = realClear; Date.now = realNow; performance.now = realPerf;
   }
   assert(fails.length === 0, `seeds with violations: ${fails.join(", ")}`);
 });
