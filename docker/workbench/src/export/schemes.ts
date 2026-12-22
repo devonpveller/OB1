@@ -70,21 +70,38 @@ export function noAttrEnd(s: string, { caption = false, runsOn = false }): strin
   return guard ? s.slice(0, at + 1) + WJ + s.slice(at + 1) : s;
 }
 
-// A `<` that a reader could take as the start of a tag, a closing tag, a comment, a declaration, a processing
-// instruction or (with `autolinks`: maths, where no link was meant) an autolink, with `mark` put after it (round
-// 4: a reader WITHOUT maths - commonmark, the base of most viewers - reads `$a<b onclick="x">$` as text and a
-// live tag). A tag needs its name followed by a
-// space, `/` or `>`, and later a `>` or, where it would run on past this string, an open quote; so `a<b`,
-// `a<b, c>d` and `x<y z` are left alone. One pass: the last `>` or quote is found once.
-const TAG_OPEN = "(?=[/!?])|(?=[A-Za-z][A-Za-z0-9-]*[\\s/>])";
-const TAG_OPENS = new RegExp(`<(?:${TAG_OPEN})`, "g");
-const TAG_OR_LINK_OPENS = new RegExp(`<(?:${TAG_OPEN}|(?=[A-Za-z0-9][^\\s<>:@]*[:@][^\\s<>]*>))`, "g");
-export function noTagOpen(s: string, mark: string, autolinks = false): string {
+// Where a reader WITHOUT maths (commonmark, the base of most viewers) takes a `<` in the maths' source for markup
+// (round 4: `$a<b onclick="x">$` is text and a live tag to it): `mark` goes after that `<`, and only there. The
+// forms are CommonMark's own (measured: md_readback_test.ts RB-23):
+//   - a whole tag, closing tag, comment, processing instruction, declaration or CDATA section;
+//   - a tag cut off inside a quoted value (`$a<b x="$ .. `: it closes later in the paragraph, if at all);
+//   - at the start of a line, what opens an HTML block, closed or not;
+//   - an autolink whose target `unsafe` refuses.
+// Anything else (`a<b`, `a<b, c>d`, `x<y z`, `n<!m`) keeps its bytes.
+const ATTR = "(?:\\s+[A-Za-z_:][\\w.:-]*(?:\\s*=\\s*(?:[^\\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)";
+const MARKUP = new RegExp(`<(?:[A-Za-z][A-Za-z0-9-]*${ATTR}*\\s*/?>|/[A-Za-z][A-Za-z0-9-]*\\s*>|!--[^]*?-->|\\?[^]*?\\?>|![A-Za-z]+\\s[^>]*>|!\\[CDATA\\[[^]*?\\]\\]>` +
+  `|[A-Za-z][A-Za-z0-9-]*${ATTR}*\\s+[A-Za-z_:][\\w.:-]*\\s*=\\s*(?:"[^"]*|'[^']*)$)`, "y");
+const HTML_BLOCK = new RegExp("<(?:(?:script|pre|style|textarea)(?:\\s|>)|!--|\\?|![A-Za-z]|!\\[CDATA\\[|/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|" +
+  "h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\\s|/?>))", "iy");
+const AUTOLINK = /<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>/y;
+export function spaceTags(s: string, display: boolean, unsafe: (target: string) => boolean): string {
   if (!s.includes("<")) return s;
-  const last = Math.max(s.lastIndexOf(">"), s.lastIndexOf('"'), s.lastIndexOf("'"));
-  return s.replace(autolinks ? TAG_OR_LINK_OPENS : TAG_OPENS, (m, at) =>
-    /[/!?]/.test(s[at + 1]) || at < last ? m + mark : m);
+  const last = Math.max(s.lastIndexOf(">"), s.lastIndexOf('"'), s.lastIndexOf("'")); // no whole or cut-off form begins after it
+  const next = s + (display ? "\n" : "$"); // what stands after it in the file
+  const at = (re: RegExp, i: number, t = s) => (re.lastIndex = i, re.exec(t));
+  return s.replace(/</g, (m, i) => {
+    const line = s.slice(s.lastIndexOf("\n", i) + 1, i), starts = /^ {0,3}$/.test(line) && (display || s.lastIndexOf("\n", i) >= 0);
+    if (starts && at(HTML_BLOCK, i, next)) return "< ";
+    if (i >= last) return m;
+    const link = at(AUTOLINK, i);
+    return at(MARKUP, i) || (link && unsafe(link[1])) ? "< " : m;
+  });
 }
+
+// The same for TEXT, where every reader of the four sees `\<` as an escape but in one place: a bare address, which
+// gfm makes a link that takes in the backslash. A joiner goes after a `<` there that would open a tag.
+export const noTagInAddress = (s: string) =>
+  s.includes("<") ? s.replace(/((?::\/\/|www\.|@|mailto:|xmpp:)[^\s<]*)<(?=[A-Za-z\/!?])/gi, "$1<" + WJ) : s;
 
 // A CSL string keeps citeproc's own tags (csl.ts), and a tag that prints nothing (`<span class="nocase">`)
 // joins its neighbours when the reference is written: the two guards look through tags. A `{` that ends a

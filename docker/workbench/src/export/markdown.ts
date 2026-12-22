@@ -46,7 +46,7 @@ import { gfmTableFromMarkdown, gfmTableToMarkdown } from "mdast-util-gfm-table";
 import { gfmTaskListItemFromMarkdown, gfmTaskListItemToMarkdown } from "mdast-util-gfm-task-list-item";
 import { math } from "micromark-extension-math";
 import { mathFromMarkdown, mathToMarkdown } from "mdast-util-math";
-import { defang, noAttrEnd, noAttrOpen, noColonRuns, noTagOpen, UNSAFE_SCHEME_TEXT } from "./schemes.ts";
+import { defang, noAttrEnd, noAttrOpen, noColonRuns, noTagInAddress, spaceTags, UNSAFE_SCHEME_TEXT } from "./schemes.ts";
 import { decodeEntities } from "./credentials.ts";
 import { LANG, normaliseTarget, readTarget, safeTarget } from "./targets.ts";
 
@@ -120,17 +120,13 @@ export const normaliseLineBreaks = (s: string) => s.replace(/\r(?!\n)/g, "\n");
 // nodes are resolved (cleanChildren joinText); it changes nothing the second time where nothing joined.
 // A lone CR here was written as an entity (`&#13;`; the note's own are LF by now): pandoc's reader deletes it,
 // so it is deleted first, or what stood on its two sides would join after the guards.
-// `<` is written `\<`, which every CommonMark reader takes as text; the old dialects (markdown_strict,
-// markdown_phpextra) know no such escape, so the joiner goes after a `<` that would open a tag for them.
-export const textSafe = (s: string) => noTagOpen(noAttrOpen(noColonRuns(defang(s.replace(/\r(?!\n)/g, "")))), "\u2060");
+export const textSafe = (s: string) => noTagInAddress(noAttrOpen(noColonRuns(defang(s.replace(/\r(?!\n)/g, "")))));
 
-// Maths, for a reader that has none and reads its source as text (round 4): a SPACE after a `<` that would open
-// a tag, and between `]` and `(` where they would make a link to a target the export refuses. TeX ignores both
-// in maths mode; inside `\text{..}` the space is printed. A backtick is written as the quote TeX prints for it
-// (U+2018): to such a reader it opens a code span that ends at the NEXT code span's first backtick, and what
-// that code holds is then text and tags. Maths no reader takes for markup keeps its bytes.
-export const mathSafe = (s: string) =>
-  noTagOpen(defang(s), " ", true).replaceAll("`", "‘").replace(/\]\((?=\s*([^()\s]*))/g, (m, target) => safeTarget(target) ? m : "] (");
+// Maths, for a reader that has none and reads its source as text (round 4): a SPACE after a `<` it would take for
+// markup (schemes.ts spaceTags), and between `]` and `(` where they would make a link to a target the export
+// refuses. TeX ignores both in maths mode; inside `\text{..}` the space is printed. (A backtick: quoteTicks.)
+export const mathSafe = (s: string, display: boolean) =>
+  spaceTags(defang(s), display, (t) => !safeTarget(t)).replace(/\]\((?=\s*([^()\s]*))/g, (m, target) => safeTarget(target) ? m : "] (");
 
 // ── attribute blocks ───────────────────────────────────────────────────────────────────────────
 // `{...}` from the brace to its matching close (quotes respected); the index after it, or -1.
@@ -318,29 +314,50 @@ export function htmlText(html: string): string {
 const toText = (n: MdNode): string =>
   n.type === "text" || n.type === "inlineCode" || n.type === "inlineMath" ? n.value ?? "" : n.type === "image" ? n.alt ?? "" : (n.children ?? []).map(toText).join("");
 
-// gfm makes a link of a bare address, and the link takes in everything up to the next space or `<`: the backslash
-// that escaped a character, and the backtick that opened a code span, whose code is then read as text and TAGS
-// (and its closing backtick opens the next one). The first is met by the guards on text (textSafe: a `<` that
-// would open a tag is followed by a joiner, escaped or not). The second here: in a block where some code span
-// holds anything a reader would act on, one that directly follows an address has a space put before it.
+// Two things put a reader one backtick out of step, so that what stands IN a later code span is text and TAGS to it:
+//   - gfm makes a link of a bare address, and the link takes in everything up to the next space or `<`, the backtick
+//     that opens a code span among it: a space is put before a span that directly follows an address;
+//   - to commonmark, which has no maths, a backtick in maths opens a span that ends at the next one's first
+//     backtick: it is written as the quote TeX prints for it (U+2018). `\`` is TeX's grave accent and an escape to
+//     every reader: never changed.
+// Both only where a code span at or after that place, in what such a reader takes for one paragraph (a table is
+// one to it), holds anything it would act on; and a backtick only where a run of as many follows in such a span or
+// its delimiters (runs of different lengths never pair).
 const ADDRESS = /:\/\/|www\.|@|mailto:|xmpp:/i;
-function separateAddresses(block: MdNode) {
-  const spans: { parent: MdNode; node: MdNode; after: boolean }[] = [];
-  let acts = false, word = ""; // the word so far, across every inline node, since the last space
+const acts = (code: MdNode) => /[<\[]/.test(code.value ?? "");
+const runs = (s: string) => (s.match(/`+/g) ?? []).map((x) => x.length);
+// the runs of a span as the writer writes it: its own, and a delimiter one longer than the longest
+const written = (code: string) => [...runs(code), Math.max(0, ...runs(code)) + 1];
+const quoteTicks = (s: string, lengths: Set<number>) => s.replace(/\\[^]|`+/g, (m) => m[0] === "`" && lengths.has(m.length) ? "‘".repeat(m.length) : m);
+function keepStep(block: MdNode) {
+  const seen: { parent: MdNode; node: MdNode; joined: boolean }[] = [];
+  let word = ""; // the word so far, across every inline node, since the last space
   const walk = (n: MdNode) => {
     for (const k of n.children ?? []) {
+      if (k.type === "tableCell") word = "";
       if (k.type === "inlineCode") {
-        spans.push({ parent: n, node: k, after: ADDRESS.test(word) });
-        if (/[<\[]/.test(k.value ?? "")) acts = true;
+        seen.push({ parent: n, node: k, joined: ADDRESS.test(word) });
         word = "";
+      } else if (k.type === "inlineMath") {
+        seen.push({ parent: n, node: k, joined: false });
+        word = (word + k.value).split(/\s/).pop()!;
       } else if (k.type === "break") word = "";
       else if (k.children) walk(k);
       else word = (word + (k.value ?? k.alt ?? "")).split(/\s/).pop()!;
     }
   };
   walk(block);
-  if (!acts) return;
-  for (const s of spans) if (s.after) s.parent.children!.splice(s.parent.children!.indexOf(s.node), 0, { type: "text", value: " " });
+  let later = false; // a span that acts, from here to the block's end
+  const lengths = new Set<number>(); // the runs of backticks written in the spans after this place
+  for (const x of seen.reverse()) {
+    if (x.node.type === "inlineCode") {
+      later = later || acts(x.node);
+      for (const k of written(x.node.value ?? "")) lengths.add(k);
+    }
+    if (!later) continue;
+    if (x.node.type === "inlineMath") x.node.value = quoteTicks(x.node.value!, lengths);
+    else if (x.joined) x.parent.children!.splice(x.parent.children!.indexOf(x.node), 0, { type: "text", value: " " });
+  }
 }
 
 // Clean the parsed note. `src` is the exact string that was parsed (positions index it), `links`
@@ -413,12 +430,12 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
         if (n.meta || (n.lang && !LANG.test(n.lang))) dropped.attributes++;
         return [{ type: "code", lang: n.lang && LANG.test(n.lang) ? n.lang : null, meta: null, value: defang(restore(n.value ?? "")) }];
       case "inlineMath":
-        if (inlineMathOk(n)) return [{ type: "inlineMath", value: mathSafe(restore(n.value ?? "")) }];
+        if (inlineMathOk(n)) return [{ type: "inlineMath", value: mathSafe(restore(n.value ?? ""), false) }];
         return textNodes(src.slice(n.position.start.offset, n.position.end.offset));
       case "math": {
         const v = defang(restore(n.value ?? ""));
         if (v.includes("$$") || /\n\s*\n/.test(v) || !v.trim()) return [{ type: "code", lang: null, meta: null, value: v }];
-        return [{ type: "math", meta: null, value: mathSafe(v) }];
+        return [{ type: "math", meta: null, value: mathSafe(v, true) }];
       }
       case "image":
       case "imageReference": {
@@ -531,11 +548,11 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
   };
 
   const root: MdNode = { type: "root", children: cleanChildren(tree) };
-  const separate = (n: MdNode) => {
-    if (n.type === "paragraph" || n.type === "heading" || n.type === "tableCell") separateAddresses(n);
-    else for (const k of n.children ?? []) separate(k);
+  const steps = (n: MdNode) => {
+    if (["paragraph", "heading", "table"].includes(n.type)) keepStep(n);
+    else for (const k of n.children ?? []) steps(k);
   };
-  separate(root);
+  steps(root);
   // every string the PDF will draw
   const gather = (n: MdNode) => {
     for (const v of [n.value, n.alt, n.title]) if (typeof v === "string" && v) text.push(v);

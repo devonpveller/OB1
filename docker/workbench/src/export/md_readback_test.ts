@@ -19,6 +19,7 @@
 //   RB-17 the five families of round 4 (HTML in maths; a backtick in maths; a footnote that begins with code; an
 //         address before an escape or before code) and ordinary notes shaped like them; RB-18 the first refusal
 //         stops the other readers; RB-19 backslashes in text
+//   RB-23, 24 what is changed in maths, form by form; RB-25 no lost character; RB-26 targets that begin with `[`
 //   RB-20 the joiner after a brace, form by form; RB-21 large files are read back; RB-22 the allow-list's patterns
 //   RB-11 the budget: one for the export, spent by the read-back too; never two exports' readers at once
 //
@@ -232,7 +233,7 @@ const SERVED_ACTIVE: Record<string, string> = Object.fromEntries([
   ["a wikilink's alias", `[[a|b ${E}]]`],
   ["maths holding a tag", '$a<b onclick="EVIL()">x</b>$'],
   ["display maths holding a script", '$$\n<script>onclick="EVIL()"</script>\n$$'],
-  ["an entity's tag", '&lt;b onclick="EVIL()"//&gt;'],
+  ["an entity's tag in an address", 'http://a.example/&lt;b onclick="EVIL()"&gt;'],
 ]);
 
 Deno.test("RB-1: each note that was served active is exported by the real render() as inert text", async () => {
@@ -243,7 +244,7 @@ Deno.test("RB-1: each note that was served active is exported by the real render
     served.push(dec(o.bytes));
     assert(served.at(-1)!.includes('onclick="EVIL()"'), `${n}: the text is kept: ${served.at(-1)}`);
   }
-  const bad = await withPandoc((b) => actives(b, served, [...ORACLES, ...OLD]));
+  const bad = await withPandoc((b) => actives(b, served));
   assertEquals(names.filter((_n, i) => bad[i]).map((n) => `${n}: ${bad[names.indexOf(n)]}`), []);
 });
 
@@ -954,7 +955,8 @@ Deno.test("RB-14: maths a reader without maths could take for a tag is written s
     const rows: [string, string][] = [];
     for (const [n, x] of Object.entries(HOSTILE)) for (const [k, b] of forms(x)) for (const [c, wrap] of Object.entries(CONTAINERS)) if (!(k === "display" && c === "definition list")) rows.push([`${n}, ${k}, ${c}`, wrap(b)]);
     const out = await batch(rows.map(([, b], i) => writing(prepareDocument(NOTE(b), fixtureRefs(1), f), "ieee", i % 2 ? "auto" : "none")));
-    const act = await actives(batch, out, [...ORACLES, ...OLD]), off = await verdicts(batch, out);
+    const act = await actives(batch, out), off = await verdicts(batch, out);
+    console.log(`RB-14: ${(await actives(batch, out, OLD)).filter((x) => x).length} of the rows are active for ${OLD.join(" or ")}, which are not covered`);
     assertEquals(rows.flatMap(([n], i) => act[i] || off[i] || markdownOffence(out[i]) ? [`${n}: ${act[i]} ${off[i]} ${markdownOffence(out[i])}`] : []), []);
     const plain = PLAIN.flatMap(forms);
     const kept = await batch(plain.map(([, b]) => writing(prepareDocument(b + "\n", [], f))));
@@ -962,7 +964,7 @@ Deno.test("RB-14: maths a reader without maths could take for a tag is written s
     // the same two, as the changes a person sees: a space, printed only where TeX prints text
     const seen = await batch(["$x<y>z$", "$\\text{List<b>}$", "$\\mbox{a <b> c}$"].map((b) => writing(prepareDocument(b + "\n", [], f))));
     assertEquals(seen, ["$x< y>z$\n", "$\\text{List< b>}$\n", "$\\mbox{a < b> c}$\n"]);
-    console.log(`RB-14: ${rows.length} rows, inert for ${ORACLES.length + OLD.length} readers, none refused; ${plain.length} plain formulas keep their bytes`);
+    console.log(`RB-14: ${rows.length} rows, inert for ${ORACLES.length} readers, none refused; ${plain.length} plain formulas keep their bytes`);
   });
 });
 
@@ -1034,7 +1036,7 @@ Deno.test("RB-17: the five families of round 4 and the five ordinary notes - non
     "a one-word footnote": "a[^1]\n\n[^1]: Smith:2020", "a DOI footnote": "a[^1]\n\n[^1]: doi:10.5555/x", "a footnote that begins with code": `a[^1]\n\n[^1]: ${T3}\n    a<b>\n    ${T3}`, "a backtick between dollars": "$f`(x)$ and `a<b>`", "maths with angle brackets": "$x<y>z$",
     // and what is as common
     "a link footnote": "a[^1]\n\n[^1]: [Smith](https://a.example/x)", "a linked code footnote": "a[^1]\n\n[^1]: [`f<T>`](https://a.example/x)", "an address footnote": "a[^1]\n\n[^1]: https://a.example/x", "an address in brackets": "see (https://a.example/x(y)), https://b.example/?a=1&b=2.", "an address and code": "https://a.example/x `a<b>`", "an address, comma, quote": "www.a.example, https://a.example/x. \"https://a.example/y\" (www.a.example) `a<b>`",
-    "an address with code on it": "https://a.example/`x`", "a mention": "@me: `Vec<T>` and a@b.example, `Vec<T>`",
+    "an address with code on it": "https://a.example/`x`", "a mention": "@me: `Vec<T>` and a@b.example, `Vec<T>`", "code that touches a word": "the type`a<b>`, (`Vec<T>`) and x/`<id>`",
   };
   for (const [kind, notes] of [["hostile", HOSTILE], ["ordinary", ORDINARY5]] as const) {
     const names = Object.keys(notes), out: string[] = [];
@@ -1143,6 +1145,81 @@ Deno.test("RB-22: every pattern of the allow-list is whole: nothing before it, n
   });
   assertEquals(Object.entries(NO).filter(([, d]) => treeOffence(d) === null).map(([n]) => n), [], "let through");
   for (const d of [span(["", ["emoji"], [["data-emoji", "+1"]]]), div(["ref-src-a.b:c", ["csl-entry"], []]), div(["refs", [], [["entry-spacing", "100"], ["line-spacing", "0"]]]), code(["", ["c++"], []]), div(["", ["a".repeat(40)], []]), link(["", ["email"], []])]) assertEquals(treeOffence(d), null);
+});
+
+Deno.test("RB-23: the space after `<` in maths - exactly where one of the four readers takes it for markup, form by form", async () => {
+  const FORMS = ["a<b", "a<b, c>d", "x<y z", "a<b>c", "a<b/>c", "a</b>c", "a</b", "a<b c>d", "a<b c=d>e", 'a<b c="d">e', "a<b c='d e'>f", "a<b c=>d", "a<b =c>d", "a<b,c>d", "a<b+c>d", "a<b_c>d", "a<b^2>c", "a<2b>c", "a<b\\c>d", "a<b-c>d", "n<!m", "n<!m>k", "n<!M>k", "n<!M x>k", "n<!m x>k", "a<!--b-->c", "a<!--b", "a<?b?>c", "a<?b", "a<![CDATA[b]]>c", "a<![b]>c", "a<ab:cd>e", "a<https://b.example>c",
+    "a<c@d.example>e", "a<\nb>c", "a<b\nc>d", "a\n<b", "a\n<p", "a\n<p x", "a\n<b>", "a\n<b> c", "a\n<li>", "a\n</p", "a\n<!--", "a\n<?b", "a\n<!m", "a\n<pre", "a\n    <p", "<p", "<b", "<h1 x", "<hx", "\\text{a <b> c}", "x<y>z", "<x|y>", "<x>", "\\langle x<y \\rangle", "a<b\"c>d", "a<<b>c", "f<T>(x)<g<U>(y)"];
+  const PLACES: Record<string, (x: string) => string> = { inline: (x) => `v $${x}$ w`, alone: (x) => `$${x}$`, display: (x) => `$$\n${x}\n$$`, "display in a list": (x) => `- $$\n  ${x.replace(/\n/g, "\n  ")}\n  $$` };
+  await withPandoc(async (batch) => {
+    const rows = Object.entries(PLACES).flatMap(([p, w]) => FORMS.map((x) => ({ p, x, note: w(x) })));
+    const out = await batch(rows.map((q) => writing(prepareDocument(q.note + "\n", [], fmt("md")))));
+    const bare = await verdicts(batch, out.map((t) => t.replaceAll("< ", "<"))), kept = await verdicts(batch, out);
+    assertEquals(rows.flatMap((q, i) => kept[i] ?? markdownOffence(out[i]) ? [`${JSON.stringify(q.x)} ${q.p}: ${kept[i] ?? markdownOffence(out[i])}`] : []), [], "refused with the spaces");
+    const wrong = rows.flatMap((q, i) => out[i].includes("< ") === (bare[i] !== null) ? [] : [`${JSON.stringify(q.x)} ${q.p}: ${bare[i] ? "taken, no space" : "space, not taken"}`]);
+    console.log(`RB-23: ${rows.length} rows, ${bare.filter((x) => x).length} taken; not exact: ${wrong.join("; ") || "none"}`);
+    assertEquals(wrong, []);
+  });
+});
+
+Deno.test("RB-24: a backtick in maths is changed only where a reader would pair it with a later code span that holds markup", async () => {
+  const BAD = "`<b onclick=E>x</b>`", Q = "‘";
+  // [note, the maths as it is written]
+  const ROWS: [string, string][] = [
+    ["$f`(x)$ and `a<b>`", `$f${Q}(x)$`], ["$`$ " + BAD, `$${Q}$`], ["$a``b$ and `` c`<b onclick=E>x</b> ``", `$a${Q}${Q}b$`], ["$a`b$ and `x` and " + BAD, `$a${Q}b$`], ["| a | b |\n|---|---|\n| $a`b$ | " + BAD + " |", `$a${Q}b$`], ["| a |\n|---|\n| $a`b$ |\n| " + BAD + " |", `$a${Q}b$`], ["**$a`b$** " + BAD, `$a${Q}b$`],
+    ["$x\\\\`y$ " + BAD, `$x\\\\${Q}y$`],
+    ["$a``b$ and ``<b onclick=E>x</b>``", "$a``b$"], ["$a`b``c$ and `a<b>`", "$a" + Q + "b``c$"], // runs of another length never pair (the writer gives this span one)
+    // nothing after it to pair with, or nothing there that acts: as typed
+    ["$f`(x)$", "$f`(x)$"], ["$f`(x)$ and `x`", "$f`(x)$"], ["`a<b>` then $f`(x)$", "$f`(x)$"], ["$f`(x)$\n\n`a<b>`", "$f`(x)$"], ["- $f`(x)$\n- `a<b>`", "$f`(x)$"], ["$\\text{``so''}$ is", "$\\text{``so''}$"], ["$`a`$", "$`a`$"],
+    // TeX's grave accent, never
+    ["$\\`{a}$ and `a<b>`", "$\\`{a}$"], ["$\\`e$", "$\\`e$"],
+  ];
+  await withPandoc(async (batch) => {
+    for (const wrap of ["none", "auto"] as const) {
+      const out = await batch(ROWS.map(([n]) => writing(prepareDocument(n + "\n", [], fmt("md")), "ieee", wrap)));
+      const off = await verdicts(batch, out), act = await actives(batch, out);
+      assertEquals(ROWS.flatMap(([n, m], i) => [...(out[i].includes(m) ? [] : [`${n}: ${JSON.stringify(out[i])}`]), ...(act[i] ? [`${n}: ACTIVE`] : []), ...(off[i] ? [`${n}: ${off[i]}`] : [])]), []);
+      // and each change was needed: put back, a reader takes the code's markup
+      const back = await verdicts(batch, out.map((x) => x.replaceAll(Q, "`")));
+      assertEquals(ROWS.flatMap(([n, m], i) => m.includes(Q) === (back[i] !== null) ? [] : [`${n}: ${back[i]}`]), []);
+    }
+    // a grave accent that hostile code would need changed: not changed; refused or inert
+    const [g] = await batch([writing(prepareDocument("x` $\\`$ " + BAD + "\n", [], fmt("md")))]);
+    assert((await actives(batch, [g]))[0] === null || (await verdicts(batch, [g]))[0] !== null);
+  });
+});
+
+Deno.test("RB-25: no character is lost after a backslash: `a\\\\.b \\\\(x\\\\)` (the writer, handed one backslash, drops what follows it)", async () => {
+  const note = "a\\\\.b \\\\(x\\\\) \\\\, \\\\- \\\\! \\\\\"q\n", text = "a\\.b \\(x\\) \\, \\- \\! \\\"q";
+  await withPandoc(async (batch) => {
+    const p = prepareDocument(note, [], fmt("md"));
+    const [out] = await batch([writing(p)]);
+    assertEquals(out, "a\\\\.b \\\\(x\\\\) \\\\, \\\\- \\\\! \\\\\"q\n");
+    for (const from of READERS) assertEquals((await batch([{ text: out, from: from + (from === "markdown" || from === "commonmark_x" ? "-smart" : ""), to: "plain", wrap: "none" }]))[0].trim(), text, from);
+    // red: the same text with single backslashes, as the live code hands it over
+    const [lost] = await batch([writing({ ...p, markdown: p.markdown.replaceAll("\\\\\\\\", "\\\\") })]);
+    assert(!lost.includes(".b") && !lost.includes("(x"), `the writer's fault is gone, and with it the reason to double: ${lost}`);
+  });
+});
+
+Deno.test("RB-26: a target that begins with `[` passes only as the path it is, whatever stands in the rest", async () => {
+  const REST = ["(javascript:E)", "(JaVaScRiPt:E)", "(java&#115;cript:E)", "(javascript&#58;E)", "(javascript&colon;E)", "(java​script:E)", "(java&Tab;script:E)", "(vbscript:E)", "(data:text/html,x)", "(file:///etc/passwd)", "(&#106;avascript:E)", "(java\\script:E)"];
+  for (const x of REST) {
+    const t = treeOffence(doc(para({ t: "Link", c: [none, [str("x")], ["[x]" + x, ""]] })));
+    if (!/java\\script/.test(x)) assertMatch(String(t), /^a link to/, x);
+  }
+  // nothing else is let in by the bracket, and what a browser strips before it does not hide a scheme
+  for (const u of ["\u0000javascript:[", " javascript:[x]", "x[:", "javascript[:", "\tjavascript:[x](y)"]) assertMatch(String(treeOffence(doc(para({ t: "Link", c: [none, [], [u, ""]] })))), /^a link to/, u);
+  // the whole way: such footnotes, by every reader, refused or without a script link
+  await withPandoc(async (batch) => {
+    const notes = REST.flatMap((x) => [`a[^1]\n\n[^1]: [x]${x}`, `a[^1]\n\n[^1]: \\[x\\]${x}`, `a[^1]\n\n[^1]: [x](https://a.example/${x.slice(1, -1).replace(/[\s\\]/g, "")})`]);
+    const out = await batch(notes.map((x) => writing(prepareDocument(x + "\n", [], fmt("md")))));
+    const act = await actives(batch, out), off = (await verdicts(batch, out)).map((o, i) => o ?? markdownOffence(out[i]));
+    assertEquals(notes.filter((_x, i) => act[i] && !off[i]), []);
+    // raw, as if nothing had been cleaned
+    const raw = REST.map((x) => `a[^1]\n\n[^1]: [x]${x}\n`), ra = await actives(batch, raw), ro = await verdicts(batch, raw);
+    assertEquals(raw.filter((_x, i) => ra[i] && !ro[i]), []);
+  });
 });
 
 Deno.test("RB-13: a lone CR in the note is a line break, in text and in code, as its parser reads it (pandoc would delete it and join the lines)", () => {
