@@ -490,7 +490,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
           )}
 
           <section aria-labelledby="rev-h-parts" className="rev-sec">
-            <h2 id="rev-h-parts" className="rev-h rev-lab">Inline diff {basedOn && <span className="meta" data-testid="rev-basedon">{basedOn}</span>}<span className="meta">Choose Accept, Reject or Send back for each part. Send back asks for a comment.</span></h2>
+            <h2 id="rev-h-parts" className="rev-h rev-lab">Inline diff {basedOn && <span className="meta" data-testid="rev-basedon">{basedOn}</span>}<span className="meta rev-hint" data-testid="rev-hint">Choose Accept, Reject or Send back for each part. Send back asks for a comment and keeps it with that part for whoever proposed the change.</span></h2>
             {change.partsList.length === 0 && <p className="meta" data-testid="rev-no-parts">This change has no parts, so there is nothing to decide.</p>}
             <ol className="rev-parts" data-testid="rev-parts">
               {change.partsList.map((p, vi) => {
@@ -502,7 +502,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
                       <strong className="rev-pn">Part {p.index + 1}</strong>
                       <span className="rev-where" data-testid="rev-where" title={v.whereFull}>{v.where}</span>
                       <span className="meta rev-what" data-testid="rev-what">{v.what}</span>
-                      <span className={"pill " + (p.decision === "accepted" ? "run" : "")} data-testid="rev-decision">{p.decision === "sent_back" ? "sent back" : p.decision}</span>
+                      <span className="rev-sr" data-testid="rev-decision">{"Decision: " + (p.decision === "sent_back" ? "sent back" : p.decision)}</span>
                       {open && p.fit === "no_longer_fits" && <span className="pill" data-testid="rev-nofit">no longer fits the document</span>}
                       {open && (
                         <div className="rev-seg" role="group" aria-label={`Decision for ${partName(p)}`}>

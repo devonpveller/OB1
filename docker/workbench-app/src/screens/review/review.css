@@ -100,8 +100,10 @@
 .rev .rev-hunk .rev-comment .meta { flex: 0 1 auto; }
 /* the space that starts an inserted or struck sentence (it separated it from the one before) takes no room, so the first letter lines up */
 .rev .rev-lead { display: inline-block; width: 0; overflow: hidden; white-space: pre; vertical-align: top; }
-.rev .rev-lab { font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.rev .rev-parts { gap: 12px; }
+.rev .rev-lab { gap: 2px 10px; font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .rev .rev-lab .meta { font-family: var(--font-sans); font-size: 12px; letter-spacing: 0; text-transform: none; }
+.rev .rev-lab .rev-hint { margin-left: auto; text-align: right; }
 /* the head's items never shrink to a sliver (at 400 px "rewords" was squeezed to 22 px and broke letter by letter): they wrap onto the next line instead,
    and one longer than the card is held to the card's width and wraps inside itself */
 .rev .rev-hhead > * { flex: 0 0 auto; max-width: 100%; }

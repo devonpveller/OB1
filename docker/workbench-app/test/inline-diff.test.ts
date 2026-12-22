@@ -75,33 +75,29 @@ describe("where and what, for the shapes the server makes", () => {
   });
   it("a part inside a list: where says list, what counts list items", () => {
     const { views: v } = views(DOC, swap("- second item", "- second item\n- third item"));
-    expect(v[0].kind).toBe("list");
     expect(v[0].where).toBe("§ Power and cooling · list");
     expect(v[0].what).toBe("adds a list item");
   });
   it("a table row", () => {
     const { views: v } = views(DOC, swap("| A | 8 |", "| A | 12 |"));
-    expect(v[0].kind).toBe("table");
     expect(v[0].where).toBe("§ Power and cooling · table");
-    expect(v[0].what).toBe("edits a table row");
+    expect(v[0].what).toBe("edits a table");
   });
   it("a heading", () => {
     const { views: v } = views(DOC, swap("## Focus", "## Focus and scope"));
-    expect(v[0].kind).toBe("heading");
     expect(v[0].what).toBe("edits a heading");
   });
   it("code: a '# line' inside a fence is code, not a heading, when the document is known", () => {
     const { views: v } = views(DOC, swap("code line", "changed code line"));
-    expect(v[0].kind).toBe("code");
     expect(v[0].where).toBe("§ Power and cooling · code block");
-    expect(v[0].what).toBe("edits a line of code");
+    expect(v[0].what).toBe("edits a code block");
     const { views: w } = views(DOC, swap("# not a heading", "# still not"));
-    expect(w[0].kind).toBe("code");
+    expect(w[0].where).toBe("§ Power and cooling · code block");   // a "# line" in a fence is not a heading
+    expect(w[0].what).toBe("edits a code block");
   });
   it("front matter", () => {
     const { views: v } = views(DOC, swap('title: "Upgrading the CPU"', 'title: "Upgrading the CPU, now"'));
     expect(v[0].where).toMatch(/^Front matter/);
-    expect(v[0].kind).toBe("front");
   });
   it("several edits in one sentence are one reword", () => {
     const { views: v } = views(DOC, swap("The 10980XE draws far more than the 7820X under all-core load [3].", "The 10980XE draws far less than the 7820X under light load [3]."));
@@ -138,16 +134,16 @@ describe("where and what, for the shapes the server makes", () => {
     const { views: w } = views(DOC, swap("The 10980XE draws far more", "The 10980XE draws less"));
     expect(w[0].before).toBe("Power and cooling");
   });
-  it("without the document's text it still names the heading it can see, and the line", () => {
+  it("without the document's text nothing about blocks is certain: a heading in the context is NOT the section (it may sit in a fence or a comment), the label is the plain one", () => {
     const { views: v } = views(DOC, swap("far more than the 7820X under all-core load [3].", "about 165 W more [3][4]."), false);
-    expect(v[0].where).toBe("§ Power and cooling · near line 8");
-    expect(v[0].what).toBe("rewords, adds a cite");
+    expect(v[0].where).toBe("near line 8");
+    expect(v[0].what).toBe("changes the text");
   });
   it("a heading not in sight gives 'near line N', never a guess", () => {
     const parts = [P({ line: 120, oldText: "A line.\n", newText: "A new line.\n", before: "x\ny\nz\n", after: "p\nq\nr\n" })];
     const v = describePart(parts[0], knownOf(parts, null));
     expect(v.where).toBe("near line 120");
-    expect(v.what).toBe("rewords");
+    expect(v.what).toBe("changes the text");
   });
   it("the plain fallback when no phrase fits", () => {
     const v = describePart(P({ oldText: "same\n", newText: "same\n", before: "a\n", after: "b\n" }), knownOf([], null));
@@ -261,5 +257,43 @@ describe("the splitter copy is the server's splitter", () => {
   const server = resolve(__dirname, "../../workbench/src/documents/changes_hunks.ts");
   it.skipIf(!existsSync(server))("byte for byte", () => {
     expect(readFileSync(resolve(__dirname, "support/changes_hunks.ts"), "utf8")).toBe(readFileSync(server, "utf8"));
+  });
+});
+
+// ── round 3 (T6, T7, T10 and the lead flags) ──
+describe("baseOf checks the whole of every part's surroundings (T6, T7)", () => {
+  const body = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", ""].join("\n");
+  const parts = partsOf(body, body.replace("a5", "A5"));
+  it("accepts the base; refuses a context after the part that disagrees (T6)", () => {
+    expect(baseOf(parts, body)).not.toBeNull();
+    const bad = parts.map((p) => ({ ...p, after: "a6\nXX\na8\n" }));
+    expect(baseOf(bad, body)).toBeNull();
+  });
+  it("refuses a short context that is not the start or the end of the text (T7)", () => {
+    const shortBefore = parts.map((p) => ({ ...p, before: "a4\n" }));      // the part is at line 5: one line before it cannot be "the start"
+    expect(baseOf(shortBefore, body)).toBeNull();
+    const shortAfter = parts.map((p) => ({ ...p, after: "a6\n" }));         // more text follows: one line after it cannot be "the end"
+    expect(baseOf(shortAfter, body)).toBeNull();
+  });
+});
+
+describe("the sentence before is the LAST sentence of the nearest line (T10)", () => {
+  it("two sentences on the line before: the second", () => {
+    const v = describePart(P({ line: 3, oldText: "x\n", newText: "y\n", before: "Intro line.\nFirst one. Second one.\n", after: "" }), knownOf([], null));
+    expect(v.before).toBe("Second one.");
+  });
+});
+
+describe("the leading-space flag is set only for a text that follows a sentence on the same line", () => {
+  it("a text at the start of a line never has it; the second sentence does", () => {
+    const first = describePart(P({ oldText: "", newText: "    - child\n" }), knownOf([], null));
+    const f = first.rows.find((r) => r.k === "chg")!;
+    expect(f.k === "chg" && f.leadIns).toBe(false);
+    const second = describePart(P({ oldText: "Hello there.\n", newText: "Hello there. More to say.\n" }), knownOf([], null));
+    const s = second.rows.find((r) => r.k === "chg")!;
+    expect(s.k === "chg" && s.leadIns).toBe(true);
+    const next = describePart(P({ oldText: "A.\nB.\n", newText: "A.\n  B.\n" }), knownOf([], null));
+    const n = next.rows.find((r) => r.k === "chg");
+    expect(n && n.k === "chg" && n.leadIns).toBe(false);     // an indented line: its spaces are indentation, drawn
   });
 });

@@ -7,50 +7,50 @@
 import type { PartView, Piece, Row, Seg } from "./inline-diff";
 import { isBlank, pieces } from "./inline-diff";
 
-// `lead`: the plain spaces that start the text take no room (they stay in the text), so the first letter lines up with the line above
+// `lead`: ONE plain space followed by a letter, standing between two sentences on a line, takes no room (it stays in the text), so the first letter
+// lines up with the one above. Never an indentation, a tab, two spaces or a line's first space (the row says so): whitespace that means something is drawn.
 function Text({ t, spaces, lead = false }: { t: string; spaces: boolean; lead?: boolean }) {
-  const m = lead && !spaces ? /^[ 	]+/.exec(t) : null;
-  if (m && m[0].length < t.length) return <><span className="rev-lead">{m[0]}</span><Text t={t.slice(m[0].length)} spaces={spaces} /></>;
+  if (lead && !spaces && /^ (?=\S)/.test(t)) return <><span className="rev-lead"> </span><Text t={t.slice(1)} spaces={spaces} /></>;
   const ps: Piece[] = pieces(t, spaces);
   return <>{ps.map((x, i) => (x.mark ? <span key={i} className="rev-vis" data-show={x.mark.show} title={x.mark.name} data-vis={x.mark.name}>{x.t}</span> : x.t))}</>;
 }
 
-function Segs({ segs, emph, ws }: { segs: Seg[]; emph: boolean; ws: boolean }) {
+function Segs({ segs, emph, lead }: { segs: Seg[]; emph: boolean; lead: boolean }) {
   return (
     <>
       {segs.map((s, i) => {
-        // a plain space or line break is drawn only where it IS the difference: a pair that differs in nothing else, or a text of nothing else
-        const spaces = s.diff && (ws || isBlank(s.t));
-        const inner = <Text t={s.t} spaces={spaces} lead={i === 0} />;
+        // a plain space or line break is drawn only where it IS the difference: a changed text of nothing else
+        const spaces = s.diff && isBlank(s.t);
+        const inner = <Text t={s.t} spaces={spaces} lead={lead && i === 0} />;
         return s.diff && emph ? <span key={i} className="rev-hot" data-hot="">{inner}</span> : <span key={i}>{inner}</span>;
       })}
     </>
   );
 }
 
-function Del({ segs, emph, ws }: { segs: Seg[]; emph: boolean; ws: boolean }) {
+function Del({ segs, emph, lead }: { segs: Seg[]; emph: boolean; lead: boolean }) {
   return (
     <del className="rev-idel" data-seg="del" data-testid="rev-del">
       <span className="rev-sr" data-aux="">Removed: </span><span className="rev-sign" aria-hidden="true" data-aux="">{"−"}</span>
-      <Segs segs={segs} emph={emph} ws={ws} />
+      <Segs segs={segs} emph={emph} lead={lead} />
     </del>
   );
 }
-function Ins({ segs, emph, ws }: { segs: Seg[]; emph: boolean; ws: boolean }) {
+function Ins({ segs, emph, lead }: { segs: Seg[]; emph: boolean; lead: boolean }) {
   return (
     <ins className="rev-iins" data-seg="ins" data-testid="rev-ins">
       <span className="rev-sr" data-aux="">Added: </span><span className="rev-sign" aria-hidden="true" data-aux="">+</span>
-      <Segs segs={segs} emph={emph} ws={ws} />
+      <Segs segs={segs} emph={emph} lead={lead} />
     </ins>
   );
 }
 
 function RowView({ r }: { r: Row }) {
-  if (r.k === "same") return <span className="rev-isame" data-seg="same" data-blank={isBlank(r.t) ? "" : undefined}><Text t={r.t} spaces={false} lead /></span>;
+  if (r.k === "same") return <span className="rev-isame" data-seg="same" data-blank={isBlank(r.t) ? "" : undefined}><Text t={r.t} spaces={false} lead={r.lead} /></span>;
   return (
     <>
-      {r.del && <Del segs={r.del} emph={r.emph} ws={r.ws} />}
-      {r.ins && <Ins segs={r.ins} emph={r.emph} ws={r.ws} />}
+      {r.del && <Del segs={r.del} emph={r.emph} lead={r.leadDel} />}
+      {r.ins && <Ins segs={r.ins} emph={r.emph} lead={r.leadIns} />}
     </>
   );
 }

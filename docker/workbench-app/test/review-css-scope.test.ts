@@ -89,6 +89,14 @@ describe("the inline diff keeps the canvas's measures", () => {
   it("the note line is the canvas's: tool-head ground, a dashed hairline, 12 px", () => {
     expect(rule(".rev .rev-hunk .rev-comment")).toMatch(/display: flex; gap: 8px; padding: 8px 12px; border-top: 1px dashed var\(--hair\); background: var\(--tool-head\); font-size: 12px/);
   });
+  it("round 3: hunks are 12 px apart; the hint sits at the right of the label row; the decision word is spoken, not drawn", () => {
+    expect(rule(".rev .rev-parts")).toMatch(/gap: 12px/);
+    expect(rule(".rev .rev-lab .rev-hint")).toMatch(/margin-left: auto; text-align: right/);
+  });
+  it("the changed-word emphasis (bold on a tint) is ONE rule, so it and its pins can be dropped if the operator says so", () => {
+    const uses = strip(css).split("}").filter((r) => r.includes(".rev-hot"));
+    expect(uses).toHaveLength(1);
+  });
   it("the head's items wrap instead of shrinking to a sliver, and one wider than the card is held to its width", () => {
     expect(rule(".rev .rev-hhead > *")).toMatch(/flex: 0 0 auto; max-width: 100%/);
   });

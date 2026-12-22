@@ -40,10 +40,28 @@ export function line(r: Rng): string {
   if (x < 0.97) return r.pick(SPACES) + sentence(r);
   return sentence(r) + r.pick(SPACES);
 }
+// multi-line shapes the tester's generator found (attempt 1): setext headings, fences of both kinds with the other kind inside, HTML comments holding a heading,
+// tables without outer pipes, nested lists, wrapped paragraphs, quotes, rules, indented code
+export function shape(r: Rng): string[] {
+  switch (r.int(12)) {
+    case 0: return ["Setext " + sentence(r).replace(/[.!?]+$/, ""), r.pick(["=====", "-----"])];
+    case 1: return ["```py", "# comment", "x = a[1] + a[2]", "```"];
+    case 2: return ["~~~~", "```", "## inside", "~~~", "~~~~"];
+    case 3: return ["<!--", "## in a comment", "-->"];
+    case 4: return ["a | b", "--- | ---", "1 | 2"];
+    case 5: return ["- " + sentence(r), "    - " + sentence(r), "  continued " + sentence(r)];
+    case 6: return [sentence(r), sentence(r), sentence(r)];   // one wrapped paragraph
+    case 7: return ["> " + sentence(r), "> > " + sentence(r)];
+    case 8: return ["---"];
+    case 9: return ["    indented code", "    more"];
+    case 10: return ["1. " + sentence(r), "2) " + sentence(r)];
+    default: return ["[1]: http://x.y", "[2](http://x.y) and `a[1]` and [3]."];
+  }
+}
 export function doc(r: Rng, lines = 4 + r.int(40)): string {
   const out: string[] = [];
   if (r.chance(0.3)) out.push("---", `title: ${JSON.stringify(sentence(r))}`, "---");
-  for (let i = 0; i < lines; i++) out.push(line(r));
+  for (let i = 0; i < lines; i++) { if (r.chance(0.3)) out.push("", ...shape(r), ""); else out.push(line(r)); }
   const eol = r.chance(0.1) ? "\r\n" : "\n";
   return out.join(eol) + (r.chance(0.9) ? eol : "");
 }

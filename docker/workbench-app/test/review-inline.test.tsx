@@ -3,7 +3,7 @@
 // colour, the document's words as TEXT never HTML, FIDELITY of what is displayed (a property over generated edits, in the DOM), the document read
 // that names where a part is (fast, slow, 4xx, 5xx, dropped, never answers, moved on), a part shown raw, and the buttons keyed per part.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { Review } from "../src/screens/review/Review";
 import { InlineDiff } from "../src/screens/review/InlineDiff";
 import { describePart, knownOf, baseOf, RAW_LIMIT } from "../src/screens/review/inline-diff";
@@ -27,6 +27,8 @@ type FileMode = "ok" | "500" | "404" | "drop" | "never" | "slow";
 let fileMode: FileMode = "ok";
 let releaseSlow: (() => void) | null = null;
 let posts: { url: string; body: any }[] = [];
+let whoNow: "alice" | "bob" = "alice";             // who the page is told is signed in (the person-guard tests switch it)
+let switchAfterDecide = false;                      // after the first decide is answered, the person becomes bob
 
 function stub() {
   posts = [];
@@ -36,7 +38,7 @@ function stub() {
     if (method === "POST") posts.push({ url: u, body });
     const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
     const path = u.split("?")[0];
-    const me = PEOPLE.alice;
+    const me = PEOPLE[whoNow];
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
     if (path === "/workbench/settings") return j({ settings: [] });
@@ -48,7 +50,7 @@ function stub() {
       if (fileMode === "slow") await new Promise<void>((r) => { releaseSlow = r; });
     }
     const c = chg.handle("alice", method, u, body ?? {});
-    if (c) return j(c.body, c.status);
+    if (c) { if (switchAfterDecide && /\/decide$/.test(path)) whoNow = "bob"; return j(c.body, c.status); }
     const v = vers.handle("alice", method, u, body ?? {});
     if (v) return j(v.body, v.status);
     const r = docs.handle("alice", method, u, body ?? {});
@@ -77,7 +79,7 @@ const rebuildDom = (root: Element) => {
 const SECTION = ["# Title", "", "Intro before the first section.", "", "## Power and cooling", "", "The 10980XE draws far more than the 7820X under all-core load [3].", "", "Second paragraph here.", "", "- item one", "- item two", ""].join("\n");
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset(); fileMode = "ok"; releaseSlow = null;
+  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset(); fileMode = "ok"; releaseSlow = null; whoNow = "alice"; switchAfterDecide = false;
   window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/");
   stub();
   commit(SECTION);
@@ -227,20 +229,20 @@ describe("the document read that names where a part is: no answer can stop the r
       cleanup(); chg.reset(); posts = []; fileMode = m;
       const c = PART();
       await expectReviewable(c);
-      expect(screen.getByTestId("rev-where").textContent, m).toBe("§ Power and cooling · near line 10");
-      expect(screen.getByTestId("rev-what").textContent, m).toBe("rewords");
+      expect(screen.getByTestId("rev-where").textContent, m).toBe("near line 10");
+      expect(screen.getByTestId("rev-what").textContent, m).toBe("changes the text");
     }
   });
-  it("never answers: the part is on screen at once, labelled from what it shows, and nothing waits", async () => {
+  it("never answers: the part is on screen at once, labelled plainly (near line N), and nothing waits", async () => {
     fileMode = "never";
     await expectReviewable(PART());
-    expect(screen.getByTestId("rev-where").textContent).toBe("§ Power and cooling · near line 10");
+    expect(screen.getByTestId("rev-where").textContent).toBe("near line 10");
   });
   it("a slow answer upgrades the labels in place and never replaces what was shown with less", async () => {
     fileMode = "slow";
     renderReview(PART().id);
     await ready();
-    expect(screen.getByTestId("rev-where").textContent).toBe("§ Power and cooling · near line 10");
+    expect(screen.getByTestId("rev-where").textContent).toBe("near line 10");
     await waitFor(() => expect(releaseSlow).not.toBeNull());
     releaseSlow!();
     await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1"));
@@ -252,7 +254,7 @@ describe("the document read that names where a part is: no answer can stop the r
     commit(SECTION.replace("## Power and cooling", "## Renamed since"));
     renderReview(c.id);
     await ready();
-    await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toBe("list · end of the document · near line 15"));
+    await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toBe("near line 15 · end of the document"));
     expect(document.body.textContent).not.toMatch(/Renamed since/);
     // and with the document as it was written (no move), the same part is named by its heading
     cleanup(); chg.reset(); commit(SECTION);
@@ -335,5 +337,142 @@ describe("what the screen says only when it knows (written against, conflicts, w
     expect(lead).toBeTruthy();
     expect(lead!.textContent).toBe(" ");
     expect(rebuildDom(container)).toEqual({ old: "Hello there.\n", neu: "Hello there. More to say.\n" });
+  });
+});
+
+// ── round 3: what the tester's mutants showed was not pinned ──
+const TWO = [
+  { start: 9, old: ["The 10980XE draws far more than the 7820X under all-core load [3]."], neu: ["The 10980XE draws less [3]."] },
+  { start: 14, old: ["- item two"], neu: ["- item two", "- item three"] },
+];
+describe("T2, T3: 'written against' says only what is true, in every state", () => {
+  it("T2: a part that no longer fits is never 'no conflicts' (the document changed under it)", async () => {
+    const c = plant(TWO.slice(0, 1));
+    commit(SECTION.replace("The 10980XE draws far more than the 7820X under all-core load [3].", "A different first sentence entirely."));
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-basedon").textContent).toMatch(/the document is now v\d+/));
+    expect(screen.getByTestId("rev-nofit")).toBeTruthy();
+    expect(screen.getByTestId("rev-basedon").textContent).toMatch(/a part no longer fits/);
+    expect(screen.getByTestId("rev-basedon").textContent).not.toMatch(/no conflicts|\(current\)/);
+  });
+  it("T3: a discarded or a merged change says only what it was written against, never '(current)' or 'no conflicts'", async () => {
+    const c = plant(TWO.slice(0, 1));
+    expect(chg.handle("alice", "POST", `/workbench/documents/changes/${c.id}/discard`, {})!.status).toBe(200);
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-basedon").textContent).toMatch(/^written against v\d+$/));
+    cleanup();
+    const d = plant(TWO.slice(0, 1));
+    const part0 = (chg.all().find((x: any) => x.id === d.id) as any).parts[0].id;
+    chg.handle("alice", "POST", `/workbench/documents/changes/${d.id}/decide`, { part_id: part0, decision: "accepted" });
+    expect(chg.handle("alice", "POST", `/workbench/documents/changes/${d.id}/merge`, {})!.status).toBe(200);
+    renderReview(d.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-basedon").textContent).toMatch(/^written against v\d+$/));
+  });
+});
+
+describe("T8, T18, T26: order of struck and inserted, each card its own labels, a comment that was not sent back", () => {
+  it("T8: the struck text comes before the inserted text, and 'Removed:' before 'Added:'", () => {
+    const v = describePart({ index: 0, line: 1, oldText: "Hello there.\n", newText: "Hello yonder.\n", before: "", after: "" }, knownOf([], null));
+    const { container } = render(<InlineDiff v={v} n={1} />);
+    const del = container.querySelector("del")!;
+    const ins = container.querySelector("ins")!;
+    expect(del.compareDocumentPosition(ins) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(del.textContent!.startsWith("Removed:")).toBe(true);
+    expect(ins.textContent!.startsWith("Added:")).toBe(true);
+  });
+  it("T18: every card shows its OWN where and what", async () => {
+    renderReview(plant(TWO).id);
+    await ready();
+    await waitFor(() => expect(within(part(0)).getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1"));
+    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("rewords");
+    expect(within(part(1)).getByTestId("rev-where").textContent).toBe("§ Power and cooling · list · end of the document");
+    expect(within(part(1)).getByTestId("rev-what").textContent).toBe("adds a list item");
+  });
+  it("T26: a comment on a part that was NOT sent back says 'You:' and never 'sent back to ...'", async () => {
+    const c = plant(TWO.slice(0, 1));
+    const part0 = (chg.all().find((x: any) => x.id === c.id) as any).parts[0].id;
+    expect(chg.handle("alice", "POST", `/workbench/documents/changes/${c.id}/decide`, { part_id: part0, decision: "accepted", comment: "looks fine" })!.status).toBe(200);
+    renderReview(c.id);
+    await ready();
+    const note = within(part(0)).getByTestId("rev-comment");
+    expect(note.textContent).toBe("You:looks fine");
+    expect(within(part(0)).queryByTestId("rev-sent-to")).toBeNull();
+  });
+});
+
+describe("T16, T35: one write at a time, and the person is checked again after a write", () => {
+  it("T16: two decisions started in the same instant send ONE write (the guard, not only the disabled buttons)", async () => {
+    renderReview(plant(TWO).id);
+    await ready();
+    const a = screen.getByTestId("rev-accept-0") as HTMLButtonElement;
+    const b = screen.getByTestId("rev-reject-1") as HTMLButtonElement;
+    await act(async () => { a.click(); b.click(); });
+    await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"));
+    expect(posts.filter((x) => /\/decide$/.test(x.url))).toHaveLength(1);
+    expect(part(1).getAttribute("data-decision")).toBe("undecided");
+  });
+  it("T35: when the person changes while a write runs, the screen takes nothing of the answer", async () => {
+    renderReview(plant(TWO).id);
+    await ready();
+    switchAfterDecide = true;
+    fireEvent.click(screen.getByTestId("rev-accept-0"));
+    await waitFor(() => expect(posts.filter((x) => /\/decide$/.test(x.url))).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(part(0).getAttribute("data-decision")).toBe("undecided");   // the answer (accepted) was not adopted
+  });
+});
+
+describe("indentation and whitespace that mean something are drawn", () => {
+  const draw = (o: string, n: string) => {
+    const v = describePart({ index: 0, line: 5, oldText: o, newText: n, before: "- parent\n", after: "" }, knownOf([], null));
+    return render(<InlineDiff v={v} n={1} />);
+  };
+  it("a nested list item keeps its indentation: no zero-width lead, the spaces are in the block", () => {
+    const { container } = draw("", "    - child\n");
+    expect(container.querySelector(".rev-lead")).toBeNull();
+    expect(container.querySelector("ins")!.textContent).toContain("    - child");
+  });
+  it("code indentation changed: both blocks keep their spaces, none is hidden", () => {
+    const { container } = draw("  foo()\n", "    bar()\n");
+    expect(container.querySelector(".rev-lead")).toBeNull();
+    expect(aux(container.querySelector("del")!)).toBe("  foo()");
+    expect(aux(container.querySelector("ins")!)).toBe("    bar()");
+  });
+  it("unchanged text that starts a line with one space of indentation keeps it too", () => {
+    const { container } = draw(" A.\nB.\n", " A.\nC.\n");
+    expect(container.querySelector(".rev-lead")).toBeNull();
+  });
+  it("an indentation-only change is drawn as marks (it is the difference)", () => {
+    const { container } = draw("foo()\n", "  foo()\n");
+    expect(container.querySelectorAll(".rev-vis").length).toBeGreaterThan(0);
+  });
+  it("only the single space between two sentences on a line takes no room", () => {
+    const one = draw("Hello there.\n", "Hello there. More to say.\n");
+    expect(one.container.querySelectorAll("ins .rev-lead")).toHaveLength(1);
+    one.unmount();
+    const two = draw("Hello there.\n", "Hello there.  More to say.\n");     // two spaces: not the separator
+    expect(two.container.querySelector(".rev-lead")).toBeNull();
+    two.unmount();
+    const tab = draw("Hello there.\n", "Hello there.\tMore to say.\n");
+    expect(tab.container.querySelector(".rev-lead")).toBeNull();
+  });
+});
+
+describe("point 5: the head, the pill, the hint", () => {
+  it("the decision is spoken (rev-sr), not drawn as a pill, and the right-hand summary counts every state", async () => {
+    renderReview(plant(TWO).id);
+    await ready();
+    const d = within(part(0)).getByTestId("rev-decision");
+    expect(d.className).toContain("rev-sr");
+    expect(d.textContent).toBe("Decision: undecided");
+    expect(screen.getByTestId("rev-pills").textContent).toMatch(/0 accepted.*0 rejected.*2 undecided.*0 sent back/);
+  });
+  it("the hint is the closest true sentence: the comment is kept with the part for whoever proposed the change", async () => {
+    renderReview(plant(TWO).id);
+    await ready();
+    expect(screen.getByTestId("rev-hint").textContent).toBe("Choose Accept, Reject or Send back for each part. Send back asks for a comment and keeps it with that part for whoever proposed the change.");
   });
 });

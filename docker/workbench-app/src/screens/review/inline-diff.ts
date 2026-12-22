@@ -16,10 +16,12 @@
 
 export type Kind = "paragraph" | "heading" | "list" | "table" | "code" | "quote" | "front";
 export type Seg = { t: string; diff: boolean };
-export type Row = { k: "same"; t: string } | { k: "chg"; del: Seg[] | null; ins: Seg[] | null; emph: boolean; ws: boolean }; // ws: the pair differs only in spaces or invisible characters
+// `lead`: the single space that separated this text from the sentence before it on the same line (see InlineDiff: it takes no room). Never set for a
+// text at the start of a line, so an indentation is always drawn.
+export type Row = { k: "same"; t: string; lead: boolean } | { k: "chg"; del: Seg[] | null; ins: Seg[] | null; emph: boolean; leadDel: boolean; leadIns: boolean };
 export type PartIn = { index: number; line: number; oldText: string; newText: string; before: string; after: string };
 export type PartView = {
-  where: string; whereFull: string; what: string; kind: Kind;
+  where: string; whereFull: string; what: string;
   before: string;                 // the sentence before the change ("" = nothing before it)
   mode: "prose" | "raw"; rows: Row[]; rawWhy: string; old: string; neu: string;
 };
@@ -157,20 +159,11 @@ function marked(a: string, b: string): { del: Seg[]; ins: Seg[]; share: number }
   return { del: seg(ta, ma), ins: seg(tb, mb), share };
 }
 
-// ── cites ──
-const citeKeys = (t: string): Map<string, number> => {
-  const m = new Map<string, number>();
-  for (const x of t.match(new RegExp(CITE_SRC, "g")) ?? []) {
-    const k = x.toLowerCase().replace(/^\{\{ref:(.*)\}\}$/, "[@ref:$1]");
-    m.set(k, (m.get(k) ?? 0) + 1);
-  }
-  return m;
-};
-const withoutCites = (t: string) => t.replace(new RegExp(CITE_SRC, "g"), "").replace(/[ \t]+/g, " ").replace(/ ([.,;:!?])/g, "$1");
+import { labelsOf } from "./inline-labels";
 
 // ── what the document is known to hold ──
 // `lines` are the base text's lines (terminators dropped), or null; `known` is what the change's own parts show of it.
-export type Known = { get(n: number): string | undefined; complete: boolean; count: number };
+export type Known = { get(n: number): string | undefined; complete: boolean; count: number; lines: string[] | null };
 
 // The document's lines when its text is the base text this change was written against: every part must sit where it says it does.
 // (A text that has moved on, or one that does not agree with a part, gives null and the labels fall back to what the parts show.)
@@ -191,7 +184,7 @@ export function baseOf(parts: PartIn[], text: string | null): string[] | null {
   return lines;
 }
 export function knownOf(parts: PartIn[], base: string[] | null): Known {
-  if (base) return { get: (n) => base[n - 1], complete: true, count: base.length };
+  if (base) return { get: (n) => base[n - 1], complete: true, count: base.length, lines: base };
   const m = new Map<number, string>();
   for (const p of parts) {
     const o = toLines(p.oldText).map(bare);
@@ -201,7 +194,7 @@ export function knownOf(parts: PartIn[], base: string[] | null): Known {
     o.forEach((l, i) => m.set(p.line + i, l));
     a.forEach((l, i) => m.set(p.line + o.length + i, l));
   }
-  return { get: (n) => m.get(n), complete: false, count: 0 };
+  return { get: (n) => m.get(n), complete: false, count: 0, lines: null };
 }
 
 // the fence state just before line n (1-based), from the longest run of known lines that ends at n - 1
@@ -217,142 +210,6 @@ function frontEnd(k: Known): number {              // the last line of the front
   for (let i = 2; k.get(i) !== undefined; i++) if (/^---[ \t]*$/.test(k.get(i)!)) return i;
   return 0;
 }
-// the heading above line n: { text } found; { none: true } = certainly none (every line above is known); null = not known
-function headingAbove(k: Known, n: number, fe: number): { text: string } | { none: true } | null {
-  let s = n;
-  while (s > 1 && k.get(s - 1) !== undefined) s--;
-  let f: Fence = null;
-  const heads: { at: number; text: string }[] = [];
-  for (let i = s; i < n; i++) {
-    const l = k.get(i)!;
-    if (!f && !(fe && i <= fe) && HEADING.test(l)) heads.push({ at: i, text: headingText(l) });
-    f = fenceNext(f, l);
-  }
-  if (heads.length) return { text: heads[heads.length - 1].text };
-  return s === 1 ? { none: true } : null;
-}
-
-// ── the label of a place ──
-const cut = (t: string, n = 70) => (Array.from(t).length > n ? Array.from(t).slice(0, n - 1).join("") + "\u2026" : t);
-
-type Place = { where: string; whereFull: string; kind: Kind };
-// the number of the paragraph that holds line n in its section (complete text only): runs of text lines, counted from the last heading
-function paraNumber(k: Known, target: number, fe: number): number {
-  let n = 0;
-  let prevBreak = true;
-  let f: Fence = null;
-  for (let i = fe + 1; i <= target && i <= k.count; i++) {
-    const l = k.get(i)!;
-    const kd = kindOfLine(l, f);
-    if (kd === "heading") n = 0;
-    else if (kd === "paragraph" && prevBreak) n++;
-    prevBreak = kd === "blank" || kd === "heading";
-    f = fenceNext(f, l);
-  }
-  return n;
-}
-function placeOf(p: PartIn, k: Known, kind: Kind, newParagraph: boolean): Place {
-  const fe = frontEnd(k);
-  const near = `near line ${p.line}`;
-  let sec = "";
-  let secFull = "";
-  let pos = "";
-  if (kind === "front" || (fe && p.line <= fe)) { sec = secFull = "Front matter"; }
-  else {
-    const h = headingAbove(k, p.line, fe);
-    if (h && "text" in h) { sec = "§ " + cut(h.text); secFull = "§ " + h.text; }
-    else if (h && "none" in h) { sec = secFull = "Before any heading"; }
-    if (kind === "list") pos = "list";
-    else if (kind === "table") pos = "table";
-    else if (kind === "code") pos = "code block";
-    else if (kind === "quote") pos = "quote";
-    else if (kind === "heading") pos = "heading";
-    else if (newParagraph) pos = "new ¶";
-    else if (k.complete) {
-      const first = toLines(p.oldText).findIndex((l) => !blank(bare(l)));
-      const n = paraNumber(k, p.line + Math.max(0, first), fe);
-      if (n > 0) pos = "¶" + n;
-    }
-  }
-  const edge = p.before === "" ? "start of the document" : p.after === "" ? "end of the document" : "";
-  const compose = (s: string) => {
-    const bits = [s, pos].filter(Boolean);
-    if (edge) bits.push(edge);
-    if (!bits.length || (!k.complete && !/^Front/.test(s))) bits.push(near); // a part's own line is named whenever the document's text is not known
-    return bits.join(" · ");
-  };
-  return { where: compose(sec), whereFull: compose(secFull), kind };
-}
-
-// ── what a part does, in words ──
-const plural = (n: number, one: string, many: string) => (n === 1 ? `a ${one}` : `${n} ${many}`);
-function nounPhrase(kind: Kind, n: number): string {
-  switch (kind) {
-    case "heading": return plural(n, "heading", "headings");
-    case "list": return plural(n, "list item", "list items");
-    case "table": return plural(n, "table row", "table rows");
-    case "code": return n === 1 ? "a line of code" : `${n} lines of code`;
-    case "quote": return plural(n, "quoted line", "quoted lines");
-    case "front": return plural(n, "front matter line", "front matter lines");
-    default: return plural(n, "paragraph", "paragraphs");
-  }
-}
-const strip = (t: string) => t.replace(/[\s\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\uFE00-\uFE0F\u034F\u180B-\u180D\u115F\u1160\u3164\uFFA0\u2800]/gu, "");
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFE00-\uFE0F\u034F\u180B-\u180D\u115F\u1160\u3164\uFFA0\u2800\u00A0\u2000-\u200A\u202F\u3000]/u;
-
-function whatOf(p: PartIn, rows: Row[], kind: Kind): string {
-  const old = p.oldText;
-  const neu = p.newText;
-  if (old === neu) return "changes the text";
-  if (strip(old) === strip(neu)) {
-    const diffText = rows.flatMap((r) => (r.k === "chg" ? [...(r.del ?? []), ...(r.ins ?? [])].filter((s) => s.diff).map((s) => s.t) : [])).join("");
-    return HIDDEN.test(diffText) ? "changes hidden characters" : "changes spacing only";
-  }
-  const phrases: string[] = [];
-  const oldLines = toLines(old).filter((l) => !blank(bare(l)));
-  const newLines = toLines(neu).filter((l) => !blank(bare(l)));
-  if (!oldLines.length || !newLines.length) {
-    const lines = oldLines.length ? oldLines : newLines;
-    const n = kind === "paragraph" ? Math.max(1, runs(lines.join(""))) : lines.length;
-    phrases.push(`${oldLines.length ? "removes" : "adds"} ${nounPhrase(kind, n)}`);
-  } else {
-    let d = 0;
-    let i = 0;
-    for (const r of rows) if (r.k === "chg") { d += r.del ? unitCount(r.del.map((s) => s.t).join("")) : 0; i += r.ins ? unitCount(r.ins.map((s) => s.t).join("")) : 0; }
-    const lineDiff = newLines.length - oldLines.length;
-    const paired = Math.min(d, i);
-    if (kind === "paragraph" || kind === "list" || kind === "quote") {
-      if (paired > 0 && strip(withoutCites(old)) !== strip(withoutCites(neu))) phrases.push(paired === 1 ? "rewords" : `rewords ${paired} sentences`);
-      if (lineDiff > 0) phrases.push(`adds ${nounPhrase(kind, lineDiff)}`);
-      else if (lineDiff < 0) phrases.push(`removes ${nounPhrase(kind, -lineDiff)}`);
-      else if (i > d) phrases.push(`adds ${plural(i - d, "sentence", "sentences")}`);
-      else if (d > i) phrases.push(`removes ${plural(d - i, "sentence", "sentences")}`);
-    } else {
-      if (paired > 0) phrases.push(`edits ${nounPhrase(kind, paired)}`);
-      if (lineDiff > 0) phrases.push(`adds ${nounPhrase(kind, lineDiff)}`);
-      else if (lineDiff < 0) phrases.push(`removes ${nounPhrase(kind, -lineDiff)}`);
-    }
-  }
-  const co = citeKeys(old);
-  const cn = citeKeys(neu);
-  let added = 0;
-  let removed = 0;
-  for (const [key, n] of cn) added += Math.max(0, n - (co.get(key) ?? 0));
-  for (const [key, n] of co) removed += Math.max(0, n - (cn.get(key) ?? 0));
-  if (added) phrases.push(`adds ${plural(added, "cite", "cites")}`);
-  if (removed) phrases.push(`removes ${plural(removed, "cite", "cites")}`);
-  return phrases.length ? phrases.join(", ") : "changes the text";
-}
-// runs of non-blank lines in a text (= paragraphs)
-function runs(t: string): number {
-  let n = 0;
-  let prev = true;
-  for (const l of toLines(t)) { const b = blank(bare(l)); if (!b && prev) n++; prev = b; }
-  return n;
-}
-// the non-blank units (sentences, or lines for code, tables, headings) of a text
-const unitCount = (t: string) => toLines(t).filter((l) => !blank(bare(l))).reduce((n, l) => n + (kindOfLine(l, null) === "paragraph" || kindOfLine(l, null) === "list" || kindOfLine(l, null) === "quote" ? sentences(l).filter((u) => !blank(u)).length : 1), 0);
-
 // ── the view of one part ──
 export function rebuild(v: PartView): { old: string; neu: string } {
   if (v.mode === "raw") return { old: v.old, neu: v.neu };
@@ -371,30 +228,15 @@ function sentenceBefore(before: string): string {
   const last = lines[lines.length - 1];
   if (last === undefined) return "";
   const text = HEADING.test(last) ? headingText(last) : last;
-  const us = sentences(text).map((u) => u.trimEnd()).filter((u) => u !== "");
+  const us = sentences(text).map((u) => u.trim()).filter((u) => u !== "");
   return us[us.length - 1] ?? text;
-}
-
-function kindOfPart(p: PartIn, k: Known, fe: number): Kind {
-  const pick = (t: string): Kind | null => {
-    let f: Fence = fenceBefore(k, p.line);
-    let fm = !!fe && p.line <= fe;
-    for (const l of toLines(t)) {
-      const kk = kindOfLine(l, f, fm);
-      if (kk !== "blank") return kk;
-      f = fenceNext(f, l);
-    }
-    return null;
-  };
-  return pick(p.newText) ?? pick(p.oldText) ?? "paragraph";
 }
 
 export function describePart(p: PartIn, k: Known): PartView {
   const fe = frontEnd(k);
-  const kind = kindOfPart(p, k, fe);
-  const place = placeOf(p, k, kind, p.oldText === "" && p.newText !== "" && kind === "paragraph");
-  const base: PartView = { where: place.where, whereFull: place.whereFull, what: "changes the text", kind, before: sentenceBefore(p.before), mode: "prose", rows: [], rawWhy: "", old: p.oldText, neu: p.newText };
-  const raw = (why: string): PartView => ({ ...base, mode: "raw", rows: [], rawWhy: why, what: base.what });
+  const labels = labelsOf(p, k);
+  const base: PartView = { where: labels.where, whereFull: labels.whereFull, what: labels.what, before: sentenceBefore(p.before), mode: "prose", rows: [], rawWhy: "", old: p.oldText, neu: p.newText };
+  const raw = (why: string): PartView => ({ ...base, mode: "raw", rows: [], rawWhy: why });
   if (p.oldText.length + p.newText.length > RAW_LIMIT) return raw("This part is too large to show as prose, so the full old text and the full new text are shown as they are.");
   try {
     const f0 = fenceBefore(k, p.line);
@@ -405,27 +247,38 @@ export function describePart(p: PartIn, k: Known): PartView {
     const rows: Row[] = [];
     let i = 0;
     let j = 0;
+    // is the stream (old, new) at the start of a line? a part always begins at one
+    let atOld = true;
+    let atNew = true;
+    const after = (was: boolean, t: string) => (t === "" ? was : t.endsWith("\n"));
     const flush = (ai: number, bj: number) => {
       const d = A.units.slice(i, ai).join("");
       const n = B.units.slice(j, bj).join("");
       if (d === "" && n === "") return;
+      const leadDel = !atOld;
+      const leadIns = !atNew;
       if (d !== "" && n !== "") {
         const m = marked(d, n);
-        rows.push({ k: "chg", del: m.del, ins: m.ins, emph: m.share <= NOISY, ws: strip(d) === strip(n) });
-      } else rows.push({ k: "chg", del: d !== "" ? [{ t: d, diff: true }] : null, ins: n !== "" ? [{ t: n, diff: true }] : null, emph: false, ws: false });
+        rows.push({ k: "chg", del: m.del, ins: m.ins, emph: m.share <= NOISY, leadDel, leadIns });
+      } else rows.push({ k: "chg", del: d !== "" ? [{ t: d, diff: true }] : null, ins: n !== "" ? [{ t: n, diff: true }] : null, emph: false, leadDel, leadIns });
+      atOld = after(atOld, d);
+      atNew = after(atNew, n);
     };
     for (const [ai, bj] of pairs) {
       flush(ai, bj);
       const t = A.units[ai];
       const last = rows[rows.length - 1];
-      if (last && last.k === "same") last.t += t; else rows.push({ k: "same", t });
+      const lead = !atOld && !atNew;
+      if (last && last.k === "same") { last.t += t; } else rows.push({ k: "same", t, lead });
+      atOld = after(atOld, t);
+      atNew = after(atNew, t);
       i = ai + 1; j = bj + 1;
     }
     flush(A.units.length, B.units.length);
     const view: PartView = { ...base, rows };
     const back = rebuild(view);
     if (back.old !== p.oldText || back.neu !== p.newText) return raw("This part could not be split into sentences without a doubt, so the full old text and the full new text are shown as they are.");
-    return { ...view, what: whatOf(p, rows, kind) };
+    return view;
   } catch {
     return raw("This part could not be shown as prose, so the full old text and the full new text are shown as they are.");
   }
@@ -434,7 +287,7 @@ export function describePart(p: PartIn, k: Known): PartView {
 // describePart that cannot throw: whatever goes wrong inside, the part is shown raw, whole, with the reason
 export function describeSafe(p: PartIn, k: Known): PartView {
   try { return describePart(p, k); } catch {
-    return { where: `near line ${p.line}`, whereFull: `near line ${p.line}`, what: "changes the text", kind: "paragraph", before: "", mode: "raw", rows: [], old: p.oldText, neu: p.newText,
+    return { where: `near line ${p.line}`, whereFull: `near line ${p.line}`, what: "changes the text", before: "", mode: "raw", rows: [], old: p.oldText, neu: p.newText,
       rawWhy: "This part could not be shown as prose, so the full old text and the full new text are shown as they are." };
   }
 }

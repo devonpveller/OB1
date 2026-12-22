@@ -340,6 +340,12 @@ ok(/^written against v[0-9]+ \(current\) · no conflicts$/.test(await text("[dat
 // an inserted sentence's leading space takes no room: the first letter is where a paragraph's first letter is
 const lead = JSON.parse(await ev(`(()=>{const ins=document.querySelector('[data-testid=rev-part-1] ins'); const l=ins.querySelector('.rev-lead'); if(!l) return 'null'; const tn=l.nextSibling; const r=document.createRange(); const n=ins.querySelector('.rev-lead').nextElementSibling||l.nextSibling; r.selectNodeContents(n.nodeType===3?n:n); const ib=ins.getBoundingClientRect(); return JSON.stringify({w:l.getBoundingClientRect().width, textLeft:Math.round((r.getBoundingClientRect().left-ib.left)*10)/10, lead:l.textContent})})()`));
 ok(lead && lead.w === 0 && lead.lead === " " && Math.abs(lead.textLeft - 31) <= 1.5, `the leading space of an inserted sentence takes no room: first letter ${lead && lead.textLeft} px from the block's edge (30 padding + 1 hairline) ${JSON.stringify(lead)}`);
+// round 3 (coordinator, point 5): the canvas stacks hunks 12 px apart; its hint row is the label, the "written against" meta, then the hint pushed to the right
+const gap = JSON.parse(await ev(`(()=>{const a=document.querySelector('[data-testid=rev-part-0]').getBoundingClientRect(), b=document.querySelector('[data-testid=rev-part-1]').getBoundingClientRect(); return JSON.stringify(Math.round((b.top-a.bottom)*10)/10)})()`));
+ok(Math.abs(gap - 12) <= 0.5, `fidelity table: hunks are 12 px apart (${gap})`);
+const hint = JSON.parse(await ev(`(()=>{const h=document.querySelector('[data-testid=rev-hint]'), l=h.parentElement, hb=h.getBoundingClientRect(), lb=l.getBoundingClientRect(), cs=getComputedStyle(h); return JSON.stringify({right:Math.round(hb.right), parentRight:Math.round(lb.right), ml:cs.marginLeft, align:cs.textAlign})})()`));
+ok(Math.abs(hint.right - hint.parentRight) <= 1 && hint.align === "right", `fidelity table: the hint sits at the right of the label row ${JSON.stringify(hint)}`);
+ok((await text("[data-testid=rev-part-0] [data-testid=rev-decision]")).startsWith("Decision: ") && (await ev(`getComputedStyle(document.querySelector('[data-testid=rev-part-0] [data-testid=rev-decision]')).position`)) === "absolute", "fidelity table: no decision pill is drawn in the head (the word is spoken)");
 // the stack: head, sentence before, struck, inserted each start where the one above ends
 const stack = JSON.parse((await ev(`(()=>{const p=document.querySelector('[data-testid=rev-part-0]'); const r=(s)=>{const e=p.querySelector(s); const b=e.getBoundingClientRect(); return {t:Math.round(b.top*10)/10,b:Math.round(b.bottom*10)/10,l:Math.round(b.left*10)/10}}; return JSON.stringify({head:r('.rev-hhead'), ctx:r('.rev-ictx'), del:r('del'), ins:r('ins')})})()`)) || "{}");
 ok(!!stack.ctx && Math.abs(stack.ctx.t - stack.head.b) <= 1 && Math.abs(stack.del.t - stack.ctx.b) <= 1 && Math.abs(stack.ins.t - stack.del.b) <= 1, `fidelity table: head, sentence before, struck and inserted stack with no gap ${JSON.stringify(stack)}`);
@@ -367,7 +373,7 @@ for (const m of ["500", "never"]) {
   await stub(`/__file/${m}`, "POST");
   await openChange(I4, GWP);
   const w = await text("[data-testid=rev-where]");
-  ok(/^§ Cooling · near line [0-9]+$/.test(w), `document read ${m}: where falls back to the heading the part shows and its line: "${w}"`);
+  ok(/^near line [0-9]+$/.test(w), `document read ${m}: where falls back to the plain line (nothing about headings is certain without the text): "${w}"`);
   await click("[data-testid=rev-accept-2]");
   ok(await until(`document.querySelector('[data-testid=rev-part-2]').dataset.decision==='accepted'`), `document read ${m}: deciding a part still works`);
   ok(!/Loading|Reading/.test(await ev(`[...document.querySelectorAll('main [role=status]')].map(e=>e.textContent).join(' ')`)), `document read ${m}: nothing keeps spinning`);
