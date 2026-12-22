@@ -166,7 +166,8 @@ export async function verifiedStyle(cslDir: string, style: StyleDef): Promise<Ui
     const st = await Deno.lstat(path);
     if (st.isSymlink || !st.isFile) throw fail("the style file is not a regular file (a symlink or another kind)");
     const [real, realDir] = [await Deno.realPath(path), await Deno.realPath(cslDir)];
-    if (!real.startsWith(realDir.replace(/\/?$/, "/"))) throw fail("the style file's real path is outside the style directory");
+    const sep = (p: string) => p.replaceAll("\\", "/"); // Windows realPath answers backslashes; the prefix test is on one separator
+    if (!sep(real).startsWith(sep(realDir).replace(/\/?$/, "/"))) throw fail("the style file's real path is outside the style directory");
     bytes = await Deno.readFile(path);
   } catch (e) {
     if (e instanceof RenderFailed) throw e;

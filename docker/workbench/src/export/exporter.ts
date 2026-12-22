@@ -314,7 +314,7 @@ export function createExporter(deps: ExporterDeps): Hono {
     const noteDir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
     // Relative images resolve from the vault root and the note's folder (absolute paths: pandoc's
     // cwd is a scratch directory, never the vault).
-    const resourcePath = [deps.vaultDir, noteDir ? safeJoin(deps.vaultDir, noteDir) : deps.vaultDir].join(":");
+    const resourcePath = [deps.vaultDir, noteDir ? safeJoin(deps.vaultDir, noteDir) : deps.vaultDir].join(Deno.build.os === "windows" ? ";" : ":"); // pandoc splits --resource-path on the host's path separator
     const format = formatOf(fmtEntry);
     const gated = !copy && fmtEntry.definition.gate === true;
     if (gated && !deps.gated) {
