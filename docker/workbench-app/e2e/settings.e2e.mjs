@@ -212,6 +212,7 @@ ok(/Highest allowed: 24/.test((await text(A, "[data-testid=ceiling-research\\.as
 ok(!(await A.ev(`/ADMINONLY|Pages retrieved/.test(document.documentElement.outerHTML)`)), "and the person's page holds no admin limit");
 await setMode("admin");
 await D.go("/settings"); await section(D, "admin-research");
+ok(await D.waitFor(`!!document.querySelector('[data-testid="limits-reset-run_size"]')`, 8000), "the limits panel is loaded before its reset is pressed"); // the click used to race the panel's read under host load
 await D.ev(`document.querySelector('[data-testid="limits-reset-run_size"]').click()`);
 ok(await D.waitFor(`!!document.querySelector('[data-testid="limits-confirm-run_size"]')`), "putting a group back asks first (no change is sent until the yes)");
 await D.ev(`document.querySelector('[data-testid="limits-confirm-yes-run_size"]').click()`);
