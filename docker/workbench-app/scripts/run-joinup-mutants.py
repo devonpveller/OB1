@@ -15,8 +15,10 @@ for m in muts:
     open(p, "w", encoding="utf-8", newline="").write(norm.replace(m["from"], m["to"], 1))
     try:
         r = subprocess.run([npx, "vitest", "run", "test/imports-joinup.test.tsx"], cwd=app, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
-        killed = r.returncode != 0
         fails = [l.strip() for l in (r.stdout + r.stderr).splitlines() if "FAIL" in l or "\u00d7" in l][:2]
+        killed = r.returncode != 0 and bool(fails)  # rw-mutant-runner-align: a named failing test, not a crash alone
+        if r.returncode != 0 and not fails:
+            print(f"{m['name']}: MUTANT ERROR (exit {r.returncode}, no failing test): not a kill"); bad += 1; continue
     finally:
         open(p, "w", encoding="utf-8", newline="").write(orig)
     print(f"{m['name']}: {'KILLED' if killed else 'SURVIVED'}  {fails[0][:110] if killed and fails else ''}")

@@ -9,6 +9,7 @@
 param([string]$Evidence = '')
 $ErrorActionPreference = 'Continue'
 $wb = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # rw-mutant-runner-align: killed = non-zero AND a named failing test; a crash is a MUTANT ERROR
 $src = Join-Path $wb 'src'
 $mutants = @(
   @{ id = 'M1'; guard = 'the catalog lists every kind the acceptance names (saved items)'; file = 'data_export/catalog.ts'; find = 'kind: "saved_items", label'; repl = 'kind: "saved_items_x", label' },
@@ -59,7 +60,10 @@ foreach ($m in $mutants) {
   $r = Run-Unit $d
   $failed = ([regex]'(\d+) failed').Match($r.out).Groups[1].Value
   $killedBy = @(([regex]'(?m)^(.+?) \.\.\. .*FAILED').Matches($r.out) | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -First 2) -join ' | '
-  if ($r.rc -ne 0) { $line = "$($m.id) KILLED  [$($m.guard)]  by: $killedBy" } else { $line = "$($m.id) SURVIVED [$($m.guard)]"; $survived++ }
+  $vd = Get-MutantVerdict $r.rc $r.out
+  if ($vd.Kind -eq 'killed') { $line = "$($m.id) KILLED  [$($m.guard)]  by: $killedBy" }
+  elseif ($vd.Kind -eq 'survived') { $line = "$($m.id) SURVIVED [$($m.guard)]"; $survived++ }
+  else { $line = "$($m.id) MUTANT ERROR [$($m.guard)] the run broke with no failing test (exit $($r.rc)); this is not a kill: $(($vd.Clean -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' || ')"; $survived++ }
   Write-Host $line; $out += $line
   Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
 }

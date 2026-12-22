@@ -111,11 +111,11 @@ def main():
                 f.write(orig)
         failed = [ln.strip() for ln in out.splitlines() if "FAILED" in ln or "=> ./src/contracts/pod_script_test.ts" in ln]
         compiled = "TS2" not in out and "error: Type checking failed" not in out
-        if code != 0 and compiled:
+        if code != 0 and compiled and failed:  # rw-mutant-runner-align: a kill needs a named failing test, not just a non-zero exit
             who = sorted({ln.split(":")[0].split()[-1] for ln in failed if ln.split(":")[0].split() and ln.split(":")[0].split()[-1].startswith("U")})
             lines.append(f"{mid} KILLED  by {', '.join(who) or 'a case'}  - {what}")
         elif code != 0:
-            lines.append(f"{mid} ERROR   the mutant does not compile (not a kill): {what}")
+            lines.append(f"{mid} ERROR   the run broke with no failing test, or the mutant does not compile (not a kill): {what}")
             bad += 1
         else:
             lines.append(f"{mid} SURVIVED  {what}  (expected killer: {killer})")

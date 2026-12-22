@@ -62,7 +62,9 @@ for (const m of M) {
   const out = (r.stdout ?? "") + (r.stderr ?? "");
   const plain = out.replace(/\[[0-9;]*m/g, "");
   const red = [...new Set((plain.match(/^\s*(?:FAIL|×)\s+.+$/gm) ?? []).concat(plain.match(/^.+ \.\.\. FAILED.*$/gm) ?? []))].slice(0, 3).map((l) => l.trim().slice(0, 140));
-  const killed = r.status !== 0;
+  // rw-mutant-runner-align: killed = a non-zero exit AND a named failing test; a crash with none is a MUTANT ERROR, never a kill
+  const killed = r.status !== 0 && red.length > 0;
+  if (r.status !== 0 && red.length === 0) { console.log(`M-${m.id}: MUTANT ERROR - the run broke with no failing test (exit ${r.status}); not a kill`); survived++; continue; }
   if (!killed) survived++;
   console.log(`M-${m.id}: ${killed ? "KILLED" : "SURVIVED"} - ${m.what}${killed ? "\n    red: " + red.join(" | ") : ""}`);
 }

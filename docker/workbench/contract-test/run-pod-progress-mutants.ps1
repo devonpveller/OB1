@@ -7,6 +7,7 @@ param([string[]]$Only = @(), [string]$Evidence = '')
 $ErrorActionPreference = 'Continue'
 $ct = $PSScriptRoot
 $wb = Split-Path -Parent $ct
+. (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # rw-mutant-runner-align: killed = non-zero AND a named failing test; a crash is a MUTANT ERROR
 $mut = Get-Content -Raw (Join-Path $ct 'pod-progress-mutants.json') | ConvertFrom-Json
 $tmp = Join-Path $env:TEMP ("ppm-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -46,7 +47,10 @@ try {
     if (-not $applied) { $lines += "$($m.name): NOT APPLIED ($why) - $($m.what)"; $survived++; Write-Host $lines[-1]; continue }
     $r = Run-Tests $dir
     $failed = ($r.out -split "`n" | Where-Object { $_ -match '\.\.\. .*FAILED|error: ' } | ForEach-Object { ($_ -replace '\x1b\[[0-9;]*m', '').Trim() } | Select-Object -First 3) -join ' || '
-    if ($r.rc -ne 0) { $lines += "$($m.name): KILLED - $($m.what)  [$failed]" } else { $lines += "$($m.name): SURVIVED - $($m.what)"; $survived++ }
+    $vd = Get-MutantVerdict $r.rc $r.out
+    if ($vd.Kind -eq 'killed') { $lines += "$($m.name): KILLED - $($m.what)  [$failed]" }
+    elseif ($vd.Kind -eq 'survived') { $lines += "$($m.name): SURVIVED - $($m.what)"; $survived++ }
+    else { $lines += "$($m.name): MUTANT ERROR - the run broke with no failing test (exit $($r.rc)); this is not a kill - $($m.what)  [$(($vd.Clean -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' || ')]"; $survived++ }
     Write-Host $lines[-1]
     Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
   }

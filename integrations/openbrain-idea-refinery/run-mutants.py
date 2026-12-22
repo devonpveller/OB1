@@ -2,7 +2,7 @@
 # integrations/openbrain-idea-refinery; default here) laid out as <tmp>/integrations/<dir name>/ with slot 798's files and the
 # compose file in <tmp>/docker/ (the research-service test reads them), and runs that directory's tests ("test", default every
 # test), expects red. "file" is relative to the copied directory (../../docker/x.sql reaches a docker file).
-import json, os, shutil, subprocess, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile
 here = os.path.dirname(os.path.abspath(__file__))
 docker = os.path.normpath(os.path.join(here, "..", "..", "docker"))
 bad = 0
@@ -19,7 +19,11 @@ for m in json.load(open(os.path.join(here, "mutants.gap.json"), encoding="utf-8"
     if m["from"] not in s: print(m["id"], "NOT APPLIED"); bad += 1; shutil.rmtree(root, ignore_errors=True); continue
     open(p, "w", encoding="utf-8", newline="").write(s.replace(m["from"], m["to"], 1))
     r = subprocess.run(["deno", "test", "--allow-read", "--no-check", m.get("test", ".")], cwd=d, capture_output=True, text=True)
-    killed = r.returncode != 0
+    out = re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)
+    named = [l for l in out.splitlines() if "... FAILED" in l]
+    killed = r.returncode != 0 and bool(named)  # rw-mutant-runner-align: a named failing test, not a crash alone
+    if r.returncode != 0 and not named:
+        print(m["id"], f"MUTANT ERROR (exit {r.returncode}, no failing test): not a kill"); bad += 1; shutil.rmtree(root, ignore_errors=True); continue
     print(m["id"], "KILLED" if killed else "SURVIVED", "-", m["killed_by"]); bad += 0 if killed else 1
     shutil.rmtree(root, ignore_errors=True)
 sys.exit(1 if bad else 0)

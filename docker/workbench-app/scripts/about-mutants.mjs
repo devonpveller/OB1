@@ -169,8 +169,11 @@ if (process.argv[1] && process.argv[1].endsWith("about-mutants.mjs")) {
       for (const [f, t] of edits) text = text.replace(f, () => t);
       writeFileSync(m.file, text);
       const r = run();
-      const killed = r.status !== 0;
-      const by = killed ? (/(?:FAIL|×)\s+(\S+\.test\.\S+)/.exec(r.stdout.replace(/\x1b\[[0-9;]*m/g, ""))?.[1] ?? "a test") : "";
+      // rw-mutant-runner-align: killed = a non-zero exit AND a named failing test; a crash or a timeout (no failing test) is a MUTANT ERROR, never a kill
+      const named = /(?:FAIL|×)\s+(\S+\.test\.\S+)/.exec((r.stdout ?? "").replace(/\x1b\[[0-9;]*m/g, ""));
+      const killed = r.status !== 0 && !!named;
+      if (r.status !== 0 && !named) { console.log(`MUTANT ERROR ${m.name}: the run broke with no failing test (exit ${r.status}); not a kill`); survived++; continue; }
+      const by = killed ? named[1] : "";
       console.log(`${killed ? "KILLED  " : "SURVIVED"} ${m.name}${killed ? "  (" + by + ")" : m.equivalent ? "  (equivalent: recorded, not a gap)" : ""}`);
       if (!killed && !m.equivalent) survived++;
     } finally { writeFileSync(m.file, orig); }

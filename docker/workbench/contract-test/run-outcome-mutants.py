@@ -47,6 +47,8 @@ def main():
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired as e:
                 rc, out = 124, f"timed out after 600 s\n{e.stdout or ''}{e.stderr or ''}"
+            except OSError as e:  # deno missing or not runnable: a labelled error, not a traceback that loses the summary
+                rc, out = 127, f"could not run deno: {e}"
         finally:
             open(p, "w", encoding="utf-8", newline="").write(orig)
         judged += 1

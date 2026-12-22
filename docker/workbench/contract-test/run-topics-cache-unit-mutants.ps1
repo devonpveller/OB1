@@ -8,6 +8,7 @@
 param([string]$Evidence = '', [string]$DenoImage = '')
 $ErrorActionPreference = 'Continue'
 $ct = $PSScriptRoot
+. (Join-Path $ct 'mutant-verdict.ps1')
 $wb = Split-Path -Parent $ct
 $deno = (Get-Command deno -ErrorAction SilentlyContinue)
 if (-not $DenoImage -and -not $deno) { Write-Host 'deno is not on the PATH (or give -DenoImage)'; exit 2 }
@@ -56,9 +57,24 @@ try {
       if (-not $ok) { Note "  FAIL  $($m.name): the mutation did not apply"; $script:fail++; continue }
       foreach ($f in $new.Keys) { [System.IO.File]::WriteAllText((Join-Path $work ('src\' + ($f -replace '/', '\'))), $new[$f], $utf8) }
       $rm = Run-Units $work
-      $red = @(($rm.out -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -replace ' \.\.\. FAILED.*$', '').Trim() })
-      if ($rm.rc -ne 0) { Note "  PASS  killed - $($m.name) (red: $(if ($red.Count) { $red -join ' | ' } else { 'the run errored: ' + ((($rm.out -split "`n") | Where-Object { $_ -match 'error' } | Select-Object -First 1)) }))" }
-      else { Note "  FAIL  SURVIVED - $($m.name)"; $script:fail++ }
+      # rw-mutant-runner-align: the verdict is mutant-verdict.ps1's - killed only when the run failed AND a named test went red; a run that
+      # crashed with no failing test is a MUTANT ERROR (never a kill), its raw output kept, and the run fails
+      # deno reports a dangling promise / timer error as '<test file> (uncaught error)' under FAILURES, not as '... FAILED': that is a named
+      # failing test module (U1, U14, P-1, P-4 are killed that way), so it is spelled as a failure for the verdict; a crash with neither is an error
+      # a test that never finishes ends the run with 'error: Promise resolution is still pending but the event loop has already resolved'
+      # (U1: the time limit is never armed, so the awaited read hangs): the unfinished test is the one that caught it
+      $vout = $rm.out -replace '(?m)^(\s*(?:\| )?\./\S+\.ts) \(uncaught error\)[ ]*$', '$1 (uncaught error) ... FAILED'
+      $vout = $vout -replace '(?m)^error: Promise resolution is still pending but the event loop has already resolved', 'a test that never finished (hung) ... FAILED'
+      $vd = Get-MutantVerdict $rm.rc $vout
+      if ($vd.Kind -eq 'killed') { Note "  PASS  killed - $($m.name) (red: $(($vd.Failed | Select-Object -Unique) -join ' | '))" }
+      elseif ($vd.Kind -eq 'survived') { Note "  FAIL  SURVIVED - $($m.name)"; $script:fail++ }
+      else {
+        $raw = Join-Path $env:TEMP "topics-cache-mutant-$($m.name -replace '[^A-Za-z0-9]+', '-')-$rand.log"
+        [System.IO.File]::WriteAllText($raw, $vd.Clean, $utf8)
+        Note "  FAIL  MUTANT ERROR - $($m.name) (exit $($rm.rc), $($vd.Failed.Count) failing test(s)): the run broke, this is not a kill; raw output kept: $raw"
+        foreach ($ln in @(($vd.Clean -split "`n") | Select-Object -Last 30)) { Note "    | $ln" }
+        $script:fail++
+      }
       foreach ($f in $new.Keys) { [System.IO.File]::WriteAllText((Join-Path $work ('src\' + ($f -replace '/', '\'))), (Orig $f), $utf8) }
     }
   }
