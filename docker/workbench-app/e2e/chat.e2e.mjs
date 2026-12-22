@@ -81,8 +81,9 @@ for (const [k, room] of [["library", ids.rLibrary], ["document", ids.rDoc], ["id
   heads[k] = await ev(`JSON.stringify({kind:document.querySelector('[data-testid=head-kind]').textContent,title:document.querySelector('[data-testid=head-title]').textContent,see:document.querySelector('[data-testid=head-see]').textContent,goes:document.querySelector('[data-testid=head-goes]').textContent,change:!!document.querySelector('[data-testid=change-about]')})`).then(JSON.parse);
 }
 ok(Object.values(heads).every((h) => h.kind && h.title && h.see && h.goes && h.change), `every header states what it is about, what it can see, where citations go, and offers Change what it is about`);
-ok(/Document/.test(heads.document.kind) && /ALPHA Upgrading the CPU/.test(heads.document.title) && /nothing else/.test(heads.document.see), `the document header: ${JSON.stringify(heads.document)}`);
+ok(/Document/.test(heads.document.kind) && /ALPHA Upgrading the CPU/.test(heads.document.title) && /references it holds/.test(heads.document.see), `the document header: ${JSON.stringify(heads.document)}`);
 ok(/run \(an answer used as a steer/.test(heads.choice.goes), "the choice header says its citations go to the run");
+ok(heads.library.goes === "asks which document" && heads.session.goes === "asks which document when you add a reference" && heads.source.goes === "asks which document when you add a reference" && /^ALPHA Upgrading the CPU \(this document\)$/.test(heads.document.goes) && /what each option would change/.test(heads.choice.see) && /^the document text and the references it holds$/.test(heads.document.see), `the headers use the canvas's words where they are true: ${JSON.stringify({ lib: heads.library.goes, run: heads.session.goes, src: heads.source.goes, doc: heads.document.goes })}`);
 await openRoom(ids.rDoc);
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} an open document chat`); }
 await scheme("light");
@@ -94,6 +95,7 @@ await openRoom(ids.rSession);
 ok(await askAndWait("what fits the board?"), "asking adds the question and the answer");
 await waitFor(`document.querySelectorAll('[data-testid=cite]').length===2 && /ALPHA Socket guide/.test(document.querySelector('[data-testid=cites]').textContent)`);
 ok(/^from \[1\] ALPHA Socket guide/.test(await ev(`document.querySelector('[data-testid=cites]').textContent`)), "each answer says what it came from: 'from [1] <the source's title>'");
+ok(await ev(`(()=>{const c=document.querySelectorAll('[data-testid=cites-chip]'); const m=document.querySelectorAll('[data-testid=msg][data-kind=assistant]'); const links=[...c[0].querySelectorAll('a[data-testid=cite-link]')]; return c.length===m.length && links.length===2 && links.every(a=>a.getAttribute('href')&&a.tabIndex>=0&&a.textContent.trim().length>3) && /^\\[1\\] .*, \\[2\\] /.test(c[0].textContent)})()`), "the 'from' line is ONE chip per answer holding every label, each shared source's label its own keyboard-reachable link named by its title");
 ok(!(await ev(`!!document.querySelector('[data-testid=act-add],[data-testid=act-both]')`)), "no per-citation 'Add to references' and no 'Add both' / 'Add all N' on the answer");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} an answered chat with its panel`); }
 await scheme("light");

@@ -23,7 +23,7 @@ import { FailureCard, words, wordsTable } from "../../components/failure";
 import type { FailureCardProps } from "../../components/failure";
 import type { Entry, Room } from "./chat-data";
 import {
-  ACTION_WORD, ideaDocument, readClaimsBatch, runBatch, writeCoverage, writeFlag, writeRefs, writeSave,
+  ACTION_WORD, readClaimsBatch, runBatch, writeCoverage, writeFlag, writeRefs, writeSave,
   type Action, type Guard, type RowResult, type Why,
 } from "./used-data";
 import { came, claimRows, keepTicks, sharedSourceIds, sourceRows, type ClaimsRead, type StateOf, type UsedRow } from "./used-model";
@@ -102,7 +102,7 @@ function CheckBox({ on, label, disabled, onToggle, id }: { on: boolean; label: s
 
 export const rowDomId = (key: string) => "used-" + key.replace(/[^A-Za-z0-9_-]/g, "_");
 
-export function UsedPanel({ room, entries, subject, titleOf, stateOf, retryStates, stale }: { room: Room; entries: Entry[]; subject: string; titleOf: Record<string, string | null>; stateOf: StateOf; retryStates: () => void; stale: () => boolean }) {
+export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, stateOf, retryStates, stale }: { room: Room; entries: Entry[]; subject: string; titleOf: Record<string, string | null>; ideaDoc: "loading" | Doc | null; stateOf: StateOf; retryStates: () => void; stale: () => boolean }) {
   const uid = useId();
   const [ticked, setTicked] = useState<Set<string>>(() => new Set());
   const [claims, setClaims] = useState<ReadonlyMap<string, ClaimsRead>>(() => new Map());
@@ -118,7 +118,6 @@ export function UsedPanel({ room, entries, subject, titleOf, stateOf, retryState
   const [q, setQ] = useState("");
   const [docs, setDocs] = useState<Doc[] | "failed" | null>(null);
   const [open, setOpen] = useState(true);
-  const [ideaDoc, setIdeaDoc] = useState<"loading" | Doc | null>(room.kind === "idea" ? "loading" : null);
   const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
   const doneRef = useRef<Set<string>>(new Set());
   const inflight = useRef<Set<string>>(new Set());
@@ -155,13 +154,6 @@ export function UsedPanel({ room, entries, subject, titleOf, stateOf, retryState
     setClaims((prev) => { const m = new Map(prev); for (const id of failedReads) m.delete(id.toLowerCase()); return m; });
     setRetryTick((n) => n + 1);
   };
-
-  // an idea chat's references and Coverage go to the idea's own document
-  useEffect(() => {
-    if (room.kind !== "idea" || !room.subject.id) return;
-    void ideaDocument(room.subject.id).then((d) => { if (!stale()) setIdeaDoc(d); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // where each action goes (the artboard: a document chat is bound to its document; an idea's goes to the idea's document; a library chat
   // asks, with the locked one chosen for the person; a run, choice or source chat asks and has no Coverage)

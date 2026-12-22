@@ -93,12 +93,12 @@ describe("acceptance: every chat says what it is about", () => {
   it("the header of each kind names its subject, what it can see and where its citations go", async () => {
     await boot();
     const want: [string, string, RegExp, RegExp][] = [
-      [ids.rLibrary, "Whole library", /shared library, plus your own private sources and thoughts/, /nowhere until you pick a document/],
-      [ids.rDoc, "Document", /this document's text and the references it holds/, /this document/],
-      [ids.rIdea, "Idea", /whole shared library/, /this idea/],
-      [ids.rSession, "Research run", /whole shared library/, /this research run/],
-      [ids.rSource, "Source", /this one source/, /this source/],
-      [ids.rChoice, "Choice", /the run, the choice it raised and its options/, /this research run \(an answer used as a steer lands here\)/],
+      [ids.rLibrary, "Whole library", /shared library, plus your own private sources and thoughts/, /^asks which document$/],
+      [ids.rDoc, "Document", /the document text and the references it holds/, /ALPHA Upgrading the CPU \(this document\)/],
+      [ids.rIdea, "Idea", /whole shared library/, /^asks which document when you add a reference$/],
+      [ids.rSession, "Research run", /whole shared library/, /^asks which document when you add a reference$/],
+      [ids.rSource, "Source", /this one source/, /^asks which document when you add a reference$/],
+      [ids.rChoice, "Choice", /the run, the choice that is waiting, and what each option would change/, /this research run \(an answer used as a steer lands here\)/],
     ];
     for (const [room, kind, see, goes] of want) {
       await openRoom(room);
@@ -108,6 +108,15 @@ describe("acceptance: every chat says what it is about", () => {
       expect(screen.getByTestId("head-goes").textContent).toMatch(goes);
       expect(screen.getByTestId("change-about")).toBeTruthy();
     }
+  });
+  it("a library chat says its locked document is chosen for you, and an idea chat names the idea's document (the canvas's words, where they are true)", async () => {
+    fake.account.alice.set("ui.locked_document", { value: fake.CPU, version: 1 });
+    fake.ideas.ideas.get(ids.idea).document = { path: fake.CPU, title: "ALPHA Upgrading the CPU" };
+    await boot();
+    await openRoom(ids.rLibrary);
+    await waitFor(() => expect(screen.getByTestId("head-goes").textContent).toBe("asks which document; your locked one (ALPHA Upgrading the CPU) is chosen for you"));
+    await openRoom(ids.rIdea);
+    await waitFor(() => expect(screen.getByTestId("head-goes").textContent).toBe("ALPHA Upgrading the CPU (the idea's document)"));
   });
   it("the back link of a document chat goes to that document, a source chat to the source", async () => {
     await boot();

@@ -159,6 +159,14 @@
       "find": "  const wanted = shared.filter((id) => stateOf[id.toLowerCase()] === \"active\" && !(id in titleOf));",
       "replace": "  const wanted = shared.filter((id) => !(id in titleOf));",
       "expect": "STATE"
+    },
+    {
+      "id": "M-chip-private-link",
+      "why": "a private source's label in the 'from' chip becomes a link",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "{isSharedCite(c) ? <Link to={itemUrl(\"source\", c.sourceId)} data-testid=\"cite-link\">{label}</Link>",
+      "replace": "{true ? <Link to={itemUrl(\"source\", c.sourceId)} data-testid=\"cite-link\">{label}</Link>",
+      "expect": "chip"
     }
   ]
 }

@@ -149,24 +149,26 @@ export async function readSourceTitle(id: string): Promise<string | null> {
 export function canSee(room: Room): string {
   const s = room.scopeOn ? `only the ${room.scopeCount} source${room.scopeCount === 1 ? "" : "s"} you listed` : "the whole shared library";
   switch (room.kind) {
-    case "document": return "this document's text and the references it holds, nothing else";
+    case "document": return "the document text and the references it holds";
     case "library": return room.scopeOn
       ? `${s}, and nothing private`
       : "the shared library, plus your own private sources and thoughts (only you)";
-    case "choice": return "the run, the choice it raised and its options, nothing else";
+    case "choice": return "the run, the choice that is waiting, and what each option would change";
     case "source": return "this one source, nothing else";
     case "idea": return s;
     default: return s;
   }
 }
-export function goesToText(room: Room): string {
-  switch (room.goesTo.kind) {
-    case "idea": return "this idea";
-    case "session": return "this research run";
-    case "run": return "this research run (an answer used as a steer lands here)";
-    case "document": return "this document";
-    case "source": return "this source";
-    default: return "nowhere until you pick a document (Add to references asks which)";
+export type GoesCtx = { lockedTitle?: string | null; ideaDocTitle?: string | null };
+// The canvas's words (Chat.dc.html) where they are true in this build. Where they are not, the true ones stay (findings, "Header wording").
+export function goesToText(room: Room, ctx: GoesCtx = {}): string {
+  const asks = "asks which document when you add a reference";
+  switch (room.kind) {
+    case "document": return room.subject.title && !room.subject.gone ? room.subject.title + " (this document)" : "this document";
+    case "library": return ctx.lockedTitle ? `asks which document; your locked one (${ctx.lockedTitle}) is chosen for you` : "asks which document";
+    case "idea": return ctx.ideaDocTitle ? `${ctx.ideaDocTitle} (the idea's document)` : asks;
+    case "choice": return "this research run (an answer used as a steer lands here); Add to references asks which document";
+    default: return asks; // a research run, a source
   }
 }
 // the screen the chat's subject lives on; null = nowhere to go back to

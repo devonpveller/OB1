@@ -677,6 +677,24 @@ describe("streaming and focus", () => {
   });
 });
 
+describe("the 'from' line is one chip holding every label, each its own link for a shared source", () => {
+  it("one chip; a shared source's label is a keyboard-reachable link named by its title; a private one is plain text; labels are separated by commas", async () => {
+    const set = fake.hook("plant-set", { n: 2, claims: 0, prefix: "CHIP" }) as { sources: string[] };
+    plantAnswer(ids.rLibrary, [...ctx(set.sources), { source_id: ids.privSrc, chunk: 0, held: false, kind: "private_source", private: true }]);
+    await boot(`/chat?room=${ids.rLibrary}`);
+    await waitTitles();
+    const chip = screen.getByTestId("cites-chip");
+    expect(screen.getAllByTestId("cites-chip").length).toBe(1);
+    const links = within(chip).getAllByTestId("cite-link") as HTMLAnchorElement[];
+    expect(links.map((a) => a.textContent)).toEqual([expect.stringMatching(/ALPHA CHIP source 1/), expect.stringMatching(/ALPHA CHIP source 2/)]);
+    for (const a of links) { expect(a.getAttribute("href")).toMatch(/^\/library\?source=/); expect(a.tabIndex).toBeGreaterThanOrEqual(0); }
+    const plain = within(chip).getAllByTestId("cite").find((c) => c.getAttribute("data-kind") === "private_source")!;
+    expect(within(plain).queryByTestId("cite-link")).toBeNull();
+    expect(plain.textContent).toMatch(/Your private source/);
+    expect(chip.textContent).toMatch(/\[1\] ALPHA CHIP source 1.*, \[2\] ALPHA CHIP source 2.*, \[3\] Your private source/);
+  });
+});
+
 describe("the other answer actions", () => {
   it("Use this: steer is drawn on a choice chat only; a research-run chat has none", async () => {
     await boot(`/chat?room=${ids.rSession}`);

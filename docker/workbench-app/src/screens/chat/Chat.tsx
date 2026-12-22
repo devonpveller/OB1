@@ -6,10 +6,11 @@
 // every title read, the draft, the dialogs and the statuses at once, and reads again for the new person. A chat's subject and text are
 // shown here and nowhere else: not in the page title, the URL, a toast or the browser's storage (the screen keeps nothing).
 // A refusal (a chat that is missing, someone else's, or refused for this identity) is ONE message, never an empty chat.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "../../shell/Link";
 import { navigate, replaceUrl, useRoute } from "../../lib/router";
-import { stateEpoch } from "../../lib/state";
+import { getLockedDocument, stateEpoch, subscribeState } from "../../lib/state";
+import { ideaDocument } from "./used-data";
 import { ItemPicker, PickerResults, type PickerItem } from "../../components/picker";
 import { titles } from "../../lib/recent";
 import { itemUrl, searchMyDocuments } from "../library/library-data";
@@ -282,6 +283,13 @@ type Mode = "ask" | "search";
 function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; subject: string; onChange: () => void; onAsked: () => void; onStart: (k: Kind, id: string | null) => void }) {
   const [entries, setEntries] = useState<Entry[]>(room.entries);
   const [titleOf, setTitleOf] = useState<Record<string, string | null>>({});
+  const locked = useSyncExternalStore(subscribeState, getLockedDocument);
+  const [ideaDoc, setIdeaDoc] = useState<"loading" | { path: string; title: string } | null>(room.kind === "idea" ? "loading" : null);
+  useEffect(() => {
+    if (room.kind !== "idea" || !room.subject.id) { setIdeaDoc(null); return; }
+    void ideaDocument(room.subject.id).then((d) => { if (!stale()) setIdeaDoc(d); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [stateOf, setStateOf] = useState<Record<string, ChipState | undefined>>({});
   const [statesTick, setStatesTick] = useState(0);
   const [text, setText] = useState("");
@@ -393,7 +401,7 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
           <span className="chat-head-title" data-testid="head-title">{subjectTitle}</span>
           {s.private && <span className="meta" data-testid="head-private">Private to you.</span>}
           <span className="meta">It can see: <span data-testid="head-see">{canSee(room)}</span></span>
-          <span className="meta">Citations go to: <b data-testid="head-goes">{room.kind === "document" && s.title && !s.gone ? s.title + " (this document)" : goesToText(room)}</b></span>
+          <span className="meta">Citations go to: <b data-testid="head-goes">{goesToText(room, { lockedTitle: locked?.title, ideaDocTitle: ideaDoc && ideaDoc !== "loading" ? ideaDoc.title : null })}</b></span>
           {room.kind === "document" && <span className="meta chat-bound" data-testid="head-bound">Bound to this document; locking another document does not change it.</span>}
         </div>
         <div className="chat-head-actions">
@@ -415,16 +423,18 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
                 {e.kind === "assistant" && e.local === "private-local" && <p className="meta" data-testid="msg-local">This answer used your private items and came from the local model.</p>}
                 {e.kind === "assistant" && e.cites.length > 0 && (
                   <span className="meta chat-from" data-testid="cites">from{" "}
-                    {e.cites.map((c) => {
-                      const label = citeLabel(c, titleOf, stateOf);
-                      return (
-                        <span key={c.n} id={`cite-${e.id}-${c.n}`} className="cite" data-testid="cite" data-source={c.sourceId} data-kind={c.kind}>
-                          <span className="cite-n">[{c.n}]</span>{" "}
-                          {isSharedCite(c) ? <Link to={itemUrl("source", c.sourceId)} data-testid="cite-link">{label}</Link> : <span data-testid="cite-label">{label}</span>}
-                          {c.private && <span> (only you can see this)</span>}
-                        </span>
-                      );
-                    })}
+                    <span className="cite" data-testid="cites-chip">
+                      {e.cites.map((c, k) => {
+                        const label = citeLabel(c, titleOf, stateOf);
+                        return (
+                          <span key={c.n} id={`cite-${e.id}-${c.n}`} className="cite-i" data-testid="cite" data-source={c.sourceId} data-kind={c.kind}>
+                            {k > 0 && ", "}<span className="cite-n">[{c.n}]</span>{" "}
+                            {isSharedCite(c) ? <Link to={itemUrl("source", c.sourceId)} data-testid="cite-link">{label}</Link> : <span data-testid="cite-label">{label}</span>}
+                            {c.private && <span> (only you can see this)</span>}
+                          </span>
+                        );
+                      })}
+                    </span>
                   </span>
                 )}
                 {e.kind === "assistant" && (runId || room.kind === "idea") && (
@@ -469,7 +479,7 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
           </form>
         </section>
 
-        <UsedPanel room={room} entries={entries} subject={subject} titleOf={titleOf} stateOf={stateOf} retryStates={retryStates} stale={stale} />
+        <UsedPanel room={room} entries={entries} subject={subject} titleOf={titleOf} ideaDoc={ideaDoc} stateOf={stateOf} retryStates={retryStates} stale={stale} />
       </div>
 
       {mode === "search" && asked && (
