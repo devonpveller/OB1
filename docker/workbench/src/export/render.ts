@@ -150,6 +150,14 @@ export function pandocArgs(dir: string, i: RenderInput): string[] {
 const sha256Hex = async (b: Uint8Array) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", b as BufferSource))].map((x) => x.toString(16).padStart(2, "0")).join("");
 
+// Is `real` (a realPath) inside `dir` (a realPath)? On every OS but Windows this is exactly the prefix test
+// against `dir` plus one "/": a backslash there is a legal file-name character, never a separator, so
+// `/app/csl\evil.csl` is NOT inside `/app/csl`. Only on Windows, where realPath answers backslashes, are
+// both sides put on one separator first. Pure (the OS is a parameter) so it is tested on any host.
+export function pathInsideDir(real: string, dir: string, os: string): boolean {
+  const norm = os === "windows" ? (p: string) => p.replaceAll("\\", "/") : (p: string) => p;
+  return norm(real).startsWith(norm(dir).replace(/\/?$/, "/"));
+}
 // ADV-4b: the style as USED is the style registered. The row's file must be a plain .csl name in the
 // style directory, a REGULAR file there (not a symlink; its real path inside the directory's), its
 // sha256 a hash, and the file's bytes must hash to it; the verified BYTES are what pandoc reads
@@ -166,8 +174,7 @@ export async function verifiedStyle(cslDir: string, style: StyleDef): Promise<Ui
     const st = await Deno.lstat(path);
     if (st.isSymlink || !st.isFile) throw fail("the style file is not a regular file (a symlink or another kind)");
     const [real, realDir] = [await Deno.realPath(path), await Deno.realPath(cslDir)];
-    const sep = (p: string) => p.replaceAll("\\", "/"); // Windows realPath answers backslashes; the prefix test is on one separator
-    if (!sep(real).startsWith(sep(realDir).replace(/\/?$/, "/"))) throw fail("the style file's real path is outside the style directory");
+    if (!pathInsideDir(real, realDir, Deno.build.os)) throw fail("the style file's real path is outside the style directory");
     bytes = await Deno.readFile(path);
   } catch (e) {
     if (e instanceof RenderFailed) throw e;
