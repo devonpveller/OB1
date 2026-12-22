@@ -35,6 +35,15 @@ function Add-LabSecret([string]$Name, [string[]]$Value) {
   }
 }
 
+# Registration at birth: generate a lab secret AND register it in one call. $Alphabet 'hex' (0-9a-f) or 'alnum' (0-9a-z); the value is
+# returned and never printed. The runners and Use-ObWorkbenchRole generate secrets ONLY this way (lab-secrets.test.ps1 checks it statically).
+function New-LabSecret([string]$Name, [int]$Length = 24, [string]$Alphabet = 'alnum') {
+  $set = if ($Alphabet -eq 'hex') { 48..57 + 97..102 } else { 48..57 + 97..122 }
+  $v = -join ($set | Get-Random -Count ([Math]::Min($Length, $set.Count)) | ForEach-Object { [char]$_ })
+  Add-LabSecret $Name $v
+  return $v
+}
+
 # Every secret to mask now: the registered ones plus the passwords held by the role objects ($script:wbRole[*].pw, Use-ObWorkbenchRole's
 # output) - read live, so a role made after the last Add-LabSecret is covered.
 function Get-LabSecretList([string[]]$Extra = @()) {
@@ -53,10 +62,10 @@ function Get-LabSecretList([string[]]$Extra = @()) {
   return @($all | Where-Object { $_.Length -ge $script:LabMinSecretLength } | Sort-Object -Unique | Sort-Object -Property Length -Descending)
 }
 
-# The secret-shaped patterns (name, regex). Group 'pre' is kept, group 'val' is the value. Env-style names are case-sensitive (upper-case),
-# so lower-case fixture text in a test's own output ("password=hunter2") is not touched.
+# The secret-shaped patterns (name, regex), ALL case-insensitive. Group 'pre' is kept, group 'val' is the value. An env-style name needs an
+# underscore before PASSWORD / SECRET / KEY / TOKEN (DB_PASSWORD, db_password), so a bare fixture "password=hunter2" in a test's own output is not touched.
 $script:LabShapes = @(
-  @{ Rule = 'env-assignment'; Rx = '(?<pre>\b[A-Z][A-Z0-9_]*(?:PASSWORD|SECRET|_KEY|_TOKEN)=)(?<val>[^\s"''`]+)' },
+  @{ Rule = 'env-assignment'; Rx = '(?<pre>(?i:\b[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:password|secret|key|token)=))(?<val>[^\s"''`]+)' },
   @{ Rule = 'role-password-literal'; Rx = '(?<pre>(?i:\bPASSWORD\s+))(?<val>''[^'']*'')' },
   @{ Rule = 'brain-key-header'; Rx = '(?<pre>(?i:x-brain-key)["'']?\s*[:=]\s*["'']?)(?<val>[^\s"'']+)' },
   @{ Rule = 'bearer-token'; Rx = '(?<pre>(?i:\bbearer\s+))(?<val>[A-Za-z0-9._~+/=-]{16,})' }
@@ -101,7 +110,15 @@ function Find-LabSecretHits([string[]]$Dirs, [string[]]$Extra = @()) {
   $hits = New-Object System.Collections.ArrayList
   foreach ($d in @($Dirs)) {
     if (-not $d -or -not (Test-Path -LiteralPath $d)) { continue }
-    foreach ($f in @(Get-ChildItem -LiteralPath $d -Recurse -File -Force)) {
+    $all = @(Get-ChildItem -LiteralPath $d -Recurse -File -Force)
+    # a registered value split across consecutive part files (<stem>.partN.<ext>, SaveParts): join the parts of one stem and look by value
+    $groups = @($all | Where-Object { $_.Name -match '\.part\d+\.[^.]+$' } | Group-Object { $_.DirectoryName + '|' + ($_.Name -replace '\.part\d+(\.[^.]+)$', '$1') })
+    foreach ($g in $groups) {
+      $parts = @($g.Group | Sort-Object { [int]([regex]::Match($_.Name, '\.part(\d+)\.').Groups[1].Value) })
+      $joined = (@($parts | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join '')
+      foreach ($s in $secrets) { if ($joined.Contains($s)) { [void]$hits.Add(@{ File = $parts[0].FullName; Line = 0; Rule = 'value-across-parts' }) } }
+    }
+    foreach ($f in $all) {
       $i = 0
       foreach ($l in [System.IO.File]::ReadLines($f.FullName)) {
         $i++

@@ -84,18 +84,21 @@ $dockerDir = Split-Path -Parent $wb                  # .../OB1/docker
 $ob1 = Split-Path -Parent $dockerDir                 # .../OB1
 $repo = Split-Path -Parent $ob1                      # the ai-stack checkout (for the smoke script)
 $rand = -join ((48..57 + 97..102) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
+# rw-lab-mask-wbrole: every generated secret is made by New-LabSecret (generated AND registered in one call); the ob_workbench role password
+# comes from Use-ObWorkbenchRole, which registers it the same way (and Protect-LabText also reads $script:wbRole[*].pw)
+. (Join-Path $PSScriptRoot 'lab-secrets.ps1')
 $net = "rwp2a-net-$rand"
 $dbA = "rwp2a-dba-$rand"; $dbB = "rwp2a-dbb-$rand"; $dbC = "rwp2a-dbc-$rand"
-$resName = "rwp2a-res-$rand"; $extName = "rwp2a-ext-$rand"; $fsKey = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+$resName = "rwp2a-res-$rand"; $extName = "rwp2a-ext-$rand"; $fsKey = New-LabSecret 'RESEARCH_FILE_SCORER_KEY' 32 hex
 $wbName = "rwp2a-wb-$rand"; $embName = "rwp2a-embed-$rand"; $baseName = "rwp2a-wbbase-$rand"; $postName = "rwp2a-wbpost-$rand"
 $short = ($Id -replace '^wt-', '')
 $tag = "openbrain-workbench:wt-$short"
 $testTag = "openbrain-workbench:wt-$short-test"
 $baseTag = "openbrain-workbench:wt-$short-base"
 $dreddTag = "rw-dredd:wt-$short"
-$pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
-$appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
-$key = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+$pw = New-LabSecret 'POSTGRES_PASSWORD' 24
+$appPw = New-LabSecret 'DB_PASSWORD (ob_app_memory)' 24
+$key = New-LabSecret 'WORKBENCH_KEY' 32 hex
 if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "rwp2a-evidence-$rand" }
 # The evidence gate: logs and client outputs are staged HERE; -Evidence is not touched until the end.
 $evStage = Join-Path $env:TEMP "rwp2a-evstage-$rand"
@@ -116,8 +119,6 @@ function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')  # rw-lab-engine-retry
 function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
-. (Join-Path $PSScriptRoot 'lab-secrets.ps1')  # rw-lab-mask-wbrole: one mask, every writer, the end-of-run scan
-Add-LabSecret 'POSTGRES_PASSWORD' $pw; Add-LabSecret 'DB_PASSWORD (ob_app_memory)' $appPw; Add-LabSecret 'WORKBENCH_KEY' $key; Add-LabSecret 'RESEARCH_FILE_SCORER_KEY' $fsKey
 # (the ob_workbench role's password is not listed: Protect-LabText reads it from $script:wbRole[*].pw, so a role made later is masked too)
 # rw-lab-scan-drift fix round 2: the evidence gate drops every log over its cap (dredd.log, the smoke and migration outputs), so a failed run
 # could not be diagnosed. Every saved log and every smoke output is ALSO written, whole, to a directory BESIDE -Evidence ("<Evidence>-full-logs"), with this
@@ -408,7 +409,7 @@ try {
     $gen = Join-Path $wb 'src\contracts\generated'
     $o = Dk run --rm --label $label --network $net -v "${gen}:/spec:ro" -v "${ct}:/ct:ro" $dreddTag `
       /spec/openapi.json "http://${wbName}:8000" --header "X-Brain-Key: $key" --hookfiles=/ct/dredd-hooks.js
-    Save 'dredd.log' ($o -replace $key, '***')
+    Save 'dredd.log' $o
     $clean = $o -replace '\x1b\[[0-9;]*m', ''
     # rw-lab-scan-drift: the evidence gate drops dredd.log (over its cap), so name every failing or errored transaction in the run output
     $dFail = @($clean -split "`n" | Where-Object { $_ -match '^\s*(fail|error):' })

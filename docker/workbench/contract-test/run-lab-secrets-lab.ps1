@@ -31,24 +31,23 @@ $label = "ai-stack.harness.owner=$Id"
 $ct = $PSScriptRoot; $wb = Split-Path -Parent $ct; $dockerDir = Split-Path -Parent $wb
 $rand = -join ((48..57 + 97..102) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
 $net = "rwlsl-net-$rand"; $db = "rwlsl-db-$rand"; $ctr = "rwlsl-env-$rand"
-$pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
-$appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
-$key = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
-$fsKey = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+$script:fail = 0
+. (Join-Path $PSScriptRoot 'lab-secrets.ps1')   # born registered: New-LabSecret generates AND registers
+$pw = New-LabSecret 'POSTGRES_PASSWORD' 24
+$appPw = New-LabSecret 'DB_PASSWORD (ob_app_memory)' 24
+$key = New-LabSecret 'WORKBENCH_KEY' 32 hex
+$fsKey = New-LabSecret 'RESEARCH_FILE_SCORER_KEY' 32 hex
 $work = Join-Path $env:TEMP "rwlsl-$rand"
 if (-not $Evidence) { $Evidence = Join-Path $work 'evidence' }
 $fullDir = $Evidence.TrimEnd([char]92, '/') + '-full-logs'
 $evStage = Join-Path $work 'stage'; $stage = Join-Path $work 'initdb'; $baseFull = Join-Path $work 'base-full-logs'
 New-Item -ItemType Directory -Force $work, $evStage, $stage, $fullDir, $baseFull | Out-Null
 
-$script:fail = 0
 function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
-. (Join-Path $PSScriptRoot 'lab-secrets.ps1')
-Add-LabSecret 'POSTGRES_PASSWORD' $pw; Add-LabSecret 'DB_PASSWORD (ob_app_memory)' $appPw; Add-LabSecret 'WORKBENCH_KEY' $key; Add-LabSecret 'RESEARCH_FILE_SCORER_KEY' $fsKey
 $script:wbRole = @{}
 function LocalSnapshot { (Dk images --filter 'reference=*:local' --format '{{.Repository}}:{{.Tag}} {{.ID}}' | Out-String).Trim() -split "`r?`n" | Sort-Object }
 
@@ -100,7 +99,7 @@ try {
 
   Write-Host '[3] RED: the OLD Save-Full (its own mask list) over the same texts'
   if ($BaseRunner) {
-    $src = [System.IO.File]::ReadAllText($BaseRunner)
+    $src = [System.IO.File]::ReadAllText($BaseRunner) -replace "`r`n", "`n"   # a file saved by PowerShell 5.1 has CRLF
     $fm = [regex]::Match($src, '(?s)function Save-Full\(\[string\]\$name, \[string\]\$text\) \{.*?\n\}\n')
     Check $fm.Success 'the old Save-Full was read from -BaseRunner'
     if ($fm.Success) {
