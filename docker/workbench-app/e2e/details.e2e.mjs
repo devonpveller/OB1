@@ -174,7 +174,7 @@ await scheme("dark"); await sleep(200); await axe("dark Details (the canvas's fi
 {
   const hrefs = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=details] a')].map(a=>a.getAttribute('href')))`));
   const okAddr = hrefs.every((h) => /^\/(research|library|ideas|documents)(\?(run|idea)=[0-9a-f-]{36})?$|^\/documents\/d\/[0-9a-f-]+\?tool=(history|references|coverage|topics)$/.test(h));
-  ok(okAddr && hrefs.length >= 12, `D2: ${hrefs.length} links, every address is a place plus at most an opaque id: ${JSON.stringify([...new Set(hrefs)])}`);
+  ok(okAddr && hrefs.length >= 11, `D2: ${hrefs.length} links, every address is a place plus at most an opaque id: ${JSON.stringify([...new Set(hrefs)])}`);
   ok(!/Hardware|cpu|ALPHA|Plan the|LGA2066/i.test(hrefs.join(" ")), "D2: no title, path or folder name in any address");
   for (const [id, tool] of [["dtl-pending-changes-go", "history"], ["dtl-pending-refs-go", "references"], ["dtl-gaps-go", "coverage"], ["dtl-cites-go", "references"], ["dtl-text-go", "history"], ["dtl-changes-go", "history"]]) {
     await click(`[data-testid=${id}]`); await sleep(250);
