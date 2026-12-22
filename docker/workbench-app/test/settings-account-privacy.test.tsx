@@ -8,7 +8,7 @@ import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testi
 import { Settings } from "../src/screens/settings/Settings";
 import { yoursNav, sectionsOf, rankOf, paneTags, blurbOf, ACCOUNT_ID, PRIVACY_ID, type Setting } from "../src/screens/settings/settings-data";
 import { parseMe, setAccountTimeout } from "../src/screens/settings/account-data";
-import { Account, ACCOUNT_MOVED, ACCOUNT_UNKNOWN, SIGN_IN_OFF_NOTE, HEADER_NOTE, SESSIONS_WHY } from "../src/screens/settings/Account";
+import { Account, ACCOUNT_MOVED, ACCOUNT_UNKNOWN, SIGN_IN_OFF_NOTE, HEADER_NOTE, SESSIONS_NOTE } from "../src/screens/settings/Account";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { authMe } from "../e2e/auth-me-fake.mjs";
@@ -193,11 +193,11 @@ describe("Account and sign-in", () => {
     await screen.findByTestId("account");
     expect(screen.getByTestId("acct-who-value").textContent).toBe("Alice Lab · admin");
     expect(screen.getByTestId("acct-signin-value").textContent).toBe("Authentik (single sign-on)");
-    const btn = screen.getByTestId("acct-signout-others") as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);
-    expect(document.getElementById(btn.getAttribute("aria-describedby")!)!.textContent).toBe(SESSIONS_WHY);
-    expect(SESSIONS_WHY).toMatch(/kept by Authentik, not by the workbench/);
-    fireEvent.click(btn);
+    // proposed amendment: no button (a dead control is not drawn); one sentence, the same with sign-in on or off
+    expect(screen.getByTestId("acct-sessions-note").textContent).toBe(SESSIONS_NOTE);
+    expect(SESSIONS_NOTE).toBe("Sign-in sessions are managed in Authentik.");
+    expect(screen.getByTestId("acct-sessions").querySelector("button, input, a, [role=button]")).toBeNull();
+    expect(screen.queryByText(/Sign out other devices/)).toBeNull();
     expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
     expect(screen.queryByTestId("acct-off-note")).toBeNull();
   });
@@ -215,7 +215,7 @@ describe("Account and sign-in", () => {
     expect(screen.getByTestId("acct-signin-value").textContent).toBe("Not switched on");
     expect(screen.getByTestId("acct-who-value").textContent).toBe("Nobody: sign-in is not switched on");
     expect(screen.getByTestId("account").textContent).not.toMatch(/Operator|Alice Lab/);
-    expect(screen.getByTestId("acct-sessions-why").textContent).toMatch(/not switched on/);
+    expect(screen.getByTestId("acct-sessions-note").textContent).toBe(SESSIONS_NOTE); // true with sign-in off too; no button
   });
   it("a header identity (sign-in off, a front door sets who you are): its own note, no name", async () => {
     meImpl = () => json(meBody("header", { kind: "header" }));

@@ -12,8 +12,7 @@ export const ACCOUNT_MOVED = "The signed-in person changed, so nothing is shown 
 export const ACCOUNT_UNKNOWN = "Who is signed in could not be confirmed, so no name is shown.";
 export const SIGN_IN_OFF_NOTE = "While workbench sign-in is not switched on, anyone who reaches the workbench is treated as you. The steps to switch it on are in the workbench README, under \u201CSign-in (Authentik forward-auth)\u201D.";
 export const HEADER_NOTE = "Workbench sign-in is not switched on. Who you are is taken from a header set by whatever sits in front of the workbench, not from a sign-in.";
-export const SESSIONS_WHY = "Your sign-ins are kept by Authentik, not by the workbench, so the workbench cannot list or end them. To sign out your other devices, end them in your Authentik account.";
-export const SESSIONS_OFF = "There are no sessions to end: workbench sign-in is not switched on.";
+export const SESSIONS_NOTE = "Sign-in sessions are managed in Authentik.";
 
 export function Account({ subject, epoch }: { subject: string | null; epoch: () => number }) {
   const [mode, setMode] = useState<Mode>({ s: "loading" });
@@ -60,7 +59,6 @@ export function Account({ subject, epoch }: { subject: string | null; epoch: () 
   const off = a.state === "off";
   const who = a.state === "on" ? `${a.name} \u00B7 ${a.actingAs ? "you are acting as this person" : a.role}` : a.state === "out" ? "Not signed in" : "Nobody: sign-in is not switched on";
   const how = a.state === "on" || a.state === "out" ? "Authentik (single sign-on)" : "Not switched on";
-  const reason = a.state === "on" ? SESSIONS_WHY : a.state === "out" ? "You are not signed in, so there are no sessions to show." : SESSIONS_OFF;
   return (
     <div data-testid="account">
       <div className="srow acct-row" data-testid="acct-who">
@@ -72,8 +70,7 @@ export function Account({ subject, epoch }: { subject: string | null; epoch: () 
         <div className="s-side"><span className="acct-val" data-testid="acct-signin-value">{how}</span></div>
       </div>
       <div className="srow acct-row" data-testid="acct-sessions">
-        <div className="s-main"><span className="s-label">Sessions</span><p className="meta" id="acct-sessions-why" data-testid="acct-sessions-why">{reason}</p></div>
-        <div className="s-side"><button type="button" className="btn sm" disabled aria-describedby="acct-sessions-why" data-testid="acct-signout-others">Sign out other devices</button></div>
+        <div className="s-main"><span className="s-label">Sessions</span><p className="meta" data-testid="acct-sessions-note">{SESSIONS_NOTE}</p></div>
       </div>
       {off && <div className="note" data-testid="acct-off-note">{a.state === "off" && a.mode === "header" ? HEADER_NOTE : SIGN_IN_OFF_NOTE}</div>}
     </div>

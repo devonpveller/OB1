@@ -369,11 +369,10 @@ await pin(A, "row help", "[data-testid=acct-who] .meta", { fontSize: "12px", col
 await pin(A, "row value", "[data-testid=acct-who-value]", { fontFamily: MONO, fontSize: "13px", color: FG, h: 18.85 });
 const RV = await measure(A, "[data-testid=acct-who-value]");
 ok(R0 && RV && Math.abs(RV.r - R0.r) <= 1 && Math.abs((RV.y + RV.h / 2) - (R0.y + R0.h / 2)) <= 1.2, "fidelity: the value sits at the row's right edge and is centred in the row (canvas .set is a centred grid, .ctl is flex-end)");
-await pin(A, "Sign out other devices", "[data-testid=acct-signout-others]", { h: 30, fontSize: "12px", fontWeight: "500", paddingLeft: "10px", paddingRight: "10px", borderTopWidth: "1px", borderTopColor: "rgb(207, 203, 192)", borderTopLeftRadius: "8px" });
-ok(await A.ev(`document.querySelector('[data-testid=acct-signout-others]').disabled`), "7: 'Sign out other devices' is drawn disabled, with its reason beside it");
+ok(!(await A.ev(`!!document.querySelector('[data-testid=acct-sessions] button')`)), "7: Sessions has no button (proposed amendment: one sentence)");
 ok((await text(A, "[data-testid=acct-who-value]")) === "Alice Lab · user", "7: Account says 'Alice Lab · user' from /auth/me");
 ok((await text(A, "[data-testid=acct-signin-value]")) === "Authentik (single sign-on)", "7: Sign-in says Authentik (single sign-on)");
-ok(/kept by Authentik, not by the workbench/.test((await text(A, "[data-testid=acct-sessions-why]")) || ""), "7: Sessions says why it cannot sign other devices out (Authentik keeps them)");
+ok((await text(A, "[data-testid=acct-sessions-note]")) === "Sign-in sessions are managed in Authentik.", "7: Sessions says sign-in sessions are managed in Authentik");
 ok(!/10\.|\.env|https?:\/\/|x-authentik|jwt|token/i.test(await A.ev(`document.querySelector('[data-testid=account]').innerText`)), "7: Account holds no token, header, address or host");
 // the states of /auth/me
 const STATES = [
