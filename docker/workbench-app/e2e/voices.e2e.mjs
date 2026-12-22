@@ -55,15 +55,15 @@ async function realClick(sel) {
 }
 const clickRow = (name) => ev(`[...document.querySelectorAll('[data-testid=row]')].find(r=>r.querySelector('.row-name').textContent===${JSON.stringify(name)}).click()`);
 const clickText = (sel, text) => ev(`[...document.querySelectorAll(${JSON.stringify(sel)})].find(e=>e.textContent.trim()===${JSON.stringify(text)}).click()`);
-const setVal = (selOrLabel, value) => ev(`(()=>{const l=[...document.querySelectorAll('.f label')].find(x=>x.querySelector('.f-label')?.textContent===${JSON.stringify(selOrLabel)});const e=l.querySelector('input,textarea');const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-const checkLabel = (text) => ev(`[...document.querySelectorAll('label.opt')].find(l=>l.textContent.trim()===${JSON.stringify(text)}).querySelector('input').click()`);
+const setVal = (selOrLabel, value) => ev(`(()=>{const l=[...document.querySelectorAll('.f')].find(x=>x.querySelector('.f-label')?.textContent===${JSON.stringify(selOrLabel)});const e=l.querySelector('.f-ctl input,.f-ctl textarea');const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+const checkLabel = (text) => ev(`[...document.querySelectorAll('label.opt, label.use')].find(l=>l.textContent.trim()===${JSON.stringify(text)}).querySelector('input').click()`);
 // the pickers (rwr-voices-pickers-r2): a segmented set is a radio group named by its label; a menu is a button "<Label>: <chosen>"
 const segPick = (label, text) => ev(`[...document.querySelectorAll('[role=radiogroup]')].find(g=>document.getElementById(g.getAttribute('aria-labelledby'))?.textContent===${JSON.stringify(label)}).querySelectorAll('label').forEach(l=>{if(l.textContent.trim().startsWith(${JSON.stringify(text)}))l.querySelector('input').click()})`);
 const segOn = (label) => ev(`JSON.stringify([...[...document.querySelectorAll('[role=radiogroup]')].find(g=>document.getElementById(g.getAttribute('aria-labelledby'))?.textContent===${JSON.stringify(label)}).querySelectorAll('input:checked')].map(i=>i.closest('label').querySelector('.seg-t').firstChild.textContent))`).then(JSON.parse);
 const menuBtn = (label) => `[...document.querySelectorAll('button.dd')].find(b=>(b.getAttribute('aria-label')||'').startsWith(${JSON.stringify(label + ":")}))`;
 const menuText = (label) => ev(`${menuBtn(label)}?.querySelector('.dd-t').textContent`);
 const menuPick = async (label, text) => { await ev(`${menuBtn(label)}.click()`); await sleep(120); await ev(`[...document.querySelectorAll('[data-testid=choice-panel] [data-testid=choice]')].find(b=>b.querySelector('.mi-t').textContent===${JSON.stringify(text)}).click()`); await sleep(120); };
-const key = async (k, extra = {}) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: { ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, Escape: 27, Tab: 9, Enter: 13 }[k], ...extra }); await sleep(120); };
+const key = async (k, extra = {}) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: { ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, Escape: 27, Tab: 9, Enter: 13, " ": 32 }[k], ...extra }); await sleep(120); };
 const css = (sel, props) => ev(`JSON.stringify((()=>{const e=${sel};const c=getComputedStyle(e);return Object.fromEntries(${JSON.stringify(props)}.map(p=>[p,c.getPropertyValue(p)]))})())`).then(JSON.parse);
 const tab = async (k) => { await click(`[data-testid=tab-${k}]`); await sleep(250); };
 const ids = await stub("/__ids");
@@ -93,7 +93,7 @@ await clickRow("ALPHA Morgan");
 await waitFor(`document.querySelector('[data-testid=editor-name]')?.textContent==='ALPHA Morgan'`);
 ok(!(await ev(`!!document.querySelector('select, datalist')`)), "there is no select or datalist on the screen");
 ok((await ev(`document.querySelector('[data-testid=pitch-note]')?.textContent`)) === "Pitch is not available on this voice engine." && (await ev(`!!document.querySelector('[data-testid=untested]')`)), "the pitch note and the Untested marker are shown");
-ok(!(await ev(`/model/i.test(document.querySelector('[data-testid=editor]').innerText)`)), "no model route is offered");
+ok(!(await ev(`/model route|Model that writes/i.test(document.querySelector('[data-testid=editor]').innerText)`)), "no model route is offered");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Cast and voices, a presenter open`); }
 await scheme("light");
 
@@ -244,7 +244,7 @@ await clickRow("ALPHA Morgan"); await waitFor(`document.querySelector('[data-tes
 await shot("voices-presenters-1440");
 await shot("voices-presenters-lower-1440", "[data-testid=pick-stance]");
 ok(!(await ev(`!!document.querySelector('select, datalist, [role=listbox], [role=option], [role=combobox]')`)), "pickers: no native select, datalist, listbox or combobox on the screen");
-ok(JSON.stringify(await segOn("Role")) === '["host"]' && await ev(`!!document.querySelector('[data-testid=seg-odd-note]')`), "pickers: Morgan's saved role 'host' (not one of the five) is shown as its own checked choice, with its note");
+ok(JSON.stringify(await segOn("Role in a discussion")) === '["host"]' && await ev(`!!document.querySelector('[data-testid=seg-odd-note]')`), "pickers: Morgan's saved role 'host' (not one of the five) is shown as its own checked choice, with its note");
 ok(JSON.stringify(await segOn("Stance")) === "[]" && JSON.stringify(await segOn("Tone")) === '["Lively"]', "pickers: an empty stance has nothing checked (tone is the Lively saved in step 2)");
 ok(JSON.stringify(await segOn("Speed")) === '["1.0×"]', "pickers: speed 1 is the 1.0× segment");
 ok((await menuText("Voice")) === "George" && (await menuText("Language")) === "en-US" && !/_/.test(await menuText("Voice")), `pickers: the voice reads as a name (${await menuText("Voice")}), not an engine id`);
@@ -292,6 +292,27 @@ st = await state();
 ok(st.presenters.find((p) => p.id === ids.morgan).focus === "my own, thing", "focus: the server holds the typed focus as one text with the no-break space");
 await go("/cast"); await clickRow("ALPHA Morgan"); await waitFor(`document.querySelector('[data-testid=editor-name]')?.textContent==='ALPHA Morgan'`);
 ok(JSON.stringify(await read("[data-testid=focus-chip] .chip-t")) === JSON.stringify(["my own, thing"]), "focus: after a reload it is still ONE chip");
+// round 3: the canvas's rows, measured in Chrome on the canvas file (vpr2/canvas-voices.mjs) and asserted on the build
+{
+  const grid = await css(`document.querySelector('[data-testid=grounded]')`, ["display", "grid-template-columns", "column-gap", "padding-top", "padding-bottom", "border-bottom-width"]);
+  ok(grid.display === "grid" && /^220px /.test(grid["grid-template-columns"]) && grid["column-gap"] === "16px" && grid["padding-top"] === "11px" && grid["padding-bottom"] === "11px" && grid["border-bottom-width"] === "1px", `canvas .f: grid 220px | 1fr, gap 16px, padding 11px 0, 1px rule (Grounded in is that row) ${JSON.stringify(grid)}`);
+  const lab = await css(`document.querySelector('[data-testid=grounded] .f-label')`, ["font-weight"]);
+  const lab2 = await css(`document.querySelector('[data-testid=grounded] .fl')`, ["padding-top", "display"]);
+  const fh = await css(`document.querySelector('[data-testid=grounded] .fh')`, ["font-size", "color", "font-weight"]);
+  ok(lab["font-weight"] === "500" && lab2["padding-top"] === "6px" && fh["font-size"] === "12px" && fh.color === "rgb(91, 102, 112)" && fh["font-weight"] === "400", `canvas .fl / .fh: label weight 500 with 6px top padding; hint 12px, #5b6670, weight 400, under the label ${JSON.stringify([lab, lab2, fh])}`);
+  const gr = await css(`document.querySelector('[data-testid=grounded] .gr')`, ["font-size", "padding-top", "column-gap"]);
+  const tg = await css(`document.querySelector('[data-testid=grounded] .tag')`, ["font-size", "padding-top", "padding-left", "border-top-left-radius"]);
+  ok(gr["font-size"] === "13px" && gr["padding-top"] === "5px" && tg["font-size"] === "11px" && tg["padding-left"] === "7px" && tg["padding-top"] === "2px" && tg["border-top-left-radius"] === "999px", `canvas .gr / .tag: 13px rows with 5px padding; tags 11px, padding 2px 7px, pill ${JSON.stringify([gr, tg])}`);
+  const hintUnder = await ev(`(()=>{const l=document.querySelector('[data-testid=grounded] .f-label').getBoundingClientRect(), h=document.querySelector('[data-testid=grounded] .fh').getBoundingClientRect(), c=document.querySelector('[data-testid=grounded] .f-ctl').getBoundingClientRect();return h.top>=l.bottom-1 && h.left<c.left})()`);
+  ok(hintUnder, "hint placement: the hint is under the label, in the label column");
+  const sm = await css(`document.querySelector('[data-testid=prompt-toggle]')`, ["height", "font-size", "border-top-left-radius", "padding-left", "border-top-width"]);
+  const pv = await css(`document.querySelector('[data-testid=sample-play]')`, ["height", "font-size", "border-top-left-radius", "padding-left"]);
+  ok(sm.height === "30px" && sm["font-size"] === "12px" && sm["border-top-left-radius"] === "8px" && sm["padding-left"] === "10px" && pv.height === "30px" && pv["font-size"] === "12px", `canvas .btn.sm: 30px high, 12px, 8px radius, 10px side padding (the prompt button and Preview) ${JSON.stringify([sm, pv])}`);
+  ok((await read("[data-testid=sample-play]"))[0] === "▶ Preview" && (await read("[data-testid=prompt-toggle]"))[0] === "Edit it directly" && (await read("[data-testid=prompt-source]"))[0] === "Built from the fields above; it updates as you change them.", "canvas words: Preview, Edit it directly, the built-prompt source line");
+  const labels = await read(".vform .f .f-label");
+  ok(["Role in a discussion", "Personality", "Backstory", "Grounded in", "Focus and field", "Stance", "Tone", "Speaking style", "Language", "Voice", "Speed", "System prompt"].every((l) => labels.includes(l)), `canvas labels present: ${JSON.stringify(labels)}`);
+  ok(JSON.stringify(labels.filter((l) => ["Role in a discussion", "Personality", "Backstory", "Grounded in", "Focus and field", "Stance", "Tone", "Speaking style", "Language", "Voice", "Speed", "System prompt"].includes(l))) === JSON.stringify(["Role in a discussion", "Personality", "Backstory", "Grounded in", "Focus and field", "Stance", "Tone", "Speaking style", "Language", "Voice", "Speed", "System prompt"]), "canvas order of the presenter rows");
+}
 // keyboard on a segmented set: one tab stop, arrows move within it
 await ev(`document.querySelector('[data-testid=pick-tone] input').focus()`);
 await key("ArrowRight");
@@ -304,7 +325,7 @@ await ev(`${menuBtn("Language")}.focus()`); await key("ArrowDown");
 ok(await ev(`!!document.querySelector('[data-testid=choice-panel]')`), "keyboard: ArrowDown on a menu button opens it");
 await key("Escape");
 const spoken = await ev(`JSON.stringify([...document.querySelectorAll('[role=radiogroup]')].map(g=>document.getElementById(g.getAttribute('aria-labelledby'))?.textContent))`);
-ok(JSON.parse(spoken).join() === "Role,Stance,Tone,Speed", `a11y: every set is named by its visible label ${spoken}`);
+ok(JSON.parse(spoken).join() === "Role in a discussion,Stance,Tone,Speed", `a11y: every set is named by its visible label ${spoken}`);
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} presenters (default): pickers`); }
 await scheme("light");
 // the odd, empty and very long saved values are kept when only the name changes
@@ -331,12 +352,33 @@ await tab("formats"); await sleep(200); await overflow("pickers at 400 px: forma
 await viewport(1440, 900); await sleep(200);
 // teams and formats states: axe, then the format's menus
 await tab("teams"); await clickRow("ALPHA Morning team"); await sleep(200); await shot("voices-teams-1440");
+{
+  const mem = await css(`document.querySelector('[data-testid=team-order] li.mem:not(.you)')`, ["padding-top", "padding-left", "border-top-left-radius", "border-top-width", "column-gap", "font-size"]);
+  ok(mem["padding-top"] === "8px" && mem["padding-left"] === "10px" && mem["border-top-left-radius"] === "8px" && mem["border-top-width"] === "1px" && mem["column-gap"] === "10px", `canvas .mem: padding 8px 10px, 1px border, 8px radius, gap 10px ${JSON.stringify(mem)}`);
+  const first = JSON.parse(await ev(`JSON.stringify([...document.querySelector('[data-testid=team-order] li.mem:not(.you)').children].map(e=>e.textContent.trim()))`));
+  ok(/^\d+$/.test(first[0]) && first[1] === "ALPHA Morgan" && first.includes("host") && first.includes("Untested") && first.some((x) => /^(Bella|George|Heart|\w+) \(/.test(x)) && first.includes("↑↓Take out"), `canvas member row: number, name, role tag, Untested, voice in words, arrows and Take out ${JSON.stringify(first)}`);
+  const arrows = await ev(`[...document.querySelectorAll('[data-testid=team-order] [aria-label^="Move"]')].every(b=>b.tagName==='BUTTON'&&b.getBoundingClientRect().height===30)`);
+  ok(arrows, "the arrows are real buttons, 30px high (.btn.sm)");
+  ok((await read(".vform .f .f-label"))[2] === "Who’s in it, in speaking order" || (await read(".vform .f .f-label")).includes("Who's in it, in speaking order"), "canvas label: Who's in it, in speaking order");
+}
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} teams`); }
 await scheme("light");
 await tab("formats"); await clickRow("ALPHA Daily brief"); await sleep(200);
 ok((await menuText("Segments")) === "3 segments" && (await menuText("Language")) === "en-US" && (await menuText("Team")) === "ALPHA Morning team" && JSON.stringify(await segOn("Kind")) === '["Debate"]', "formats: kind is a segmented set, team, segments and language are menus");
 ok(/local-large|The server/.test(await menuText("Model that writes the script")), `formats: the script model is a menu, not a box (${await menuText("Model that writes the script")})`);
 await shot("voices-formats-1440", "[data-testid=pick-segments]");
+{
+  const cb = await css(`document.querySelector('.uses input.cb')`, ["width", "height", "border-top-width", "border-top-left-radius"]);
+  ok(cb.width === "18px" && cb.height === "18px" && /^1(\.5)?px$/.test(cb["border-top-width"]) && cb["border-top-left-radius"] === "4px", `canvas .cb: 18px box, 1.5px border (Chrome draws it as 1px at 1x), 4px radius ${JSON.stringify(cb)}`);
+  const on = await css(`document.querySelector('.uses input.cb:checked')`, ["background-color"]);
+  ok(on["background-color"] !== "rgb(255, 255, 255)", "a checked box is filled with the accent (the canvas's .cbon)");
+  ok((await read(".uses .use")).length === 4 && (await ev(`!!document.querySelector('[data-testid=make-default]') && document.querySelector('[data-testid=make-default]').tagName==='BUTTON' && document.querySelector('[data-testid=make-default]').textContent==='Make it my default'`)), "Use it for boxes and the Make it my default button");
+  const before = await ev(`document.querySelector('.uses input.cb').checked`);
+  await ev(`document.querySelector('.uses input.cb').focus()`);
+  for (const type of ["keyDown", "char", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: " ", code: "Space", text: " ", windowsVirtualKeyCode: 32 });
+  await sleep(150);
+  ok((await ev(`document.querySelector('.uses input.cb').checked`)) !== before, "a Use it for box takes the keyboard (Space toggles it)");
+}
 await ev(`${menuBtn("Segments")}.click()`); await sleep(200); await shot("voices-segments-menu-1440", "[data-testid=choice-panel]");
 ok(JSON.stringify(await read("[data-testid=choice] .mi-t")) === JSON.stringify(["3 segments", "5 segments", "7 segments", "9 segments"]) && !/minute/.test(await ev(`document.querySelector('[data-testid=choice-panel]').textContent`)), "formats: the segment menu carries the four counts and nothing about minutes");
 await key("Escape");

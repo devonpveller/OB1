@@ -21,14 +21,34 @@
 .voices .untested-pill { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-text); }
 /* the canvas's .f: the label in a 220px column, the control beside it, a rule under each row; one column at phone width */
 .voices .f { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 4px 16px; align-items: start; padding: 11px 0; border-bottom: 1px solid var(--line); min-width: 0; }
-.voices .f > label { display: contents; }
-.voices .f > .meta { grid-column: 2; }
-.voices .f-label { font-weight: 500; font-size: 13px; padding-top: 6px; grid-column: 1; overflow-wrap: anywhere; }
+.voices .f.f-sub { border-bottom: 0; padding-top: 0; margin-top: -6px; }
+.voices .fl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 6px; min-width: 0; }
+.voices .f-label { font-weight: 500; font-size: 13px; overflow-wrap: anywhere; }
+.voices .fh { font-size: 12px; color: var(--muted); font-weight: 400; width: 100%; overflow-wrap: anywhere; }
 .voices .f-ctl { display: flex; flex-direction: column; gap: 6px; min-width: 0; align-items: flex-start; }
-.voices .f > label > input, .voices .f > label > textarea { grid-column: 2; }
+.voices .f-ctl > input, .voices .f-ctl > textarea { align-self: stretch; }
 .voices .fgroup { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.voices .fgroup .f { border-bottom: 0; padding: 0; }
 .voices .vsec { display: flex; flex-direction: column; min-width: 0; }
+.voices .vprompt { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
+.voices .vprompt-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.voices .vprompt-top .btn { margin-left: auto; }
+.voices .vprompt textarea { font: inherit; font-size: 13px; color: var(--fg); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 8px 10px; width: 100%; min-height: 104px; box-sizing: border-box; resize: vertical; }
+.voices .gr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 0; font-size: 13px; min-width: 0; }
+.voices .gr .gr-t { overflow-wrap: anywhere; min-width: 0; }
+.voices .tag { font-family: var(--font-mono); font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
+.voices .tag.t-priv { border-color: var(--line-strong); }
+.voices .tag.t-on { border-color: var(--amber-line); color: var(--amber-text); background: var(--amber-soft); }
+.voices .order li.mem { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 0; }
+.voices .order li.mem.you { background: var(--accent-soft); border-color: var(--accent); }
+.voices .order li.mem .seat-name { font-weight: 600; }
+.voices .uses { display: flex; flex-direction: column; gap: 6px; }
+.voices .use { display: flex; align-items: center; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.voices input.cb { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; flex: none; margin: 0; border: 1.5px solid var(--muted); border-radius: 4px; background: var(--panel); cursor: pointer; display: inline-grid; place-content: center; }
+.voices input.cb:checked { background: var(--accent); border-color: var(--accent); }
+.voices input.cb:checked::after { content: "\2713"; color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 1; }
+.voices input.cb:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.voices .btn.sm { height: 30px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+.voices .vfoot .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
 .voices .f input[type="text"], .voices .f input[type="number"], .voices .f textarea { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 10px; width: 100%; min-width: 0; box-sizing: border-box; }
 .voices .f textarea { resize: vertical; }
 .voices fieldset.radios { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
@@ -53,7 +73,6 @@
 .voices .note-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; font-size: 13px; }
 @media (max-width: 760px) {
   .voices .f { grid-template-columns: minmax(0, 1fr); }
-  .voices .f > .meta, .voices .f > label > input, .voices .f > label > textarea { grid-column: 1; }
   .voices .vgrid { grid-template-columns: minmax(0, 1fr); }
   .voices .vform { padding: 14px; }
   .voices .seat-btns { margin-left: 0; }

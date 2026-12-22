@@ -257,13 +257,13 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     await open();
     await pick("Morgan");
     for (const l of ["Name", "Personality", "Backstory", "Notes (only you see these)"]) expect(screen.getByLabelText(l), l).toBeTruthy();
-    for (const l of ["Role", "Stance", "Tone", "Speed"]) expect(seg(l), l).toBeTruthy(); // a fixed set is a segmented group
+    for (const l of ["Role in a discussion", "Stance", "Tone", "Speed"]) expect(seg(l), l).toBeTruthy(); // a fixed set is a segmented group
     for (const l of ["Language", "Speaking style", "Voice"]) expect(menuBtn(l), l).toBeTruthy(); // a longer set is a menu
     expect(screen.getByTestId("pick-focus")).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("pitch-note").textContent).toBe("Pitch is not available on this voice engine."));
     await waitFor(() => expect(screen.getByTestId("untested").textContent).toMatch(/Untested/));
     const ed = screen.getByTestId("editor");
-    expect(ed.textContent).not.toMatch(/model/i);
+    expect(ed.textContent).not.toMatch(/model route|Model that writes/i); // the system prompt hint says "the model" in words; no model CHOICE is offered to a presenter
     expect(ed.querySelectorAll("input[type=range]").length).toBe(0);
     expect(within(ed).queryByLabelText(/pitch/i)).toBeNull();
     expect(document.querySelectorAll("select, datalist").length).toBe(0);
@@ -304,11 +304,12 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
   it("with an own prompt the other profile fields are not offered, and the screen says only the prompt is used", async () => {
     await open();
     await pick("Morgan");
-    fireEvent.click(screen.getByLabelText("My own prompt"));
-    await waitFor(() => expect(screen.getByLabelText("System prompt")).toBeTruthy());
+    expect(screen.getByTestId("prompt-source").textContent).toBe("Built from the fields above; it updates as you change them.");
+    fireEvent.click(screen.getByTestId("prompt-toggle")); // "Edit it directly"
+    await waitFor(() => expect(screen.getByLabelText("System prompt, your own")).toBeTruthy());
     expect(screen.queryByLabelText("Backstory")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("own-note").textContent).toMatch(/only this text/));
-    type("System prompt", "You are Morgan. Be brief.");
+    fireEvent.change(screen.getByLabelText("System prompt, your own"), { target: { value: "You are Morgan. Be brief." } });
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
     expect(fake.t.presenters.get(ids.morgan).system_prompt_mode).toBe("own");
@@ -614,7 +615,7 @@ describe("formats", () => {
     fireEvent.click(menuBtn("Team"));
     expect(within(screen.getByTestId("choice-panel")).queryByText("Bob's team")).toBeNull(); // only the caller's own teams are offered
     fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("Morning team"));
-    fireEvent.click(screen.getByLabelText("Make this my default format"));
+    fireEvent.click(screen.getByTestId("make-default"));
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
     const w = [...fake.t.formats.values()].find((f) => f.name === "Weekend")!;

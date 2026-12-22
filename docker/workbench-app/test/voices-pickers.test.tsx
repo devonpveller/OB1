@@ -229,7 +229,7 @@ describe("a presenter with saved values outside the sets (odd, empty, very long)
   it("each saved value is its own checked choice and Save stays off until something is changed", async () => {
     await open();
     await pick("Odd");
-    await waitFor(() => expect(segOn("Role")).toEqual([LONG]));
+    await waitFor(() => expect(segOn("Role in a discussion")).toEqual([LONG]));
     expect(segOn("Stance")).toEqual(["Cautious, but curious"]);
     expect(segOn("Tone")).toEqual([]); // empty stays empty: nothing chosen
     expect(segOn("Speed")).toEqual(["1.05×"]);
@@ -242,7 +242,7 @@ describe("a presenter with saved values outside the sets (odd, empty, very long)
   it("changing only the name writes only the name: every odd, empty and long value is untouched on the server", async () => {
     await open();
     await pick("Odd");
-    await waitFor(() => expect(segOn("Role")).toEqual([LONG]));
+    await waitFor(() => expect(segOn("Role in a discussion")).toEqual([LONG]));
     type("Name", "Odd one");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
@@ -255,9 +255,9 @@ describe("a presenter with saved values outside the sets (odd, empty, very long)
   it("picking another value replaces it; the odd one is then gone from the set and the empty one gets the choice", async () => {
     await open();
     await pick("Odd");
-    await waitFor(() => expect(segOn("Role")).toEqual([LONG]));
-    segPick("Role", "Host"); segPick("Stance", "Neutral"); segPick("Tone", "Calm"); choose("Speaking style", "Storyteller"); choose("Language", "en-GB");
-    for (const l of ["Role", "Stance"]) expect(within(seg(l)).queryByTestId("seg-odd"), l).toBeNull();
+    await waitFor(() => expect(segOn("Role in a discussion")).toEqual([LONG]));
+    segPick("Role in a discussion", "Host"); segPick("Stance", "Neutral"); segPick("Tone", "Calm"); choose("Speaking style", "Storyteller"); choose("Language", "en-GB");
+    for (const l of ["Role in a discussion", "Stance"]) expect(within(seg(l)).queryByTestId("seg-odd"), l).toBeNull();
     expect(within(seg("Speed")).getByTestId("seg-odd")).toBeTruthy(); // the speed was not touched: its saved value is still its own choice
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
@@ -285,7 +285,7 @@ describe("what a save writes is what it wrote before for the same choice", () =>
     await open(0);
     fireEvent.click(screen.getByTestId("new"));
     type("Name", "Riley");
-    segPick("Role", "Argues the other side"); segPick("Stance", "Sceptical"); segPick("Tone", "Sharp");
+    segPick("Role in a discussion", "Argues the other side"); segPick("Stance", "Sceptical"); segPick("Tone", "Sharp");
     choose("Speaking style", "Asks questions"); choose("Language", "en-GB"); choose("Voice", "Emma"); segPick("Speed", "1.25×");
     fireEvent.click(screen.getByTestId("pick-focus-add")); fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("Costs"));
     fireEvent.click(screen.getByTestId("save"));
@@ -400,9 +400,9 @@ describe("sizes: 0, 1, 6 and 40 presenters and formats; every fixed-set field is
       if (n === 0) { await waitFor(() => expect(screen.getByTestId("voices-empty-presenters")).toBeTruthy()); fireEvent.click(screen.getByTestId("new")); }
       else await waitFor(() => expect(screen.queryAllByTestId("row").length).toBe(n + 1));
       await waitFor(() => expect(screen.getByTestId("editor")).toBeTruthy());
-      for (const l of ["Role", "Stance", "Tone", "Speed"]) expect(seg(l), l).toBeTruthy();
+      for (const l of ["Role in a discussion", "Stance", "Tone", "Speed"]) expect(seg(l), l).toBeTruthy();
       for (const l of ["Language", "Speaking style", "Voice"]) expect(menuBtn(l), l).toBeTruthy();
-      for (const l of ["Role", "Stance", "Tone", "Language", "Speaking style", "Voice", "Speed"]) expect(screen.queryByRole("textbox", { name: l }), l).toBeNull();
+      for (const l of ["Role in a discussion", "Stance", "Tone", "Language", "Speaking style", "Voice", "Speed"]) expect(screen.queryByRole("textbox", { name: l }), l).toBeNull();
       await tab("formats");
       if (n === 0) { fireEvent.click(screen.getByTestId("new")); }
       else await waitFor(() => expect(screen.queryAllByTestId("row").length).toBe(n));
@@ -417,7 +417,7 @@ describe("sizes: 0, 1, 6 and 40 presenters and formats; every fixed-set field is
 });
 
 describe("person guard: every awaited write is judged for the person who clicked, before EACH write", () => {
-  const dirty = async () => { await open(); await pick("Odd"); segPick("Role", "Host"); };
+  const dirty = async () => { await open(); await pick("Odd"); segPick("Role in a discussion", "Host"); };
   beforeEach(() => { seed((A) => { fake.seed.presenter(A, { name: "Odd", role: "co-host", voice_id: fake.seed.voice(A, {}) }); }); stub(); });
 
   it("another person signed in: nothing is sent, and the sentence says so", async () => {
@@ -689,6 +689,130 @@ describe("the shared components say when to use which, and any screen can use th
   });
 });
 
+
+describe("round 3: the canvas's rows, hints, prompt choice, member rows, default button, use-it-for boxes, preview", () => {
+  const withAll = () => {
+    seed((A) => {
+      const v = fake.seed.voice(A, { voice: "af_heart", speed: 1 });
+      const m1 = fake.seed.presenter(A, { name: "Mara", role: "Host", voice_id: v, grounded_in: [{ kind: "topic", ref: "r", label: "retrieval" }, { kind: "source", ref: "s", label: "A private note", private: true }] });
+      const m2 = fake.seed.presenter(A, { name: "Dev", role: "Builder", voice_id: fake.seed.voice(A, { voice: "zz_custom", speed: 1 }) });
+      const t = fake.seed.team(A, { name: "Crew", members: [m1, m2], user_seat: 1 });
+      ids.fmtR3 = fake.seed.format(A, { name: "Brief", team_id: t, use_for: ["research"], is_default: false });
+    });
+    stub();
+  };
+  const hintOf = (label: string) => {
+    const l = screen.getAllByText(label).find((e) => e.classList.contains("f-label"))!;
+    return l.closest(".fl")!.querySelector(".fh")?.textContent ?? null;
+  };
+  it("the labels and hints are the canvas's words, the hint sits under the label (not in the control column), and every spoken name contains its visible text", async () => {
+    withAll();
+    await open();
+    await pick("Mara");
+    const want: [string, string][] = [
+      ["Role in a discussion", "What they do when the team talks."], ["Personality", "How they come across."], ["Backstory", "Where their knowledge comes from."],
+      ["Focus and field", "What they pay attention to."], ["Voice", "Made on this server (Kokoro)."], ["System prompt", "What the model is told before writing their lines."],
+      ["Grounded in", "These links are kept with the presenter. They are not used by the show yet."],
+    ];
+    for (const [l, h] of want) expect(hintOf(l), l).toBe(h);
+    expect(within(seg("Role in a discussion")).getAllByRole("radio").length).toBe(5);
+    expect(screen.getByLabelText("Personality").getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByLabelText("Personality").closest(".f-ctl")!.textContent).not.toContain("How they come across.");
+    // the words the person cannot see are not the only name: each control's name contains what is drawn on it
+    expect(menuBtn("Voice").getAttribute("aria-label")).toContain(menuBtn("Voice").textContent!.replace("▼", ""));
+    expect(screen.getByTestId("sample-play").textContent).toBe("▶ Preview"); // the canvas's playLabel
+    await tab("formats"); await pick("Brief");
+    expect(hintOf("Briefing")).toBe("The instructions every episode in this format starts from.");
+    expect(hintOf("Use it for")).toBe("Leave all off to use it for anything.");
+    expect(hintOf("Segments")).toBe(SEGMENTS_HINT);
+    await tab("teams"); await pick("Crew");
+    expect(hintOf("Who's in it, in speaking order")).toMatch(/Up to 25 presenters/);
+  });
+  it("Grounded in is a two-column row of read-only content: a kind tag, the label, a private tag; no control", async () => {
+    withAll();
+    await open();
+    await pick("Mara");
+    const g = screen.getByTestId("grounded");
+    expect(g.classList.contains("f")).toBe(true);
+    expect(within(g).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["topicretrieval", "sourceA private noteprivate to you"]);
+    expect(g.querySelectorAll("input, button, a").length).toBe(0);
+    await pick("Dev");
+    expect(screen.getByTestId("grounded").textContent).toContain("No links.");
+  });
+  it("System prompt: the canvas's source line and button; the choice writes system_prompt_mode exactly as the radios did (own, then back to built)", async () => {
+    withAll();
+    await open();
+    await pick("Mara");
+    const t = screen.getByTestId("prompt-toggle");
+    expect(t.textContent).toBe("Edit it directly");
+    expect(screen.getByTestId("prompt-source").textContent).toBe("Built from the fields above; it updates as you change them.");
+    fireEvent.click(t);
+    expect(screen.getByTestId("prompt-toggle").textContent).toBe("Go back to the built prompt");
+    expect(screen.getByTestId("prompt-source").textContent).toBe("Your own prompt. Changes above no longer change it.");
+    fireEvent.change(screen.getByLabelText("System prompt, your own"), { target: { value: "You are Mara." } });
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ system_prompt_mode: "own", system_prompt: "You are Mara." }]);
+    fireEvent.click(screen.getByTestId("prompt-toggle"));
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies().length).toBe(2));
+    expect(bodies()[1]).toEqual({ system_prompt_mode: "built" });
+    expect(requestLog().some((r) => /built|preview/i.test(r.url))).toBe(false); // no read of a built prompt exists: none is shown
+  });
+  it("Teams: each member row carries the role, Untested and the voice in words; the arrows and Take out are real buttons that write the same order and seat", async () => {
+    withAll();
+    await open();
+    await tab("teams"); await pick("Crew");
+    const rows = within(screen.getByTestId("team-order")).getAllByRole("listitem");
+    expect(rows.map((r) => r.querySelector(".seat-name")!.textContent)).toEqual(["Mara", "You", "Dev"]);
+    expect(within(rows[0]).getByTestId("member-role").textContent).toBe("Host");
+    expect(within(rows[0]).getByTestId("member-untested").textContent).toBe("Untested");
+    expect(within(rows[0]).getByTestId("member-voice").textContent).toBe("Heart (US female)");
+    expect(within(rows[2]).getByTestId("member-voice").textContent).toBe("zz_custom"); // an unknown voice is its id
+    expect(within(rows[1]).queryByTestId("member-role")).toBeNull(); // your own seat has none
+    const up = screen.getByRole("button", { name: "Move Dev up" });
+    expect(up.textContent).toBe("↑");
+    fireEvent.click(up);
+    fireEvent.click(screen.getByRole("button", { name: "Take out Mara" }));
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ name: "Crew", description: "", members: [[...fake.t.presenters.values()].find((p) => p.name === "Dev")!.id], user_seat: 1 }]);
+  });
+  it("Make it my default is a button (pressed state), writes is_default true with Save as the box did, and the Use it for boxes write the same use_for in registry order", async () => {
+    withAll();
+    await open();
+    await tab("formats"); await pick("Brief");
+    const d = screen.getByTestId("make-default");
+    expect(d.tagName).toBe("BUTTON"); expect(d.textContent).toBe("Make it my default");
+    expect(d.getAttribute("aria-pressed")).toBe("false");
+    const boxes = within(screen.getByRole("group", { name: "Use it for" })).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.map((b) => b.closest("label")!.textContent)).toEqual(["the daily episode", "a research run", "a document", "a live discussion"]);
+    expect(boxes.map((b) => b.checked)).toEqual([false, true, false, false]);
+    fireEvent.click(boxes[3]); fireEvent.click(boxes[0]); fireEvent.click(boxes[1]); // two on, one off
+    fireEvent.click(d);
+    expect(d.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ use_for: ["daily", "discussion"], is_default: true }]);
+    expect(fake.t.formats.get(ids.fmtR3)).toMatchObject({ is_default: true, use_for: ["daily", "discussion"] });
+  });
+  it("the new writes are guarded: with another person signed in, the default, the prompt choice and a team order each send nothing", async () => {
+    withAll();
+    await open();
+    await pick("Mara"); fireEvent.click(screen.getByTestId("prompt-toggle"));
+    hooks.whoamiAs = () => "bob";
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/person signed in changed/));
+    await tab("formats"); await pick("Brief"); fireEvent.click(screen.getByTestId("make-default"));
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/person signed in changed/));
+    await tab("teams"); await pick("Crew"); fireEvent.click(screen.getByRole("button", { name: "Move Dev up" }));
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/person signed in changed/));
+    expect(writes()).toEqual([]);
+  });
+});
+
 describe("no private title or value reaches the title, storage or the console; no native select anywhere in the screen's sources", () => {
   it("a planted private name is not in document.title or any storage after opening and saving", async () => {
     const MARK = "PRIVATE-PLANT-77aa";
@@ -697,7 +821,7 @@ describe("no private title or value reaches the title, storage or the console; n
     const spies = (["log", "error", "warn"] as const).map((m) => vi.spyOn(console, m));
     await open();
     await pick(MARK);
-    segPick("Role", "Host");
+    segPick("Role in a discussion", "Host");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
     expect(document.title).not.toContain(MARK);

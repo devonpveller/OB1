@@ -242,12 +242,13 @@ function VoicesScreen({ subject }: { subject: string }) {
 type EditorProps<T> = { row: T | null; ctx: Ctx; flash: boolean; confirming: string | null; setConfirming: (t: string | null) => void; onSaved: (id: string) => void; onGone: () => void };
 
 // the footer every editor shares: Save (off until something changed), the saved line, the error line, and a typed Delete
-function Footer({ target, canSave, saving, saved, error, onSave, onDelete, isNew, confirming, setConfirming, word, what, hint }:
-  { target: string; canSave: boolean; saving: boolean; saved: boolean; error: string; onSave: () => void; onDelete: () => void; isNew: boolean; confirming: string | null; setConfirming: (t: string | null) => void; word: string; what: string; hint?: string }) {
+function Footer({ target, canSave, saving, saved, error, onSave, onDelete, isNew, confirming, setConfirming, word, what, hint, extra }:
+  { extra?: ReactNode; target: string; canSave: boolean; saving: boolean; saved: boolean; error: string; onSave: () => void; onDelete: () => void; isNew: boolean; confirming: string | null; setConfirming: (t: string | null) => void; word: string; what: string; hint?: string }) {
   return (
     <div className="vfoot">
       <div className="vfoot-row">
         <button type="button" className="btn pri" data-testid="save" disabled={!canSave || saving || confirming === target} onClick={onSave}>{saving ? "Saving..." : isNew ? "Create" : "Save"}</button>
+        {extra}
         {!isNew && <button type="button" className="danger" data-testid="delete" disabled={confirming === target || saving} onClick={() => setConfirming(target)}>Delete {what}</button>}
         {saved && <span className="saved" role="status" data-testid="saved">Saved</span>}
       </div>
@@ -275,15 +276,15 @@ function useDraft<D extends Record<string, any>>(base: D): [D, (patch: Partial<D
 function Field({ label, value, onChange, area, rows = 3, max, type = "text", hint, step, min, mx }:
   { label: string; value: string; onChange: (v: string) => void; area?: boolean; rows?: number; max?: number; type?: string; hint?: string; step?: string; min?: number; mx?: number }) {
   const hid = useId();
+  const cid = useId();
   return (
     <div className="f">
-      <label>
-        <span className="f-label">{label}</span>
+      <div className="fl"><label className="f-label" htmlFor={cid}>{label}</label>{hint && <span className="fh" id={hid}>{hint}</span>}</div>
+      <div className="f-ctl">
         {area
-          ? <textarea value={value} rows={rows} maxLength={max} onChange={(e) => onChange(e.target.value)} aria-describedby={hint ? hid : undefined} />
-          : <input type={type} value={value} maxLength={max} step={step} min={min} max={mx} onChange={(e) => onChange(e.target.value)} aria-describedby={hint ? hid : undefined} />}
-      </label>
-      {hint && <span className="meta" id={hid}>{hint}</span>}
+          ? <textarea id={cid} value={value} rows={rows} maxLength={max} onChange={(e) => onChange(e.target.value)} aria-describedby={hint ? hid : undefined} />
+          : <input id={cid} type={type} value={value} maxLength={max} step={step} min={min} max={mx} onChange={(e) => onChange(e.target.value)} aria-describedby={hint ? hid : undefined} />}
+      </div>
     </div>
   );
 }
@@ -420,38 +421,31 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       {!isNew && row!.origin === "on-capture" && <p className="meta">Came from an Open Notebook capture.</p>}
       <Field label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
 
-      <fieldset className="radios">
-        <legend>How the presenter is written for the show</legend>
-        <label className="opt"><input type="radio" name="mode" checked={!own} onChange={() => edit({ promptMode: "built" })} /> Built from the fields</label>
-        <label className="opt"><input type="radio" name="mode" checked={own} onChange={() => edit({ promptMode: "own" })} /> My own prompt</label>
-      </fieldset>
-      {own ? (
+      {!own && (
         <>
-          <p className="meta" data-testid="own-note">With your own prompt the show uses only this text to describe the presenter (and their name and voice). The profile fields are kept but not used.</p>
-          <Field label="System prompt" value={d.systemPrompt} onChange={(v) => edit({ systemPrompt: v })} area rows={6} max={8000} />
-        </>
-      ) : (
-        <>
-          <Pick label="Role">{(lid) => <Segmented labelledBy={lid} value={d.role} choices={ROLES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ role: v })} testId="pick-role" />}</Pick>
-          <Field label="Personality" value={d.personality} onChange={(v) => edit({ personality: v })} area max={4000} />
-          <Field label="Backstory" value={d.backstory} onChange={(v) => edit({ backstory: v })} area rows={4} max={8000} />
+          <Pick label="Role in a discussion" hint="What they do when the team talks.">{(lid) => <Segmented labelledBy={lid} value={d.role} choices={ROLES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ role: v })} testId="pick-role" />}</Pick>
+          <Field label="Personality" hint="How they come across." value={d.personality} onChange={(v) => edit({ personality: v })} area max={4000} />
+          <Field label="Backstory" hint="Where their knowledge comes from." value={d.backstory} onChange={(v) => edit({ backstory: v })} area rows={4} max={8000} />
         </>
       )}
 
       {!isNew && (
-        <div className="fgroup" data-testid="grounded">
-          <span className="f-label">Grounded in</span>
-          {row!.grounded.length === 0 ? <span className="meta">No links.</span> : (
-            <ul className="plain">
-              {row!.grounded.map((g, i) => <li key={i}>{g.label}{g.kind === "topic" ? " (a topic)" : ""}{g.private && <span className="pill"> private to you</span>}</li>)}
-            </ul>
-          )}
-          <span className="meta">These links are kept with the presenter. They are not used by the show yet.</span>
+        <div className="f" data-testid="grounded">
+          <div className="fl"><span className="f-label" id="grounded-l">Grounded in</span><span className="fh">These links are kept with the presenter. They are not used by the show yet.</span></div>
+          <div className="f-ctl">
+            {row!.grounded.length === 0 ? <span className="meta">No links.</span> : (
+              <ul className="plain" aria-labelledby="grounded-l">
+                {row!.grounded.map((g, i) => (
+                  <li key={i} className="gr"><span className="tag">{g.kind}</span><span className="gr-t">{g.label}</span>{g.private && <span className="tag t-priv">private to you</span>}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       )}
       {!own && (
         <>
-          <Pick label="Focus" hint="What they pay attention to.">{() => <FocusPick value={d.focus} used={usedFocuses(ctx.presenters)} onChange={(v) => edit({ focus: v })} />}</Pick>
+          <Pick label="Focus and field" hint="What they pay attention to.">{() => <FocusPick value={d.focus} used={usedFocuses(ctx.presenters)} onChange={(v) => edit({ focus: v })} />}</Pick>
           <Pick label="Stance">{(lid) => <Segmented labelledBy={lid} value={d.stance} choices={STANCES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ stance: v })} testId="pick-stance" />}</Pick>
           <Pick label="Tone">{(lid) => <Segmented labelledBy={lid} value={d.tone} choices={TONES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ tone: v })} testId="pick-tone" />}</Pick>
           <Pick label="Speaking style">{() => (
@@ -462,15 +456,32 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       )}
       <Pick label="Language">{() => <ChoiceMenu label="Language" value={d.language} testId="pick-language" choices={LANGUAGES.map((l) => ({ v: l, text: l }))} onPick={(v) => edit({ language: v })} />}</Pick>
       <VoiceSection d={d} edit={edit} saved={base} voiceId={row?.voice.id ?? null} unsaved={voiceChanged} speedOk={speedOk} />
+      <Pick label="System prompt" hint="What the model is told before writing their lines.">{() => (
+        <div className="vprompt">
+          <div className="vprompt-top">
+            <span className="meta" data-testid="prompt-source">{own ? "Your own prompt. Changes above no longer change it." : "Built from the fields above; it updates as you change them."}</span>
+            <button type="button" className="btn sm" data-testid="prompt-toggle" onClick={() => edit({ promptMode: own ? "built" : "own" })}>{own ? "Go back to the built prompt" : "Edit it directly"}</button>
+          </div>
+          {own && (
+            <>
+              <p className="meta" data-testid="own-note">With your own prompt the show uses only this text to describe the presenter (and their name and voice). The profile fields are kept but not used.</p>
+              <textarea aria-label="System prompt, your own" value={d.systemPrompt} rows={6} maxLength={8000} onChange={(e) => edit({ systemPrompt: e.target.value })} />
+            </>
+          )}
+        </div>
+      )}</Pick>
 
-      <div className="fgroup">
-        <Field label="Notes (only you see these)" value={d.notes} onChange={(v) => edit({ notes: v })} area max={4000}
-          hint="Your own notes, for example what to change after the last episode. The show does not read them." />
-        {!own && (
-          <button type="button" data-testid="notes-to-profile" disabled={d.notes.trim() === ""}
-            onClick={() => edit({ backstory: (d.backstory.trim() ? d.backstory.trimEnd() + "\n\n" : "") + d.notes.trim(), notes: "" })}>Add notes to the profile</button>
-        )}
-      </div>
+      <Field label="Notes (only you see these)" value={d.notes} onChange={(v) => edit({ notes: v })} area max={4000}
+        hint="Your own notes, for example what to change after the last episode. The show does not read them." />
+      {!own && (
+        <div className="f f-sub">
+          <div className="fl" />
+          <div className="f-ctl">
+            <button type="button" className="btn sm" data-testid="notes-to-profile" disabled={d.notes.trim() === ""}
+              onClick={() => edit({ backstory: (d.backstory.trim() ? d.backstory.trimEnd() + "\n\n" : "") + d.notes.trim(), notes: "" })}>Add notes to the profile</button>
+          </div>
+        </div>
+      )}
 
       {!isNew && (
         <div className="fgroup last-ep" data-testid="last-episode">
@@ -519,8 +530,8 @@ function Pick({ label, hint, children }: { label: string; hint?: string; childre
   const id = useId();
   return (
     <div className="f">
-      <span className="f-label" id={id}>{label}</span>
-      <div className="f-ctl">{children(id)}{hint && <span className="meta">{hint}</span>}</div>
+      <div className="fl"><span className="f-label" id={id}>{label}</span>{hint && <span className="fh" id={id + "-h"}>{hint}</span>}</div>
+      <div className="f-ctl">{children(id)}</div>
     </div>
   );
 }
@@ -604,8 +615,8 @@ function Sample({ voiceId, blocked }: { voiceId: string | null; blocked: boolean
   }
   return (
     <div className="sample">
-      <button type="button" data-testid="sample-play" disabled={blocked || state === "loading"} onClick={play}>
-        {state === "loading" ? "Getting the sample..." : state === "playing" ? "Play again" : "Play sample"}
+      <button type="button" className="btn sm" data-testid="sample-play" disabled={blocked || state === "loading"} onClick={play}>
+        {state === "loading" ? "Getting the sample..." : state === "playing" ? "Play again" : "\u25B6 Preview"}
       </button>
       {blocked && voiceId !== null && <span className="meta" data-testid="sample-hint">Save to hear the new voice.</span>}
       {blocked && voiceId === null && <span className="meta" data-testid="sample-hint">Save to hear this voice.</span>}
@@ -684,34 +695,42 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
       <Field label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
       <Field label="Description" value={d.description} onChange={(v) => edit({ description: v })} area max={2000} />
       <div className="f">
-        <span className="f-label" id="order-label">Speaking order</span>
-        <ol className="order" data-testid="team-order" aria-labelledby="order-label">
-          {d.order.map((id, i) => {
-            const nm = id === YOU ? "You" : nameOf(id);
-            return (
-              <li key={id} className={id === YOU ? "you" : ""}>
-                <span className="seat-no">{i + 1}</span>
-                <span className="seat-name">{nm}</span>
-                {id === YOU && <span className="meta">your seat</span>}
-                <span className="seat-btns">
-                  <button type="button" aria-label={`Move ${nm} up`} disabled={i === 0} onClick={() => move(i, -1)}>Up</button>
-                  <button type="button" aria-label={`Move ${nm} down`} disabled={i === d.order.length - 1} onClick={() => move(i, 1)}>Down</button>
-                  {id !== YOU && <button type="button" aria-label={`Take out ${nm}`} onClick={() => edit({ order: d.order.filter((x) => x !== id) })}>Take out</button>}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-        <span className="meta" data-testid="seat-count">{d.order.length} of {MAX_SEATS} seats, yours included.</span>
-        {full && <span className="meta" data-testid="seat-full">A team has at most {MAX_SEATS} seats, yours included.</span>}
+        <div className="fl"><span className="f-label" id="order-label">Who&apos;s in it, in speaking order</span><span className="fh">Up to 25 presenters, and a seat for you (26 seats in all).</span></div>
+        <div className="f-ctl">
+          <ol className="order" data-testid="team-order" aria-labelledby="order-label">
+            {d.order.map((id, i) => {
+              const nm = id === YOU ? "You" : nameOf(id);
+              const pr = id === YOU ? undefined : ctx.presenters.find((x) => x.id === id);
+              return (
+                <li key={id} className={"mem" + (id === YOU ? " you" : "")}>
+                  <span className="seat-no">{i + 1}</span>
+                  <span className="seat-name">{nm}</span>
+                  {pr && pr.role !== "" && <span className="tag" data-testid="member-role">{pr.role}</span>}
+                  {pr && <span className="tag t-on" data-testid="member-untested">Untested</span>}
+                  {pr && pr.voice.voice !== "" && <span className="meta" data-testid="member-voice">{voiceWords(pr.voice.voice)}</span>}
+                  {id === YOU && <span className="meta">your seat</span>}
+                  <span className="seat-btns">
+                    <button type="button" className="btn sm" aria-label={`Move ${nm} up`} disabled={i === 0} onClick={() => move(i, -1)}>{"\u2191"}</button>
+                    <button type="button" className="btn sm" aria-label={`Move ${nm} down`} disabled={i === d.order.length - 1} onClick={() => move(i, 1)}>{"\u2193"}</button>
+                    {id !== YOU && <button type="button" className="btn sm" aria-label={`Take out ${nm}`} onClick={() => edit({ order: d.order.filter((x) => x !== id) })}>Take out</button>}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+          <span className="meta" data-testid="seat-count">{d.order.length} of {MAX_SEATS} seats, yours included.</span>
+          {full && <span className="meta" data-testid="seat-full">A team has at most {MAX_SEATS} seats, yours included.</span>}
+        </div>
       </div>
       <div className="f">
-        <span className="f-label">Add a presenter</span>
-        {free.length === 0 ? <span className="meta">All of your presenters are in this team.</span> : (
-          <ul className="plain addlist">
-            {free.map((p) => <li key={p.id}><button type="button" aria-label={`Add ${p.name}`} disabled={full} onClick={() => add(p.id)}>Add {p.name}</button></li>)}
-          </ul>
-        )}
+        <div className="fl"><span className="f-label">Add a presenter</span></div>
+        <div className="f-ctl">
+          {free.length === 0 ? <span className="meta">All of your presenters are in this team.</span> : (
+            <ul className="plain addlist">
+              {free.map((p) => <li key={p.id}><button type="button" className="btn sm" aria-label={`Add ${p.name}`} disabled={full} onClick={() => add(p.id)}>Add {p.name}</button></li>)}
+            </ul>
+          )}
+        </div>
       </div>
       {!isNew && row!.formats.length > 0 && <p className="meta">Formats of this team: {row!.formats.map((f) => f.name).join(", ")}.</p>}
       <Footer target={row?.id ?? "new"} canSave={canSave} saving={saving} saved={saved} error={error} onSave={save} onDelete={remove} isNew={isNew}
@@ -788,16 +807,15 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
         <ChoiceMenu label="Team" value={d.teamId} testId="pick-team" disabled={ctx.teams.length === 0} placeholder="Choose a team" oddText={() => "A team that is not in your list"}
           choices={ctx.teams.map((t) => ({ v: t.id, text: t.name, note: `${t.members.length} ${t.members.length === 1 ? "voice" : "voices"}` }))} onPick={(v) => edit({ teamId: v })} />
       )}</Pick>
-      <fieldset className="radios">
-        <legend>Use it for</legend>
-        {FORMAT_USES.map((u) => (
-          <label key={u.key} className="opt"><input type="checkbox" checked={d.useFor.includes(u.key)}
-            onChange={(e) => edit({ useFor: FORMAT_USES.map((x) => x.key).filter((k) => (k === u.key ? e.target.checked : d.useFor.includes(k))) })} /> {u.label}</label>
-        ))}
-        <span className="meta">Leave all off to use it for anything.</span>
-      </fieldset>
-      <label className="opt"><input type="checkbox" checked={d.isDefault} onChange={(e) => edit({ isDefault: e.target.checked })} /> Make this my default format</label>
-      <Field label="Briefing" value={d.briefing} onChange={(v) => edit({ briefing: v })} area rows={4} max={8000} />
+      <Pick label="Use it for" hint="Leave all off to use it for anything.">{(lid) => (
+        <div className="uses" role="group" aria-labelledby={lid}>
+          {FORMAT_USES.map((u) => (
+            <label key={u.key} className="use"><input type="checkbox" className="cb" checked={d.useFor.includes(u.key)}
+              onChange={(e) => edit({ useFor: FORMAT_USES.map((x) => x.key).filter((k) => (k === u.key ? e.target.checked : d.useFor.includes(k))) })} /><span>{u.label}</span></label>
+          ))}
+        </div>
+      )}</Pick>
+      <Field label="Briefing" hint="The instructions every episode in this format starts from." value={d.briefing} onChange={(v) => edit({ briefing: v })} area rows={4} max={8000} />
       <Pick label="Segments" hint={SEGMENTS_HINT}>{() => (
         <ChoiceMenu label="Segments" value={d.segments} testId="pick-segments" oddText={segmentsWord}
           choices={SEGMENT_CHOICES.map((o) => ({ v: String(o.v), text: segmentsWord(String(o.v)) }))} onPick={(v) => edit({ segments: v })} />
@@ -809,7 +827,8 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
           onPick={(v) => edit({ scriptRoute: v })} />
       )}</Pick>
       <Footer target={row?.id ?? "new"} canSave={canSave} saving={saving} saved={saved} error={error} onSave={save} onDelete={remove} isNew={isNew}
-        confirming={confirming} setConfirming={setConfirming} word="delete" what="format" hint={dirty && d.teamId === "" ? "Choose the team this format uses." : undefined} />
+        confirming={confirming} setConfirming={setConfirming} word="delete" what="format" hint={dirty && d.teamId === "" ? "Choose the team this format uses." : undefined}
+        extra={<button type="button" className="btn" data-testid="make-default" aria-pressed={d.isDefault} disabled={saving} onClick={() => edit({ isDefault: !d.isDefault })}>Make it my default</button>} />
     </section>
   );
 }
