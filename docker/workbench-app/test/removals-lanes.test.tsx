@@ -1,7 +1,7 @@
 // What's shifting, the lane-and-card screen (rwr-shift-lanes): the numbers equal the data at several sizes, lanes and the pane,
 // scope, filters, groups, the Library's time strip, the person guard (a mutant for each check), destructive confirms per target.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -18,6 +18,8 @@ let calls: { method: string; url: string; body: any }[];
 let whoamiSub = "u-alice";
 let settingsPuts: any[];
 let tombDelayMs = 0; // slows the who-erased-it read, as a loaded host does
+let tombHandler: ((id: string) => Promise<Response>) | null = null; // replaces the who-erased-it read (fail, hang, answer late)
+let trailFails = false;
 
 // n sources: every 3rd may be erased (needs you), every 4th is alice's own action; n/6 documents; n/10 ideas; extra restored lines;
 // every 12th source has a run of cut connections (one Settled card each: ceil(n/12))
@@ -52,6 +54,8 @@ function stub() {
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user" });
     if (path === "/workbench/settings") return j({ admin: false, settings: [{ key: "library.timeline_span", value: "this_week", version: 1 }] });
     if (path === "/workbench/settings/library.timeline_span" && method === "PUT") { settingsPuts.push(body); return j({ version: 2 }); }
+    if (path.startsWith("/workbench/contract/tombstones/") && tombHandler) return tombHandler(path.split("/").pop()!);
+    if (path === "/workbench/contract/trail" && trailFails) return j({ error: "boom" }, 500);
     if (path === "/workbench/contract/tombstones/t1") { if (tombDelayMs) await new Promise((r) => setTimeout(r, tombDelayMs)); return j({ id: "t1", lifted_at: null, may_lift: true, erased_by_you: true }); }
     if (path === "/workbench/contract/cleanup/sources") return j({ sources: SRC, total: SRC.length });
     if (path === "/workbench/contract/trail") return j({ entries: TRAIL, leads: [] });
@@ -81,7 +85,7 @@ const open = async (scope: "all" | "mine" = "all") => {
 const posts = () => calls.filter((c) => c.method === "POST");
 
 beforeEach(() => { cleanup(); clearRequestLog(); resetState(); build(7); stub(); });
-afterEach(() => { vi.restoreAllMocks(); tombDelayMs = 0; });
+afterEach(() => { vi.restoreAllMocks(); tombDelayMs = 0; tombHandler = null; trailFails = false; vi.useRealTimers(); });
 
 describe("the lane counts, the 'N shown' line and the number of cards equal the data, at every size", () => {
   for (const [n, extra] of [[0, 0], [1, 0], [7, 5], [12, 12], [60, 40], [300, 200]] as const) {
@@ -144,6 +148,52 @@ describe("lanes, the pane beside the list, scope", () => {
     expect(t.textContent).toMatch(/other changes don't touch your work/);
     fireEvent.click(t);
     expect(laneN("needs") + laneN("under")).toBeGreaterThan(before);
+  });
+});
+
+describe("the who-erased-it answers: failures and a hang never leave the screen loading (fix round 1)", () => {
+  const addErased = (id: string, n: number) => { TRAIL.push({ kind: "erased", source_id: "gone" + id, tombstone_id: id, state: "erased", reason: "x", context: { title: "Erased " + id, url: null }, at: iso(n * 24 * H), lifecycle: "erased", counts_as_evidence: false }); };
+  const ok = (id: string, byYou = true) => j({ id, lifted_at: null, may_lift: true, erased_by_you: byYou });
+  const sum = () => laneN("needs") + laneN("under") + laneN("settled");
+  it("a failing who-erased-it read still shows the list; that card's author is unknown, so it is not 'mine'", async () => {
+    const w = build(7); stub(); tombHandler = async () => j({ error: "boom" }, 500);
+    await open("mine");
+    expect(screen.queryByTestId("loading")).toBeNull();
+    expect(sum()).toBe(w.mine - 1);
+    fireEvent.click(screen.getByTestId("scope-all"));
+    expect(sum()).toBe(w.total);
+  });
+  it("one of several failing: the others still count (you, failed, someone else)", async () => {
+    const w = build(7); addErased("t2", 31); addErased("t3", 32); addErased("t4", 33); stub();
+    tombHandler = async (id) => id === "t3" ? j({ e: 1 }, 500) : id === "t4" ? ok(id, false) : ok(id);
+    await open("mine");
+    expect(sum()).toBe(w.mine + 1); // t1 and t2 are yours; t3 unknown; t4 someone else's
+    expect(Number(screen.getByTestId("scope-mine-n").textContent)).toBe(w.mine + 1);
+  });
+  it("a failed trail read shows its failure card and does not load for ever", async () => {
+    build(7); stub(); trailFails = true;
+    window.history.pushState({}, "", "/removals"); render(<App />);
+    await waitFor(() => expect(screen.getByTestId("removals")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByTestId("loading")).toBeNull(), { onTimeout: () => new Error("still Loading... after the trail read failed") }); // no DOM dump in the failure
+    expect(screen.queryByTestId("failed-trail")).not.toBeNull();
+  });
+  it("a read that never answers: after the bound (4 s, all batches together) the list shows, the unanswered card's author unknown; a late answer updates it", async () => {
+    const w = build(7); for (let i = 0; i < 20; i++) addErased("e" + i, 40 + i); stub();
+    let late: (r: Response) => void = () => {};
+    let asked = false;
+    tombHandler = (id) => id === "e3" ? new Promise<Response>((r) => { asked = true; late = r; }) : Promise.resolve(ok(id));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    window.history.pushState({}, "", "/removals"); render(<App />);
+    for (let i = 0; i < 400 && !asked; i++) await act(async () => { await new Promise((r) => setImmediate(r)); }); // real I/O turns: the reads land
+    expect(asked).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+    expect(screen.queryByTestId("loading")).not.toBeNull(); // still inside the bound
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.queryByTestId("loading")).toBeNull();
+    const before = sum();
+    await act(async () => { late(ok("e3")); await vi.advanceTimersByTimeAsync(10); });
+    expect(sum()).toBe(before + 14); // e3 is yours, and the 13 erased cards queued behind it (batch 2 and 3: 21 markers in all) are now asked and are yours too
+    expect(w.mine).toBeGreaterThan(0);
   });
 });
 

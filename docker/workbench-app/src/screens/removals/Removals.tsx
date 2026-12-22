@@ -434,19 +434,24 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
   const [factsIn, setFactsIn] = useState(false);
   const loading = !ready || Object.values(reads).some((r) => r.state === "loading") || (trailData !== null && !factsIn);
   const trailIn = trailData !== null;
+  // how long the first wait for those answers may last in all (not per batch of 8); then the unanswered cards say "author unknown"
+  // (as a failed read does) and the list shows. A late answer still updates its card.
+  const FIRST_FACTS_WAIT_MS = 4000;
   useEffect(() => {
     if (!trailIn) return; // no marker list yet: nothing to ask, and "no facts" is not an answer
     let live = true;
+    const m = new Map<string, { byYou: boolean; mayLift: boolean } | "failed">();
+    const giveUp = setTimeout(() => { if (live) { setFacts(new Map(m)); setFactsIn(true); } }, FIRST_FACTS_WAIT_MS);
     (async () => {
-      const m = new Map<string, { byYou: boolean; mayLift: boolean } | "failed">();
       const erasedIds = erasedKey === "" ? [] : erasedKey.split(",");
       for (let i = 0; i < erasedIds.length; i += 8) {
         await Promise.all(erasedIds.slice(i, i + 8).map((id) => readTombstone(id).then((f) => { m.set(id, f); }, () => { m.set(id, "failed"); })));
         if (!live) return;
       }
-      if (live) { setFacts(m); setFactsIn(true); }
+      clearTimeout(giveUp);
+      if (live) { setFacts(new Map(m)); setFactsIn(true); }
     })();
-    return () => { live = false; };
+    return () => { live = false; clearTimeout(giveUp); };
   }, [erasedKey, tick, trailIn]);
 
   const sourcesData = sources.state === "ok" ? sources.data : null, mineData = mine.state === "ok" ? mine.data : null;
