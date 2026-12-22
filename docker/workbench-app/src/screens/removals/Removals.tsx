@@ -434,24 +434,28 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
   const [factsIn, setFactsIn] = useState(false);
   const loading = !ready || Object.values(reads).some((r) => r.state === "loading") || (trailData !== null && !factsIn);
   const trailIn = trailData !== null;
-  // how long the first wait for those answers may last in all (not per batch of 8); then the unanswered cards say "author unknown"
-  // (as a failed read does) and the list shows. A late answer still updates its card.
+  // RULE: a fact already known for a card still listed changes only when a NEW answer for that card arrives (a failed read is an answer, as on
+  // base: the author turns "unknown"); the lack of an answer never changes it. Facts of cards no longer listed are dropped.
+  // The bound below exists only to end the FIRST wait: how long it may last in all (not per batch of 8); then the unanswered cards say
+  // "author unknown" and the list shows. A late answer still updates its card.
   const FIRST_FACTS_WAIT_MS = 4000;
+  const factsInRef = useRef(false);
   useEffect(() => {
     if (!trailIn) return; // no marker list yet: nothing to ask, and "no facts" is not an answer
     let live = true;
-    const m = new Map<string, { byYou: boolean; mayLift: boolean } | "failed">();
-    const giveUp = setTimeout(() => { if (live) { setFacts(new Map(m)); setFactsIn(true); } }, FIRST_FACTS_WAIT_MS);
+    const ids = erasedKey === "" ? [] : erasedKey.split(",");
+    const m = new Map<string, { byYou: boolean; mayLift: boolean } | "failed">(); // the answers of THIS run
+    const publish = () => { setFacts((prev) => { const next = new Map<string, { byYou: boolean; mayLift: boolean } | "failed">(); for (const id of ids) { const v = m.get(id) ?? prev.get(id); if (v !== undefined) next.set(id, v); } return next; }); factsInRef.current = true; setFactsIn(true); };
+    const giveUp = factsInRef.current ? null : setTimeout(() => { if (live) publish(); }, FIRST_FACTS_WAIT_MS);
     (async () => {
-      const erasedIds = erasedKey === "" ? [] : erasedKey.split(",");
-      for (let i = 0; i < erasedIds.length; i += 8) {
-        await Promise.all(erasedIds.slice(i, i + 8).map((id) => readTombstone(id).then((f) => { m.set(id, f); }, () => { m.set(id, "failed"); })));
+      for (let i = 0; i < ids.length; i += 8) {
+        await Promise.all(ids.slice(i, i + 8).map((id) => readTombstone(id).then((f) => { m.set(id, f); }, () => { m.set(id, "failed"); })));
         if (!live) return;
       }
-      clearTimeout(giveUp);
-      if (live) { setFacts(new Map(m)); setFactsIn(true); }
+      if (giveUp) clearTimeout(giveUp);
+      if (live) publish();
     })();
-    return () => { live = false; clearTimeout(giveUp); };
+    return () => { live = false; if (giveUp) clearTimeout(giveUp); };
   }, [erasedKey, tick, trailIn]);
 
   const sourcesData = sources.state === "ok" ? sources.data : null, mineData = mine.state === "ok" ? mine.data : null;
