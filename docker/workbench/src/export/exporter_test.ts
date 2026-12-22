@@ -11,7 +11,6 @@
 //                unresolved reference marked UNRESOLVED, no request made; the export still refuses
 //   ADV-5a/4b    a render failure is a coded 422/503, never a 500 with pandoc's text
 import { assert, assertEquals, assertMatch } from "jsr:@std/assert@1";
-import { fileURLToPath } from "node:url"; // a file URL to a host path (URL.pathname is "/D:/..." with %20 on Windows); built in, no dependency
 import { createExporter, type ExporterDeps } from "./exporter.ts";
 import { createResolver, type ResolverConfig } from "./resolver.ts";
 import { fxEntries } from "./registry_fixtures.ts";
@@ -20,7 +19,7 @@ import { RenderFailed } from "./render.ts";
 import type { CslItem } from "./csl.ts";
 import { fixtureId } from "./test_fixtures.ts";
 
-const CSL_DIR = fileURLToPath(new URL("../../csl", import.meta.url));
+const CSL_DIR = decodeURIComponent(new URL("../../csl", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
 const KEY = "ex-test-key-0001";
 const MAILTO = "ex-test@example.invalid";
 const cfg = (o: Partial<ResolverConfig> = {}): ResolverConfig => ({

@@ -19,7 +19,6 @@
 //           after and between ASCII characters and U+FFFD, and on garbage, Greek, Hangul and marks
 //   A7-5v   the verifiers in parallel report the FIRST offence of the sequential order
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { fileURLToPath } from "node:url"; // a file URL to a host path (URL.pathname is "/D:/..." with %20 on Windows); built in, no dependency
 import * as NEW from "./credentials.ts";
 import * as OLD from "./credentials_oracle.ts";
 import { Budget, OutputRejected, verifyDocx } from "./verify.ts";
@@ -363,7 +362,7 @@ Deno.test("A7-5r (placement, not meaning): the drawn text's verdict is read befo
   const pdf = { key: "pdf", ...def("pdf") } as Record<string, unknown>;
   const noFace = { ...pdf, metadata: { ...(pdf.metadata as Record<string, unknown>), mainfont: "No Such Face Nine" } };
   const style = { key: "ieee", ...fxEntries("citation_styles").find((e) => e.key === "ieee")!.definition };
-  const cslDir = fileURLToPath(new URL("../../csl", import.meta.url));
+  const cslDir = decodeURIComponent(new URL("../../csl", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
   const run = async (md: string, format: Record<string, unknown>) => {
     try {
       await render({ md, refs: fixtureRefs(1), format, style, cslDir, wrapNone: true, secrets: SECRETS } as never);
