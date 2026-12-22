@@ -15,7 +15,7 @@
 //         wall clock (stopped, with its children)
 //   A3-6  a style symlink and a style outside the directory; a writer the verification cannot read
 import { assert, assertEquals, assertMatch, assertRejects } from "jsr:@std/assert@1";
-import { fromFileUrl } from "jsr:@std/path@1";
+import { fileURLToPath } from "node:url"; // a file URL to a host path (URL.pathname is "/D:/..." with %20 on Windows); built in, no dependency
 import { type FormatDef, prepareDocument, render, RenderFailed, type RenderInput, type StyleDef } from "./render.ts";
 import { fxEntries } from "./registry_fixtures.ts";
 import { pdfText } from "./pdf_tools.ts";
@@ -27,7 +27,7 @@ import { createResolver } from "./resolver.ts";
 import { renderSafeCsl } from "./csl.ts";
 import { PdfDocument } from "./pdf_read.ts";
 
-const CSL_DIR = fromFileUrl(new URL("../../csl", import.meta.url));
+const CSL_DIR = fileURLToPath(new URL("../../csl", import.meta.url));
 const fmt = (k: string) => ({ key: k, ...fxEntries("export_formats").find((e) => e.key === k)!.definition }) as FormatDef;
 const style = (k: string) => ({ key: k, ...fxEntries("citation_styles").find((e) => e.key === k)!.definition }) as StyleDef;
 const input = (md: string, f: string, extra: Partial<RenderInput> = {}): RenderInput =>

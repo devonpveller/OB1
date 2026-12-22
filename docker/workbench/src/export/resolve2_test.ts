@@ -11,7 +11,7 @@
 //   A7-4  more views than the cap, or a part over the budget: 503 `verification-budget` (not
 //         `credential`) at the verifier and at the route, the body naming no secret material
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { fromFileUrl } from "jsr:@std/path@1"; // URL.pathname is "/D:/..." with %20 on Windows
+import { fileURLToPath } from "node:url"; // a file URL to a host path (URL.pathname is "/D:/..." with %20 on Windows); built in, no dependency
 import { createExporter, type ExporterDeps, guardBody } from "./exporter.ts";
 import { createResolver, type ResolverConfig } from "./resolver.ts";
 import { fxEntries } from "./registry_fixtures.ts";
@@ -25,8 +25,8 @@ import { PdfDocument, PdfName } from "./pdf_read.ts";
 import { zipEntries } from "./zip_read.ts";
 import { noiseJpeg, pngWithText, screenshotPng } from "./image_fixtures.ts";
 
-const CSL_DIR = fromFileUrl(new URL("../../csl", import.meta.url));
-const DENO_JSON = fromFileUrl(new URL("../../deno.json", import.meta.url));
+const CSL_DIR = fileURLToPath(new URL("../../csl", import.meta.url));
+const DENO_JSON = fileURLToPath(new URL("../../deno.json", import.meta.url));
 // the tester's synthetic pair (test-attempt5-2026-10-19.md); the reviewer measured with it
 const KEY = "Vb7KxzNq9M2Lc8Rw4Ts6Hp1Gd5Yf0Ja3";
 const MAIL = "t5b.relay-ops@exemplar.invalid";
