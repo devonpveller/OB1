@@ -18,6 +18,9 @@
 $script:LabSecrets = New-Object System.Collections.ArrayList
 $script:LabMinSecretLength = 8
 $script:LabMask = '***'
+# every directory a lab log is written to: the writers register theirs, the runner registers the evidence directory it publishes to (Add-LabLogDir)
+$script:LabLogDirs = @{}
+$script:LabWriteErrors = 0
 
 function Write-LabSecretFail([string]$m) {
   if (Get-Command Fail -CommandType Function -ErrorAction SilentlyContinue) { Fail $m } else { Write-Host "  FAIL  $m"; $script:fail++ }
@@ -93,14 +96,16 @@ function Protect-LabText([string]$Text, [string[]]$Extra = @()) {
 }
 
 # The writers. Every lab log goes through one of them.
+function Add-LabLogDir([string]$Dir) { if ($Dir) { $script:LabLogDirs[[System.IO.Path]::GetFullPath($Dir)] = $true } }
 function Write-LabLog([string]$Dir, [string]$Name, [string]$Text, [switch]$Append, [string[]]$Extra = @()) {
+  Add-LabLogDir $Dir
   $p = Join-Path $Dir $Name
   $t = Protect-LabText $Text $Extra
   $enc = New-Object System.Text.UTF8Encoding $false
   if ($Append) { [System.IO.File]::AppendAllText($p, $t + "`n", $enc) } else { [System.IO.File]::WriteAllText($p, $t, $enc) }
 }
 function Write-LabFullLog([string]$Dir, [string]$Name, [string]$Text, [string[]]$Extra = @()) {
-  try { Write-LabLog $Dir $Name $Text -Append -Extra $Extra } catch { }
+  try { Write-LabLog $Dir $Name $Text -Append -Extra $Extra } catch { $script:LabWriteErrors++ }
 }
 
 # The scan: every file under the directories, by value (the given secrets, held in memory only) and by shape. Returns
@@ -134,11 +139,39 @@ function Find-LabSecretHits([string[]]$Dirs, [string[]]$Extra = @()) {
   return $hits.ToArray()
 }
 
-# End of run: a hit FAILS the run (Fail), one line per hit; returns the hit count.
+# Proof that the scan LOOKS WHERE THE LOGS ARE: a canary file holding a freshly registered fake secret is dropped (raw, hidden, and in a hidden
+# sub-directory) into every directory the writers used (the registry above, existing ones only), then the scan runs over $ScanDirs and must report
+# every canary by value. The canaries are removed and unregistered before the real scan. Returns @{ Dirs; Missed } (Missed = canaries not reported).
+function Invoke-LabScanAim([string[]]$ScanDirs, [string[]]$Extra = @()) {
+  $canaries = @(); $subs = @(); $names = @()
+  foreach ($d in @($script:LabLogDirs.Keys)) {
+    if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
+    $sub = Join-Path $d '.labcanary-dir'
+    New-Item -ItemType Directory -Force $sub | Out-Null; $subs += $sub
+    foreach ($f in @((Join-Path $d '.labcanary-root.log'), (Join-Path $sub 'canary.log'))) {
+      $v = New-LabSecret 'CANARY' 24; $names += $v
+      [System.IO.File]::WriteAllText($f, "canary line $v end`n")
+      [System.IO.File]::SetAttributes($f, [System.IO.FileAttributes]::Hidden)
+      $canaries += @{ File = [System.IO.Path]::GetFullPath($f); Dir = $d }
+    }
+  }
+  $hits = @(Find-LabSecretHits $ScanDirs $Extra)
+  $seen = @($hits | Where-Object { $_.Rule -eq 'value' } | ForEach-Object { [System.IO.Path]::GetFullPath($_.File) })
+  $missed = @($canaries | Where-Object { $seen -notcontains $_.File })
+  foreach ($c in $canaries) { [System.IO.File]::SetAttributes($c.File, [System.IO.FileAttributes]::Normal); Remove-Item -LiteralPath $c.File -Force -ErrorAction SilentlyContinue }
+  foreach ($sd in $subs) { Remove-Item -LiteralPath $sd -Recurse -Force -ErrorAction SilentlyContinue }
+  foreach ($v in $names) { [void]$script:LabSecrets.Remove($v) }
+  return @{ Dirs = @($canaries | ForEach-Object { $_.Dir } | Sort-Object -Unique).Count; Missed = $missed.Count }
+}
+
+# End of run: first the aim proof (a canary in every log directory must be seen by the scan, else the run FAILS), then the real scan; a hit
+# FAILS the run (Fail), one line per hit; returns the hit count.
 function Assert-LabLogsClean([string[]]$Dirs, [string[]]$Extra = @()) {
+  $aim = Invoke-LabScanAim $Dirs $Extra
+  Check ($script:LabLogDirs.Count -gt 0 -and $aim.Dirs -gt 0 -and $aim.Missed -eq 0) "secret scan aim: a canary secret planted in every log directory the writers used ($($aim.Dirs) existing of $($script:LabLogDirs.Count) registered) was found by the scan ($($aim.Missed) missed)"
+  Check ($script:LabWriteErrors -eq 0) "secret scan: every full-log write succeeded ($($script:LabWriteErrors) failed)"
   $h = @(Find-LabSecretHits $Dirs $Extra)
   foreach ($x in $h) { Write-Host "    secret scan: $($x.File):$($x.Line) rule=$($x.Rule)" }
-  if (-not (Get-Command Check -CommandType Function -ErrorAction SilentlyContinue)) { if ($h.Count) { $script:fail++ }; return $h.Count }
   Check ($h.Count -eq 0) "secret scan: no generated secret and no secret-shaped value in any log under the full-logs and evidence directories ($($h.Count) hit(s); by value for $(@(Get-LabSecretList $Extra).Count) secrets, by shape for $($script:LabShapes.Count) rules)"
   return $h.Count
 }

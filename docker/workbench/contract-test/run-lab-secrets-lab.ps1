@@ -122,12 +122,14 @@ try {
   Write-Host '[4] GREEN: the shared writers over the same texts'
   foreach ($k in $texts.Keys) { Write-LabLog $evStage $k $texts[$k]; Write-LabFullLog $fullDir $k $texts[$k] }
   New-Item -ItemType Directory -Force $Evidence | Out-Null
+  Add-LabLogDir $Evidence   # the directory published to, as the runners register theirs
   Copy-Item (Join-Path $evStage '*') $Evidence -Recurse -Force
   $files = @(Get-ChildItem $fullDir, $Evidence -File)
   Check ($files.Count -ge 6) "the shared writers wrote $($files.Count) log files (full-logs + evidence)"
   $leakNames = @(@('ob_workbench role password', $wbPw), @('ob_app_memory password', $appPw), @('superuser password', $pw), @('WORKBENCH_KEY', $key), @('RESEARCH_FILE_SCORER_KEY', $fsKey) | Where-Object {
       $v = $_[1]; @($files | Where-Object { [System.IO.File]::ReadAllText($_.FullName).Contains($v) }).Count -gt 0 } | ForEach-Object { $_[0] })
   Check ($leakNames.Count -eq 0) "GREEN: none of the five generated secrets is in any file of the full-logs or evidence directory (leaking: $($leakNames -join ', '))"
+  Remove-Item $evStage -Recurse -Force -ErrorAction SilentlyContinue   # as the runners do after the gate: the staging directory is published (copied to $Evidence) and gone
   $null = Assert-LabLogsClean @($fullDir, $Evidence)
   Check ((Get-Content -Raw (Join-Path $fullDir 'server-log.log')) -match 'STATEMENT:\s+ALTER ROLE ob_workbench PASSWORD ''\*\*\*''') 'GREEN: the masked server log still shows the statement (the line is kept, only the value is ***)'
 } finally {

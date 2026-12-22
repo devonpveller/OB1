@@ -15,10 +15,11 @@ $helperSrc = Read-Lf (Join-Path $ct 'lab-secrets.ps1')
 $refSrc = Read-Lf (Join-Path $ct 'run-references-tests.ps1')
 $conSrc = Read-Lf (Join-Path $ct 'run-contract-tests.ps1')
 $roleSrc = Read-Lf (Join-Path $ct 'ob-workbench-role.ps1')
+$guardSrc = Read-Lf (Join-Path $ct 'lab-secrets-guard.ps1')
 # name, target (helper|references|contract), the text to find (must occur once), the replacement
 $mutants = @(
   @('M1 the wbRole password dropped from the mask list', 'helper', 'foreach ($r in $wr.Value.Values) {', 'foreach ($r in @()) {'),
-  @('M2 mask applied to Save but not to Save-Full (the full-log writer writes raw text)', 'helper', 'try { Write-LabLog $Dir $Name $Text -Append -Extra $Extra } catch { }', 'try { [System.IO.File]::AppendAllText((Join-Path $Dir $Name), $Text + "`n") } catch { }'),
+  @('M2 mask applied to Save but not to Save-Full (the full-log writer writes raw text)', 'helper', 'try { Write-LabLog $Dir $Name $Text -Append -Extra $Extra } catch { $script:LabWriteErrors++ }', 'try { [System.IO.File]::AppendAllText((Join-Path $Dir $Name), $Text + "`n") } catch { }'),
   @('M3 the end-of-run scan disabled (finds nothing)', 'helper', '$h = @(Find-LabSecretHits $Dirs $Extra)', '$h = @()'),
   @('M4 a short secret treated as unmaskable without failing', 'helper', 'Write-LabSecretFail "lab secret ''$Name'' is', '$null = "lab secret ''$Name'' is'),
   @('M5 the masking by value dropped (shapes only)', 'helper', 'foreach ($s in (Get-LabSecretList $Extra)) { $t = $t.Replace($s, $script:LabMask) }', ''),
@@ -42,20 +43,47 @@ $mutants = @(
   @('M23 Use-ObWorkbenchRole generates the role password without the helper', 'role', 'New-LabSecret ''DB_PASSWORD (ob_workbench)'' 24 } else', '-join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }) } else'),
   @('M24 a hand-kept -replace of a key comes back in the contract runner', 'contract', "  Save 'dredd.log' `$o`n", "  Save 'dredd.log' (`$o -replace `$key, '***')`n"),
   @('M25 a registered role password generated plainly in the contract runner', 'contract', '$appPw = New-LabSecret ''DB_PASSWORD (ob_app_memory)'' 24', '$appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })')
+  @('G1 the references scan drops the full-logs directory', 'references', '$null = Assert-LabLogsClean @($fullDir, $Evidence)', '$null = Assert-LabLogsClean @($Evidence)'),
+  @('G2 the contract scan looks at the staging directory instead of the evidence directory', 'contract', '$null = Assert-LabLogsClean @($Evidence)', '$null = Assert-LabLogsClean @($evStage)'),
+  @('G3 the scan skips hidden files (no -Force)', 'helper', 'Get-ChildItem -LiteralPath $d -Recurse -File -Force', 'Get-ChildItem -LiteralPath $d -Recurse -File'),
+  @('G11 Write-LabFullLog writes the raw text when the masked write fails', 'helper', 'catch { $script:LabWriteErrors++ }', 'catch { [System.IO.File]::AppendAllText((Join-Path $Dir $Name), $Text) }'),
+  @('G12 the aim proof is switched off (it always reports every canary found)', 'helper', '$aim = Invoke-LabScanAim $Dirs $Extra', '$aim = @{ Dirs = 1; Missed = 0 }'),
+  @('G13 the end check no longer counts failed full-log writes', 'helper', '$script:LabWriteErrors -eq 0)', '$true)'),
+  @('G14 the runner no longer registers its evidence directory', 'contract', 'Add-LabLogDir $Evidence   # the directory the evidence gate publishes the logs to: the end-of-run scan must be able to see a canary there', ''),
+  @('G15 the failed-mutant output is printed raw again', 'contract', 'Write-Host "    | $(Protect-LabText $_)"', 'Write-Host "    | $_"'),
+  @('G16 the Dredd failures are printed raw again', 'references', 'Write-Host (Protect-LabText "        DREDD $($l.Trim())")', 'Write-Host "        DREDD $($l.Trim())"'),
+  @('GD1 guard: aliases are not resolved (tee, sc, ac)', 'guard', '  $a = Get-Alias -Name $Name -ErrorAction SilentlyContinue', '  $a = $null'),
+  @('GD2 guard: file redirections are not looked at', 'guard', "if (`$n -is [System.Management.Automation.Language.FileRedirectionAst]) {", "if (`$false) {"),
+  @('GD3 guard: docker cp to a host path is not flagged', 'guard', "Add-Hit `$n 'docker-cp-host' }`n          } else", "}`n          } else"),
+  @('GD4 guard: RNGCryptoServiceProvider and System.Random are not random sources', 'guard', "(Random|RandomNumberGenerator|RNGCryptoServiceProvider|Membership|SecureRandom)`$'", "(RandomNumberGenerator)`$'"),
+  @('GD5 guard: [guid]::NewGuid() is not a random source', 'guard', "if (`$tn -match '(^|\.)Guid`$' -and `$mem -eq 'NewGuid') { Add-Hit `$n 'random' }", ""),
+  @('GD6 guard: Start-Transcript and Tee-Object are not write commands', 'guard', 'Out-File|Set-Content|Add-Content|Tee-Object|Start-Transcript|', 'Out-File|Set-Content|Add-Content|'),
+  @('GD7 guard: Start-Process with a redirect is not flagged', 'guard', "if (`$name -eq 'Start-Process' -and", "if (`$false -and"),
+  @('P1 planted: a password made by a guid (the tester plant)', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n`$pass = [guid]::NewGuid().ToString('N')"),
+  @('P2 planted: a hashtable password made by a guid', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n`$cfg = @{ password = [guid]::NewGuid().ToString() }"),
+  @('P3 planted: RNGCryptoServiceProvider bytes', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n`$g = [Security.Cryptography.RNGCryptoServiceProvider]::new()"),
+  @('P4 planted: System.Random', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n`$rr = New-Object System.Random"),
+  @('P5 planted: docker cp out to the evidence folder', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n`$null = Dk cp `"`${dbA}:/var/log/x.log`" (Join-Path `$evStage 'x.log')"),
+  @('P6 planted: > to a Join-Path target', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n`"x`" > (Join-Path `$Evidence 'a.log')"),
+  @('P7 planted: | tee to a path', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n`"x`" | tee C:\t\a.log"),
+  @('P8 planted: Start-Transcript', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`nStart-Transcript -Path C:\t\x.log"),
+  @('P9 planted: a second copy of an allowed statement (over-count)', 'references', 'Copy-Item $vaultPre $vaultPost -Recurse', "Copy-Item `$vaultPre `$vaultPost -Recurse`n  Copy-Item `$vaultPre `$vaultPost -Recurse")
 )
 $n = 0
 foreach ($m in $mutants) {
   $n++
   $d = Join-Path $root "m$n"; New-Item -ItemType Directory -Force $d | Out-Null
-  $h = $helperSrc; $r = $refSrc; $c = $conSrc; $ro = $roleSrc
-  $target = switch ($m[1]) { 'helper' { 'h' } 'references' { 'r' } 'contract' { 'c' } 'role' { 'ro' } }
+  $h = $helperSrc; $r = $refSrc; $c = $conSrc; $ro = $roleSrc; $gd = $guardSrc
+  $target = switch ($m[1]) { 'helper' { 'h' } 'references' { 'r' } 'contract' { 'c' } 'role' { 'ro' } 'guard' { 'gd' } }
   $text = Get-Variable -Name $target -ValueOnly
   $idx = $text.IndexOf($m[2])
   if ($idx -lt 0 -or $text.IndexOf($m[2], $idx + 1) -ge 0) { Write-Host "  FAIL  $($m[0]): the text to mutate was not found exactly once (the mutant is stale)"; $fail++; continue }
   $text = $text.Substring(0, $idx) + $m[3] + $text.Substring($idx + $m[2].Length)
   Set-Variable -Name $target -Value $text
-  Write-Lf (Join-Path $d 'lab-secrets.ps1') $h; Write-Lf (Join-Path $d 'run-references-tests.ps1') $r; Write-Lf (Join-Path $d 'run-contract-tests.ps1') $c; Write-Lf (Join-Path $d 'ob-workbench-role.ps1') $ro
-  $o = & powershell -NoProfile -File (Join-Path $ct 'lab-secrets.test.ps1') -Helper (Join-Path $d 'lab-secrets.ps1') -Dir $d 2>&1 | Out-String
+  Write-Lf (Join-Path $d 'lab-secrets.ps1') $h; Write-Lf (Join-Path $d 'run-references-tests.ps1') $r; Write-Lf (Join-Path $d 'run-contract-tests.ps1') $c; Write-Lf (Join-Path $d 'ob-workbench-role.ps1') $ro; Write-Lf (Join-Path $d 'lab-secrets-guard.ps1') $gd
+  $ErrorActionPreference = 'Continue'
+  $o = & powershell -NoProfile -File (Join-Path $ct 'lab-secrets.test.ps1') -Helper (Join-Path $d 'lab-secrets.ps1') -Dir $d -Guard (Join-Path $d 'lab-secrets-guard.ps1') 2>&1 | Out-String
+  $ErrorActionPreference = 'Stop'
   $rc = $LASTEXITCODE
   $failed = @(($o -split "`n") | Where-Object { $_ -match '^\s+FAIL\s' }).Count
   if ($rc -ne 0) { Write-Host "  KILLED    $($m[0]) (exit $rc, $failed failing check line(s))" } else { Write-Host "  SURVIVED  $($m[0])"; $fail++ }

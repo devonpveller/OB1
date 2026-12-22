@@ -115,6 +115,7 @@ $pw = New-LabSecret 'POSTGRES_PASSWORD' 24
 $appPw = New-LabSecret 'DB_PASSWORD (ob_app_memory)' 24
 $key = New-LabSecret 'WORKBENCH_KEY' 32 hex
 if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "rwp0-evidence-$rand" }
+Add-LabLogDir $Evidence   # the directory the evidence gate publishes the logs to: the end-of-run scan must be able to see a canary there
 # The evidence gate (T2-6): logs are staged HERE; -Evidence is not touched until the end.
 $evStage = Join-Path $env:TEMP "rwp0-evstage-$rand"
 New-Item -ItemType Directory -Force $evStage | Out-Null
@@ -428,7 +429,7 @@ try {
       Write-LabLog (Split-Path -Parent $rawPath) (Split-Path -Leaf $rawPath) $vd.Clean   # masked like every log (it sits in %TEMP%, outside the scanned folders)
       SaveParts ("hidden-source-mutant-{0}-{1}.log" -f $vd.Kind, $mutLog.Count) $vd.Clean
       Write-Host "  raw output kept: $rawPath (and in the evidence as hidden-source-mutant-$($vd.Kind)-$($mutLog.Count).part*.log); the last 30 lines:"
-      (($vd.Clean -split "`n") | Select-Object -Last 30) | ForEach-Object { Write-Host "    | $_" }
+      (($vd.Clean -split "`n") | Select-Object -Last 30) | ForEach-Object { Write-Host "    | $(Protect-LabText $_)" }
     }
     Remove-Item -Recurse -Force $mdir
   }

@@ -100,6 +100,7 @@ $pw = New-LabSecret 'POSTGRES_PASSWORD' 24
 $appPw = New-LabSecret 'DB_PASSWORD (ob_app_memory)' 24
 $key = New-LabSecret 'WORKBENCH_KEY' 32 hex
 if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "rwp2a-evidence-$rand" }
+Add-LabLogDir $Evidence   # the directory the evidence gate publishes the logs to: the end-of-run scan must be able to see a canary there
 # The evidence gate: logs and client outputs are staged HERE; -Evidence is not touched until the end.
 $evStage = Join-Path $env:TEMP "rwp2a-evstage-$rand"
 New-Item -ItemType Directory -Force $evStage | Out-Null
@@ -413,7 +414,7 @@ try {
     $clean = $o -replace '\x1b\[[0-9;]*m', ''
     # rw-lab-scan-drift: the evidence gate drops dredd.log (over its cap), so name every failing or errored transaction in the run output
     $dFail = @($clean -split "`n" | Where-Object { $_ -match '^\s*(fail|error):' })
-    foreach ($l in $dFail) { Write-Host "        DREDD $($l.Trim())" }
+    foreach ($l in $dFail) { Write-Host (Protect-LabText "        DREDD $($l.Trim())") }
     $dm = ([regex]'complete: (\d+) passing, (\d+) failing, (\d+) errors, (\d+) skipped, (\d+) total').Match($clean)
     $ops = 0
     $docJson = Get-Content -Raw (Join-Path $gen 'openapi.json') | ConvertFrom-Json
@@ -524,7 +525,7 @@ SELECT count(*),
   Check ($script:rc -eq 0) "post-change capture: $o"
   $o = Client @('compare', '/ev/capture-pre-change.json', '/ev/capture-post-change.json')
   Save 'compare-pre-post.log' $o
-  Write-Host ($o -split "`n" | ForEach-Object { "        $_" } | Out-String).TrimEnd()
+  Write-Host (Protect-LabText ($o -split "`n" | ForEach-Object { "        $_" } | Out-String)).TrimEnd()
   # (P6a, rw-p6a-resolve: the export is captured, not compared - its rendering is citeproc now;
   # the numbers are compared by the unit and integration tests, the export by run-export-tests.ps1)
   Check ($script:rc -eq 0) 'note-refs: pre-change == post-change for every note'
@@ -534,7 +535,7 @@ SELECT count(*),
   Check ($o.Trim() -eq '200') "every one of the 200 sources has a revision 3 ($($o.Trim()))"
   $o = Client @('diffcheck', "http://${postName}:8000", $twoHundred, '/ev/diffcheck-network-log.json') @('RUNS=5', 'EXPECT=200', "SENTINEL=$sentinel")
   Save 'diffcheck.log' $o
-  Write-Host ($o -split "`n" | ForEach-Object { "        $_" } | Out-String).TrimEnd()
+  Write-Host (Protect-LabText ($o -split "`n" | ForEach-Object { "        $_" } | Out-String)).TrimEnd()
   Check ($script:rc -eq 0) 'diffCheck over 200 references: 5 runs, each < 200 ms, all out of date, no chunk text in the network log'
   $logText = [System.IO.File]::ReadAllText((Join-Path $evStage 'diffcheck-network-log.json'))
   Check (-not $logText.Contains($sentinel) -and -not $logText.Contains('Quoted span')) 'the recorded network log carries no chunk text'
