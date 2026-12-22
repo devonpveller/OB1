@@ -11,7 +11,7 @@ import { Segmented } from "../src/components/Segmented";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import {
-  KOKORO_VOICES, LANGUAGES, ROLES, SEGMENT_CHOICES, SPEAKING_STYLES, SPEEDS, STANCES, TONES, FOCUS_CHOICES, focusAdd, focusChips, focusRemove, modelChoices, segmentsWord,
+  KOKORO_VOICES, LANGUAGES, ROLES, SEGMENT_CHOICES, SPEAKING_STYLES, SPEEDS, STANCES, TONES, FOCUS_CHOICES, FOCUS_MAX, SEGMENTS_HINT, focusAdd, focusChips, focusKey, focusLeft, focusProblem, focusRemove, focusStore, usedFocuses, modelChoices, segmentsWord,
   speedKey, speedWord, unknownVoices, voiceChoices, voiceName, voiceWords, VOICE_ACCENTS,
 } from "../src/screens/voices/voices-data";
 import { createFake, type Who } from "../e2e/voices-fake.mjs";
@@ -271,7 +271,7 @@ describe("a presenter with saved values outside the sets (odd, empty, very long)
     expect(chips()).toEqual(["pricing"]);
     fireEvent.click(screen.getByTestId("pick-focus-add"));
     const names = within(screen.getByTestId("choice-panel")).getAllByTestId("choice").map((b) => b.querySelector(".mi-t")!.textContent);
-    expect(names).toEqual(FOCUS_CHOICES);
+    expect(names).toEqual([...FOCUS_CHOICES, "supply chain"]); // the canvas's eight, then a focus already used on this person's presenters
     fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("Risks"));
     expect(chips()).toEqual(["pricing", "Risks"]);
     fireEvent.click(screen.getByTestId("save"));
@@ -339,7 +339,7 @@ describe("formats: segments, language, kind, team and the script model", () => {
     await waitFor(() => expect(menuBtn("Segments").textContent).toContain("1 segment"));
     fireEvent.click(menuBtn("Segments"));
     const rows = within(screen.getByTestId("choice-panel")).getAllByTestId("choice");
-    expect(rows.map((r) => r.textContent)).toEqual(["1 segmentnot in the list", ...SEGMENT_CHOICES.map((o) => `${segmentsWord(String(o.v))}${o.note}`)]);
+    expect(rows.map((r) => r.textContent)).toEqual(["1 segmentnot in the list", ...SEGMENT_CHOICES.map((o) => segmentsWord(String(o.v)))]);
     fireEvent.click(rows[3]);
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
@@ -504,6 +504,188 @@ describe("person guard: every awaited write is judged for the person who clicked
     fireEvent.click(screen.getByTestId("save"));
     await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/person signed in changed/));
     expect(writes()).toEqual([]);
+  });
+});
+
+
+describe("focus: type your own or search for an existing one (one field)", () => {
+  const NB = " ";
+  it("a typed focus holding the separator is stored so it comes back as ONE chip; odd punctuation, other scripts, emoji and very long text", () => {
+    expect(focusStore("  supply chain, pricing ")).toBe(`supply chain,${NB}pricing`);
+    expect(focusChips(focusAdd("a", focusStore("x, y"))).map((c) => c.text)).toEqual(["a", `x,${NB}y`]); // two chips, not three
+    for (const t of ["x, y, z", "a,b", "a ,b", "a,  b", ",", "a,", "Q: why? (really), yes!", "日本語, ключ, مرحبا", "😀, ok", "é, é"]) {
+      const stored = focusAdd("first", focusStore(t));
+      expect(focusChips(stored).length, t).toBe(2);
+      expect(focusChips(stored)[1].text, t).toBe(focusStore(t));
+      expect(focusRemove(stored, 1), t).toBe("first");
+    }
+    expect(focusKey("É")).toBe(focusKey("É")); // the same letter, composed or not
+    expect(focusKey(`Supply,${NB}Chain`)).toBe(focusKey("supply, chain"));
+  });
+  it("what is refused, and why: empty, a line break, a duplicate in another letter case, and the 1,000-character limit (stated before it is reached)", () => {
+    expect(focusProblem("", "   ")).toMatch(/Type a focus/);
+    expect(focusProblem("", "a\nb")).toMatch(/one line/);
+    expect(focusProblem("", "a\u0000b")).toMatch(/one line/);
+    expect(focusProblem("Risks, Costs", "COSTS")).toMatch(/already there/);
+    expect(focusProblem(`Supply,${NB}chain`, "supply, CHAIN")).toMatch(/already there/);
+    expect(focusProblem("", "x".repeat(FOCUS_MAX))).toBeNull();
+    expect(focusProblem("", "x".repeat(FOCUS_MAX + 1))).toMatch(/does not fit/);
+    const cur = "a".repeat(990);
+    expect(focusLeft(cur)).toBe(10);
+    expect(focusProblem(cur, "b".repeat(7))).toBeNull(); // 990 + 2 + 7 = 999
+    expect(focusProblem(cur, "b".repeat(8))).toBeNull(); // exactly 1000
+    expect(focusProblem(cur, "b".repeat(9))).toMatch(/10 are left/);
+    expect(focusProblem("日".repeat(500), "本".repeat(497))).toBeNull(); // counted in characters, as the server counts them
+  });
+  it("the focuses already used: once each ignoring case, without the canvas's eight, in order", () => {
+    expect(usedFocuses([])).toEqual([]);
+    expect(usedFocuses([{ focus: "Quality, risks, Zebra" }, { focus: "quality, Alpha" }, { focus: "" }, { focus: `my,${NB}own` }])).toEqual(["Alpha", `my,${NB}own`, "Quality", "Zebra"]);
+  });
+  const two = () => {
+    seed((A) => {
+      fake.seed.presenter(A, { name: "First", focus: "Quality, Alpha thing", voice_id: fake.seed.voice(A, {}) });
+      fake.seed.presenter(A, { name: "Second", focus: "", voice_id: fake.seed.voice(A, {}) });
+      fake.seed.presenter(fake.people.bob.sub, { name: "Bobs", focus: "BOB-SECRET-FOCUS", voice_id: fake.seed.voice(fake.people.bob.sub, {}) });
+    });
+    stub();
+  };
+  const chipsOf = () => within(screen.getByTestId("pick-focus")).queryAllByTestId("focus-chip").map((c) => c.querySelector(".chip-t")!.textContent);
+  const typeIn = (v: string) => fireEvent.change(screen.getByTestId("choice-filter"), { target: { value: v } });
+  it("typing filters the canvas's eight and the focuses already used (never another person's); a click adds the row", async () => {
+    two();
+    await open();
+    await pick("Second");
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    const rows = () => within(screen.getByTestId("choice-panel")).getAllByTestId("choice").map((b) => b.querySelector(".mi-t")!.textContent);
+    expect(rows()).toEqual([...FOCUS_CHOICES, "Alpha thing", "Quality"]);
+    expect(within(screen.getByTestId("choice-panel")).getAllByTestId("choice-head").map((h) => h.textContent)).toEqual(["Suggested", "Already on your presenters"]);
+    expect(document.body.textContent).not.toContain("BOB-SECRET-FOCUS");
+    typeIn("alp");
+    expect(rows()).toEqual(["Alpha thing"]);
+    expect(screen.getByTestId("choice-count").textContent).toMatch(/1 match\./);
+    fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("Alpha thing"));
+    expect(chipsOf()).toEqual(["Alpha thing"]);
+  });
+  it("Enter adds what was typed as a new chip (one chip even with a comma and a space), and what is saved comes back as that one chip", async () => {
+    two();
+    await open();
+    await pick("Second");
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    typeIn("my own, thing");
+    expect(screen.getByTestId("choice-add").textContent).toContain("my own, thing");
+    expect(screen.getByTestId("choice-count").textContent).toMatch(/Nothing matches\. Press Enter to add it\./);
+    fireEvent.keyDown(screen.getByTestId("choice-filter"), { key: "Enter" });
+    expect(chipsOf()).toEqual([`my own,${NB}thing`]);
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ focus: `my own,${NB}thing` }]);
+    await pick("First"); await pick("Second");
+    await waitFor(() => expect(chipsOf()).toEqual([`my own,${NB}thing`])); // one chip after a re-read, not two
+  });
+  it("what is typed and already a row is picked, not added twice; a duplicate in another letter case is refused with its reason and Enter adds nothing", async () => {
+    two();
+    await open();
+    await pick("Second");
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    typeIn("risks");
+    expect(screen.queryByTestId("choice-add")).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("choice-filter"), { key: "Enter" });
+    expect(chipsOf()).toEqual(["Risks"]);
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    typeIn("RISKS");
+    expect(screen.queryByTestId("choice-add")).toBeNull();
+    expect(screen.getByTestId("choice-reason").textContent).toMatch(/already there/);
+    fireEvent.keyDown(screen.getByTestId("choice-filter"), { key: "Enter" });
+    expect(chipsOf()).toEqual(["Risks"]);
+    typeIn("a\u0001b");
+    expect(screen.getByTestId("choice-reason").textContent).toMatch(/one line/);
+  });
+  it("the characters left are said, and a focus that would pass 1,000 is refused with the number left", async () => {
+    seed((A) => { fake.seed.presenter(A, { name: "Full", focus: "a".repeat(990), voice_id: fake.seed.voice(A, {}) }); });
+    stub();
+    await open();
+    await pick("Full");
+    expect(screen.getByTestId("focus-left").textContent).toBe("10 of 1000 characters left.");
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    expect(within(screen.getByTestId("choice-panel")).getAllByTestId("choice").map((b) => b.getAttribute("data-v")).sort()).toEqual(["Costs", "Hardware", "Privacy", "Risks", "Software"]); // only what fits in 10 characters is offered
+    typeIn("z".repeat(20));
+    expect(screen.getByTestId("choice-reason").textContent).toMatch(/10 are left/);
+    expect(screen.queryByTestId("choice-add")).toBeNull();
+    typeIn("z".repeat(8));
+    expect(screen.getByTestId("choice-add")).toBeTruthy(); // 990 + 2 + 8 = 1000
+    fireEvent.keyDown(screen.getByTestId("choice-filter"), { key: "Enter" });
+    expect(screen.getByTestId("focus-left").textContent).toBe("Focus is full (1000 characters).");
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(String(bodies()[0].focus).length).toBe(1000); // the server's own limit accepted it
+  });
+  it("keyboard: Down from the box reaches the rows, a row picks, Esc closes and returns to the button; the box and the status line are named", async () => {
+    two();
+    await open();
+    await pick("Second");
+    const b = screen.getByTestId("pick-focus-add");
+    expect(b.getAttribute("aria-label")).toBe("Add a focus: + Add a focus");
+    fireEvent.click(b);
+    expect(screen.getByTestId("choice-filter").getAttribute("aria-label")).toMatch(/Search or type your own focus/);
+    typeIn("c");
+    const panel = screen.getByTestId("choice-panel");
+    expect(within(panel).getByRole("status").textContent).toMatch(/matches\./);
+    fireEvent.keyDown(screen.getByTestId("choice-filter"), { key: "ArrowDown" });
+    const first = within(panel).getAllByTestId("choice")[0];
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    fireEvent.click(first);
+    expect(chipsOf().length).toBe(1);
+    expect(document.activeElement).toBe(screen.getByTestId("pick-focus-add"));
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    fireEvent.keyDown(screen.getByTestId("choice-panel"), { key: "Escape" });
+    expect(screen.queryByTestId("choice-panel")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("pick-focus-add"));
+  });
+});
+
+describe("a write that timed out may still have landed: Retry cannot make a second presenter", () => {
+  it("says it may have saved, reads the lists again, and a second Save reuses the voice link and is refused as a duplicate name", async () => {
+    const was = { ...GUARD_MS };
+    GUARD_MS.who = 500; GUARD_MS.write = 150;
+    try {
+      seed(); stub();
+      await open(0);
+      fireEvent.click(screen.getByTestId("new"));
+      type("Name", "Retry");
+      let holdFirst = true;
+      setFetcher(async (u, init) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        if (method !== "GET") sent.push({ method, url: u, body });
+        const a = fake.handle(method, u, body, who);
+        const res = new Response(JSON.stringify(a.body), { status: a.status });
+        if (method === "POST" && u.endsWith("/presenters") && holdFirst) { holdFirst = false; return new Promise<Response>((r) => setTimeout(() => r(res), 600)); } // it LANDS, the answer is late
+        return res;
+      });
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      expect(screen.getByTestId("form-error").textContent).toMatch(/read again/);
+      expect(screen.queryByTestId("saved")).toBeNull();
+      await waitFor(() => expect(screen.queryAllByTestId("row").some((r) => r.querySelector(".row-name")!.textContent === "Retry")).toBe(true));
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/already taken/));
+      expect([...fake.t.presenters.values()].filter((p) => p.name === "Retry").length).toBe(1);
+      expect(writes().filter((w) => w === "POST /voices").length).toBe(1); // the voice link was reused, not made again
+      expect(writes().filter((w) => w === "POST /presenters").length).toBe(2);
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+});
+
+describe("the shared components say when to use which, and any screen can use them", () => {
+  it("the header names ItemPicker, Segmented and ChoiceMenu, and the styles carry only .cc rules", () => {
+    const head = readFileSync("src/components/ChoiceMenu.tsx", "utf8").split("\n").slice(0, 20).join("\n");
+    expect(head).toMatch(/WHEN TO USE WHICH/); expect(head).toMatch(/ItemPicker/); expect(head).toMatch(/Segmented/); expect(head).toMatch(/Any screen may use/);
+    const css = readFileSync("src/components/choice-controls.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const sels = [...css.matchAll(/(?:^|[}{;])\s*([^{}@;]+)\{/g)].flatMap((m) => m[1].split(",").map((x) => x.trim())).filter(Boolean);
+    expect(sels.length).toBeGreaterThan(20);
+    expect(sels.filter((x) => !/^\.cc(\s|\.|:|$)/.test(x))).toEqual([]);
+    expect(SEGMENTS_HINT).toMatch(/one topic, or part of one/);
+    expect(SEGMENTS_HINT).not.toMatch(/minute/i);
   });
 });
 

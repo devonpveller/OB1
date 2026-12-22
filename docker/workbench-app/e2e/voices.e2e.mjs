@@ -63,7 +63,7 @@ const segOn = (label) => ev(`JSON.stringify([...[...document.querySelectorAll('[
 const menuBtn = (label) => `[...document.querySelectorAll('button.dd')].find(b=>(b.getAttribute('aria-label')||'').startsWith(${JSON.stringify(label + ":")}))`;
 const menuText = (label) => ev(`${menuBtn(label)}?.querySelector('.dd-t').textContent`);
 const menuPick = async (label, text) => { await ev(`${menuBtn(label)}.click()`); await sleep(120); await ev(`[...document.querySelectorAll('[data-testid=choice-panel] [data-testid=choice]')].find(b=>b.querySelector('.mi-t').textContent===${JSON.stringify(text)}).click()`); await sleep(120); };
-const key = async (k, extra = {}) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: { ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, Escape: 27, Tab: 9 }[k], ...extra }); await sleep(120); };
+const key = async (k, extra = {}) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: { ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, Escape: 27, Tab: 9, Enter: 13 }[k], ...extra }); await sleep(120); };
 const css = (sel, props) => ev(`JSON.stringify((()=>{const e=${sel};const c=getComputedStyle(e);return Object.fromEntries(${JSON.stringify(props)}.map(p=>[p,c.getPropertyValue(p)]))})())`).then(JSON.parse);
 const tab = async (k) => { await click(`[data-testid=tab-${k}]`); await sleep(250); };
 const ids = await stub("/__ids");
@@ -274,6 +274,24 @@ await ev(`(()=>{const i=document.querySelector('[data-testid=choice-filter]');co
 ok((await ev(`document.querySelectorAll('[data-testid=choice]').length`)) === 8, "pickers: typing 'brit' narrows the 28 voices to the 8 British ones");
 await key("Escape");
 ok(!(await ev(`!!document.querySelector('[data-testid=choice-panel]')`)) && (await ev(`document.activeElement === ${menuBtn("Voice")}`)), "keyboard: Esc closes the menu and returns focus to its button");
+// focus: one field that searches and adds (a typed focus with a comma and a space stays ONE chip)
+const typeFocus = (v) => ev(`(()=>{const i=document.querySelector('[data-testid=choice-filter]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(v)});i.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+await ev(`document.querySelector('[data-testid=pick-focus-add]').click()`); await sleep(150);
+await typeFocus("my own, thing"); await sleep(150);
+ok(/Press Enter to add it/.test(await ev(`document.querySelector('[data-testid=choice-count]')?.textContent||''`)) && (await ev(`!!document.querySelector('[data-testid=choice-add]')`)), "focus: a typed focus that is not a row says Enter adds it and shows the Add line");
+await shot("voices-focus-menu-1440", "[data-testid=choice-panel]");
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} focus menu open with a typed focus`); }
+await scheme("light");
+await viewport(400, 800); await sleep(250); await overflow("focus menu open at 400 px"); await shot("voices-focus-menu-400", "[data-testid=choice-panel]"); await viewport(1440, 900); await sleep(200);
+await ev(`document.querySelector('[data-testid=choice-filter]').focus()`);
+await key("Enter");
+ok(JSON.stringify(await read("[data-testid=focus-chip] .chip-t")) === JSON.stringify(["my own, thing"]) && (await ev(`!document.querySelector('[data-testid=choice-panel]')`)), "focus: Enter in the box adds one chip (not two) and closes the menu");
+ok(/characters left/.test(await ev(`document.querySelector('[data-testid=focus-left]')?.textContent||''`)), "focus: the characters left are said");
+await click("[data-testid=save]"); await waitFor(`!!document.querySelector('[data-testid=saved]')`);
+st = await state();
+ok(st.presenters.find((p) => p.id === ids.morgan).focus === "my own, thing", "focus: the server holds the typed focus as one text with the no-break space");
+await go("/cast"); await clickRow("ALPHA Morgan"); await waitFor(`document.querySelector('[data-testid=editor-name]')?.textContent==='ALPHA Morgan'`);
+ok(JSON.stringify(await read("[data-testid=focus-chip] .chip-t")) === JSON.stringify(["my own, thing"]), "focus: after a reload it is still ONE chip");
 // keyboard on a segmented set: one tab stop, arrows move within it
 await ev(`document.querySelector('[data-testid=pick-tone] input').focus()`);
 await key("ArrowRight");
@@ -320,7 +338,7 @@ ok((await menuText("Segments")) === "3 segments" && (await menuText("Language"))
 ok(/local-large|The server/.test(await menuText("Model that writes the script")), `formats: the script model is a menu, not a box (${await menuText("Model that writes the script")})`);
 await shot("voices-formats-1440", "[data-testid=pick-segments]");
 await ev(`${menuBtn("Segments")}.click()`); await sleep(200); await shot("voices-segments-menu-1440", "[data-testid=choice-panel]");
-ok(JSON.stringify(await read("[data-testid=choice] .mi-t")) === JSON.stringify(["3 segments", "5 segments", "7 segments", "9 segments"]) && JSON.stringify(await read("[data-testid=choice] .mi-n")) === JSON.stringify(["about 5 minutes", "about 10 minutes", "about 15 minutes", "about 20 minutes"]), "formats: the segment menu carries the canvas's four counts and their minutes");
+ok(JSON.stringify(await read("[data-testid=choice] .mi-t")) === JSON.stringify(["3 segments", "5 segments", "7 segments", "9 segments"]) && !/minute/.test(await ev(`document.querySelector('[data-testid=choice-panel]').textContent`)), "formats: the segment menu carries the four counts and nothing about minutes");
 await key("Escape");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} formats`); }
 await scheme("light");

@@ -2,8 +2,10 @@
 // native radio group underneath, so the arrow keys move within the set, the set is ONE tab stop, and each choice is spoken with the group's
 // label. Never a native select element. A saved value that is not one of the choices is drawn as a choice of its own (checked, with a plain
 // note) so opening and saving never changes or drops it; it stays until the person picks another.
-// The styling is the screen's (it names .seg / .seg-o under its own root), so no rule here reaches another screen.
+// Any screen may use it: the styling is choice-controls.css, every rule of which starts with .cc (the root class this draws). Use Segmented for a
+// few short choices (about five or fewer, one line); a longer or searchable list is a ChoiceMenu; library items are the ItemPicker.
 import { useId } from "react";
+import "./choice-controls.css";
 
 export type SegChoice = { v: string; text: string };
 
@@ -27,7 +29,7 @@ export function Segmented({ labelledBy, label, value, choices, onPick, disabled 
   const odd = value !== "" && !choices.some((c) => c.v === value);
   const all: (SegChoice & { odd?: boolean })[] = odd ? [...choices, { v: value, text: oddText ? oddText(value) : value, odd: true }] : choices;
   return (
-    <div className="segwrap">
+    <div className="segwrap cc">
       <div role="radiogroup" aria-labelledby={labelledBy} aria-label={labelledBy ? undefined : label} aria-describedby={odd ? noteId : undefined} className="seg" data-testid={testId}>
         {all.map((c) => (
           <label key={(c.odd ? "odd:" : "") + c.v} className={"seg-o" + (value === c.v ? " on" : "") + (c.odd ? " odd" : "")} data-testid={c.odd ? "seg-odd" : undefined}>

@@ -19,7 +19,7 @@ import { ChoiceMenu } from "../../components/ChoiceMenu";
 import { Segmented } from "../../components/Segmented";
 import {
   clearLastEpisodeNotes, createFormat, createPresenter, createTeam, createVoice, DEFAULT_ROUTE, deleteFormat, deletePresenter, deleteTeam, deleteVoice, fetchSample, FORMAT_KINDS,
-  FORMAT_USES, FOCUS_CHOICES, KINDS_SHOWN, FOCUS_MAX, focusAdd, focusChips, focusRemove, LANGUAGES, MAX_SEATS, modelChoices, readFormats, readPresenters, readTeams, readVoices, ROLES, SEGMENT_CHOICES,
+  FORMAT_USES, FOCUS_CHOICES, KINDS_SHOWN, FOCUS_MAX, focusAdd, focusChips, focusKey, focusLeft, focusProblem, focusRemove, focusStore, usedFocuses, LANGUAGES, MAX_SEATS, modelChoices, readFormats, readPresenters, readTeams, readVoices, ROLES, SEGMENT_CHOICES, SEGMENTS_HINT,
   segmentsWord, SPEAKING_STYLES, SPEEDS, speedKey, speedWord, SPEED_MAX, SPEED_MIN, STANCES, TONES, updateFormat, updatePresenter, updateTeam, updateVoice, voiceChoices, voiceWords,
   type Format, type Listed, type Presenter, type PresenterFields, type Result, type Team, type Voice,
 } from "./voices-data";
@@ -62,7 +62,7 @@ function useList<T>(read: () => Promise<Listed<T>>): [Load<T>, () => void] {
   return [s, go];
 }
 
-type Ctx = { voices: Voice[]; presenters: Presenter[]; teams: Team[]; formats: Format[]; reload: () => void; subject: string };
+type Ctx = { voices: Voice[]; presenters: Presenter[]; teams: Team[]; formats: Format[]; reload: () => void; subject: string; guard: <T>(run: () => Promise<Result<T>>) => Promise<Result<T>> };
 
 // THE person guard of every awaited write on this screen (rwr-voices-pickers-r2). BEFORE each write: the server's own answer to "who is
 // signed in" must be the person this screen is for ("same") AND the page's state epoch must not have moved; otherwise nothing is sent, and
@@ -73,7 +73,7 @@ export const WHO_WORDS = {
   out: "You are signed out, so nothing was saved. Sign in again, then try again.",
   unknown: "Could not check who is signed in, so nothing was saved. Try again.",
   moved: "The person signed in changed while this was saving, so its answer was dropped.",
-  late: "The server did not answer in time. Look at the list to see whether it saved, then try again.",
+  late: "The server did not answer in time, and the change may still have been saved. The lists are being read again: look there before you try again (a second try with the same name is refused if the first one did save).",
 };
 // Nothing waits for ever: the "who is signed in" read counts as unreadable after WHO_MS, and a write that has not answered after WRITE_MS says
 // so (its late answer, if one comes, is dropped: it is never shown as Saved). A test shortens both.
@@ -85,14 +85,14 @@ function within<T>(p: Promise<T>, ms: number): Promise<T | typeof NEVER> {
     p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
   });
 }
-export async function guarded<T>(subject: string, run: () => Promise<Result<T>>): Promise<Result<T>> {
+export async function guarded<T>(subject: string, run: () => Promise<Result<T>>, onLate?: () => void): Promise<Result<T>> {
   const epoch = stateEpoch();
   const st = await within(signedState(subject), GUARD_MS.who);
   if (st === NEVER) return { ok: false, message: WHO_WORDS.unknown };
   if (st !== "same") return { ok: false, message: WHO_WORDS[st] };
   if (stateEpoch() !== epoch) return { ok: false, message: WHO_WORDS.other };
   const r = await within(run(), GUARD_MS.write);
-  if (r === NEVER) return { ok: false, message: WHO_WORDS.late };
+  if (r === NEVER) { try { onLate?.(); } catch { /* reading again is best effort */ } return { ok: false, message: WHO_WORDS.late }; }
   if (stateEpoch() !== epoch) return { ok: false, message: WHO_WORDS.moved };
   return r;
 }
@@ -141,7 +141,7 @@ function VoicesScreen({ subject }: { subject: string }) {
   const loading = ps.state === "loading" && !all.some((x) => x.state === "failed");
   const failed = all.some((x) => x.state === "failed");
   const ok = (l: Load<any>) => (l.state === "ok" ? l.data.rows : []);
-  const ctx: Ctx = { voices: ok(vs), presenters: ok(ps), teams: ok(ts), formats: ok(fs), reload, subject };
+  const ctx: Ctx = { voices: ok(vs), presenters: ok(ps), teams: ok(ts), formats: ok(fs), reload, subject, guard: (run) => guarded(subject, run, reload) };
   const cur = tab === "presenters" ? ps : tab === "teams" ? ts : fs;
   const rows: { id: string; name: string; meta: string[] }[] = tab === "presenters"
     ? ctx.presenters.map((p) => ({ id: p.id, name: p.name, meta: [p.role || "no role", "Untested", p.teams.length ? `in ${p.teams.length} team${p.teams.length === 1 ? "" : "s"}` : "in no team"] }))
@@ -318,13 +318,14 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   const [lastBusy, setLastBusy] = useState(false);
   const [lastError, setLastError] = useState("");
   const busy = useRef(false);
+  const madeVoice = useRef<{ id: string; voice: string; speed: number } | null>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const edit = (p: Partial<PD>) => { set(p); setSaved(false); setError(""); };
   async function clearLast() {
     if (!row || lastBusy) return;
     setLastBusy(true); setLastError("");
-    const r = await guarded(ctx.subject, () => clearLastEpisodeNotes(row.id));
+    const r = await ctx.guard(() => clearLastEpisodeNotes(row.id));
     if (!live.current) return;
     setLastBusy(false);
     if (!r.ok) { setLastError(r.message); return; }
@@ -361,23 +362,30 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
     let res: Result<Presenter>;
     let note = "";
     if (isNew) {
-      const v = await guarded(ctx.subject, () => createVoice({ route, voice: d.voice, speed }));
-      if (!v.ok || !v.row) { done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
-      res = await guarded(ctx.subject, () => createPresenter({ ...bodyOf(), name: d.name, voice_id: v.row!.id }));
-      if (!res.ok) await guarded(ctx.subject, () => deleteVoice(v.row!.id)); // nothing is left behind
+      // a first try that timed out may still have landed: a second try reuses the voice link the first one made (never a second link) and asks
+      // for the same presenter name, which the server refuses (409) if the first try did save, so one Save can never make two presenters
+      let vid = madeVoice.current && madeVoice.current.voice === d.voice && madeVoice.current.speed === speed ? madeVoice.current.id : "";
+      if (!vid) {
+        const v = await ctx.guard(() => createVoice({ route, voice: d.voice, speed }));
+        if (!v.ok || !v.row) { done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
+        vid = v.row.id; madeVoice.current = { id: vid, voice: d.voice, speed };
+      }
+      res = await ctx.guard(() => createPresenter({ ...bodyOf(), name: d.name, voice_id: vid }));
+      if (res.ok) madeVoice.current = null;
+      else if (res.message !== WHO_WORDS.late) { madeVoice.current = null; await ctx.guard(() => deleteVoice(vid)); } // nothing is left behind (unless it may have landed)
     } else {
       let voiceId: string | undefined;
       let newLink: string | undefined;
       if (voiceChanged && sharedLink) {
-        const v = await guarded(ctx.subject, () => createVoice({ route, voice: d.voice, speed }));
+        const v = await ctx.guard(() => createVoice({ route, voice: d.voice, speed }));
         if (!v.ok || !v.row) { done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
         voiceId = newLink = v.row.id;
       }
       const body: PresenterFields = { ...bodyOf(), ...(voiceId ? { voice_id: voiceId } : {}) };
-      res = Object.keys(body).length ? await guarded(ctx.subject, () => updatePresenter(row!.id, body)) : { ok: true, message: "Saved.", row: row! };
-      if (!res.ok && newLink) await guarded(ctx.subject, () => deleteVoice(newLink!));
+      res = Object.keys(body).length ? await ctx.guard(() => updatePresenter(row!.id, body)) : { ok: true, message: "Saved.", row: row! };
+      if (!res.ok && newLink) await ctx.guard(() => deleteVoice(newLink!));
       if (res.ok && voiceChanged && !sharedLink && link) {
-        const u = await guarded(ctx.subject, () => updateVoice(link.id, { voice: d.voice, speed }));
+        const u = await ctx.guard(() => updateVoice(link.id, { voice: d.voice, speed }));
         if (!u.ok) note = " The other changes are saved, but the voice was not changed: " + u.message;
       }
     }
@@ -394,10 +402,10 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   async function remove() {
     setConfirming(null);
     setSaving(true); setError("");
-    const r = await guarded(ctx.subject, () => deletePresenter(row!.id));
+    const r = await ctx.guard(() => deletePresenter(row!.id));
     if (!r.ok) { done(r.message); return; }
     // its own voice link goes with it, unless another presenter uses it (best effort: the presenter is already gone)
-    if (link && link.usedBy.length === 1) await guarded(ctx.subject, () => deleteVoice(link.id));
+    if (link && link.usedBy.length === 1) await ctx.guard(() => deleteVoice(link.id));
     if (live.current) setSaving(false);
     onGone();
   }
@@ -443,7 +451,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       )}
       {!own && (
         <>
-          <Pick label="Focus" hint="What they pay attention to.">{() => <FocusPick value={d.focus} onChange={(v) => edit({ focus: v })} />}</Pick>
+          <Pick label="Focus" hint="What they pay attention to.">{() => <FocusPick value={d.focus} used={usedFocuses(ctx.presenters)} onChange={(v) => edit({ focus: v })} />}</Pick>
           <Pick label="Stance">{(lid) => <Segmented labelledBy={lid} value={d.stance} choices={STANCES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ stance: v })} testId="pick-stance" />}</Pick>
           <Pick label="Tone">{(lid) => <Segmented labelledBy={lid} value={d.tone} choices={TONES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ tone: v })} testId="pick-tone" />}</Pick>
           <Pick label="Speaking style">{() => (
@@ -517,12 +525,19 @@ function Pick({ label, hint, children }: { label: string; hint?: string; childre
   );
 }
 
-// Focus: the saved text shown as chips (split on ", ": see focusParts) and a menu of the canvas's focuses to add. A saved focus that is
-// not on the menu is a chip like any other and is kept as it is; nothing is written until a chip is added or removed.
-function FocusPick({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+// Focus: the saved text shown as chips (split on ", ": see focusParts) and ONE field that both searches and adds (ChoiceMenu with `custom`): typing
+// filters the canvas's eight focuses and every focus already used on this person's own presenters (never anyone else's: the screen reads only
+// scope=mine), and the last line adds what was typed. A focus holding a comma and a space is stored with a no-break space so it stays ONE chip
+// (voices-data.ts). A saved focus that is not on the list is a chip like any other and is kept as it is; nothing is written until a chip is
+// added or removed. The characters left are said before the limit is reached.
+function FocusPick({ value, used, onChange }: { value: string; used: string[]; onChange: (v: string) => void }) {
   const chips = focusChips(value);
-  const have = new Set(chips.map((c) => c.text.trim().toLowerCase()));
-  const fits = FOCUS_CHOICES.filter((f) => !have.has(f.toLowerCase())).filter((f) => focusAdd(value, f).length <= FOCUS_MAX);
+  const have = new Set(chips.map((c) => focusKey(c.text)));
+  const choices = [
+    ...FOCUS_CHOICES.filter((f) => !have.has(focusKey(f))).map((f) => ({ v: f, text: f, group: "Suggested" })),
+    ...used.filter((f) => !have.has(focusKey(f))).map((f) => ({ v: f, text: f, group: "Already on your presenters" })),
+  ].filter((c) => focusAdd(value, focusStore(c.v)).length <= FOCUS_MAX);
+  const left = focusLeft(value);
   return (
     <div className="chips" data-testid="pick-focus">
       {chips.map((c) => (
@@ -531,9 +546,10 @@ function FocusPick({ value, onChange }: { value: string; onChange: (v: string) =
           <button type="button" aria-label={`Remove ${c.text.length > 60 ? c.text.slice(0, 60) + "..." : c.text}`} onClick={() => onChange(focusRemove(value, c.at))}>{"×"}</button>
         </span>
       ))}
-      <ChoiceMenu label="Add a focus" triggerText="+ Add a focus" value="" testId="pick-focus-add" disabled={fits.length === 0}
-        choices={fits.map((f) => ({ v: f, text: f }))} onPick={(v) => onChange(focusAdd(value, v))} noMatch="Nothing matches." />
-      {fits.length === 0 && <span className="meta" data-testid="focus-none-left">{FOCUS_CHOICES.every((f) => have.has(f.toLowerCase())) ? "Every focus on the list is added." : `Focus can hold at most ${FOCUS_MAX} characters.`}</span>}
+      <ChoiceMenu label="Add a focus" triggerText="+ Add a focus" value="" testId="pick-focus-add" filterHint="Search or type your own focus" noMatch="Nothing matches."
+        choices={choices} custom={{ validate: (t) => focusProblem(value, t), addText: (t) => `Add “${t.length > 80 ? t.slice(0, 80) + "..." : t}”` }}
+        onPick={(v) => onChange(focusAdd(value, focusStore(v)))} />
+      <span className="meta" data-testid="focus-left">{left === 0 ? `Focus is full (${FOCUS_MAX} characters).` : `${left} of ${FOCUS_MAX} characters left.`}</span>
     </div>
   );
 }
@@ -644,8 +660,8 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
     setSaving(true); setError(""); setSaved(false);
     const user_seat = d.order.indexOf(YOU);
     const res = isNew
-      ? await guarded(ctx.subject, () => createTeam({ name: d.name, description: d.description, members, user_seat }))
-      : await guarded(ctx.subject, () => updateTeam(row!.id, { name: d.name, description: d.description, members, user_seat }));
+      ? await ctx.guard(() => createTeam({ name: d.name, description: d.description, members, user_seat }))
+      : await ctx.guard(() => updateTeam(row!.id, { name: d.name, description: d.description, members, user_seat }));
     if (!live.current) return;
     setSaving(false);
     if (!res.ok) { setError(res.message); return; }
@@ -655,7 +671,7 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
   }
   async function remove() {
     setConfirming(null); setSaving(true); setError("");
-    const r = await guarded(ctx.subject, () => deleteTeam(row!.id));
+    const r = await ctx.guard(() => deleteTeam(row!.id));
     if (!live.current) return;
     setSaving(false);
     if (!r.ok) { setError(r.message); return; }
@@ -742,7 +758,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
     for (const [k, wire, f] of map) {
       if (isNew ? (d[k] !== "" && !(Array.isArray(d[k]) && (d[k] as string[]).length === 0) && !(k === "isDefault" && !d[k]) && !(k === "scriptRoute" && d[k] === "")) : JSON.stringify(d[k]) !== JSON.stringify(base[k])) b[wire] = f(d[k]);
     }
-    const res = isNew ? await guarded(ctx.subject, () => createFormat(b as any)) : await guarded(ctx.subject, () => updateFormat(row!.id, b as any));
+    const res = isNew ? await ctx.guard(() => createFormat(b as any)) : await ctx.guard(() => updateFormat(row!.id, b as any));
     if (!live.current) return;
     setSaving(false);
     if (!res.ok) { setError(res.message); return; }
@@ -752,7 +768,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   }
   async function remove() {
     setConfirming(null); setSaving(true); setError("");
-    const r = await guarded(ctx.subject, () => deleteFormat(row!.id));
+    const r = await ctx.guard(() => deleteFormat(row!.id));
     if (!live.current) return;
     setSaving(false);
     if (!r.ok) { setError(r.message); return; }
@@ -782,9 +798,9 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
       </fieldset>
       <label className="opt"><input type="checkbox" checked={d.isDefault} onChange={(e) => edit({ isDefault: e.target.checked })} /> Make this my default format</label>
       <Field label="Briefing" value={d.briefing} onChange={(v) => edit({ briefing: v })} area rows={4} max={8000} />
-      <Pick label="Segments" hint="About 2 minutes each.">{() => (
+      <Pick label="Segments" hint={SEGMENTS_HINT}>{() => (
         <ChoiceMenu label="Segments" value={d.segments} testId="pick-segments" oddText={segmentsWord}
-          choices={SEGMENT_CHOICES.map((o) => ({ v: String(o.v), text: segmentsWord(String(o.v)), note: o.note }))} onPick={(v) => edit({ segments: v })} />
+          choices={SEGMENT_CHOICES.map((o) => ({ v: String(o.v), text: segmentsWord(String(o.v)) }))} onPick={(v) => edit({ segments: v })} />
       )}</Pick>
       <Pick label="Language">{() => <ChoiceMenu label="Language" value={d.language} testId="pick-flanguage" choices={LANGUAGES.map((l) => ({ v: l, text: l }))} onPick={(v) => edit({ language: v })} />}</Pick>
       <Pick label="Model that writes the script" hint={models.length === 0 && !isNew ? "No models are known to this screen." : undefined}>{() => (

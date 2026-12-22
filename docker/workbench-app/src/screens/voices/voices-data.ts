@@ -78,19 +78,43 @@ export const SPEEDS: { v: number; text: string }[] = [
 /** a typed or stored speed as the key the segments use ("1.0" and "1" are the same speed); anything that is not a number stays as it is */
 export const speedKey = (s: string): string => { const n = Number(s); return s.trim() !== "" && Number.isFinite(n) ? String(n) : s; };
 export const speedWord = (s: string): string => (s.trim() !== "" && Number.isFinite(Number(s)) ? `${s.trim()}×` : s);
-// segments: the canvas's four counts, each with what it comes to in minutes (its own words); any other stored count is its own choice
-export const SEGMENT_CHOICES: { v: number; note: string }[] = [
-  { v: 3, note: "about 5 minutes" }, { v: 5, note: "about 10 minutes" }, { v: 7, note: "about 15 minutes" }, { v: 9, note: "about 20 minutes" },
-];
+// segments: the canvas's four counts, and nothing about minutes (operator, 2026-12-22: the length depends on how much there is to say); any other stored count is its own choice
+export const SEGMENT_CHOICES: { v: number }[] = [{ v: 3 }, { v: 5 }, { v: 7 }, { v: 9 }];
+export const SEGMENTS_HINT = "A segment is one topic, or part of one. How long the episode runs depends on how much there is to say.";
 export const segmentsWord = (v: string): string => (v.trim() === "1" ? "1 segment" : `${v} segments`);
 export const FOCUS_CHOICES = ["Hardware", "Costs", "Risks", "Software", "Privacy", "Your documents", "Summing up", "History and context"];
 export const FOCUS_MAX = 1000;
-// Focus is ONE stored text (comma-separated by the screen's own chips). Splitting on the exact ", " and joining on it again gives the
-// stored text back byte for byte, so opening a presenter never changes its focus; only a chip removed or added does.
-export const focusParts = (s: string): string[] => (s === "" ? [] : s.split(", "));
+// Focus is ONE stored text (max 1000 characters), the focuses joined with ", ". Splitting on the exact ", " and joining on it again gives the
+// stored text back byte for byte, so opening a presenter never changes its focus; only a chip added or removed does.
+// A focus the person TYPES may itself hold a comma and a space ("supply chain, pricing"): left as it is it would come back as two chips. It is
+// stored with a no-break space after the comma (",\u00A0"), which reads the same, is not the separator, and so comes back as ONE chip. Duplicates are
+// found ignoring letter case and that space. A line break or control character is refused (the server refuses them too).
+export const FOCUS_SEP = ", ";
+export const focusParts = (s: string): string[] => (s === "" ? [] : s.split(FOCUS_SEP));
 export const focusChips = (s: string): { text: string; at: number }[] => focusParts(s).map((text, at) => ({ text, at })).filter((c) => c.text.trim() !== "");
-export const focusAdd = (s: string, add: string): string => (s.trim() === "" ? add : s.endsWith(", ") ? s + add : s + ", " + add);
-export const focusRemove = (s: string, at: number): string => focusParts(s).filter((_, i) => i !== at).join(", ");
+export const focusKey = (t: string): string => t.replace(/\u00A0/g, " ").replace(/\s+/g, " ").trim().normalize("NFC").toLowerCase();
+export const focusStore = (typed: string): string => typed.trim().replace(/, /g, ",\u00A0");
+export const focusAdd = (s: string, add: string): string => (s.trim() === "" ? add : s.endsWith(FOCUS_SEP) ? s + add : s + FOCUS_SEP + add);
+export const focusRemove = (s: string, at: number): string => focusParts(s).filter((_, i) => i !== at).join(FOCUS_SEP);
+// why a typed focus cannot be added to the stored text `current` (null = it can); the limit is stated before it is reached (focusLeft)
+export const focusLeft = (current: string): number => Math.max(0, FOCUS_MAX - current.length);
+export function focusProblem(current: string, typed: string): string | null {
+  const t = typed.trim();
+  if (t === "") return "Type a focus first.";
+  if (/[\u0000-\u001F\u007F]/.test(t)) return "A focus is one line: it cannot hold a line break or a control character.";
+  if (focusChips(current).some((c) => focusKey(c.text) === focusKey(t))) return "That focus is already there.";
+  const need = focusAdd(current, focusStore(t)).length - current.length;
+  if (focusAdd(current, focusStore(t)).length > FOCUS_MAX) return `That does not fit: a focus can hold ${FOCUS_MAX} characters in all, and ${focusLeft(current)} are left (this needs ${need}).`;
+  return null;
+}
+// the focuses already used on the presenters the person can see (the screen reads only their OWN: scope=mine, so another person's private
+// presenter never reaches this), without the canvas's eight, each once ignoring letter case, in alphabetical order
+export function usedFocuses(presenters: { focus: string }[]): string[] {
+  const seen = new Set(FOCUS_CHOICES.map(focusKey));
+  const out: string[] = [];
+  for (const p of presenters) for (const c of focusChips(p.focus)) { const k = focusKey(c.text); if (!seen.has(k)) { seen.add(k); out.push(c.text); } }
+  return out.sort((x, y) => x.localeCompare(y));
+}
 // the script model: the workbench has no read of the gateway's models (findings: gap G2), so it offers only names it already holds - the
 // gateway names the person's own formats were saved with (the server accepted each) - and never invents one.
 export const modelChoices = (formats: { scriptRoute: string }[]): string[] => [...new Set(formats.map((f) => f.scriptRoute).filter((r) => r !== ""))].sort();
