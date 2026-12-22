@@ -1,7 +1,7 @@
 // The Details tool of the document screen, in the canvas's sections (rwr-doc-details-fid; canvas project/Document.dc.html, tool 'det'):
-//   Status: active   what is going on now (this document's research runs that are running or waiting)
+//   Status: active   what is going on now (this document's research runs that are running or waiting; podcasts are left out until a read can say which belong to a document)
 //   Status: pending  what waits for the person (changes to review, references queued)
-//   Content          citations, gaps, changes, research runs, podcasts, words and versions
+//   Content          citations, gaps, changes, research runs, words and versions
 //   Topics, from its sources     and the nearby ones
 //   Links            the idea the document came from, its folder
 // Every line is a link to the place it comes from (History, References, Coverage, Research, Podcasts, Library, Ideas, Documents) and
@@ -194,15 +194,13 @@ function DetailsBody({ path, getBody, cov, pending = null, queued = null, go }: 
         {runs.s === "loading" && <Wait id="runs" text="Reading the research runs of this document..." />}
         {runs.s === "failed" && !runs.stale && <Problem id="runs" why={runs.why!} onRetry={reloadRuns} />}
         {runs.stale && <Stale id="runs" onRetry={reloadRuns} />}
-        {runs.v && outRuns.length === 0 && <Line go={go} id="active-none" a="No research run is running for this document" />}
+        {runs.v && outRuns.length === 0 && <Line go={go} id="active-none" a="No research run is running or waiting for this document" />}
         {shownRuns.map((r) => (
           <Line key={r.id} go={go} id={`active-run-${r.id}`} to={`/research?run=${encodeURIComponent(r.id)}`}
             a={`Research run · ${r.group === "queued" ? "waiting to start" : plural(r.branches, "branch", "branches") + " so far"}`} b={runLine(r)}
             badge={r.group === "queued" ? "queued" : "running"} pill={r.group === "queued" ? "wait" : "run"} />
         ))}
         {outRuns.length > RUNS_SHOWN && <Line go={go} id="active-runs-more" to="/research" a={`${outRuns.length - RUNS_SHOWN} more research ${outRuns.length - RUNS_SHOWN === 1 ? "run" : "runs"} running or waiting`} b="opens Research" />}
-        <Line go={go} id="active-podcasts" to="/podcasts" a="Podcasts: not available for this document yet" badge="unavailable" pill="wait"
-          b="The server cannot list podcasts by document yet. Opens Podcasts." />
       </Section>
 
       <Section id="pending" name="Status: pending" note="waiting for you">
@@ -229,7 +227,6 @@ function DetailsBody({ path, getBody, cov, pending = null, queued = null, go }: 
           : <Line go={go} id="runs" to={outRuns[0] ? `/research?run=${encodeURIComponent(outRuns[0].id)}` : "/research"}
               a={runs.v ? `${plural(runRows.length, "research run")} · ${outRuns.length} running` : "Reading research runs..."}
               b={outRuns[0] ? "opens the running run in Research" : "opens Research"} />}
-        <Line go={go} id="podcasts" to="/podcasts" a="Podcasts: not available for this document yet" badge="unavailable" pill="wait" b="opens Podcasts (all of them: the server cannot filter by document yet)" />
         {versions.s === "failed" && !versions.stale && <Problem id="versions" why={versions.why!} onRetry={reloadVersions} />}
         {versions.stale && <Stale id="versions" onRetry={reloadVersions} />}
         {snaps.s === "failed" && !snaps.stale && <Problem id="snaps" why={snaps.why!} onRetry={reloadSnaps} />}

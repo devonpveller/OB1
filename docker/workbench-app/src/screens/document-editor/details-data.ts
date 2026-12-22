@@ -37,7 +37,8 @@ export function folderOf(path: string): string {
 // the others alone). What has NO read is left out, never guessed:
 //   - a research run's step ("step 3/5"): the runs list carries no step (RunRow), so the line says "running" and how many branches it has;
 //   - podcasts "for this document": the podcast routes list a person's episodes and render requests with no document on them (the request
-//     keeps `input.source` server-side, repo/podcasts.ts, but GET /podcasts/requests does not return it), so the tab asks nothing and says so;
+//     keeps `input.source` server-side, repo/podcasts.ts, but GET /podcasts/requests does not return it), so the tab asks nothing and shows
+//     no podcast line at all (operator amend 2026-12-22) until a read can tell which podcasts belong to a document;
 //   - "3 claims backed, 2 weak": no claim-strength read is made for a document.
 //   GET contract/research/runs?view=all&limit=1000  runs (RunRow.document = the document's path; archived ones are left out here)
 //   GET documents/state?path=                        { refinery: { id } | null } the idea this document came from

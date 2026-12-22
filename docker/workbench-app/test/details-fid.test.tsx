@@ -94,14 +94,18 @@ describe("1: the sections, at every size", () => {
     await settleAll();
     const heads = [...document.querySelectorAll("[data-testid=details] h3")].map((h) => h.textContent);
     expect(heads).toEqual(["Status: active", "Status: pending", "Content", "Topics, from its sources", "Links"]);
-    expect(txt("dtl-active-none")).toBe("No research run is running for this document");
+    expect(txt("dtl-active-none")).toBe("No research run is running or waiting for this document");
     expect(screen.getByTestId("dtl-sec-active").querySelectorAll("[data-testid^=dtl-active-run-]")).toHaveLength(0);
   });
-  it("0 runs: nothing is running; the podcast line says it cannot be shown, not that nothing is generating", async () => {
+  it("0 runs: the line speaks about research runs only; there is no podcast line anywhere (no empty heading, no gap, no 'unavailable')", async () => {
     mount();
     await settleAll();
-    expect(txt("dtl-active-podcasts")).toContain("not available for this document yet");
-    expect(txt("dtl-active-podcasts")).not.toMatch(/generating|in progress/);
+    expect(txt("dtl-active-none")).toBe("No research run is running or waiting for this document");
+    expect(has("dtl-active-podcasts")).toBe(false);
+    expect(has("dtl-podcasts")).toBe(false);
+    expect(document.querySelector("[data-testid=details]")!.textContent).not.toMatch(/podcast|generating|in progress|unavailable/i);
+    // Status: active holds exactly its heading and the one line: no empty row where the podcast line was
+    expect(screen.getByTestId("dtl-sec-active").children).toHaveLength(2);
     expect(txt("dtl-runs")).toContain("0 research runs · 0 running");
   });
   it("1 run at step ... (no step is known): shown with its running badge, its branches and its question; links to that run only", async () => {
@@ -233,7 +237,7 @@ describe("2: every line goes to its place", () => {
       expect(go).toHaveBeenLastCalledWith(tool);
     }
     const hrefs = [...document.querySelectorAll("[data-testid=details] a")].map((a) => a.getAttribute("href") ?? "");
-    for (const h of hrefs) expect(h).toMatch(/^(\/(research|podcasts|library|ideas|documents)(\?(run|idea)=[0-9a-f-]{36})?|[^?]*\?tool=(history|references|coverage|topics))$/);
+    for (const h of hrefs) expect(h).toMatch(/^(\/(research|library|ideas|documents)(\?(run|idea)=[0-9a-f-]{36})?|[^?]*\?tool=(history|references|coverage|topics))$/);
     expect(hrefs.join(" ")).not.toContain("Hardware"); // no folder name, no title, no path in any address
     expect(hrefs.join(" ")).not.toContain("cpu");
   });
@@ -380,12 +384,17 @@ describe("4: reads that fail, never answer or answer late: each one only for its
     mount();
     expect((await screen.findByTestId("dtl-idea")).textContent).toContain("The idea this document came from");
   });
-  it("podcasts: the server has no read for them, so none is made, and no number or state is invented", async () => {
+  it("podcasts: the server has no read for them, so none is made and no podcast line is drawn (operator amend 2026-12-22)", async () => {
+    data.runs = [run(1)];
     mount();
     await settleAll();
     expect(seen.filter((u) => /podcast/.test(u))).toEqual([]);
-    expect(txt("dtl-podcasts")).toContain("not available");
-    expect(txt("dtl-podcasts-badge")).toBe("unavailable");
+    expect(has("dtl-podcasts")).toBe(false);
+    expect(has("dtl-active-podcasts")).toBe(false);
+    expect(screen.getByTestId("details").textContent).not.toMatch(/podcast/i);
+    expect(document.querySelector("[data-testid=details] a[href='/podcasts']")).toBeNull();
+    const src = readFileSync("src/screens/document-editor/DetailsTab.tsx", "utf8").replace(/^\s*\/\/.*$/gm, "");
+    expect(src).not.toMatch(/podcast/i); // none in the code either (comments aside): a podcast line coming back goes red
   });
   it("the same reads as before and nothing new: only routes that exist", async () => {
     data.refinery = { id: IDEA };
@@ -412,7 +421,7 @@ describe("5: what is active is read again at the app's pace, and only while it m
     await tick(600);
     await fakeUntil(() => !has(`dtl-active-run-${RID(1)}`));
     expect(calls.runs).toBe(n0 + 1);
-    expect(txt("dtl-active-none")).toContain("No research run is running");
+    expect(txt("dtl-active-none")).toContain("No research run is running or waiting");
     await tick(RUN_POLL_MS * 3);
     expect(calls.runs).toBe(n0 + 1); // nothing is out: no more reads
   });

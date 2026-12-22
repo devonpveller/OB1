@@ -161,8 +161,11 @@ await sleep(300);
   for (const [id, a, b] of WORDS) { const ga = await first(id), gb = await second(id); if (ga !== a) wrong.push(`${id} "${ga}" (canvas "${a}")`); if (b && gb !== b) wrong.push(`${id} second line "${gb}" (canvas "${b}")`); }
   ok(wrong.length === 0, "D1 the lines the canvas words are worded as the canvas words them" + (wrong.length ? ": " + wrong.join(" | ") : ""));
   const order = JSON.stringify(bar.__order);
-  ok(/dtl-active-run.*dtl-active-podcasts.*dtl-pending-changes.*dtl-pending-refs.*dtl-cites.*dtl-gaps.*dtl-changes.*dtl-runs.*dtl-podcasts.*dtl-text.*dtl-topics.*dtl-idea.*dtl-folder/.test(order), `D1 the lines come in the canvas's order: ${order}`);
+  ok(/dtl-active-run.*dtl-pending-changes.*dtl-pending-refs.*dtl-cites.*dtl-gaps.*dtl-changes.*dtl-runs.*dtl-text.*dtl-topics.*dtl-idea.*dtl-folder/.test(order), `D1 the lines come in the canvas's order: ${order}`);
 }
+// operator amend 2026-12-22: no podcast line, no empty row where it was, no podcast read
+ok(!/podcast/i.test(await text("details")) && !(await exists("dtl-active-podcasts")) && !(await exists("dtl-podcasts")) && !(await ev(`!!document.querySelector('[data-testid=details] a[href="/podcasts"]')`)), "D1 no podcast line anywhere in Details (Status: active and Content)");
+ok((await ev(`document.querySelector('[data-testid=dtl-sec-active]').children.length`)) === 2 && (await stub("/__log")).every((x) => !/podcast/.test(x.url)), "D1 Status: active holds its heading and the run line only (no gap), and no podcast route was read");
 await shot("details-1440");
 await axe("1440 px Details (the canvas's fixture)");
 await scheme("dark"); await sleep(200); await axe("dark Details (the canvas's fixture)"); await shot("details-1440-dark"); await scheme("light");
@@ -170,7 +173,7 @@ await scheme("dark"); await sleep(200); await axe("dark Details (the canvas's fi
 // ---- D2. every line goes to its place; the addresses hold only opaque ids; the tool opens
 {
   const hrefs = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=details] a')].map(a=>a.getAttribute('href')))`));
-  const okAddr = hrefs.every((h) => /^\/(research|podcasts|library|ideas|documents)(\?(run|idea)=[0-9a-f-]{36})?$|^\/documents\/d\/[0-9a-f-]+\?tool=(history|references|coverage|topics)$/.test(h));
+  const okAddr = hrefs.every((h) => /^\/(research|library|ideas|documents)(\?(run|idea)=[0-9a-f-]{36})?$|^\/documents\/d\/[0-9a-f-]+\?tool=(history|references|coverage|topics)$/.test(h));
   ok(okAddr && hrefs.length >= 12, `D2: ${hrefs.length} links, every address is a place plus at most an opaque id: ${JSON.stringify([...new Set(hrefs)])}`);
   ok(!/Hardware|cpu|ALPHA|Plan the|LGA2066/i.test(hrefs.join(" ")), "D2: no title, path or folder name in any address");
   for (const [id, tool] of [["dtl-pending-changes-go", "history"], ["dtl-pending-refs-go", "references"], ["dtl-gaps-go", "coverage"], ["dtl-cites-go", "references"], ["dtl-text-go", "history"], ["dtl-changes-go", "history"]]) {
@@ -179,7 +182,7 @@ await scheme("dark"); await sleep(200); await axe("dark Details (the canvas's fi
     ok(sel === "true" && (await ev("location.search")) === (tool === "references" ? "" : `?tool=${tool}`), `D2: ${id} opens ${tool} (address ${await ev("location.search")})`);
     await click("[data-testid=dtab-details]"); await sleep(250); await quiet();
   }
-  for (const [id, want] of [["dtl-active-run-" + RUN1 + "-go", `/research?run=${RUN1}`], ["dtl-idea-go", /^\/ideas\?idea=[0-9a-f-]{36}$/], ["dtl-topics-go", "/library"], ["dtl-folder-go", "/documents"], ["dtl-podcasts-go", "/podcasts"]]) {
+  for (const [id, want] of [["dtl-active-run-" + RUN1 + "-go", `/research?run=${RUN1}`], ["dtl-idea-go", /^\/ideas\?idea=[0-9a-f-]{36}$/], ["dtl-topics-go", "/library"], ["dtl-folder-go", "/documents"]] ) {
     const h = await ev(`document.querySelector('[data-testid=${id}]')?.getAttribute('href')`);
     ok(want instanceof RegExp ? want.test(h) : h === want, `D2: ${id} goes to ${want} (${h})`);
   }
