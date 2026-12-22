@@ -15,10 +15,13 @@ const FILE = `${word("file")}${I}\\s*`;
 const MIME = "\\s*(?!image/(?:png|jpe?g|gif|webp)[;,])[a-z-]+/";
 export const UNSAFE_SCHEME_TEXT = new RegExp(`${SCHEME}:|${DATA}:${MIME}|${FILE}:\\s*//`, "i");
 
-export const defang = (s: string) =>
-  s.replace(new RegExp(`(${SCHEME}):`, "gi"), "$1[:]")
-    .replace(new RegExp(`(${DATA}):(${MIME})`, "gi"), "$1[:]$2")
-    .replace(new RegExp(`(${FILE}):(\\s*//)`, "gi"), "$1[:]$2");
+// (built once: a dense note has a hundred thousand texts)
+const DEFANG: [RegExp, string][] = [
+  [new RegExp(`(${SCHEME}):`, "gi"), "$1[:]"],
+  [new RegExp(`(${DATA}):(${MIME})`, "gi"), "$1[:]$2"],
+  [new RegExp(`(${FILE}):(\\s*//)`, "gi"), "$1[:]$2"],
+];
+export const defang = (s: string) => s.includes(":") ? DEFANG.reduce((t, [re, to]) => t.replace(re, to), s) : s;
 
 // Text (not code) never holds three colons in a row: pandoc's markdown writer does not escape a line of
 // colons, and a reader with fenced divs would open a div - with attributes - on one (the MD export

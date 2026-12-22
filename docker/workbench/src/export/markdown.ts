@@ -277,18 +277,21 @@ const STYLED = new Set(["emphasis", "strong", "delete"]);
 // cleaning dropped or replaced leaves its neighbours side by side, and two harmless texts make markup
 // together (`::` + a dropped tag + `:` is a fence, `java` + `script:` a scheme, `{` + `onclick=".."}` an
 // attribute block). So an empty text, and an emphasis with nothing left in it, are taken out first, texts
-// that then touch become ONE text, and only that text is guarded. Every drop and replacement passes here:
+// that then touch become ONE text, and that text is guarded again (each piece was, as it was made). Every drop and replacement passes here:
 // cleanChildren ends with it, for every parent.
 function joinText(kids: MdNode[]): MdNode[] {
-  const out: MdNode[] = [];
+  const out: MdNode[] = [], joined = new Set<number>();
   for (const k of kids) {
     if (k.type === "text" && !k.value) continue;
     if (STYLED.has(k.type) && !k.children?.length) continue;
     const prev = out[out.length - 1];
-    if (k.type === "text" && prev?.type === "text") out[out.length - 1] = { type: "text", value: prev.value! + k.value! };
-    else out.push(k);
+    if (k.type === "text" && prev?.type === "text") {
+      out[out.length - 1] = { type: "text", value: prev.value! + k.value! };
+      joined.add(out.length - 1);
+    } else out.push(k);
   }
-  return out.map((k) => k.type === "text" ? { ...k, value: textSafe(k.value!) } : k);
+  for (const i of joined) out[i].value = textSafe(out[i].value!);
+  return out;
 }
 
 export interface Cleaned {

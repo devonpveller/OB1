@@ -755,6 +755,7 @@ Deno.test(`RB-8: ${COUNT} generated hostile notes (seed ${SEED}) - none is serve
     const written = await batch(notes.map((n) => writing(n.p, "ieee", n.wrap)));
     assertEquals(written.filter((w) => w === FAILED).length, 0, "every note is written");
     const tree = await verdicts(batch, written);
+    assertEquals(written.filter((w) => /wb[a-p]{10}/.test(w)).length, 0, "a backslash marker in an exported text");
     const act = await actives(batch, written);
     const pass1 = written.map((w) => markdownOffence(w));
     const refused = written.map((_w, i) => pass1[i] ?? tree[i]);
@@ -1067,6 +1068,10 @@ Deno.test("RB-19: a backslash in text is exported, and every reader sees one: no
     const seen = await Promise.all(READERS.map((r) => batch(out.map((text) => ({ text, from: r, to: "json" })))));
     const strs = (v: unknown): string => Array.isArray(v) ? v.map(strs).join("") : v && typeof v === "object" ? ((v as { t?: string }).t === "Str" ? String((v as { c: string }).c) : /^(Space|SoftBreak|LineBreak)$/.test((v as { t?: string }).t ?? "") ? " " : Object.values(v).map(strs).join("")) : "";
     assertEquals(rows.flatMap(([n, , t], i) => READERS.flatMap((r, k) => flat(strs(JSON.parse(seen[k][i]).blocks)).includes(flat(t)) ? [] : [`${n} by ${r}: ${JSON.stringify(out[i])}`])), []);
+    // beside every kind of emphasis: the backslash, and no internal token
+    const by = ["*x*", "**x**", "***x***", "~~x~~", "*x `y`*", "**x `y`**", "*(x)*", "**x.**", "*x **y***", "[x](https://a.example)", "`x`", "$x$"].flatMap((e) => ["", "d", "{x", "(", ".", " q"].flatMap((q) => [`${e}\\\\${q}`, `q\\\\${e}`]));
+    const beside = await batch(by.map((x) => writing(prepareDocument(x + "\n", [], fmt("md")))));
+    assertEquals(beside.filter((x) => /[a-p]{10}/.test(x) || !x.includes("\\\\")), []);
     // code, maths, targets and titles as they were; a hard break is still one
     const same = ["`\\d` and `\\\\.`", `${T3}js\n/\\d+\\./\n${T3}`, "$\\alpha \\{x\\}$", "$$\n\\frac{a}{b} \\\\\n$$", '[a](https://a.example/x "t")', "x\\\ny"];
     assertEquals(await batch(same.map((x) => writing(prepareDocument(x + "\n", [], fmt("md"))))), same.map((x) => (x.startsWith(T3) ? x.replace(T3, T3 + " ") : x) + "\n"));
