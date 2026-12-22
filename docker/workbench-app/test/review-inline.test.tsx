@@ -1,0 +1,285 @@
+// rwr-review-inline-diff: the Review screen's parts as prose, in the component, against the same fakes the e2e lab runs (docs-fake, versions-fake,
+// changes-fake). One describe per promise: the sizes (0, 1, 4, 60 parts and one 1,500-character sentence), struck and inserted told apart without
+// colour, the document's words as TEXT never HTML, FIDELITY of what is displayed (a property over generated edits, in the DOM), the document read
+// that names where a part is (fast, slow, 4xx, 5xx, dropped, never answers, moved on), a part shown raw, and the buttons keyed per part.
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { Review } from "../src/screens/review/Review";
+import { InlineDiff } from "../src/screens/review/InlineDiff";
+import { describePart, knownOf, baseOf, RAW_LIMIT } from "../src/screens/review/inline-diff";
+import { ToastProvider } from "../src/shell/Toast";
+import { parseRoute } from "../src/lib/router";
+import { setFetcher, clearRequestLog } from "../src/lib/api";
+import { resetState } from "../src/lib/state";
+import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
+import { createVersionsFake } from "../e2e/versions-fake.mjs";
+import { createChangesFake } from "../e2e/changes-fake.mjs";
+import { rng, doc, edit, partsOf } from "./inline-diff-gen";
+
+const NOW = Date.now();
+const docs = createFake({ now: () => NOW });
+const vers = createVersionsFake({ docs, now: () => NOW });
+const chg = createChangesFake({ docs, now: () => NOW });
+const CPU = "documents/k-a/Hardware/cpu.md";
+const fm = (t: string) => `---\ntitle: "ALPHA Upgrading the CPU"\n---\n${t}`;
+const ref = uid(CPU);
+type FileMode = "ok" | "500" | "404" | "drop" | "never" | "slow";
+let fileMode: FileMode = "ok";
+let releaseSlow: (() => void) | null = null;
+let posts: { url: string; body: any }[] = [];
+
+function stub() {
+  posts = [];
+  setFetcher(async (u, init) => {
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (method === "POST") posts.push({ url: u, body });
+    const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
+    const path = u.split("?")[0];
+    const me = PEOPLE.alice;
+    if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
+    if (path === "/workbench/settings") return j({ settings: [] });
+    if (path === "/workbench/documents/file" && method === "GET") {
+      if (fileMode === "500") return j({ error: "internal" }, 500);
+      if (fileMode === "404") return j({ error: "no such document" }, 404);
+      if (fileMode === "drop") throw new TypeError("network down");
+      if (fileMode === "never") return new Promise<Response>(() => {});
+      if (fileMode === "slow") await new Promise<void>((r) => { releaseSlow = r; });
+    }
+    const c = chg.handle("alice", method, u, body ?? {});
+    if (c) return j(c.body, c.status);
+    const v = vers.handle("alice", method, u, body ?? {});
+    if (v) return j(v.body, v.status);
+    const r = docs.handle("alice", method, u, body ?? {});
+    if (r) return j(r.body, r.status);
+    return j({ error: "not found" }, 404);
+  });
+}
+function commit(text: string) {
+  const g = docs.handle("alice", "GET", `/workbench/documents/file?path=${encodeURIComponent(CPU)}`)!;
+  const r = docs.handle("alice", "PUT", `/workbench/documents/file?path=${encodeURIComponent(CPU)}&commit=1`, { content: fm(text), if_match: g.body.hash })!;
+  expect(r.status).toBe(200);
+}
+const renderReview = (id: string) => {
+  const path = `/documents/d/${ref}/review/${id}`;
+  window.history.pushState({}, "", path);
+  return render(<ToastProvider><Review route={parseRoute(path)} params={{ ref, id }} subject="u-alice" whoAnswered /></ToastProvider>);
+};
+const ready = async () => { await waitFor(() => expect(screen.getByTestId("rev-parts")).toBeTruthy()); };
+const part = (i: number) => screen.getByTestId("rev-part-" + i);
+const aux = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll("[data-aux]").forEach((x) => x.remove()); return c.textContent ?? ""; };
+const rebuildDom = (root: Element) => {
+  let old = "", neu = "";
+  for (const el of root.querySelectorAll("[data-seg]")) { const t = aux(el), k = el.getAttribute("data-seg"); if (k !== "ins") old += t; if (k !== "del") neu += t; }
+  return { old, neu };
+};
+const SECTION = ["# Title", "", "Intro before the first section.", "", "## Power and cooling", "", "The 10980XE draws far more than the 7820X under all-core load [3].", "", "Second paragraph here.", "", "- item one", "- item two", ""].join("\n");
+
+beforeEach(() => {
+  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset(); fileMode = "ok"; releaseSlow = null;
+  window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/");
+  stub();
+  commit(SECTION);
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+// file lines: 1-3 front matter, so SECTION line n is file line n + 3
+const plant = (parts: { start: number; old: string[]; neu: string[] }[], over: Record<string, unknown> = {}) =>
+  chg.plant({ owner: "alice", path: CPU, title: "ALPHA inline", origin_kind: "chat", origin_class: "local", parts, ...over });
+
+describe("sizes: 0, 1, a typical number and a large number of parts", () => {
+  it("0 parts says so and draws no part", async () => {
+    const c = plant([]);
+    renderReview(c.id);
+    await waitFor(() => expect(screen.getByTestId("rev-no-parts")).toBeTruthy());
+    expect(screen.getByTestId("rev-no-parts").textContent).toMatch(/no parts/);
+    expect(screen.queryAllByTestId(/^rev-part-/)).toHaveLength(0);
+  });
+  it("1 part: where, what, the sentence before, struck and inserted", async () => {
+    const c = plant([{ start: 9, old: ["The 10980XE draws far more than the 7820X under all-core load [3]."], neu: ["Under all-core load the 10980XE draws about 165 W more than the 7820X [3][4]."] }]);
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1"));
+    expect(screen.getByTestId("rev-what").textContent).toBe("rewords, adds a cite");
+    expect(screen.getByTestId("rev-before").textContent).toContain("Power and cooling");
+    expect(screen.getByTestId("rev-del").textContent).toContain("far more");
+    expect(screen.getByTestId("rev-ins").textContent).toContain("165 W");
+  });
+  it("4 parts and 60 parts, one of them a 1,500-character sentence: every part is there, in order, with its own buttons", async () => {
+    const long = "word ".repeat(300).trim() + ".";
+    expect(long.length).toBeGreaterThan(1450);
+    for (const n of [4, 60]) {
+      cleanup(); chg.reset();
+      const lines = Array.from({ length: n + 4 }, (_, i) => `Line ${i} is here.`);
+      commit(lines.join("\n\n") + "\n");
+      const c = plant(Array.from({ length: n }, (_, i) => ({ start: 3 + 2 * (i + 1), old: [`Line ${i + 1} is here.`], neu: [i === 1 ? long : `Line ${i + 1} is changed.`] })));
+      renderReview(c.id);
+      await ready();
+      expect(screen.getAllByTestId(/^rev-part-\d+$/)).toHaveLength(n);
+      expect(screen.getAllByTestId("rev-where")).toHaveLength(n);
+      expect(within(part(1)).getByTestId("rev-ins").textContent).toContain(long);
+      expect(within(part(n - 1)).getByTestId(`rev-accept-${n - 1}`)).toBeTruthy();
+    }
+  });
+});
+
+describe("struck and inserted are told apart by more than colour, for screen readers too", () => {
+  it("del and ins elements, a spoken label, a sign, and the words that changed marked inside the pair", async () => {
+    const c = plant([{ start: 9, old: ["The 10980XE draws far more than the 7820X under all-core load [3]."], neu: ["The 10980XE draws far less than the 7820X under light load [3]."] }]);
+    renderReview(c.id);
+    await ready();
+    const d = screen.getByTestId("rev-diff");
+    const del = d.querySelector("del")!;
+    const ins = d.querySelector("ins")!;
+    expect(del.querySelector(".rev-sr")!.textContent).toBe("Removed: ");
+    expect(ins.querySelector(".rev-sr")!.textContent).toBe("Added: ");
+    expect(del.querySelector(".rev-sign")!.textContent).toBe("−");
+    expect(ins.querySelector(".rev-sign")!.textContent).toBe("+");
+    expect(del.querySelector(".rev-sign")!.getAttribute("aria-hidden")).toBe("true");
+    expect([...del.querySelectorAll("[data-hot]")].map((x) => x.textContent!.trim())).toEqual(["more", "all-core"]);
+    expect([...ins.querySelectorAll("[data-hot]")].map((x) => x.textContent!.trim())).toEqual(["less", "light"]);
+    expect(d.getAttribute("role")).toBe("group");
+    expect(d.getAttribute("aria-label")).toBe("The change in part 1");
+    expect(d.querySelectorAll(".rev-vis").length).toBe(0); // a reworded sentence is not littered with marks for its ordinary spaces
+  });
+});
+
+describe("the document's words are text, never HTML", () => {
+  it("markup, scripts and entities in old, new and context render as literal text", async () => {
+    const evil = ["<img src=x onerror=alert(1)>", "<script>window.__x=1</script>", "</del><ins>forged</ins>", "&lt;b&gt; &amp; <b>bold</b>", "<a href=\"javascript:alert(1)\">x</a>"];
+    commit(["Before <i>line</i> one.", ...evil.map((e) => "Old " + e), "After line."].join("\n") + "\n");
+    const c = plant([{ start: 4, old: evil.map((e) => "Old " + e), neu: evil.map((e) => "New " + e) }]);
+    renderReview(c.id);
+    await ready();
+    const d = screen.getByTestId("rev-diff");
+    expect(d.querySelectorAll("img, script, a, b, i, iframe").length).toBe(0);
+    expect(d.querySelectorAll("del").length).toBeGreaterThan(0);
+    expect(d.querySelectorAll("ins").length).toBeGreaterThan(0);
+    const back = rebuildDom(d);
+    expect(back.old).toBe(evil.map((e) => "Old " + e).join("\n") + "\n");
+    expect(back.neu).toBe(evil.map((e) => "New " + e).join("\n") + "\n");
+    expect((window as any).__x).toBeUndefined();
+  });
+});
+
+describe("FIDELITY in the DOM (property): the old and the new text are rebuilt in full from what is displayed", () => {
+  it("120 generated changes, every part drawn by the component, whitespace-only and invisible-character edits included", () => {
+    let n = 0;
+    for (let seed = 1; seed <= 120; seed++) {
+      const r = rng(seed * 7919);
+      const base = doc(r, 3 + r.int(20));
+      const proposed = edit(r, base);
+      if (proposed === base) continue;
+      const ps = partsOf(base, proposed);
+      const k = knownOf(ps, baseOf(ps, base));
+      for (const p of ps) {
+        const v = describePart(p, k);
+        const { container, unmount } = render(<InlineDiff v={v} n={p.index + 1} />);
+        const back = rebuildDom(container);
+        expect(back.old, `seed ${seed} part ${p.index} old`).toBe(p.oldText);
+        expect(back.neu, `seed ${seed} part ${p.index} new`).toBe(p.newText);
+        unmount();
+        n++;
+      }
+    }
+    expect(n).toBeGreaterThan(150);
+  });
+  it("whitespace-only and invisible-only changes are drawn as visible marks, not as two identical lines", () => {
+    const cases: [string, string, RegExp][] = [["a b.\n", "a  b.\n", /·/], ["a b.\n", "a​b.\n", /U\+200B/], ["a b.\n", "a b.\n", /U\+00A0/], ["a.\n", "a.\t\n", /→/]];
+    for (const [o, nw, mark] of cases) {
+      const v = describePart({ index: 0, line: 1, oldText: o, newText: nw, before: "", after: "" }, knownOf([], null));
+      const { container, unmount } = render(<InlineDiff v={v} n={1} />);
+      const shown = [...container.querySelectorAll(".rev-vis")].map((x) => x.getAttribute("data-show")).join(" ");
+      expect(shown, JSON.stringify([o, nw])).toMatch(mark);
+      expect(container.querySelectorAll(".rev-vis[title]").length).toBeGreaterThan(0);
+      expect(rebuildDom(container)).toEqual({ old: o, neu: nw });
+      unmount();
+    }
+  });
+  it("a part too large for prose is drawn raw, whole, and says so", () => {
+    const big = "x ".repeat(RAW_LIMIT / 2 + 5) + "\n";
+    const v = describePart({ index: 0, line: 1, oldText: big, newText: big + "tail\n", before: "", after: "" }, knownOf([], null));
+    const { container } = render(<InlineDiff v={v} n={1} />);
+    expect(container.querySelector("[data-testid=rev-raw]")!.textContent).toMatch(/Shown as raw text/);
+    expect(rebuildDom(container)).toEqual({ old: big, neu: big + "tail\n" });
+  });
+});
+
+describe("the document read that names where a part is: no answer can stop the review", () => {
+  const PART = () => plant([{ start: 9, old: ["The 10980XE draws far more than the 7820X under all-core load [3]."], neu: ["The 10980XE draws less [3]."] }]);
+  const expectReviewable = async (c: { id: string }) => {
+    renderReview(c.id);
+    await ready();
+    expect(screen.getByTestId("rev-del")).toBeTruthy();
+    expect(screen.queryAllByRole("status").map((x) => x.textContent).join(" ")).not.toMatch(/Loading|Reading/); // no spinner waits on the document read
+    fireEvent.click(screen.getByTestId("rev-accept-0"));
+    await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"));
+    expect(posts.filter((p) => /\/decide$/.test(p.url)).map((p) => p.body.decision)).toEqual(["accepted"]);
+  };
+  it("fast: the heading and the paragraph number", async () => {
+    renderReview(PART().id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1"));
+  });
+  it("500, 404 and a dropped connection: the labels fall back to what the parts show; review and decisions work", async () => {
+    for (const m of ["500", "404", "drop"] as const) {
+      cleanup(); chg.reset(); posts = []; fileMode = m;
+      const c = PART();
+      await expectReviewable(c);
+      expect(screen.getByTestId("rev-where").textContent, m).toBe("§ Power and cooling · near line 10");
+      expect(screen.getByTestId("rev-what").textContent, m).toBe("rewords");
+    }
+  });
+  it("never answers: the part is on screen at once, labelled from what it shows, and nothing waits", async () => {
+    fileMode = "never";
+    await expectReviewable(PART());
+    expect(screen.getByTestId("rev-where").textContent).toBe("§ Power and cooling · near line 10");
+  });
+  it("a slow answer upgrades the labels in place and never replaces what was shown with less", async () => {
+    fileMode = "slow";
+    renderReview(PART().id);
+    await ready();
+    expect(screen.getByTestId("rev-where").textContent).toBe("§ Power and cooling · near line 10");
+    await waitFor(() => expect(releaseSlow).not.toBeNull());
+    releaseSlow!();
+    await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1"));
+  });
+  it("a document that has moved on since the change was written is not used for the labels", async () => {
+    // the part is a list item four lines under its heading (out of the three lines of context); the document then gets its heading renamed:
+    // every part still sits where it said, but the text is no longer the text the change was written against, so the labels must not use it
+    const c = plant([{ start: 14, old: ["- item two"], neu: ["- item two", "- item three"] }]);
+    commit(SECTION.replace("## Power and cooling", "## Renamed since"));
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toBe("list · end of the document · near line 15"));
+    expect(document.body.textContent).not.toMatch(/Renamed since/);
+    // and with the document as it was written (no move), the same part is named by its heading
+    cleanup(); chg.reset(); commit(SECTION);
+    const d = plant([{ start: 14, old: ["- item two"], neu: ["- item two", "- item three"] }]);
+    renderReview(d.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toBe("§ Power and cooling · list · end of the document"));
+  });
+});
+
+describe("Accept, Reject and Send back with a comment are keyed per part", () => {
+  it("each button posts its own part's id; the comment goes with Send back", async () => {
+    const c = plant([
+      { start: 9, old: ["The 10980XE draws far more than the 7820X under all-core load [3]."], neu: ["The 10980XE draws less [3]."] },
+      { start: 11, old: ["Second paragraph here."], neu: [] },
+    ]);
+    renderReview(c.id);
+    await ready();
+    const ids = (chg.all().find((x: any) => x.id === c.id) as any).parts.map((p: any) => p.id);
+    fireEvent.click(screen.getByTestId("rev-reject-1"));
+    await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("rejected"));
+    fireEvent.click(screen.getByTestId("rev-sendback-0"));
+    fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "needs a source" } });
+    fireEvent.click(screen.getByTestId("rev-comment-send"));
+    await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("sent_back"));
+    const d = posts.filter((p) => /\/decide$/.test(p.url)).map((p) => p.body);
+    expect(d).toEqual([{ part_id: ids[1], decision: "rejected" }, { part_id: ids[0], decision: "sent_back", comment: "needs a source" }]);
+    expect(within(part(0)).getByTestId("rev-comment").getAttribute("data-sent")).toBe("");
+  });
+});

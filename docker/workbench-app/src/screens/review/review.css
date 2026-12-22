@@ -72,3 +72,33 @@
   .rev .rev-side { grid-column: 2; grid-row: 1; }
   .rev .rev-info { grid-column: 2; grid-row: 2; }
 }
+
+/* rwr-review-inline-diff: each part is a hunk card as in the canvas (Review.dc.html): a head with where and what, the change as prose (the old
+   text struck through and the new text inserted, in the serif of the canvas), then the note line. Struck and inserted are told apart without
+   colour: strike and a "-" against underline and a "+", and spoken labels ("Removed:", "Added:"). Everything wraps; nothing is wider than main. */
+.rev .rev-hunk { display: flex; flex-direction: column; gap: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.rev .rev-hhead { padding: 8px 12px; gap: 6px 8px; align-items: center; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+.rev .rev-pn { font-size: 12px; }
+.rev .rev-where { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg); overflow-wrap: anywhere; }
+.rev .rev-what { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.rev .rev-hnote { margin: 0; padding: 8px 12px 0; }
+.rev .rev-hunk .rev-cbox { padding: 8px 12px 12px; }
+.rev .rev-ix { position: relative; display: flex; flex-direction: column; min-width: 0; font-family: var(--font-serif); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.rev .rev-ictx, .rev .rev-isame { display: block; margin: 0; padding: 6px 12px 6px 30px; color: var(--muted); white-space: pre-wrap; }
+.rev .rev-isame[data-blank] { padding-top: 0; padding-bottom: 0; line-height: 0; font-size: 0; min-height: 4px; }
+.rev .rev-idel, .rev .rev-iins { display: block; position: relative; padding: 6px 12px 6px 30px; white-space: pre-wrap; text-decoration-thickness: 1px; }
+.rev .rev-idel { background: var(--danger-soft); color: var(--danger); text-decoration: line-through; }
+.rev .rev-iins { background: var(--ok-soft); color: var(--ok); text-decoration: underline; text-underline-offset: 3px; }
+.rev .rev-sign { position: absolute; left: 12px; font-family: var(--font-mono); text-decoration: none; }
+.rev .rev-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.rev .rev-hot { font-weight: 600; background: color-mix(in srgb, currentColor 16%, transparent); border-radius: 2px; }
+.rev .rev-vis::before { content: attr(data-show); display: inline-block; margin: 0 1px; padding: 0 3px; border: 1px solid currentColor; border-radius: 3px; font-family: var(--font-mono); font-size: 10px; font-weight: 400; line-height: 1.3; letter-spacing: 0; text-decoration: none; white-space: nowrap; }
+.rev .rev-iraw-note { margin: 0; padding: 8px 12px; font-family: var(--font-sans); font-size: 12px; color: var(--amber-text); background: var(--amber-soft); border-bottom: 1px solid var(--amber-line); overflow-wrap: anywhere; }
+.rev .rev-ipre { margin: 0; max-height: 260px; overflow-y: auto; overflow-x: hidden; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 12px; line-height: 1.45; }
+.rev .rev-hunk .rev-comment { display: block; padding: 8px 12px; border-top: 1px dashed var(--line); background: var(--tool-head); font-size: 12px; }
+.rev .rev-hunk .rev-comment[data-sent]::before { content: "You: "; font-weight: 600; }
+.rev .rev-lab { font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.rev .rev-lab .meta { font-family: var(--font-sans); font-size: 12px; letter-spacing: 0; text-transform: none; }
+/* the head's items never shrink to a sliver (at 400 px "rewords" was squeezed to 22 px and broke letter by letter): they wrap onto the next line instead,
+   and one longer than the card is held to the card's width and wraps inside itself */
+.rev .rev-hhead > * { flex: 0 0 auto; max-width: 100%; }

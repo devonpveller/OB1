@@ -74,7 +74,7 @@ const EDITOR = `(document.querySelector('[data-testid=doc-editor] .cm-content')?
 const typeInto = async (sel, s) => { await ev(`document.querySelector(${JSON.stringify(sel)}).focus()`); await send("Input.insertText", { text: s }); };
 const axeBoth = async (label) => { for (const s of ["light", "dark"]) { await scheme(s); await axe(`${s} ${label}`); } await scheme("light"); };
 const asApp = async (path, method = "GET", body) => ev(`fetch(${JSON.stringify(path)}, {method:${JSON.stringify(method)}, headers:${body ? '{"content-type":"application/json"}' : "{}"}, body:${body ? JSON.stringify(JSON.stringify(body)) : "undefined"}, cache:"no-store"}).then(async r=>({status:r.status, body: await r.text()}))`);
-const overflowing = () => ev(`(()=>{const m=document.querySelector('main'); const bad=[]; for(const e of m.querySelectorAll('*')){ if(e.closest('.cm-editor')) continue; const cs=getComputedStyle(e); if(cs.display==='none'||cs.visibility==='hidden') continue; if(e.scrollWidth>e.clientWidth+1) bad.push(e.tagName+'.'+String(e.className).slice(0,40)+' '+e.scrollWidth+'>'+e.clientWidth); } if(m.scrollWidth>m.clientWidth+1) bad.push('main '+m.scrollWidth+'>'+m.clientWidth); if(document.documentElement.scrollWidth>document.documentElement.clientWidth+1) bad.push('page '+document.documentElement.scrollWidth+'>'+document.documentElement.clientWidth); return bad.slice(0,8)})()`);
+const overflowing = () => ev(`(()=>{const m=document.querySelector('main'); const bad=[]; for(const e of m.querySelectorAll('*')){ if(e.closest('.cm-editor') || e.classList.contains('rev-sr')) continue; /* a clipped 1 px spoken label cannot be seen or scrolled */ const cs=getComputedStyle(e); if(cs.display==='none'||cs.visibility==='hidden') continue; if(e.scrollWidth>e.clientWidth+1) bad.push(e.tagName+'.'+String(e.className).slice(0,40)+' '+e.scrollWidth+'>'+e.clientWidth); } if(m.scrollWidth>m.clientWidth+1) bad.push('main '+m.scrollWidth+'>'+m.clientWidth); if(document.documentElement.scrollWidth>document.documentElement.clientWidth+1) bad.push('page '+document.documentElement.scrollWidth+'>'+document.documentElement.clientWidth); return bad.slice(0,8)})()`);
 const openDoc = async (p = CPU) => { await go(H(p)); return until(`!!document.querySelector('[data-testid=doc-editor] .cm-content') && /^v\\d/.test(document.querySelector('[data-testid=doc-version]')?.textContent||'')`); };
 const openHist = async (p = CPU) => { const o = await openDoc(p); await click("[data-testid=dtab-history]"); return o && await until(`!!document.querySelector('[data-testid=hist-list]')`); };
 const writesOf = async (pred) => (await stub("/__log")).filter((x) => x.method !== "GET" && pred(x.url));
@@ -106,7 +106,8 @@ await axeBoth("list");
 // ---- 1b. fix round 1: History's row link (?change=<n>) opens the change with no id in the address; diff blocks have no phantom empty row
 await go(R() + "?change=1");
 ok(await until(`!!document.querySelector('[data-testid=rev-parts]')`) && (await ev(`location.pathname + location.search`)) === R() + "?change=1", "/review?change=1 opens the oldest open change and the address carries no change id");
-ok(JSON.stringify(await ev(`[...document.querySelectorAll('[data-testid=rev-part-0] .rev-dl')].length`)) === "8" && (await ev(`[...document.querySelectorAll('.rev-diff .rev-dl')].filter(r=>r.textContent.replace(/^[-+ ] ?/,'').trim()==='').length`)) === 0, "part 1 shows its 8 lines and no diff block has an empty row");
+// (rwr-review-inline-diff: the +/- rows are prose now; the same promise, no empty block, with the struck and the inserted text rebuilt: section 8)
+ok((await ev(`[...document.querySelectorAll('[data-testid=rev-diff] del, [data-testid=rev-diff] ins')].filter(b=>[...b.childNodes].filter(n=>!(n.nodeType===1 && n.hasAttribute('data-aux'))).map(n=>n.textContent).join('').trim()==='').length`)) === 0, "no struck or inserted block is empty");
 await go(R() + "?change=2");
 ok(await until(gone) && /no such change/i.test(await text("[data-testid=rev-gone]")), "?change=2 (there is only one) is the missing-change sentence");
 // ---- 2. acceptance 1: merge waits for every part
@@ -278,6 +279,126 @@ for (const w of [1440, 800, 400]) {
   await axeBoth(`list at ${w}px`);
 }
 await viewport(1440, 900);
+
+// ---- 8. rwr-review-inline-diff: each part as prose. The expected values of the fidelity table come from the canvas (v116, project/Review.dc.html,
+// measured in Chrome at 1440 px: .hunk, .hhead, .lab, .meta, .ctx, .del, .ins, .note), not from this build.
+await stub("/__reset", "POST"); await setMode("alice");
+await viewport(1440, 900);
+const GWP = "documents/k-a/Stack/gateway.md", MANYP = "documents/k-a/alpha-many-parts.md";
+const idOf = async (t) => (await changesOf()).find((c) => c.title.startsWith(t)).id;
+const I0 = await idOf("INLINE-0"), I1 = await idOf("INLINE-1"), I4 = await idOf("INLINE-4"), IH = await idOf("INLINE-HOSTILE"), IX = await idOf("INLINE-HIDDEN"), I60 = await idOf("INLINE-60");
+const REBUILD = `((root)=>{let o='',n='';for(const el of root.querySelectorAll('[data-seg]')){const c=el.cloneNode(true);c.querySelectorAll('[data-aux]').forEach(x=>x.remove());const t=c.textContent,k=el.dataset.seg;if(k!=='ins')o+=t;if(k!=='del')n+=t;}return {o,n}})`;
+const partsOfChange = async (id) => (await changesOf()).find((c) => c.id === id).parts;
+// every part of the change drawn, and its old and new text rebuilt from what is displayed equal the server's, byte for byte
+async function fidelity(id, path, label) {
+  await openChange(id, path);
+  const server = await partsOfChange(id);
+  const shown = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid^=rev-part-]')].filter(e=>/^rev-part-[0-9]+$/.test(e.dataset.testid)).map(p=>(${REBUILD})(p.querySelector('[data-testid=rev-diff]'))))`));
+  const same = shown.length === server.length && server.every((p, i) => shown[i].o === p.old.join("") && shown[i].n === p.neu.join(""));
+  ok(same, `${label}: all ${server.length} parts rebuild their old and new text exactly from what is displayed`);
+  return server;
+}
+// 0 parts
+await openChange(I0, GWP).catch(() => {});
+ok(await until(`!!document.querySelector('[data-testid=rev-no-parts]')`) && !(await has("[data-testid=rev-part-0]")), "0 parts: the empty-change message, no part drawn");
+// 1 part
+await fidelity(I1, GWP, "1 part");
+ok(await until(`/§ Cooling · ¶1/.test(document.querySelector('[data-testid=rev-where]')?.textContent||'')`), `1 part: where reads "${await text("[data-testid=rev-where]")}"`);
+ok((await text("[data-testid=rev-what]")) === "rewords, adds a cite", `1 part: what reads "${await text("[data-testid=rev-what]")}"`);
+// 4 parts of different shapes
+await fidelity(I4, GWP, "4 parts");
+const wheres = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=rev-where]')].map(e=>e.textContent))`));
+const whats = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=rev-what]')].map(e=>e.textContent))`));
+ok(JSON.stringify(wheres) === JSON.stringify(["§ Cooling · ¶1", "§ Cooling · ¶2", "§ Cooling · list", "§ Cooling · new ¶"]), "4 parts: where " + JSON.stringify(wheres));
+ok(JSON.stringify(whats) === JSON.stringify(["rewords, adds a cite", "adds a sentence, adds a cite", "adds a list item", "adds a paragraph"]), "4 parts: what " + JSON.stringify(whats));
+ok(/The 10980XE draws far more/.test(await text("[data-testid=rev-part-0] [data-testid=rev-del]")) && /165 W more/.test(await text("[data-testid=rev-part-0] [data-testid=rev-ins]")), "4 parts: the old sentence is struck and the new one inserted");
+ok(await ev(`(()=>{const p=document.querySelector('[data-testid=rev-part-0]'); const d=p.querySelector('del'), i=p.querySelector('ins'); return getComputedStyle(d).textDecorationLine.includes('line-through') && getComputedStyle(i).textDecorationLine.includes('underline') && d.querySelector('.rev-sr').textContent==='Removed: ' && i.querySelector('.rev-sr').textContent==='Added: ' && d.querySelector('.rev-sign').textContent==='\\u2212' && i.querySelector('.rev-sign').textContent==='+'})()`), "struck and inserted differ by more than colour: strike against underline, a - against a +, and the spoken labels 'Removed:' and 'Added:'");
+
+// the fidelity table: every visible property of a hunk, expected from the canvas
+const T = [
+  [".rev-hunk", "borderTopWidth", "1px"], [".rev-hunk", "borderTopLeftRadius", "10px"], [".rev-hunk", "backgroundColor", "rgb(255, 255, 255)"], [".rev-hunk", "overflowX", "hidden"],
+  [".rev-hhead", "display", "flex"], [".rev-hhead", "paddingTop", "8px"], [".rev-hhead", "paddingBottom", "8px"], [".rev-hhead", "paddingLeft", "12px"], [".rev-hhead", "paddingRight", "12px"],
+  [".rev-hhead", "columnGap", "8px"], [".rev-hhead", "alignItems", "center"], [".rev-hhead", "backgroundColor", "rgb(250, 249, 246)"], [".rev-hhead", "borderBottomWidth", "1px"],
+  [".rev-where", "fontSize", "11px"], [".rev-where", "letterSpacing", "0.88px"], [".rev-where", "textTransform", "uppercase"], [".rev-where", "color", "rgb(29, 35, 39)"], [".rev-where", "fontWeight", "400"],
+  [".rev-what", "fontSize", "12px"], [".rev-what", "color", "rgb(91, 102, 112)"],
+  [".rev-ix", "fontSize", "14px"], [".rev-ix", "lineHeight", "21.7px"],
+  [".rev-ictx", "display", "block"], [".rev-ictx", "paddingTop", "6px"], [".rev-ictx", "paddingRight", "12px"], [".rev-ictx", "paddingBottom", "6px"], [".rev-ictx", "paddingLeft", "30px"], [".rev-ictx", "color", "rgb(91, 102, 112)"],
+  ["del", "display", "block"], ["del", "paddingTop", "6px"], ["del", "paddingRight", "12px"], ["del", "paddingBottom", "6px"], ["del", "paddingLeft", "30px"], ["del", "backgroundColor", "rgb(251, 233, 231)"], ["del", "textDecorationLine", "line-through"],
+  ["ins", "display", "block"], ["ins", "paddingTop", "6px"], ["ins", "paddingRight", "12px"], ["ins", "paddingBottom", "6px"], ["ins", "paddingLeft", "30px"], ["ins", "backgroundColor", "rgb(230, 242, 230)"], ["ins", "color", "rgb(31, 90, 42)"],
+];
+const rowsBad = [];
+for (const [sel, prop, want] of T) {
+  const got = await ev(`(()=>{const p=document.querySelector('[data-testid=rev-part-0]'); const e=${JSON.stringify(sel)}==='.rev-hunk' ? p : p.querySelector(${JSON.stringify(sel)}); return e? getComputedStyle(e)[${JSON.stringify(prop)}] : 'missing'})()`);
+  if (got !== want) rowsBad.push(`${sel} ${prop}: ${got} (canvas ${want})`);
+}
+ok(rowsBad.length === 0, `fidelity table (${T.length} properties against the canvas)` + (rowsBad.length ? ": " + rowsBad.join("; ") : ""));
+ok((await ev(`getComputedStyle(document.querySelector('[data-testid=rev-part-0] .rev-ix')).fontFamily`)).startsWith('"IBM Plex Serif"') && (await ev(`getComputedStyle(document.querySelector('[data-testid=rev-part-0] .rev-where')).fontFamily`)).startsWith('"IBM Plex Mono"'), "fidelity table: the diff is set in the canvas's serif and the where label in its mono");
+// the stack: head, sentence before, struck, inserted each start where the one above ends
+const stack = JSON.parse((await ev(`(()=>{const p=document.querySelector('[data-testid=rev-part-0]'); const r=(s)=>{const e=p.querySelector(s); const b=e.getBoundingClientRect(); return {t:Math.round(b.top*10)/10,b:Math.round(b.bottom*10)/10,l:Math.round(b.left*10)/10}}; return JSON.stringify({head:r('.rev-hhead'), ctx:r('.rev-ictx'), del:r('del'), ins:r('ins')})})()`)) || "{}");
+ok(!!stack.ctx && Math.abs(stack.ctx.t - stack.head.b) <= 1 && Math.abs(stack.del.t - stack.ctx.b) <= 1 && Math.abs(stack.ins.t - stack.del.b) <= 1, `fidelity table: head, sentence before, struck and inserted stack with no gap ${JSON.stringify(stack)}`);
+// the order of regions: where, what, the choice in the head; before, struck, inserted in the body
+ok(await ev(`(()=>{const p=document.querySelector('[data-testid=rev-part-0]'); const q=(s)=>p.querySelector(s); const o=(a,b)=>!!(q(a).compareDocumentPosition(q(b))&4); return o('.rev-where','.rev-what') && o('.rev-what','.rev-seg') && o('.rev-hhead','.rev-ictx') && o('.rev-ictx','del') && o('del','ins')})()`), "regions in the canvas's order: where, what, the choice; the sentence before, struck, inserted");
+// Accept / Reject / Send back, per part, and the note line
+await click("[data-testid=rev-accept-0]");
+await until(`document.querySelector('[data-testid=rev-part-0]').dataset.decision==='accepted'`); // one write at a time: the buttons lock until the answer
+await click("[data-testid=rev-reject-1]");
+await until(`document.querySelector('[data-testid=rev-part-1]').dataset.decision==='rejected'`);
+await click("[data-testid=rev-sendback-3]");
+await typeInto("[data-testid=rev-comment-text]", "Keep this, but it needs a source: which boards?");
+await click("[data-testid=rev-comment-send]");
+ok(await until(`document.querySelector('[data-testid=rev-part-3]').dataset.decision==='sent_back'`) && JSON.stringify(await decisionsOf(I4)) === JSON.stringify(["accepted", "rejected", "undecided", "sent_back"]), "Accept, Reject and Send back with a comment decide their own part (the server holds each)");
+const note = await ev(`(()=>{const n=document.querySelector('[data-testid=rev-part-3] [data-testid=rev-comment]'); const cs=getComputedStyle(n); const b=getComputedStyle(n,'::before'); return {bg:cs.backgroundColor, pad:cs.paddingTop+' '+cs.paddingRight+' '+cs.paddingBottom+' '+cs.paddingLeft, bt:cs.borderTopStyle+' '+cs.borderTopWidth, size:cs.fontSize, you:b.content, weight:b.fontWeight}})()`);
+ok(note.bg === "rgb(255, 252, 246)" && note.pad === "8px 12px 8px 12px" && note.bt === "dashed 1px" && note.size === "12px" && /You:/.test(note.you) && (note.weight === "700" || note.weight === "600"), `the note line is the canvas's: ${JSON.stringify(note)}`);
+// failures of the document read: the labels fall back, review never waits
+for (const m of ["500", "never"]) {
+  await stub("/__reset", "POST"); await setMode("alice");
+  await stub(`/__file/${m}`, "POST");
+  await openChange(I4, GWP);
+  const w = await text("[data-testid=rev-where]");
+  ok(/^§ Cooling · near line [0-9]+$/.test(w), `document read ${m}: where falls back to the heading the part shows and its line: "${w}"`);
+  await click("[data-testid=rev-accept-2]");
+  ok(await until(`document.querySelector('[data-testid=rev-part-2]').dataset.decision==='accepted'`), `document read ${m}: deciding a part still works`);
+  ok(!/Loading|Reading/.test(await ev(`[...document.querySelectorAll('main [role=status]')].map(e=>e.textContent).join(' ')`)), `document read ${m}: nothing keeps spinning`);
+}
+await stub("/__file/ok", "POST");
+await stub("/__reset", "POST"); await setMode("alice");
+// hostile text and hidden characters
+await fidelity(IH, GWP, "hostile markup");
+ok(await ev(`document.querySelectorAll('[data-testid=rev-diff] img, [data-testid=rev-diff] script, [data-testid=rev-diff] b, [data-testid=rev-diff] a').length === 0 && window.__pwned === undefined`) && /<img src=x onerror=/.test(await text("[data-testid=rev-ins]")) && /<script>window\.__pwned=1<\/script>/.test(await text("[data-testid=rev-ins]")), "hostile markup is drawn as text: no element made, nothing ran, the literal text is shown");
+await fidelity(IX, GWP, "whitespace and hidden characters");
+const marks = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=rev-diff] .rev-vis')].map(e=>getComputedStyle(e,'::before').content))`));
+ok(marks.some((m) => /U\+200B/.test(m)) && marks.some((m) => /·/.test(m)), `a double space and a zero-width space are drawn as visible marks: ${marks.slice(0, 4).join(" ")}`);
+ok(/spacing/.test(await text("[data-testid=rev-part-0] [data-testid=rev-what]")), `a whitespace-only part says so: "${await text("[data-testid=rev-part-0] [data-testid=rev-what]")}"`);
+// 60 parts and one 1,500-character sentence, at both widths
+await fidelity(I60, MANYP, "60 parts and a 1,500-character sentence");
+ok((await ev(`document.querySelectorAll('[data-testid=rev-where]').length`)) === 60 && (await text("[data-testid=rev-part-7] [data-testid=rev-ins]")).includes("A very long sentence about power stages"), "60 parts are drawn, one of them the 1,500-character sentence");
+for (const w of [1440, 400]) {
+  await viewport(w, 900);
+  await openChange(I60, MANYP);
+  const o = await overflowing();
+  ok(o.length === 0, `60 parts at ${w}px: nothing overflows inside main (the long sentence wraps)` + (o.length ? " " + JSON.stringify(o) : ""));
+}
+await axeBoth("60 parts at 400px");
+for (const w of [1440, 400]) {
+  await viewport(w, 900);
+  await openChange(I4, GWP);
+  const o = await overflowing();
+  ok(o.length === 0, `4 parts at ${w}px: nothing overflows inside main` + (o.length ? " " + JSON.stringify(o) : ""));
+  await axeBoth(`4 parts at ${w}px`);
+}
+await openChange(IX, GWP); await axeBoth("hidden characters at 400px");
+await openChange(IH, GWP); await axeBoth("hostile markup at 400px");
+await viewport(1440, 900);
+await openChange(I0, GWP).catch(() => {}); await axeBoth("0 parts");
+if (process.env.SHOTS) {
+  const shot = async (name) => { const r = await send("Page.captureScreenshot", { format: "png" }); await (await import("node:fs/promises")).writeFile(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
+  await stub("/__reset", "POST"); await setMode("alice");
+  await openChange(I4, GWP); await sleep(300); await shot("inline-4-1440");
+  await click("[data-testid=rev-accept-0]"); await until(`document.querySelector('[data-testid=rev-part-0]').dataset.decision==='accepted'`); await click("[data-testid=rev-reject-1]"); await until(`document.querySelector('[data-testid=rev-part-1]').dataset.decision==='rejected'`); await click("[data-testid=rev-sendback-3]"); await typeInto("[data-testid=rev-comment-text]", "Keep this, but it needs a source: which boards?"); await click("[data-testid=rev-comment-send]"); await sleep(500); await shot("inline-4-decided-1440");
+  await scheme("dark"); await sleep(200); await shot("inline-4-dark-1440"); await scheme("light");
+  await openChange(IX, GWP); await sleep(300); await shot("inline-hidden-1440");
+  await viewport(400, 900); await openChange(I4, GWP); await sleep(300); await shot("inline-4-400"); await viewport(1440, 900);
+}
 
 ws.close();
 await fetch(`http://${CH}:9222/json/close/${tgt.id}`).catch(() => {});

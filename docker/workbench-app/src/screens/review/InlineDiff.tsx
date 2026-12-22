@@ -1,0 +1,78 @@
+// One part of a change as prose (rwr-review-inline-diff): the sentence before, then each changed group as the old text struck through
+// (<del>) and the new text inserted (<ins>), the canvas's "Inline diff" (Review.dc.html). Everything here is TEXT: the document's words
+// reach the page only as React text nodes, never as HTML.
+// Told apart without colour: <del> is struck through with a "-" and the spoken label "Removed:"; <ins> is underlined with a "+" and
+// "Added:". The labels, the sign and the markers for invisible characters carry data-aux, so a test (or a person copying) can rebuild the
+// old and the new text from the data-seg elements alone: same + del = the old text, same + ins = the new text.
+import type { PartView, Piece, Row, Seg } from "./inline-diff";
+import { isBlank, pieces } from "./inline-diff";
+
+function Text({ t, spaces }: { t: string; spaces: boolean }) {
+  const ps: Piece[] = pieces(t, spaces);
+  return <>{ps.map((x, i) => (x.mark ? <span key={i} className="rev-vis" data-show={x.mark.show} title={x.mark.name} data-vis={x.mark.name}>{x.t}</span> : x.t))}</>;
+}
+
+function Segs({ segs, emph, ws }: { segs: Seg[]; emph: boolean; ws: boolean }) {
+  return (
+    <>
+      {segs.map((s, i) => {
+        // a plain space or line break is drawn only where it IS the difference: a pair that differs in nothing else, or a text of nothing else
+        const spaces = s.diff && (ws || isBlank(s.t));
+        const inner = <Text t={s.t} spaces={spaces} />;
+        return s.diff && emph ? <span key={i} className="rev-hot" data-hot="">{inner}</span> : <span key={i}>{inner}</span>;
+      })}
+    </>
+  );
+}
+
+function Del({ segs, emph, ws }: { segs: Seg[]; emph: boolean; ws: boolean }) {
+  return (
+    <del className="rev-idel" data-seg="del" data-testid="rev-del">
+      <span className="rev-sr" data-aux="">Removed: </span><span className="rev-sign" aria-hidden="true" data-aux="">{"−"}</span>
+      <Segs segs={segs} emph={emph} ws={ws} />
+    </del>
+  );
+}
+function Ins({ segs, emph, ws }: { segs: Seg[]; emph: boolean; ws: boolean }) {
+  return (
+    <ins className="rev-iins" data-seg="ins" data-testid="rev-ins">
+      <span className="rev-sr" data-aux="">Added: </span><span className="rev-sign" aria-hidden="true" data-aux="">+</span>
+      <Segs segs={segs} emph={emph} ws={ws} />
+    </ins>
+  );
+}
+
+function RowView({ r }: { r: Row }) {
+  if (r.k === "same") return <span className="rev-isame" data-seg="same" data-blank={isBlank(r.t) ? "" : undefined}><Text t={r.t} spaces={false} /></span>;
+  return (
+    <>
+      {r.del && <Del segs={r.del} emph={r.emph} ws={r.ws} />}
+      {r.ins && <Ins segs={r.ins} emph={r.emph} ws={r.ws} />}
+    </>
+  );
+}
+
+export function InlineDiff({ v, n }: { v: PartView; n: number }) {
+  return (
+    <div className="rev-ix" data-testid="rev-diff" data-mode={v.mode} role="group" aria-label={`The change in part ${n}`}>
+      {v.before && <p className="rev-ictx" data-testid="rev-before"><span className="rev-sr" data-aux="">The sentence before: </span><Text t={v.before} spaces={false} /></p>}
+      {v.mode === "raw" ? (
+        <>
+          <p className="rev-iraw-note" data-testid="rev-raw" role="note"><strong>Shown as raw text.</strong> {v.rawWhy}</p>
+          {v.old !== "" && (
+            <del className="rev-idel" data-seg="del" data-testid="rev-del">
+              <span className="rev-sr" data-aux="">Removed: </span><span className="rev-sign" aria-hidden="true" data-aux="">{"−"}</span>
+              <pre className="rev-ipre" role="region" tabIndex={0} aria-label={`The old text of part ${n}, whole`}><Text t={v.old} spaces={false} /></pre>
+            </del>
+          )}
+          {v.neu !== "" && (
+            <ins className="rev-iins" data-seg="ins" data-testid="rev-ins">
+              <span className="rev-sr" data-aux="">Added: </span><span className="rev-sign" aria-hidden="true" data-aux="">+</span>
+              <pre className="rev-ipre" role="region" tabIndex={0} aria-label={`The new text of part ${n}, whole`}><Text t={v.neu} spaces={false} /></pre>
+            </ins>
+          )}
+        </>
+      ) : v.rows.map((r, i) => <RowView key={i} r={r} />)}
+    </div>
+  );
+}

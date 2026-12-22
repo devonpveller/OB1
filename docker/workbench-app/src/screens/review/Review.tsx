@@ -11,17 +11,19 @@
 //     by the person and the address, so another person (or another change) starts from nothing: no draft, no open question, no message;
 //   - a refusal for another person's change reads exactly like a missing one (one fixed sentence); nothing is written to the browser
 //     (no storage, no cache, no title in the page title): the lists, drafts and comparison live in this component only.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ScreenProps } from "../../routes";
 import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
-import { ago, docHref, NOT_FOUND, problem, readFile, resolveRef } from "../documents/docs-data";
+import { ago, docHref, NOT_FOUND, problem, resolveRef, splitFront } from "../documents/docs-data";
 import { isSamePerson } from "../document-editor/editor-data";
 import { diffLines, DIFF_LINES, historyProblem, readCompare, readVersions, whatChanged, type Compare, type VersionRow } from "../document-editor/history-data";
 import {
   COMMENT_MAX, decideAll, decidePart, discardChange, howText, mergeChange, mergeReason, nextVersion, NO_CHANGE, ORIGIN_WORDS, originLink, originText, plural, readChange, readChanges, reviewProblem,
-  summaryText, type Change, type Decision, type Listing, type Merged, type Part, type Summary,
+  readDocText, summaryText, type Change, type Decision, type Listing, type Merged, type Part, type Summary,
 } from "./review-data";
+import { baseOf, describeSafe, knownOf, type PartIn } from "./inline-diff";
+import { InlineDiff } from "./InlineDiff";
 import "./review.css";
 
 const reviewHref = (ref: string, id?: string) => `${docHref(ref)}/review${id ? "/" + encodeURIComponent(id) : ""}`;
@@ -281,6 +283,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   const [asking, setAsking] = useState(false);     // "Discard this change?" is open (for THIS change)
   const [merged, setMerged] = useState<Merged | null>(null);
   const [docTitle, setDocTitle] = useState("");     // the document's own name, for the breadcrumb and the headline (kept in this component only)
+  const [docText, setDocText] = useState<string | null>(null); // the document's file text, only to name where each part is (heading, paragraph); a missing read costs those labels and nothing else
   const alive = useRef(true);
   const gen = useRef(0);
   const working = useRef(false);
@@ -306,9 +309,9 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
       try {
         const st = await resolveRef(docRef);
         if (!on || !st.listed) return;
-        const f = await readFile(st.path);
-        if (on) setDocTitle(f.title);
-      } catch { /* the breadcrumb falls back to a plain word */ }
+        const text = await readDocText(st.path);
+        if (on) { setDocTitle(splitFront(text, st.path).title); setDocText(text); }
+      } catch { /* the breadcrumb falls back to a plain word; each part says "near line N" */ }
     })();
     return () => { on = false; };
   }, [docRef, subject]);
@@ -363,6 +366,16 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
     if (!change || change.state !== "open") return;
     void write(() => discardChange(id), (c) => { adopt(c); setAsking(false); toastRef.current({ message: "Change discarded. It stays readable in History." }); }, "Not discarded. Nothing was changed.");
   };
+
+  // each part as prose: the document's text names the heading and paragraph only while it is the text the change was written against
+  // (an open change on a document that has not moved on) and every part sits where it says; otherwise what the parts themselves show
+  const views = useMemo(() => {
+    if (!change) return [];
+    const parts: PartIn[] = change.partsList.map((p) => ({ index: p.index, line: p.line, oldText: p.oldText, newText: p.newText, before: p.before, after: p.after }));
+    const lines = change.state === "open" && !change.movedOn ? baseOf(parts, docText) : null;
+    const k = knownOf(parts, lines);
+    return parts.map((p) => describeSafe(p, k));
+  }, [change, docText]);
 
   const back = <Link to={reviewHref(docRef)} className="btn" data-testid="rev-back">All changes</Link>;
   if (read.s === "loading") return <section className="screen rev" data-testid="review"><h1>Review</h1><p className="meta" role="status">Loading...</p></section>;
@@ -471,15 +484,18 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
           )}
 
           <section aria-labelledby="rev-h-parts" className="rev-sec">
-            <h2 id="rev-h-parts" className="rev-h">The parts <span className="meta">Choose Accept, Reject or Send back for each part. Send back asks for a comment.</span></h2>
+            <h2 id="rev-h-parts" className="rev-h rev-lab">Inline diff <span className="meta">Choose Accept, Reject or Send back for each part. Send back asks for a comment.</span></h2>
+            {change.partsList.length === 0 && <p className="meta" data-testid="rev-no-parts">This change has no parts, so there is nothing to decide.</p>}
             <ol className="rev-parts" data-testid="rev-parts">
-              {change.partsList.map((p) => {
+              {change.partsList.map((p, vi) => {
+                const v = views[vi];
                 const editing = draft?.part === p.id;
                 return (
-                  <li key={p.id} className="card rev-part" data-testid={"rev-part-" + p.index} data-decision={p.decision}>
-                    <div className="rev-line rev-part-head">
-                      <strong>Part {p.index + 1}</strong>
-                      <span className="meta">near line {p.line}</span>
+                  <li key={p.id} className="rev-part rev-hunk" data-testid={"rev-part-" + p.index} data-decision={p.decision}>
+                    <div className="rev-line rev-part-head rev-hhead">
+                      <strong className="rev-pn">Part {p.index + 1}</strong>
+                      <span className="rev-where" data-testid="rev-where" title={v.whereFull}>{v.where}</span>
+                      <span className="meta rev-what" data-testid="rev-what">{v.what}</span>
                       <span className={"pill " + (p.decision === "accepted" ? "run" : "")} data-testid="rev-decision">{p.decision === "sent_back" ? "sent back" : p.decision}</span>
                       {open && p.fit === "no_longer_fits" && <span className="pill" data-testid="rev-nofit">no longer fits the document</span>}
                       {open && (
@@ -490,10 +506,10 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
                         </div>
                       )}
                     </div>
-                    <PartDiff p={p} />
-                    {p.fit === "no_longer_fits" && open && <p className="meta">The document changed here since this was written. Accepting it cannot be merged; reject it or send it back.</p>}
+                    <InlineDiff v={v} n={p.index + 1} />
+                    {p.fit === "no_longer_fits" && open && <p className="meta rev-hnote">The document changed here since this was written. Accepting it cannot be merged; reject it or send it back.</p>}
                     {p.comment && !editing && (
-                      <p className="rev-comment" data-testid="rev-comment">
+                      <p className="rev-comment" data-testid="rev-comment" data-sent={p.decision === "sent_back" ? "" : undefined}>
                         <span className="meta">{p.decision === "sent_back" ? `Sent back to ${change.origin.kind === "research" ? "the research run as a note" : change.origin.kind === "chat" ? "the chat as a request" : "where it came from"}:` : "Your comment:"}</span> {p.comment}
                       </p>
                     )}
@@ -536,20 +552,6 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
         </div>
       </div>
     </section>
-  );
-}
-
-function PartDiff({ p }: { p: Part }) {
-  const rows: { k: "ctx" | "del" | "add"; t: string }[] = [
-    ...linesOf(p.before).map((t) => ({ k: "ctx" as const, t })),
-    ...linesOf(p.oldText).map((t) => ({ k: "del" as const, t })),
-    ...linesOf(p.newText).map((t) => ({ k: "add" as const, t })),
-    ...linesOf(p.after).map((t) => ({ k: "ctx" as const, t })),
-  ];
-  return (
-    <pre className="rev-diff" data-testid="rev-diff" role="region" tabIndex={0} aria-label={`The change in part ${p.index + 1}`}>
-      {rows.map((r, i) => <span key={i} className={"rev-dl rev-" + r.k}>{(r.k === "add" ? "+ " : r.k === "del" ? "- " : "  ") + r.t + "\n"}</span>)}
-    </pre>
   );
 }
 

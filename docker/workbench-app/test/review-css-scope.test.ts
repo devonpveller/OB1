@@ -50,3 +50,41 @@ describe("review.css is scoped to the Review screen", () => {
     for (const [name, m] of Object.entries(mutants)) it(name, () => expect(violations(base + m).length, name).toBeGreaterThan(0));
   });
 });
+
+// rwr-review-inline-diff: the key values of the lab's fidelity table (e2e/review.e2e.mjs section 8), from the canvas v116 (Review.dc.html), mirrored here.
+describe("the inline diff keeps the canvas's measures", () => {
+  const rule = (sel: string) => (strip(css).split("}").find((r) => r.trim().startsWith(sel + " {")) ?? "");
+  it("a hunk card: radius 10, a hairline, a head of 8 12 padding on the panel-2 ground", () => {
+    expect(rule(".rev .rev-hunk")).toMatch(/border-radius: 10px/);
+    expect(rule(".rev .rev-hunk")).toMatch(/overflow: hidden/);
+    expect(rule(".rev .rev-hhead")).toMatch(/padding: 8px 12px/);
+    expect(rule(".rev .rev-hhead")).toMatch(/background: var\(--panel-2\)/);
+  });
+  it("the where label is the canvas's .lab (mono 11, spaced .08em, upper case); the what is 12 muted", () => {
+    expect(rule(".rev .rev-where")).toMatch(/font-family: var\(--font-mono\); font-size: 11px; letter-spacing: 0\.08em; text-transform: uppercase/);
+    expect(rule(".rev .rev-what")).toMatch(/font-size: 12px; color: var\(--muted\)/);
+  });
+  it("the body is serif 14 / 1.55 and each block pads 6 12 6 30", () => {
+    expect(rule(".rev .rev-ix")).toMatch(/font-family: var\(--font-serif\); font-size: 14px; line-height: 1\.55/);
+    expect(rule(".rev .rev-idel, .rev .rev-iins")).toMatch(/padding: 6px 12px 6px 30px/);
+    expect(rule(".rev .rev-ictx, .rev .rev-isame")).toMatch(/padding: 6px 12px 6px 30px/);
+  });
+  it("struck is a line-through on the danger-soft ground; inserted is underlined on ok-soft (told apart without colour)", () => {
+    expect(rule(".rev .rev-idel")).toMatch(/background: var\(--danger-soft\); color: var\(--danger\); text-decoration: line-through/);
+    expect(rule(".rev .rev-iins")).toMatch(/background: var\(--ok-soft\); color: var\(--ok\); text-decoration: underline/);
+  });
+  it("the note line is the canvas's: tool-head ground, a dashed hairline, 12 px", () => {
+    expect(rule(".rev .rev-hunk .rev-comment")).toMatch(/padding: 8px 12px; border-top: 1px dashed var\(--line\); background: var\(--tool-head\); font-size: 12px/);
+  });
+  it("the head's items wrap instead of shrinking to a sliver, and one wider than the card is held to its width", () => {
+    expect(rule(".rev .rev-hhead > *")).toMatch(/flex: 0 0 auto; max-width: 100%/);
+  });
+  it("the diff is a positioned box, so its spoken labels (absolute, clipped) stay inside it and never widen or lengthen the page", () => {
+    expect(rule(".rev .rev-ix")).toMatch(/position: relative/);
+    expect(rule(".rev .rev-sr")).toMatch(/position: absolute; width: 1px; height: 1px/);
+  });
+  it("the stylesheet never turns document text into content: no attr() of anything but the fixed marker label", () => {
+    const uses = [...strip(css).matchAll(/attr\(([^)]*)\)/g)].map((m) => m[1]);
+    expect(uses).toEqual(["data-show"]);
+  });
+});

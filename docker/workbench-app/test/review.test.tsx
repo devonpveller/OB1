@@ -15,6 +15,18 @@ import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createVersionsFake } from "../e2e/versions-fake.mjs";
 import { createChangesFake } from "../e2e/changes-fake.mjs";
 
+// the text one displayed block holds, without the spoken labels and signs (data-aux)
+const textOfSeg = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll("[data-aux]").forEach((x) => x.remove()); return c.textContent ?? ""; };
+// the old and the new text of one displayed part, rebuilt from its blocks alone: what is unchanged + what is struck / inserted
+const rebuildDom = (root: Element) => {
+  let old = "", neu = "";
+  for (const el of root.querySelectorAll("[data-seg]")) {
+    const t = textOfSeg(el), k = el.getAttribute("data-seg");
+    if (k !== "ins") old += t;
+    if (k !== "del") neu += t;
+  }
+  return { old, neu };
+};
 const NOW = Date.now();
 const docs = createFake({ now: () => NOW });
 const vers = createVersionsFake({ docs, now: () => NOW });
@@ -250,11 +262,13 @@ describe("the change view: diff, overlaps, discard", () => {
     const c = plantChange();
     renderReview(c.id);
     await ready();
-    const d0 = within(part(0)).getByTestId("rev-diff").textContent!;
-    expect(d0).toContain("- ALPHA line two");
-    expect(d0).toContain("+ ALPHA line two, rewritten");
-    expect(d0).toContain("  ALPHA line one"); // context
-    await waitFor(() => expect(within(part(2)).getByTestId("rev-diff").textContent).toContain("+ ALPHA inserted line"));
+    // (rwr-review-inline-diff: the +/- line diff became prose; the same facts are asserted against the new markup: the old line struck,
+    // the new line inserted, the sentence before as context)
+    const d0 = within(part(0)).getByTestId("rev-diff");
+    expect(within(d0).getByTestId("rev-del").textContent).toContain("ALPHA line two");
+    expect(within(d0).getByTestId("rev-ins").textContent).toContain("ALPHA line two, rewritten");
+    expect(within(d0).getByTestId("rev-before").textContent).toContain("ALPHA line one"); // context
+    await waitFor(() => expect(within(part(2)).getByTestId("rev-ins").textContent).toContain("ALPHA inserted line"));
     await waitFor(() => expect(screen.getByTestId("rev-does").textContent).toMatch(/new version, v3/));
     await waitFor(() => expect(screen.getByTestId("rev-does").textContent).toMatch(/never forced in/));
     await waitFor(() => expect(screen.getByTestId("rev-from").textContent).toMatch(/Written against v2\. The document has not changed since/));
@@ -512,10 +526,20 @@ describe("fix round 1: the server's text shape, the words, the list guard, ?chan
     const c = plantChange();
     renderReview(c.id);
     await ready();
-    for (const [i, n] of [[0, 8], [1, 7], [2, 6]] as const) {
-      const rows = [...within(part(i)).getByTestId("rev-diff").querySelectorAll(".rev-dl")];
-      expect(rows.length, "part " + i).toBe(n); // context before + removed + added + context after
-      for (const r of rows) expect((r.textContent ?? "").replace(/^[-+ ] ?/, "").trim(), "an empty row in part " + i).not.toBe("");
+    // (rwr-review-inline-diff: the rows are now the struck and the inserted blocks; the same promise: each shows exactly its text, no phantom
+    // empty block, and the server's text is rebuilt from them without a stray terminator)
+    const NL = "\n";
+    const want: [number, string, string][] = [[0, "ALPHA line two" + NL, `ALPHA line two, rewritten ${MARK}` + NL], [1, "ALPHA line five" + NL, ""], [2, "", "ALPHA inserted line" + NL]];
+    for (const [i, o, n] of want) {
+      const d = within(part(i)).getByTestId("rev-diff");
+      const dels = [...d.querySelectorAll("del")];
+      const inss = [...d.querySelectorAll("ins")];
+      expect(dels.length, "part " + i + " struck blocks").toBe(o ? 1 : 0);
+      expect(inss.length, "part " + i + " inserted blocks").toBe(n ? 1 : 0);
+      for (const el of [...dels, ...inss]) expect(textOfSeg(el).trim(), "an empty block in part " + i).not.toBe("");
+      const back = rebuildDom(d); // same + struck = the old text, same + inserted = the new text
+      expect(back.old, "old text of part " + i).toBe(o);
+      expect(back.neu, "new text of part " + i).toBe(n);
     }
   });
   it("T4: sending back never claims delivery, in the box or on the part", async () => {
