@@ -127,6 +127,13 @@ export const absoluteLink = (dest: string) => /^(https?:\/\/|mailto:)/.test(norm
 
 export { defang, UNSAFE_SCHEME_TEXT };
 
+// rw-md-fence-linebreaks: the parser here reads a lone CR as a line end and pandoc DELETES it (CRLF is
+// one break for both), so a note's lone CRs mean one thing to the cleaning and another to pandoc - a
+// fence split by one (`:` CR `:: {..}`) slipped past every line-based step. They are made LF once, before
+// anything reads the note: the cleaning then sees what the parser saw, no CR reaches pandoc as a
+// deletion, and a CR in a code block stays what CommonMark says it is, a line break. CRLF is untouched.
+export const normaliseLineBreaks = (s: string) => s.replace(/\r(?!\n)/g, "\n");
+
 // Text (not code): defanged, and never three colons in a row (schemes.ts noColonRuns).
 export const textSafe = (s: string) => noColonRuns(defang(s));
 

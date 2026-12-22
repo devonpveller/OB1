@@ -110,6 +110,38 @@ const fmt = (k: string) => ({ key: k, ...fxEntries("export_formats").find((e) =>
 const style = (k: string) => ({ key: k, ...fxEntries("citation_styles").find((e) => e.key === k)!.definition }) as StyleDef;
 const input = (md: string): RenderInput => ({ md, refs: fixtureRefs(1), format: fmt("md"), style: style("ieee"), cslDir: CSL_DIR, wrapNone: true });
 const cite1 = `[[source/${fixtureId(1)}|s]]`;
+// the coordinator's combined notes (2026-12-22): a lone CR in the colon run (the first layer's gap) AND
+// U+2028 / U+2029 in an attribute (the second layer's gap); each a well-formed block, blank line after the
+// fence, the closing fence CR-split too.
+const CRn = String.fromCharCode(13);
+const COMBOS: [string, string][] = [];
+for (const [n, c] of [["U+2028", CHARS.LS], ["U+2029", CHARS.PS]]) {
+  COMBOS.push([`combo CR split + ${n} in the value`, `:${CRn}:: {onclick="EVIL()${c}"}
+
+text
+
+:${CRn}::`]);
+  COMBOS.push([`combo CR split + ${n} in a second attribute`, `:${CRn}:: {onclick="EVIL()" title="a${c}b"}
+
+text
+
+:${CRn}::`]);
+  COMBOS.push([`combo second CR split + ${n}`, `::${CRn}: {.a${c}onclick="EVIL()"}
+
+text
+
+::${CRn}:`]);
+  COMBOS.push([`combo CR before the braces + ${n}`, `:::${CRn}{onclick="EVIL()${c}"}
+
+text
+
+:::`]);
+}
+COMBOS.push(["combo CR split only", `:${CRn}:: {onclick="EVIL()"}
+
+text
+
+:${CRn}::`]);
 const FL5: [string, string][] = [];
 for (const [n, c] of Object.entries(CHARS)) {
   FL5.push([`${n} at the line end`, `::: {.a ${EVIL}}${c}text\n\n:::`]);
@@ -118,6 +150,7 @@ for (const [n, c] of Object.entries(CHARS)) {
   FL5.push([`${n} after two colons`, `::${c}: {${EVIL}}\ntext\n\n:::`]);
   FL5.push([`${n} between a bare fence and its braces`, `:::${c}{${EVIL}}\ntext\n\n:::`]);
 }
+for (const [name, body] of COMBOS) FL5.push([name, body]);
 FL5.push(["CRLF whole note", `::: {${EVIL}}\r\ntext\r\n\r\n:::`]);
 const readBack = async (md: string) => {
   const p = new Deno.Command("pandoc", { args: ["-f", "markdown", "-t", "html"], stdin: "piped", stdout: "piped", stderr: "piped" }).spawn();
@@ -173,7 +206,8 @@ Deno.test("FL-5b: the first layer on the prepared markdown - no active div for a
     const writtenActive = /<[^>]*\son[a-z]+=/i.test(await readBack(written));
     report.push(`${name}: prepared md ${active ? "ACTIVE DIV" : /<div/.test(html) ? "a div, no event attribute" : "no div"}; written md ${refused === null ? "passes" : "REFUSED by the output check"}${writtenActive ? ", reads back ACTIVE" : ""}`);
     assert(!active, `${name}: the prepared markdown reads back as an active div:\n${JSON.stringify(prepared.markdown)}\n${html}`);
-    assert(refused !== null || !writtenActive, `${name}: a written MD the output check passes reads back as an active div: ${JSON.stringify(written)}`);
+    assert(!writtenActive, `${name}: the written MD reads back as an active div: ${JSON.stringify(written)}`);
+    assertEquals(refused, null, `${name}: the note must export as inert text, not be refused: ${JSON.stringify(written)}`);
   }
   console.log("FL-5b first layer (prepareDocument, md):\n" + report.join("\n"));
 });
@@ -201,4 +235,61 @@ Deno.test("FL-6: a configured secret split by, or next to, any line-break charac
     }
   }
   assertEquals(missed, [], `not found:\n${missed.join("\n")}`);
+});
+
+// ── the amend (2026-12-22): both layers, each ON ITS OWN, against the combined notes ─────────────
+import { normaliseLineBreaks } from "./markdown.ts";
+import { noColonRuns } from "./schemes.ts";
+const pandocRun = async (args: string[], md: string) => {
+  const p = new Deno.Command("pandoc", { args, stdin: "piped", stdout: "piped", stderr: "piped" }).spawn();
+  const w = p.stdin.getWriter();
+  await w.write(new TextEncoder().encode(md));
+  await w.close();
+  return new TextDecoder().decode((await p.output()).stdout);
+};
+const NOTE = (body: string) => `# P\n\nBody ${cite1}.\n\n${body}\n`;
+const activeIn = (html: string) => /<[^>]*\son[a-z]+=/i.test(html);
+
+Deno.test("FL-7: the first layer ALONE (the output check is never called on the way) - each combined note is cleaned to inert text", async () => {
+  const { prepareDocument } = await import("./render.ts");
+  const f = fmt("md");
+  for (const [name, body] of COMBOS) {
+    const prepared = prepareDocument(NOTE(body), fixtureRefs(1), f);
+    assert(!/\r(?!\n)/.test(prepared.markdown), `${name}: a lone CR reached pandoc: ${JSON.stringify(prepared.markdown)}`);
+    for (const eol of ["lf", "crlf"]) {
+      const written = await pandocRun(["-f", "markdown", "-t", f.pandoc_to as string, `--eol=${eol}`], prepared.markdown);
+      assert(!activeIn(await readBack(written)), `${name} (${eol}): the written MD reads back active: ${JSON.stringify(written)}`);
+    }
+    assert(!activeIn(await readBack(prepared.markdown)), `${name}: the prepared markdown reads back active`);
+    assert(prepared.markdown.includes("onclick"), `${name}: the text is kept, as text`);
+  }
+});
+
+// What the first layer of the base handed to pandoc for such a note (measured with a lone CR in the
+// colon run): colons escaped at each line start, braces escaped, the CR itself still in the text.
+const baseFirstLayer = (body: string) =>
+  body.replace(/(^|\n|\r)(:)/g, "$1\\:").replace(/\{/g, "\\{").replace(/\}/g, "\\}");
+Deno.test("FL-8: the second layer ALONE (what the base's first layer let through, written by pandoc) - each combined note's written MD is refused", async () => {
+  const f = fmt("md");
+  for (const [name, body] of COMBOS) {
+    const handed = NOTE(baseFirstLayer(body));
+    for (const eol of ["lf", "crlf"]) {
+      const written = await pandocRun(["-f", "markdown", "-t", f.pandoc_to as string, `--eol=${eol}`], handed);
+      assert(activeIn(await readBack(written)), `${name} (${eol}): this written MD should read back active, else the case proves nothing: ${JSON.stringify(written)} from ${JSON.stringify(handed)}`);
+      assert(markdownOffence(written) !== null, `${name} (${eol}): the output check accepted an active fence: ${JSON.stringify(written)}`);
+    }
+  }
+});
+
+Deno.test("FL-9: the two first-layer steps on their own, and the corpus is untouched", () => {
+  // step 1: lone CRs become LF, CRLF and LF are untouched
+  assertEquals(normaliseLineBreaks("a\rb\r\nc\nd\r\r"), "a\nb\r\nc\nd\n\n");
+  for (const same of ["plain\n", "crlf\r\nnote\r\n", "```\r\ncode\r\n```\r\n", "| a |\n|---|\n| 1 |\n", "$$\nx\n$$\n", "- a\n  - b\n"]) assertEquals(normaliseLineBreaks(same), same);
+  // step 2 (the colon-run guard), CR-aware: with the CRs deleted, as pandoc does, no three colons stay together
+  for (const s of [`:${CRn}::`, `::${CRn}:`, `:${CRn}:${CRn}:`, `::::`, `:::`, `x:${CRn}:::y`, `:::${CRn}:::`]) {
+    const out = noColonRuns(s);
+    assert(!out.replaceAll(CRn, "").includes(":::"), `${JSON.stringify(s)} -> ${JSON.stringify(out)}`);
+    assertEquals(out.replaceAll("\u2060", ""), s, "only the joiner is added");
+  }
+  assertEquals(noColonRuns("a :: b : c"), "a :: b : c", "two colons are left alone");
 });

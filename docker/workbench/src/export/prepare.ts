@@ -3,7 +3,7 @@
 // file, no process. What it guarantees is described in markdown.ts; render.ts runs it in the worker.
 import { EXPORT_LINK_RE, splitFrontmatter } from "../contracts/logic/citations.ts";
 import { renderSafeCsl } from "./csl.ts";
-import { checkSourceLimits, checkTreeLimits, cleanTree, DEFAULT_LIMITS, type Limits, parseMarkdown, serialiseMarkdown, type Wikilink } from "./markdown.ts";
+import { checkSourceLimits, checkTreeLimits, cleanTree, DEFAULT_LIMITS, type Limits, normaliseLineBreaks, parseMarkdown, serialiseMarkdown, type Wikilink } from "./markdown.ts";
 import { defang } from "./schemes.ts";
 import type { FormatDef, RefItem } from "./render.ts";
 
@@ -56,7 +56,7 @@ const nonce = () => [...crypto.getRandomValues(new Uint8Array(10))].map((b) => S
 // is the holder order. Throws TooComplex past a limit, UnnumberedCitation for a source link the
 // numbering does not know.
 export function prepareDocument(md: string, refs: RefItem[], format: FormatDef, limits: Limits = DEFAULT_LIMITS): Prepared {
-  const { fm, body } = splitFrontmatter(md);
+  const { fm, body } = splitFrontmatter(normaliseLineBreaks(md));
   checkSourceLimits(body, limits);
   const byId = new Map(refs.map((r) => [r.key, r]));
   const n = nonce();

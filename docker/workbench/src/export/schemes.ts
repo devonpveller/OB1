@@ -25,4 +25,7 @@ export const defang = (s: string) =>
 // re-read by pandoc's default reader). A word joiner (U+2060, invisible, no glyph drawn) goes between
 // the second and the third colon.
 const WJ = String.fromCharCode(0x2060);
-export const noColonRuns = (s: string) => s.replace(/::(?=:)/g, "::" + WJ);
+// rw-md-fence-linebreaks: pandoc's reader DELETES a lone CR (CRLF is one line break), so `:` CR `:: {..}`
+// is a fence for it. A run is therefore judged with CRs ignored: the joiner goes after the second colon
+// of any three that only CRs separate, and the CRs stay where they were.
+export const noColonRuns = (s: string) => s.replace(/(:\r*:)(?=\r*:)/g, "$1" + WJ);
