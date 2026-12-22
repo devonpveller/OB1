@@ -10,11 +10,13 @@ export type Tag = "only_you" | "on_server" | "cloud" | "admin_all";
 
 // The legend, in the order the screen shows it. `cloud` is defined so a key that ever carries it is drawn honestly, but
 // the registry refuses it on every key until the models / keys / egress phase: no setting carries it today.
-export const LEGEND: { tag: Tag; label: string; means: string }[] = [
-  { tag: "only_you", label: "Only you", means: "Kept with your account. No other person is shown it." },
-  { tag: "on_server", label: "Stays on this server", means: "A service on this server reads it on your behalf. It does not leave the server." },
-  { tag: "cloud", label: "Sent to a cloud provider", means: "The value leaves this server for a cloud provider. No setting carries this tag yet." },
-  { tag: "admin_all", label: "Admin changes it for everyone", means: "One value for everybody. Only an admin sees and changes it here." },
+export const LEGEND: { tag: Tag; label: string; means: string; short: string }[] = [
+  // `means` is the long sentence (screen readers, the title of a chip); `short` is the canvas strip's phrase, true of this system (rwr-set-account-privacy):
+  // an admin can act as a person only after giving a reason, on the record (routes/auth.ts), so "not even an admin" would not be true.
+  { tag: "only_you", label: "Only you", means: "Kept with your account. No other person is shown it; an admin sees it only when acting as you, with a reason, on the record.", short: "kept for you; an admin sees it only when acting as you, on the record" },
+  { tag: "on_server", label: "Stays on this server", means: "A service on this server reads it on your behalf. It does not leave the server.", short: "processed here, never sent out" },
+  { tag: "cloud", label: "Sent to a cloud provider", means: "The value leaves this server for a cloud provider. No setting carries this tag yet.", short: "the value goes to a cloud provider (no setting does yet)" },
+  { tag: "admin_all", label: "Admin", means: "One value for everybody. Only an admin sees and changes it here.", short: "changes it for everyone" },
 ];
 export const TAG_LABEL: Record<string, string> = Object.fromEntries(LEGEND.map((l) => [l.tag, l.label]));
 
@@ -54,7 +56,7 @@ const SECTION_TITLE: Record<string, string> = {
   "user:library": "Library and Recently viewed", // the artboard's pane heads (rwr-set-pickers-r2); rwr-set-account-privacy owns the section ORDER and the Account / Privacy heads
   "user:digest": "Podcasts and voices",
   "admin:digest": "Podcast archive",
-  "admin:research": "Research and curator limits",
+  "admin:research": "Research limits", // the canvas's name; the pane also holds the curator limits
 };
 export const sectionTitle = (tier: "user" | "admin", section: string) => SECTION_TITLE[`${tier}:${section}`] ?? section;
 
@@ -85,6 +87,50 @@ export const isAppState = (s: Setting) => s.type === "ref_list" || s.type === "k
 
 // A hidden-suggestions list is app state (its own control below), so the generic form does not draw it.
 export const HIDDEN_SUGGESTIONS = "library.hidden_suggestions";
+
+// ---- the list of sections in the canvas's order (rwr-set-account-privacy) ----
+// Account and Privacy are panes of their own (Account.tsx, Privacy.tsx), Attention is the person's own panel (Attention.tsx); the rest are the
+// registry's sections. One rank decides the order of every entry; a registry section the table does not know follows the known ones.
+export const ACCOUNT_ID = "user-account";
+export const PRIVACY_ID = "user-privacy";
+export const ATTENTION_ID = "user-attention-tracking";
+const RANK: Record<string, number> = { [ACCOUNT_ID]: 0, [PRIVACY_ID]: 1, "user-research": 2, "user-library": 3, [ATTENTION_ID]: 4, "user-digest": 5, "user-ui": 6, "user-notify": 7, "admin-research": 0 }; // the admin list: Research limits first (the canvas's order), then any other shared section
+export const rankOf = (id: string): number => RANK[id] ?? 8;
+export const titleOfPane = (id: string): string => (id === ACCOUNT_ID ? "Account and sign-in" : id === PRIVACY_ID ? "Privacy defaults" : id === ATTENTION_ID ? "Attention" : id);
+export type NavEntry = { id: string; title: string; kind: "account" | "privacy" | "attention" | "registry" };
+/** The "Yours" list: Account, Privacy, then the registry's sections and Attention in the canvas's order (a stable sort: equal ranks keep registry order). */
+export function yoursNav(yours: Section[]): NavEntry[] {
+  const all: NavEntry[] = [
+    { id: ACCOUNT_ID, title: titleOfPane(ACCOUNT_ID), kind: "account" },
+    { id: PRIVACY_ID, title: titleOfPane(PRIVACY_ID), kind: "privacy" },
+    ...yours.map((s) => ({ id: s.id, title: s.title, kind: "registry" as const })),
+    { id: ATTENTION_ID, title: titleOfPane(ATTENTION_ID), kind: "attention" },
+  ];
+  return all.map((e, i) => ({ e, i })).sort((a, b) => rankOf(a.e.id) - rankOf(b.e.id) || a.i - b.i).map((x) => x.e);
+}
+
+// What each pane says under its head: a one-line blurb. Every sentence is true of this system (the findings file cites what backs it).
+const BLURB: Record<string, string> = {
+  [ACCOUNT_ID]: "Who you are to the workbench. When sign-in is on, it is through your Authentik account.",
+  [PRIVACY_ID]: "What happens to anything personal.",
+  "user-research": "How your research runs start. You can change any of these on a single run. The limits every run obeys are admin settings.",
+  "user-library": "Recently viewed is the row of things you just looked at in the Library: temporary, not the same as Saved. (The trail is something else: the history of changes, in What’s shifting.)",
+  [ATTENTION_ID]: "Off until you switch it on. It counts your activity per topic: counts and minutes only. It is private to you, stays on this server and no model reads it.",
+  "user-digest": "Your radios, episodes and discussions. Voices are made on this server. Who speaks, how they think and how they sound live in Cast and voices.",
+  "user-ui": "How the workbench looks for you. The screens themselves have a fixed layout.",
+  "user-notify": "The kinds of thing that can get your attention. Most kinds can be switched on or off in the workbench; one says it is always on.",
+  "admin-research": "Presets inside fixed ranges, for every user. Each choice sets several limits together. Every change is recorded in a log.",
+};
+// The chips in a pane head: the tags its own rows carry (in the legend's order), so a head never claims more or less than its rows. Account and Privacy say
+// "Only you" (they show nothing but you); Attention is the person's own panel: private, and no model reads it (the A11 scan, contracts/attention_scan.ts).
+export function paneTags(entry: Pick<NavEntry, "kind"> | null, keys: Setting[], tier: "user" | "admin"): Tag[] {
+  if (entry?.kind === "account" || entry?.kind === "privacy") return ["only_you"];
+  if (entry?.kind === "attention") return ["only_you", "on_server"];
+  const seen = new Set(keys.map((k) => k.tag));
+  const out = LEGEND.map((l) => l.tag).filter((t) => seen.has(t));
+  return out.length ? out : tier === "admin" ? ["admin_all"] : [];
+}
+export const blurbOf = (id: string): string | null => BLURB[id] ?? null;
 
 export type Section = { id: string; tier: "user" | "admin"; section: string; title: string; keys: Setting[] };
 export function sectionsOf(tier: "user" | "admin", list: Setting[]): Section[] {

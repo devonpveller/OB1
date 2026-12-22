@@ -6,8 +6,10 @@
 //   GET  /__log                      every request seen (method, url, mode, whether the door key was present)
 //   GET  /__wire                     every response body the settings routes sent, with the mode it was sent to
 //   GET  /__store                    the stored values
+//   POST /__acct/<variant>           what GET /auth/me does: ok | off (sign-in off) | header | out (signed out) | e401 | e403 | e500 | hang (never answers) | bad (a 200 that is not JSON) | shape (JSON of the wrong shape) | other (answers about someone else) | slow (3 s) | impersonating
 import http from "node:http";
 import { withSlot811, limitsProblem, STRICTNESS, RETIRED } from "./settings-fake.mjs"; // the registry TEXT and refusal WORDS of slot 811 (test/settings-fake-drift.test.ts pins them to the SQL)
+import { authMe } from "./auth-me-fake.mjs"; // GET /auth/me as routes/auth.ts answers it (test/settings-privacy-drift.test.ts pins the fields)
 import { createFake } from "./voices-fake.mjs"; // the Cast routes, from the SAME fake the Cast screen's tests use (test/voices-drift.test.ts holds it to the real server)
 
 const KEY = process.env.LAB_KEY || "";
@@ -58,6 +60,7 @@ const STORE = new Map(); // "<sub>|<key>" -> { value, version }
 const TOMB = new Map();
 const ver = (id) => STORE.get(id)?.version ?? TOMB.get(id) ?? 0;
 let mode = "alice";
+let acct = "ok";
 const log = [];
 const wire = [];
 const cast = createFake();
@@ -76,6 +79,8 @@ http.createServer((req, res) => {
   if (req.url === "/__log") return json(log);
   if (req.url === "/__wire") return json(wire);
   if (req.url === "/__store") return json(Object.fromEntries(STORE));
+  const am = req.url.match(/^\/__acct\/(\w+)$/);
+  if (am) { acct = am[1]; return json({ acct }); }
   const m = req.url.match(/^\/__mode\/(\w+)$/);
   if (m && SUB[m[1]]) { mode = m[1]; return json({ mode }); }
   log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY });
@@ -165,12 +170,27 @@ http.createServer((req, res) => {
     const a = cast.handle(req.method, req.url, undefined, CAST_WHO[mode]);
     return json(a.body, a.status);
   }
-  if (p === "/workbench/workspace/whoami") return json({ subject_sub: SUB[mode], actor_sub: SUB[mode], name: NAME[mode] });
+  if (p === "/workbench/workspace/whoami") return json({ subject_sub: SUB[mode], actor_sub: SUB[mode], name: NAME[mode], kind: "user" });
   if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
-  if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: SUB[mode], name: NAME[mode] });
+  if (p === "/workbench/auth/me") {
+    const me = (o = {}) => authMe(o.mode ?? "forward-auth", { sub: SUB[mode], name: NAME[mode], admin: mode === "admin", kind: "user", ...(o.who ?? {}) }, "/outpost.goauthentik.io/sign_out");
+    if (acct === "hang") return; // never answers
+    if (acct === "slow") return void setTimeout(() => json(me()), 3000);
+    if (acct === "e401") return json({ error: "sign in" }, 401);
+    if (acct === "e403") return json({ error: "no" }, 403);
+    if (acct === "e500") return json({ error: "select * from secret_table: boom at 10.0.0.9:5432" }, 500);
+    if (acct === "bad") { res.writeHead(200, { "content-type": "text/html" }); return void res.end("<html>sign in</html>"); }
+    if (acct === "shape") return json({ mode: "forward-auth", signed_in: true });
+    if (acct === "off") return json(me({ mode: "default", who: { kind: "default", name: "Operator" } }));
+    if (acct === "header") return json(me({ mode: "header", who: { kind: "header" } }));
+    if (acct === "out") return json(me({ who: { kind: "anonymous", sub: "anonymous:", name: "" } }));
+    if (acct === "other") return json(me({ who: { sub: "u-someone-else", name: "Someone Else", admin: true } }));
+    if (acct === "impersonating") return json(me({ who: { admin: true, impersonating: { sub: SUB[mode], name: NAME[mode], reason: "x", since: "2026-12-22T00:00:00Z", until: null } } }));
+    return json(me());
+  }
   if (p === "/workbench/contract/sessions") return json({ sessions: [] });
   if (p === "/workbench/intake/jobs") return json({ jobs: [] });
   if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });
   if (p === "/workbench/contract/cleanup/reopen-candidates") return json({ candidates: [] });
   json({ error: "not found" }, 404);
-}).listen(9000, () => console.log("stub up"));
+}).listen(Number(process.env.STUB_PORT || 9000), () => console.log("stub up")); // STUB_PORT: a host run for a side-by-side screenshot

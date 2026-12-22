@@ -30,7 +30,7 @@ describe("settings.css is scoped to the Settings screen", () => {
   it("has rules to check", () => expect(selectors.length).toBeGreaterThan(20));
   it("the shipped stylesheet has no way out of .settings", () => expect(violations(css)).toEqual([]));
   it("the named globals are each styled, under .settings", () => {
-    for (const c of ["tag", "legend", "seg", "seg-o", "saved", "err", "ro", "srow"]) {
+    for (const c of ["tag", "legend-strip", "seg", "seg-o", "saved", "err", "ro", "srow", "pane-head", "pbox", "grid3", "cell", "tbl", "plock", "note"]) {
       expect(selectors.some((s) => new RegExp(String.raw`\.` + c + String.raw`(?![\w-])`).test(s)), c).toBe(true);
     }
     expect(selectors.some((s) => /^\.settings button\.link/.test(s))).toBe(true);

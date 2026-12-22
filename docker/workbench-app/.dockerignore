@@ -75,3 +75,6 @@ e2e
 !e2e/slot811-parse.mjs
 !e2e/slot811-parse.d.mts
 !e2e/slot811-rows.json
+# GET /auth/me as the server answers it: test/settings-account-privacy.test.tsx, test/settings-privacy-drift.test.ts (rwr-set-account-privacy)
+!e2e/auth-me-fake.mjs
+!e2e/auth-me-fake.d.mts

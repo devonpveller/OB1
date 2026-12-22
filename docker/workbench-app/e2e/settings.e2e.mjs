@@ -71,10 +71,10 @@ await setMode("alice");
 await A.go("/settings");
 ok((await text(A, "h1")) === "Settings", "the Settings screen opens (not a placeholder)");
 ok(!(await A.ev(`!!document.querySelector('[data-testid=coming]')`)), "no 'coming in phase' state");
-ok(JSON.stringify(await texts(A, "[data-testid=legend] .tag")) === JSON.stringify(["Only you", "Stays on this server", "Sent to a cloud provider", "Admin changes it for everyone"]), "the legend names the four tags");
-ok(/No setting carries this tag yet/.test((await text(A, "[data-testid=legend-cloud]")) || ""), "and says no setting carries the cloud tag yet");
-ok(!/cloud/i.test(await A.ev(`(()=>{const s=document.querySelector('[data-testid=stance]').cloneNode(true);s.querySelector('[data-testid=legend]').remove();return s.textContent})()`)), "the privacy stance prose says nothing about cloud");
-ok(JSON.stringify(await texts(A, "[data-testid=snav] button")) === JSON.stringify(["Start screen", "Research defaults", "Library and Recently viewed", "Podcasts and voices", "Attention"]), "Yours sections: Start screen, Research defaults (the idea keys too), Library and Recently viewed, Podcasts and voices, Attention");
+ok(JSON.stringify(await texts(A, "[data-testid=stance] .tag")) === JSON.stringify(["Only you", "Stays on this server", "Sent to a cloud provider", "Admin"]), "the strip names the four tags (the canvas's chips)");
+ok(/no setting does yet/.test((await text(A, "[data-testid=legend-cloud]")) || ""), "and says no setting carries the cloud tag yet");
+ok(!/cloud/i.test(await A.ev(`document.querySelector('.set-title').textContent`)), "the title row says nothing about cloud");
+ok(JSON.stringify(await texts(A, "[data-testid=snav] button")) === JSON.stringify(["Account and sign-in", "Privacy defaults", "Research defaults", "Library and Recently viewed", "Attention", "Podcasts and voices", "Start screen"]), "Yours sections in the canvas's order: Account, Privacy, Research defaults (the idea keys too), Library, Attention, Podcasts and voices, Start screen");
 ok((await text(A, "[data-testid=admin-heading]")) === null && !/Admin only/.test(await A.ev(`document.body.innerText`)), "no 'Admin only' section for alice");
 await section(A, "user-research");
 // the invariant: every setting row of the pane carries exactly one tag chip (the pane holds the idea keys and, in this lab, the 60-row fixture)
@@ -140,9 +140,9 @@ await setMode("admin");
 const D = await client();
 await D.go("/settings");
 ok((await text(D, "[data-testid=admin-heading]")) === "Admin only", "the admin has an 'Admin only' heading");
-ok(JSON.stringify(await texts(D, "[data-testid=snav] button")) === JSON.stringify(["Start screen", "Research defaults", "Library and Recently viewed", "Podcasts and voices", "Attention", "Podcast archive", "Research and curator limits"]), "and the shared sections");
+ok(JSON.stringify(await texts(D, "[data-testid=snav] button")) === JSON.stringify(["Account and sign-in", "Privacy defaults", "Research defaults", "Library and Recently viewed", "Attention", "Podcasts and voices", "Start screen", "Research limits", "Podcast archive"]), "and the shared sections (Research limits first)");
 await section(D, "admin-research");
-ok(JSON.stringify(await texts(D, "[data-testid^=limits-] [data-testid=tag]")) === JSON.stringify(Array(3).fill("Admin changes it for everyone")), "each shared limit group (run size, judgement, curator) is tagged 'Admin changes it for everyone'");
+ok(JSON.stringify(await texts(D, "[data-testid^=limits-] [data-testid=tag]")) === JSON.stringify(Array(3).fill("Admin")), "each shared limit group (run size, judgement, curator) is tagged 'Admin'");
 const lgD = await stub("/__log");
 ok(lgD.filter((x) => x.mode === "admin" && /settings\/admin/.test(x.url)).length >= 1, "the admin's page read the shared tier");
 ok(D.problems().length === 0, `no console errors for the admin page (${D.problems().length})`);
@@ -264,6 +264,7 @@ for (const k of [`${"fx.enum_0"}`]) ok(!(await A.ev(`/t0x[0-9]/.test(document.qu
 // ---- 6. keyboard and WCAG AA (axe), light and dark, for a person and for the admin
 await setMode("alice");
 await A.go("/settings");
+await section(A, "user-ui"); // the screen opens on Account (rwr-set-account-privacy); Tab must reach a control, so the Start screen pane
 await A.ev(`document.activeElement.blur()`);
 let reachedControl = false, ring = false;
 for (let i = 0; i < 60 && !reachedControl; i++) {
@@ -275,7 +276,9 @@ ok(reachedControl, "Tab reaches a setting's control");
 ok(ring, "and it shows a focus ring of at least 2px");
 for (const sch of ["light", "dark"]) {
   await A.scheme(sch); await A.go("/settings");
-  await axe(A, `${sch} Settings (alice, Start screen)`);
+  await axe(A, `${sch} Settings (alice, Account and sign-in, the pane it opens on)`);
+  await section(A, "user-privacy"); await axe(A, `${sch} Settings (alice, Privacy defaults)`);
+  await section(A, "user-ui"); await axe(A, `${sch} Settings (alice, Start screen)`);
   await section(A, "user-research"); await axe(A, `${sch} Settings (alice, Research defaults with the idea keys and the 60-row fixture, a saved value and a Back to default link)`);
   await section(A, "user-digest"); await axe(A, `${sch} Settings (alice, Podcasts and voices)`);
   await section(A, "user-research"); await axe(A, `${sch} Settings (alice, Research defaults, with the ceiling)`);
@@ -296,6 +299,184 @@ await setMode("admin");
 await D.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
 await D.go("/settings"); await section(D, "admin-research"); await D.ev(`document.querySelector('[data-testid=log-show]')?.click()`); await sleep(200);
 ok(!(await D.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), "400 px: no overflow inside main (the admin's presets and log)");
+
+
+// ---- 7. rwr-set-account-privacy: the Account and sign-in pane, the Privacy defaults pane, the frame in the canvas's order
+// The expected values below are the CANVAS's (Settings.dc.html v116, measured in Chrome at 1440 px: computed styles and boxes), never read from this build.
+// Sizes are pinned within 0.6 px; widths that depend on the shell's column (the canvas's main is 1152 px wide, the app's screen is capped at 960) are not pinned.
+const MONO = /IBM Plex Mono/, SANS = /IBM Plex Sans/;
+async function measure(c, sel, idx = 0) {
+  return JSON.parse(await c.ev(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(sel)})][${idx}];if(!e)return 'null';const r=e.getBoundingClientRect(),cs=getComputedStyle(e);const o={x:r.left,y:r.top,w:r.width,h:r.height,b:r.bottom,r:r.right};for(const k of ['fontFamily','fontSize','fontWeight','lineHeight','letterSpacing','color','backgroundColor','borderTopWidth','borderTopColor','borderBottomWidth','borderBottomColor','borderTopLeftRadius','paddingTop','paddingRight','paddingBottom','paddingLeft','marginTop','marginBottom','columnGap','rowGap','textTransform','display'])o[k]=cs[k];return JSON.stringify(o)})()`));
+}
+let pinned = 0;
+async function pin(c, label, sel, exp, idx = 0) {
+  const m = await measure(c, sel, idx);
+  if (!m) { ok(false, `fidelity ${label}: ${sel} is not on the page`); return null; }
+  const bad = [];
+  for (const [k, v] of Object.entries(exp)) {
+    pinned++;
+    const got = m[k];
+    const good = v instanceof RegExp ? v.test(String(got)) : typeof v === "number" ? Math.abs(Number(got) - v) <= 0.6 : String(got) === String(v);
+    if (!good) bad.push(`${k}: canvas ${v instanceof RegExp ? v : JSON.stringify(v)}, here ${JSON.stringify(got)}`);
+  }
+  ok(bad.length === 0, `fidelity ${label}` + (bad.length ? " :: " + bad.join("; ") : ""));
+  return m;
+}
+const FG = "rgb(29, 35, 39)", MUTED = "rgb(91, 102, 112)", LINE = "rgb(222, 219, 210)", HAIR = "rgb(236, 233, 225)", PANEL2 = "rgb(250, 249, 246)", WHITE = "rgb(255, 255, 255)";
+const PRIV = { color: "rgb(75, 63, 143)", backgroundColor: "rgb(243, 241, 251)", borderTopColor: "rgb(201, 194, 230)" };
+const LOCALC = { color: "rgb(11, 85, 85)", backgroundColor: "rgb(238, 247, 246)", borderTopColor: "rgb(159, 201, 198)" };
+const CLOUDC = { color: "rgb(138, 75, 0)", backgroundColor: "rgb(251, 244, 232)", borderTopColor: "rgb(227, 194, 143)" };
+const TAG = { fontFamily: MONO, fontSize: "11px", fontWeight: "400", paddingTop: "2px", paddingRight: "7px", paddingBottom: "2px", paddingLeft: "7px", borderTopWidth: "1px", borderTopLeftRadius: "999px", h: 21.94 };
+
+await setMode("alice");
+await A.scheme("light");
+await A.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await stub("/__acct/ok", "POST");
+await A.go("/settings");
+ok(await A.waitFor(`!!document.querySelector('[data-testid=acct-who-value]')`), "7: the screen opens on Account and sign-in with the person read");
+await shot(A, "acctpriv-account-1440");
+// the frame
+const T0 = await pin(A, "title h1", "h1", { fontSize: "22px", fontWeight: "600", color: FG });
+const TM = await pin(A, "title sentence", ".set-title .meta", { fontSize: "12px", fontWeight: "400", color: MUTED });
+ok(TM && T0 && Math.abs(TM.x - T0.r - 12) <= 0.6, "fidelity title row: the sentence sits 12px right of the h1 (canvas gap 12)");
+const LG = await pin(A, "strip card", "[data-testid=stance]", { paddingTop: "8px", paddingBottom: "8px", paddingLeft: "14px", paddingRight: "14px", borderTopWidth: "1px", borderTopColor: LINE, borderTopLeftRadius: "10px", backgroundColor: WHITE, columnGap: "18px", display: "flex" });
+await pin(A, "strip head", "[data-testid=stance] .lg-h", { fontSize: "12px", fontWeight: "600", color: FG });
+await pin(A, "strip item", "[data-testid=legend-only_you]", { fontSize: "12px", fontWeight: "400", color: MUTED, columnGap: "6px" });
+await pin(A, "strip chip Only you", "[data-testid=legend-only_you] .tag", { ...TAG, ...PRIV });
+await pin(A, "strip chip Stays on this server", "[data-testid=legend-on_server] .tag", { ...TAG, ...LOCALC });
+await pin(A, "strip chip Sent to a cloud provider", "[data-testid=legend-cloud] .tag", { ...TAG, ...CLOUDC });
+await pin(A, "strip chip Admin", "[data-testid=legend-admin_all] .tag", { ...TAG, color: FG, backgroundColor: "rgb(240, 238, 232)", borderTopColor: FG });
+const NAV = await pin(A, "list card", "[data-testid=snav]", { w: 240, paddingTop: "10px", paddingLeft: "10px", borderTopWidth: "1px", borderTopColor: LINE, borderTopLeftRadius: "10px", backgroundColor: WHITE, rowGap: "2px" });
+await pin(A, "list heading Yours", "[data-testid=snav] .gh", { fontFamily: MONO, fontSize: "11px", letterSpacing: "0.88px", textTransform: "uppercase", color: MUTED, paddingTop: "4px", paddingBottom: "6px", paddingLeft: "10px", h: 25.94 });
+await pin(A, "list item (current)", "[data-testid=snav] button", { h: 34, fontSize: "14px", fontWeight: "600", color: "rgb(11, 85, 85)", backgroundColor: "rgb(227, 241, 240)", borderTopLeftRadius: "6px", paddingLeft: "10px", paddingRight: "10px", fontFamily: SANS });
+await pin(A, "list item (not current)", "[data-testid=snav] button", { h: 34, fontSize: "14px", fontWeight: "400", color: FG, backgroundColor: "rgba(0, 0, 0, 0)", borderTopLeftRadius: "6px" }, 1);
+await pin(A, "link item Cast and voices", "[data-testid=sec-cast]", { h: 34, fontSize: "14px", fontWeight: "400", color: FG, borderTopLeftRadius: "6px", paddingLeft: "10px" });
+const TRow = await measure(A, ".set-title");
+ok(TRow && LG && Math.abs(LG.y - TRow.b - 12) <= 0.6, "fidelity: the strip sits 12px under the title row (canvas gap 12)");
+ok(NAV && LG && Math.abs(NAV.y - LG.b - 12) <= 0.6, "fidelity: the list and pane sit 12px under the strip (canvas gap 12)");
+// the pane head
+const PH = await pin(A, "pane head", ".pane-head", { paddingTop: "16px", paddingRight: "22px", paddingBottom: "10px", paddingLeft: "22px", borderBottomWidth: "1px", borderBottomColor: HAIR, columnGap: "10px", h: 53.09 });
+await pin(A, "pane title", "#h-section", { fontSize: "18px", fontWeight: "600", color: FG, h: 26.1 });
+await pin(A, "pane chip Only you", ".pane-head .tag", { ...TAG, ...PRIV });
+const PB = await pin(A, "pane body", ".pane-body", { paddingTop: "4px", paddingRight: "22px", paddingBottom: "18px", paddingLeft: "22px" });
+const BL = await pin(A, "blurb", "[data-testid=pane-blurb]", { fontSize: "12px", color: MUTED, paddingTop: "10px", paddingBottom: "4px", h: 31.39 });
+ok(PH && PB && Math.abs(PB.y - PH.b) <= 0.6 && BL && Math.abs(BL.y - PB.y - 4) <= 0.6, "fidelity: the body follows the head, the blurb 4px into it");
+// Account rows
+const R0 = await pin(A, "Signed in as row", "[data-testid=acct-who]", { paddingTop: "13px", paddingBottom: "13px", h: 66.69 });
+ok(R0 && BL && Math.abs(R0.y - BL.b) <= 0.6, "fidelity: the first row starts where the blurb ends");
+await pin(A, "row label", "[data-testid=acct-who] .s-label", { fontSize: "14px", fontWeight: "500", color: FG, h: 20.3 });
+await pin(A, "row help", "[data-testid=acct-who] .meta", { fontSize: "12px", color: MUTED, h: 17.39 });
+await pin(A, "row value", "[data-testid=acct-who-value]", { fontFamily: MONO, fontSize: "13px", color: FG, h: 18.85 });
+const RV = await measure(A, "[data-testid=acct-who-value]");
+ok(R0 && RV && Math.abs(RV.r - R0.r) <= 1 && Math.abs((RV.y + RV.h / 2) - (R0.y + R0.h / 2)) <= 1.2, "fidelity: the value sits at the row's right edge and is centred in the row (canvas .set is a centred grid, .ctl is flex-end)");
+await pin(A, "Sign out other devices", "[data-testid=acct-signout-others]", { h: 30, fontSize: "12px", fontWeight: "500", paddingLeft: "10px", paddingRight: "10px", borderTopWidth: "1px", borderTopColor: "rgb(207, 203, 192)", borderTopLeftRadius: "8px" });
+ok(await A.ev(`document.querySelector('[data-testid=acct-signout-others]').disabled`), "7: 'Sign out other devices' is drawn disabled, with its reason beside it");
+ok((await text(A, "[data-testid=acct-who-value]")) === "Alice Lab · user", "7: Account says 'Alice Lab · user' from /auth/me");
+ok((await text(A, "[data-testid=acct-signin-value]")) === "Authentik (single sign-on)", "7: Sign-in says Authentik (single sign-on)");
+ok(/kept by Authentik, not by the workbench/.test((await text(A, "[data-testid=acct-sessions-why]")) || ""), "7: Sessions says why it cannot sign other devices out (Authentik keeps them)");
+ok(!/10\.|\.env|https?:\/\/|x-authentik|jwt|token/i.test(await A.ev(`document.querySelector('[data-testid=account]').innerText`)), "7: Account holds no token, header, address or host");
+// the states of /auth/me
+const STATES = [
+  ["off", "[data-testid=acct-off-note]", /anyone who reaches the workbench is treated as you/, "sign-in off: the canvas's note, no name"],
+  ["header", "[data-testid=acct-off-note]", /taken from a header set by whatever sits in front/, "a header identity: its own note"],
+  ["out", "[data-testid=acct-who-value]", /^Not signed in$/, "signed out"],
+  ["impersonating", "[data-testid=acct-who-value]", /you are acting as this person/, "an admin acting as the person"],
+  ["other", "[data-testid=account-moved]", /signed-in person changed/, "an answer about someone else: a sentence that names nobody"],
+  ["e401", "[data-testid=account-failed] [data-testid=fc-what]", /not signed in any more/, "401: a failure card"],
+  ["e403", "[data-testid=account-failed] [data-testid=fc-what]", /did not allow/, "403: a failure card"],
+  ["e500", "[data-testid=account-failed] [data-testid=fc-what]", /could not read your account/, "500: a failure card"],
+  ["bad", "[data-testid=account-failed] [data-testid=fc-what]", /could not be understood/, "a 200 that is not JSON: a failure card"],
+  ["shape", "[data-testid=account-failed] [data-testid=fc-what]", /could not be understood/, "a 200 of the wrong shape: a failure card"],
+];
+for (const [v, expectSel, expectRe, label] of STATES) {
+  await stub(`/__acct/${v}`, "POST");
+  await A.go("/settings");
+  const seen = await A.waitFor(`!!document.querySelector(${JSON.stringify(expectSel)})`, 6000);
+  const t = seen ? await text(A, expectSel) : null;
+  ok(seen && expectRe.test(t || ""), `7: ${label}`);
+  const body = await A.ev(`document.querySelector('[data-testid=spanel]').innerText`);
+  ok(!/Someone Else|u-someone|select \*|10\.0\.0\.9|5432/.test(body) && (v === "impersonating" || !/Alice Lab/.test(body) || v === "ok"), `7: ${v}: no other person's name and no server text on the pane`);
+}
+await stub("/__acct/slow", "POST");
+await A.go("/settings");
+ok((await A.ev(`!!document.querySelector('[data-testid=account-loading]')`)) && (await A.waitFor(`!!document.querySelector('[data-testid=acct-who-value]')`, 8000)), "7: a slow answer (3 s) shows the loading line, then the person");
+await stub("/__acct/ok", "POST");
+
+// Privacy
+await A.go("/settings"); await section(A, "user-privacy");
+ok(await A.waitFor(`!!document.querySelector('[data-testid=privacy]')`), "7: Privacy defaults opens");
+await shot(A, "acctpriv-privacy-1440");
+const BX = await pin(A, "stance box", "[data-testid=stance-box]", { borderTopWidth: "1px", borderTopColor: LINE, borderTopLeftRadius: "10px", paddingTop: "14px", paddingRight: "16px", paddingBottom: "14px", paddingLeft: "16px", marginTop: "12px", marginBottom: "4px", backgroundColor: WHITE });
+await pin(A, "stance title", "[data-testid=stance-box] h3", { fontSize: "14px", fontWeight: "600", marginBottom: "6px", h: 20.3 });
+const LD = await pin(A, "stance lead", ".pbox-lead", { fontSize: "12px", color: MUTED, marginBottom: "10px" }); // one line in the canvas (1152 px column); the app's column is capped at 960, so it may wrap: the height is not pinned
+const GR = await pin(A, "cards grid", ".grid3", { columnGap: "12px" });
+await pin(A, "card", "[data-testid=stance-card-private]", { paddingTop: "10px", paddingRight: "12px", paddingBottom: "10px", paddingLeft: "12px", borderTopWidth: "1px", borderTopColor: HAIR, borderTopLeftRadius: "8px", backgroundColor: PANEL2 });
+await pin(A, "card chip Private", "[data-testid=stance-card-private] .tag", { ...TAG, ...PRIV });
+await pin(A, "card chip Shared", "[data-testid=stance-card-shared] .tag", { ...TAG, ...LOCALC });
+{ const { h: _h, ...tagNoH } = TAG; await pin(A, "card chip cloud (height not pinned: in the app's narrower card the long chip may wrap to a second line; the canvas's 259 px card holds it on one)", "[data-testid=stance-card-cloud] .tag", { ...tagNoH, ...CLOUDC }); }
+await pin(A, "card text", "[data-testid=stance-card-private] .cell-t", { fontSize: "13px", fontWeight: "400", color: FG });
+await pin(A, "table head cell", "[data-testid=stance-table] thead th", { fontFamily: MONO, fontSize: "10.5px", fontWeight: "500", letterSpacing: "0.63px", textTransform: "uppercase", color: MUTED, paddingTop: "8px", paddingRight: "10px", paddingBottom: "8px", paddingLeft: "10px" });
+await pin(A, "table where cell", "[data-testid=stance-table] tbody th", { fontFamily: SANS, fontSize: "13px", fontWeight: "500", color: FG, paddingTop: "8px", paddingLeft: "10px", textTransform: "none" });
+await pin(A, "table what-it-uses cell", "[data-testid=stance-table] tbody td", { fontSize: "13px", fontWeight: "400", color: FG, paddingTop: "8px", paddingLeft: "10px" }, 0);
+await pin(A, "table with-private cell", "[data-testid=stance-table] tbody td", { fontSize: "12px", color: MUTED, paddingTop: "8px" }, 1);
+await pin(A, "lock chip", "[data-testid=lock-chip]", { fontSize: "12px", fontWeight: "500", ...PRIV, borderTopLeftRadius: "6px", paddingTop: "5px", paddingRight: "9px", paddingBottom: "5px", paddingLeft: "9px", columnGap: "6px", h: 29.39 });
+const BLP = await measure(A, "[data-testid=pane-blurb]");
+ok(BX && BLP && Math.abs(BX.y - BLP.b - 12) <= 0.6, "fidelity: the stance box starts 12px under the blurb (canvas margin 12)");
+ok(LD && GR && Math.abs(GR.y - LD.b - 10) <= 0.6, "fidelity: the cards start 10px under the lead (canvas margin 10)");
+const TBL = await measure(A, "[data-testid=stance-table]");
+ok(GR && TBL && Math.abs(TBL.y - GR.b - 12) <= 0.6, "fidelity: the table starts 12px under the cards (canvas margin 12)");
+const LKB = await measure(A, "[data-testid=lock-chip]"), LKR = await measure(A, "[data-testid=locked-local]");
+ok(LKB && LKR && Math.abs(LKB.r - LKR.r) <= 1, "fidelity: the lock chip sits at the row's right edge (canvas)");
+const CC = await measure(A, "[data-testid=stance-card-cloud]"), CT = await measure(A, "[data-testid=stance-card-cloud] .tag");
+ok(CC && CT && CT.r <= CC.r + 0.5, "the longest chip (Can reach a cloud provider) stays inside its card");
+const EW = await measure(A, '[data-testid="stance-row-Embeddings and search"] th');
+ok(EW && EW.w >= 100 && EW.h <= 90, "the 'Embeddings and search' cell is not broken in the middle of a word (width " + (EW && Math.round(EW.w)) + ", height " + (EW && Math.round(EW.h)) + ")");
+await pin(A, "Your data button", "[data-testid=see-your-data]", { h: 30, fontSize: "12px", fontWeight: "500", paddingLeft: "10px", paddingRight: "10px", borderTopLeftRadius: "8px" });
+ok(JSON.stringify(await texts(A, "[data-testid=stance-table] tbody th")) === JSON.stringify(["Chat", "Research", "Podcasts", "Embeddings and search", "Insights"]), "7: the table's five rows, in the canvas's order");
+ok(JSON.stringify(await texts(A, "[data-testid=stance-box] .cell-h .tag")) === JSON.stringify(["Private", "Shared", "Can reach a cloud provider"]), "7: the three cards");
+ok(!(await A.ev(`!!document.querySelector('[data-testid=privacy] input, [data-testid=privacy] select, [data-testid=privacy] [role=switch]')`)), "7: Privacy has no control that could change anything");
+// the Saved chip in the pane head after a save
+await section(A, "user-research");
+ok(!(await text(A, "[data-testid=pane-saved]")), "7: the pane head's Saved chip is empty before a save");
+await A.ev(`document.querySelector('[data-testid="setting-refinery.brainstorm"] [data-testid=control]').click()`);
+ok(await A.waitFor(`document.querySelector('[data-testid=pane-saved]')?.textContent==='Saved'`), "7: the pane head says Saved after a row saved");
+await section(A, "user-privacy");
+ok(!(await text(A, "[data-testid=pane-saved]")), "7: ... and it goes with the pane");
+ok(!(await A.ev(`/Alice Lab/.test(document.title)`)), "7: the page title holds no name");
+ok((await A.ev(`localStorage.length + sessionStorage.length`)) === 0, "7: nothing of Account or Privacy is kept in the browser");
+// 400 px: nothing inside main overflows, with the largest fixture loaded (the 60-row pane is in the registry), on Account and Privacy
+await A.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
+for (const sec of ["user-account", "user-privacy"]) {
+  await A.go("/settings"); await section(A, sec);
+  await A.waitFor(`!!document.querySelector('[data-testid=acct-who-value], [data-testid=privacy]')`);
+  ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), `7: 400 px: nothing inside main overflows on ${sec}`);
+  await shot(A, `acctpriv-${sec}-400`);
+}
+await A.go("/settings"); await section(A, "user-research");
+ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), "7: 400 px: the 60-row pane still does not overflow under the new frame");
+await A.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+// the admin's list: the heading, its one-line note, Research limits first
+await setMode("admin");
+await D.scheme("light");
+await D.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await D.go("/settings");
+ok((await text(D, "[data-testid=admin-heading]")) === "Admin only", "7: the admin has the 'Admin only' heading");
+await pin(D, "admin heading", "[data-testid=admin-heading]", { fontFamily: MONO, fontSize: "11px", letterSpacing: "0.88px", paddingTop: "14px", paddingBottom: "6px", color: MUTED, h: 35.94 });
+await pin(D, "admin note", ".gh-note", { fontSize: "12px", color: MUTED, paddingTop: "0px", paddingBottom: "4px", paddingLeft: "10px" });
+ok(await D.waitFor(`document.querySelector('[data-testid=acct-who-value]')?.textContent==='Ada Admin · admin'`), "7: the admin's Account says admin");
+await setMode("alice");
+// ---- 7z. last, because the lab proxy holds the unanswered call open
+// never answers: the spinner ends (the page waits 15 s) with a failure card, and Try again recovers
+await stub("/__acct/hang", "POST");
+await A.go("/settings");
+ok(await A.ev(`!!document.querySelector('[data-testid=account-loading]')`), "7: a read that never answers shows the loading line");
+ok(await A.waitFor(`!!document.querySelector('[data-testid=account-failed]')`, 22000), "7: ... and it ends within 22 s with a failure card (no spinner for ever)");
+ok(/did not answer in time/.test((await text(A, "[data-testid=account-failed] [data-testid=fc-what]")) || ""), "7: the card says the server did not answer in time");
+await stub("/__acct/ok", "POST");
+// (the retry itself is proven in the unit suite; here the page is reloaded, because the lab proxy keeps the hung upstream call open)
+await A.go("/settings");
+ok(await A.waitFor(`!!document.querySelector('[data-testid=acct-who-value]')`, 8000), "7: after the server answers again, the pane reads the person");
+console.log(`7: ${pinned} visible properties pinned against the canvas`);
 
 console.log(fails ? `${fails} FAILED` : "all passed");
 process.exit(fails ? 1 : 0);

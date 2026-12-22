@@ -569,6 +569,7 @@ describe("the Settings section itself", () => {
     render(<App />);
     await screen.findByTestId("spanel");
     expect(screen.queryByTestId("appearance")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Start screen" })); // the screen opens on Account (rwr-set-account-privacy)
     await waitFor(() => expect(screen.getByTestId("section-title").textContent).toBe("Start screen"));
   });
 
@@ -694,7 +695,7 @@ describe("review 2: A (Workbench default across a person switch), B (nothing is 
     connect();
     const ui = (s: string) => <Settings subject={s} whoAnswered />;
     const { rerender } = render(ui("u-alice"));
-    const ap = await screen.findByTestId("appearance");
+    const ap = (fireEvent.click(await screen.findByRole("button", { name: "Appearance" })), await screen.findByTestId("appearance"));
     let go: () => void = () => {};
     const held = new Promise<void>((r) => { go = r; });
     hold = (m) => (m === "DELETE" && who === "u-alice" ? held : null);
@@ -756,7 +757,7 @@ describe("review 2: A (Workbench default across a person switch), B (nothing is 
   it("F1 wire count: three Enter keydowns in the same tick send ONE PUT and no error text (removing the busy guard turns this red)", async () => {
     connect();
     render(<Settings subject="u-alice" whoAnswered />);
-    const ap = await screen.findByTestId("appearance");
+    const ap = (fireEvent.click(await screen.findByRole("button", { name: "Appearance" })), await screen.findByTestId("appearance"));
     const box = within(ap).getByRole("textbox", { name: /name for this theme/i });
     fireEvent.change(box, { target: { value: "Dbl" } });
     fireEvent.keyDown(box, { key: "Enter" }); fireEvent.keyDown(box, { key: "Enter" }); fireEvent.keyDown(box, { key: "Enter" });

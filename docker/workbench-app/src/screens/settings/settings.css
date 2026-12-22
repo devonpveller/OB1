@@ -1,23 +1,70 @@
 /* Settings (rwr-settings-shell). Colour only through the tokens whose AA contrast pairs the app already tests. */
-.settings .stance h2, .settings .gh { margin: 0; font-size: 15px; font-weight: 600; }
-.settings .gh { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 12px 0 4px; }
-.settings .gh:first-child { margin-top: 0; }
-.settings .legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.settings .legend li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.settings .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--fg-2); background: var(--sunken); white-space: nowrap; }
-.settings .tag-only_you { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
-.settings .tag-on_server { background: var(--sunken); color: var(--fg-2); }
-.settings .tag-cloud, .settings .tag-admin_all, .settings .tag-none { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-text); }
-.settings .frame-s { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
+/* rwr-set-account-privacy: the frame as the canvas draws it (Settings.dc.html): a title row, the one-line "What the labels mean" strip, a 240 px list card and the pane card with its head */
+.settings .set-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.settings .set-title .meta { margin: 0; }
+.settings .legend-strip { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 8px 14px; }
+.settings .legend-strip .lg-h { font-weight: 600; color: var(--fg); }
+.settings .legend-strip .lg { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; }
+.settings .gh { margin: 0; padding: 14px 10px 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+.settings .gh:first-child { padding-top: 4px; }
+.settings .gh-note { padding: 0 10px 4px; font-size: 12px; }
+.settings .tag { display: inline-block; font-family: var(--font-mono); font-size: 11px; line-height: 1.45; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); background: transparent; white-space: nowrap; }
+.settings .tag-only_you { background: var(--priv-soft); border-color: var(--priv-line); color: var(--priv-fg); }
+.settings .tag-on_server { background: var(--teal-soft); border-color: var(--teal-line); color: var(--accent-strong); }
+.settings .tag-cloud { background: var(--cloud-soft); border-color: var(--cloud-line); color: var(--cloud-fg); }
+.settings .tag-admin_all { background: var(--sunken); border-color: var(--fg); color: var(--fg); }
+.settings .tag-none { background: transparent; color: var(--muted); }
+.settings .frame-s { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
+.settings .snav { padding: 10px; gap: 2px; }
 .settings .snav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.settings .snav button { width: 100%; text-align: left; border-color: transparent; background: transparent; padding: 6px 10px; }
-.settings .snav a { display: block; padding: 6px 10px; border-radius: 8px; color: var(--fg); text-decoration: none; }
-.settings .snav a:hover { background: var(--sunken); }
-.settings .snav button:hover { background: var(--sunken); }
-.settings .snav button[aria-current="page"] { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent); }
-.settings .spanel h2 { margin: 0; font-size: 17px; font-weight: 600; }
-.settings .srow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px); gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
-.settings .srow:first-of-type { border-top: 0; }
+.settings .snav button, .settings .snav a { display: flex; align-items: center; width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); font-size: 14px; line-height: 20px; text-align: left; text-decoration: none; box-sizing: border-box; }
+.settings .snav a:hover, .settings .snav button:hover { background: var(--sunken); }
+.settings .snav button[aria-current="page"] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.settings .spanel { padding: 0; gap: 0; }
+.settings .spanel h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.settings .pane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 16px 22px 10px; border-bottom: 1px solid var(--hair); }
+.settings .pane-tags { display: contents; }
+.settings .pane-saved { margin-left: auto; font-size: 12px; font-weight: 500; }
+.settings .pane-body { padding: 4px 22px 18px; min-width: 0; }
+.settings .pane-blurb { padding: 10px 0 4px; font-size: 12px; }
+.settings .btn.sm { height: 30px; padding: 0 10px; font-size: 12px; }
+.settings .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+
+/* Account and Privacy panes: the canvas's value text, note, stance box, cards, table and lock chip */
+.settings .acct-val { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+.settings .note { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--hair); border-radius: 8px; background: var(--panel-2); font-size: 13px; overflow-wrap: anywhere; }
+.settings .pbox { margin: 12px 0 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); min-width: 0; }
+.settings .pbox h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.settings .pbox-lead { margin: 0 0 10px; font-size: 12px; }
+.settings .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.settings .cell { padding: 10px 12px; border: 1px solid var(--hair); border-radius: 8px; background: var(--panel-2); min-width: 0; }
+.settings .cell-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 4px; }
+.settings .cell-t { font-size: 13px; overflow-wrap: anywhere; }
+.settings .tbl-wrap { margin-top: 12px; min-width: 0; overflow-x: auto; }
+.settings .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.settings .tbl th, .settings .tbl td { padding: 8px 10px; border-bottom: 1px solid var(--hair); vertical-align: middle; text-align: left; overflow-wrap: break-word; }
+.settings .tbl thead th { font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.settings .tbl .tbl-where { min-width: 9em; font-family: inherit; font-size: 13px; font-weight: 500; letter-spacing: normal; text-transform: none; color: var(--fg); }
+.settings .tbl td.meta { font-size: 12px; }
+.settings .plock { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid var(--priv-line); border-radius: 6px; background: var(--priv-soft); color: var(--priv-fg); font-size: 12px; font-weight: 500; }
+.settings .cell-h .tag { white-space: normal; overflow-wrap: anywhere; } /* the narrow cards of the app's 960 px column: a long chip wraps instead of leaving its card */
+@media (min-width: 761px) {
+  .settings .acct-row { align-items: center; } /* the canvas's .set row: grid, centred, the value or control at the right edge (.ctl is flex-end) */
+  .settings .acct-row .s-side { align-items: flex-end; text-align: right; }
+}
+@media (max-width: 760px) {
+  /* the stance table stacks: each row is a block, the column names come from data-label (the header row stays for assistive technology) */
+  .settings .tbl thead { position: absolute; width: 1px; height: 1px; white-space: nowrap; clip-path: inset(50%); }
+  .settings .tbl, .settings .tbl tbody, .settings .tbl tr, .settings .tbl th, .settings .tbl td { display: block; width: 100%; box-sizing: border-box; }
+  .settings .tbl tr { padding: 6px 0; border-bottom: 1px solid var(--hair); }
+  .settings .tbl th, .settings .tbl td { padding: 2px 10px; border-bottom: 0; }
+  .settings .tbl .tbl-where { min-width: 0; }
+  .settings .tbl td[data-label]::before { content: attr(data-label); display: block; font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  .settings .grid3 { grid-template-columns: minmax(0, 1fr); }
+  .settings .pane-body { padding: 4px 14px 14px; }
+  .settings .pane-head { padding: 14px 14px 10px; }
+}
+.settings .srow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); gap: 8px 16px; padding: 13px 0; border-bottom: 1px solid var(--hair); }
 .settings .s-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .settings .s-label { font-weight: 500; overflow-wrap: anywhere; }
 .settings .s-side { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
@@ -106,3 +153,4 @@
 .settings .cast-cell { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-width: 0; overflow-wrap: anywhere; }
 .settings .s-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .settings .fmt-cast { font-weight: 400; }
+.settings .set-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; } /* the canvas's main column gap (Settings.dc.html .main) */

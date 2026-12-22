@@ -35,6 +35,15 @@
   --plum: #7d3a72;
   --report-blue: #2a5fa0;
   --scrim: rgba(0, 0, 0, 0.45);
+  --hair: #ece9e1; /* the canvas's inner hairlines: rows, cells, table rules, pane head rule (Settings.dc.html) */
+  --priv-fg: #4b3f8f; /* the "Only you" chip and the Private lock (Settings.dc.html .t-priv) */
+  --priv-soft: #f3f1fb;
+  --priv-line: #c9c2e6;
+  --teal-soft: #eef7f6; /* the "Stays on this server" chip (.t-local) */
+  --teal-line: #9fc9c6;
+  --cloud-fg: #8a4b00; /* the "Sent to a cloud provider" chip (.t-cloud) */
+  --cloud-soft: #fbf4e8;
+  --cloud-line: #e3c28f;
   --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
   color-scheme: light;
@@ -72,6 +81,15 @@
     --plum: #c98bbd;
     --report-blue: #7fa8e0;
     --scrim: rgba(0, 0, 0, 0.6);
+  --hair: #263035;
+  --priv-fg: #cfc8f5;
+  --priv-soft: #232038;
+  --priv-line: #4a4478;
+  --teal-soft: #14292a;
+  --teal-line: #2f6663;
+  --cloud-fg: #f0c984;
+  --cloud-soft: #33270f;
+  --cloud-line: #6b4d17;
     color-scheme: dark;
   }
 }
@@ -107,5 +125,14 @@
   --plum: #c98bbd;
   --report-blue: #7fa8e0;
   --scrim: rgba(0, 0, 0, 0.6);
+  --hair: #263035;
+  --priv-fg: #cfc8f5;
+  --priv-soft: #232038;
+  --priv-line: #4a4478;
+  --teal-soft: #14292a;
+  --teal-line: #2f6663;
+  --cloud-fg: #f0c984;
+  --cloud-soft: #33270f;
+  --cloud-line: #6b4d17;
   color-scheme: dark;
 }
