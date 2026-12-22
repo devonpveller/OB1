@@ -465,11 +465,38 @@ await pin(D, "admin heading", "[data-testid=admin-heading]", { fontFamily: MONO,
 await pin(D, "admin note", ".gh-note", { fontSize: "12px", color: MUTED, paddingTop: "0px", paddingBottom: "4px", paddingLeft: "10px" });
 ok(await D.waitFor(`document.querySelector('[data-testid=acct-who-value]')?.textContent==='Ada Admin · admin'`), "7: the admin's Account says admin");
 await setMode("alice");
+// ---- 7y. axe and inner overflow on the Account states: the sign-in-off note, the failure cards, the "someone else" sentence, signed out, the loading line
+for (const sch of ["light", "dark"]) for (const w of [1440, 400]) {
+  await A.scheme(sch);
+  await A.send("Emulation.setDeviceMetricsOverride", { width: w, height: w === 400 ? 800 : 900, deviceScaleFactor: 1, mobile: false });
+  for (const [v, sel, label] of [["off", "[data-testid=acct-off-note]", "sign-in-off note"], ["header", "[data-testid=acct-off-note]", "header note"], ["out", "[data-testid=acct-who-value]", "signed out"], ["other", "[data-testid=account-moved]", "someone-else sentence"], ["e401", "[data-testid=account-failed]", "failure card 401"], ["e500", "[data-testid=account-failed]", "failure card 5xx"], ["shape", "[data-testid=account-failed]", "failure card unreadable"]]) {
+    await stub(`/__acct/${v}`, "POST");
+    await A.go("/settings");
+    await A.waitFor(`!!document.querySelector(${JSON.stringify(sel)})`, 6000);
+    await axe(A, `${sch} ${w}px Account: ${label}`);
+    ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), `${sch} ${w}px Account ${label}: nothing inside main overflows`);
+  }
+}
+await stub("/__acct/ok", "POST");
+await A.scheme("light");
+await A.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
 // ---- 7z. last, because the lab proxy holds the unanswered call open
 // never answers: the spinner ends (the page waits 15 s) with a failure card, and Try again recovers
 await stub("/__acct/hang", "POST");
 await A.go("/settings");
 ok(await A.ev(`!!document.querySelector('[data-testid=account-loading]')`), "7: a read that never answers shows the loading line");
+for (const sch of ["light", "dark"]) for (const w of [1440, 400]) {
+  await A.scheme(sch);
+  await A.send("Emulation.setDeviceMetricsOverride", { width: w, height: w === 400 ? 800 : 900, deviceScaleFactor: 1, mobile: false });
+  await A.go("/settings");
+  ok(await A.ev(`!!document.querySelector('[data-testid=account-loading]')`), `${sch} ${w}px: the loading line is on the page`);
+  await axe(A, `${sch} ${w}px Account: loading line`);
+  ok((await A.ev(overflow)) === "[]", `${sch} ${w}px Account loading line: nothing inside main overflows`);
+}
+await A.scheme("light");
+await A.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await A.go("/settings");
 ok(await A.waitFor(`!!document.querySelector('[data-testid=account-failed]')`, 22000), "7: ... and it ends within 22 s with a failure card (no spinner for ever)");
 ok(/did not answer in time/.test((await text(A, "[data-testid=account-failed] [data-testid=fc-what]")) || ""), "7: the card says the server did not answer in time");
 await stub("/__acct/ok", "POST");
