@@ -424,13 +424,18 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
   const docTrail = useRead(readDocTrail, tick);
   const reads = { sources, trail, mine, docs, ideas, docTrail };
   const failed = (Object.keys(reads) as (keyof typeof reads)[]).filter((k) => reads[k].state === "failed");
-  const loading = !ready || Object.values(reads).some((r) => r.state === "loading");
 
   // who erased each marker (the tombstone read), for the erased cards
   const trailData = trail.state === "ok" ? trail.data : null;
   const erasedKey = trailData ? [...new Set(trailData.filter((e) => e.kind === "erased" && e.tombstoneId).map((e) => e.tombstoneId!))].join(",") : "";
   const [facts, setFacts] = useState<Map<string, { byYou: boolean; mayLift: boolean } | "failed">>(new Map());
+  // the first "who erased it" answer: until it is in, My work's counts are not final, so the screen is still loading. Later refreshes keep
+  // the old facts on screen (no flicker, the open card and pane stay put) and swap in the new ones.
+  const [factsIn, setFactsIn] = useState(false);
+  const loading = !ready || Object.values(reads).some((r) => r.state === "loading") || (trailData !== null && !factsIn);
+  const trailIn = trailData !== null;
   useEffect(() => {
+    if (!trailIn) return; // no marker list yet: nothing to ask, and "no facts" is not an answer
     let live = true;
     (async () => {
       const m = new Map<string, { byYou: boolean; mayLift: boolean } | "failed">();
@@ -439,10 +444,10 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
         await Promise.all(erasedIds.slice(i, i + 8).map((id) => readTombstone(id).then((f) => { m.set(id, f); }, () => { m.set(id, "failed"); })));
         if (!live) return;
       }
-      if (live) setFacts(m);
+      if (live) { setFacts(m); setFactsIn(true); }
     })();
     return () => { live = false; };
-  }, [erasedKey, tick]);
+  }, [erasedKey, tick, trailIn]);
 
   const sourcesData = sources.state === "ok" ? sources.data : null, mineData = mine.state === "ok" ? mine.data : null;
   const docsData = docs.state === "ok" ? docs.data : null, ideasData = ideas.state === "ok" ? ideas.data : null, docTrailData = docTrail.state === "ok" ? docTrail.data : null;

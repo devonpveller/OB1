@@ -17,6 +17,7 @@ let SRC: any[], TRAIL: any[], ACTS: any[], DOCS: any[], IDEAS: any[], DTRAIL: an
 let calls: { method: string; url: string; body: any }[];
 let whoamiSub = "u-alice";
 let settingsPuts: any[];
+let tombDelayMs = 0; // slows the who-erased-it read, as a loaded host does
 
 // n sources: every 3rd may be erased (needs you), every 4th is alice's own action; n/6 documents; n/10 ideas; extra restored lines;
 // every 12th source has a run of cut connections (one Settled card each: ceil(n/12))
@@ -51,7 +52,7 @@ function stub() {
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user" });
     if (path === "/workbench/settings") return j({ admin: false, settings: [{ key: "library.timeline_span", value: "this_week", version: 1 }] });
     if (path === "/workbench/settings/library.timeline_span" && method === "PUT") { settingsPuts.push(body); return j({ version: 2 }); }
-    if (path === "/workbench/contract/tombstones/t1") return j({ id: "t1", lifted_at: null, may_lift: true, erased_by_you: true });
+    if (path === "/workbench/contract/tombstones/t1") { if (tombDelayMs) await new Promise((r) => setTimeout(r, tombDelayMs)); return j({ id: "t1", lifted_at: null, may_lift: true, erased_by_you: true }); }
     if (path === "/workbench/contract/cleanup/sources") return j({ sources: SRC, total: SRC.length });
     if (path === "/workbench/contract/trail") return j({ entries: TRAIL, leads: [] });
     if (path === "/workbench/contract/cleanup/actions") return j({ actions: ACTS });
@@ -80,7 +81,7 @@ const open = async (scope: "all" | "mine" = "all") => {
 const posts = () => calls.filter((c) => c.method === "POST");
 
 beforeEach(() => { cleanup(); clearRequestLog(); resetState(); build(7); stub(); });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); tombDelayMs = 0; });
 
 describe("the lane counts, the 'N shown' line and the number of cards equal the data, at every size", () => {
   for (const [n, extra] of [[0, 0], [1, 0], [7, 5], [12, 12], [60, 40], [300, 200]] as const) {
@@ -126,7 +127,15 @@ describe("lanes, the pane beside the list, scope", () => {
     expect(laneN("needs") + laneN("under") + laneN("settled")).toBe(w.mine);
     fireEvent.click(screen.getByTestId("scope-all"));
     expect(laneN("needs") + laneN("under") + laneN("settled")).toBe(w.total);
+    expect(Number(screen.getByTestId("scope-all-n").textContent)).toBe(w.total);
+    expect(Number(screen.getByTestId("scope-mine-n").textContent)).toBe(w.mine);
     expect(screen.getByTestId("scope-all").getAttribute("aria-checked")).toBe("true");
+  });
+  it("My work counts are final the moment the screen stops loading, even when the who-erased-it read is slow", async () => {
+    const w = build(7); stub(); tombDelayMs = 150;
+    await open("mine");
+    expect(laneN("needs") + laneN("under") + laneN("settled")).toBe(w.mine); // read at once: no waitFor
+    expect(Number(screen.getByTestId("scope-mine-n").textContent)).toBe(w.mine);
   });
   it("in My work, 'N other changes don't touch your work' shows them on request", async () => {
     await open("mine");
