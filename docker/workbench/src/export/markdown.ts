@@ -492,11 +492,42 @@ export function markdownOffence(md: string): string | null {
   // A fenced div is pandoc's own reference list (citeproc's `#refs` and `.csl-entry` divs, the MD
   // writer keeps fenced_divs on so that a note's `:::` text is escaped): an opening fence may carry
   // only ids, classes and the CSL spacing keys; anything else is an attribute a reader would apply.
-  const lines = md.split("\n");
+  //
+  // rw-md-fence-linebreaks: the lines are cut where the READERS cut them, and a line is tested whole.
+  // The pass used to split on LF and test with a pattern ending in `(.*)$`, but `.` does not match CR,
+  // U+2028 or U+2029, so a fence line holding one (and every line of a CRLF file) was never reported.
+  // Two readers, two views (measured with pandoc 3.11):
+  //   - CommonMark, and the parser here: a line ends at LF, CR or CRLF and nothing else (U+2028, U+2029,
+  //     U+0085, form feed and vertical tab stay inside the line). These lines carry the parser's line
+  //     numbers, which is how a fence inside a code block is skipped (codeLines).
+  //   - pandoc: CRLF is one break and a lone CR is DELETED, so `:` CR `:: {onclick=..}` is a fence for
+  //     it, and so is `:::` CR `{onclick=..}`. A pandoc line is the parser's lines joined across each
+  //     lone CR; it is skipped only when every parser line it holds is code.
+  // The rest of a fence line is `[^]*`: whatever it holds is judged by inertDivAttributes.
+  const lines: string[] = [], seps: string[] = [];
+  md.split(/(\r\n|\r|\n)/).forEach((x, i) => (i % 2 ? seps.push(x) : lines.push(x)));
+  const fenceOffence = (line: string): string | null => {
+    const m = /^[\s\u0085]{0,3}:{3,}([^]*)$/.exec(line);
+    return m && !inertDivAttributes(m[1]) ? `a fenced div '${line.slice(0, 60)}'` : null;
+  };
+  let joined = "", parts = 0, allCode = true;
   for (let l = 0; l < lines.length; l++) {
-    if (codeLines.has(l + 1)) continue;
-    const m = /^\s{0,3}:{3,}(.*)$/.exec(lines[l]);
-    if (m && !inertDivAttributes(m[1])) return `a fenced div '${lines[l].slice(0, 60)}'`;
+    const code = codeLines.has(l + 1);
+    if (!code) {
+      const f = fenceOffence(lines[l]);
+      if (f) return f;
+    }
+    joined += lines[l];
+    parts++;
+    allCode = allCode && code;
+    if (seps[l] === "\r") continue; // pandoc deletes this CR: the next line continues this one
+    if (parts > 1 && !allCode) {
+      const f = fenceOffence(joined);
+      if (f) return f;
+    }
+    joined = "";
+    parts = 0;
+    allCode = true;
   }
   return null;
 }
