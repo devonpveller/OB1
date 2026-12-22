@@ -13,8 +13,8 @@ export type Tag = "only_you" | "on_server" | "cloud" | "admin_all";
 export const LEGEND: { tag: Tag; label: string; means: string; short: string }[] = [
   // `means` is the long sentence (screen readers, the title of a chip); `short` is the canvas strip's phrase, true of this system (rwr-set-account-privacy):
   // an admin can act as a person only after giving a reason, on the record (routes/auth.ts), so "not even an admin" would not be true.
-  { tag: "only_you", label: "Only you", means: "Kept with your account. No other person is shown it; an admin sees it only when acting as you, with a reason, on the record.", short: "kept for you; an admin sees it only when acting as you, on the record" },
-  { tag: "on_server", label: "Stays on this server", means: "A service on this server reads it on your behalf. It does not leave the server.", short: "processed here, never sent out" },
+  { tag: "only_you", label: "Only you", means: "Kept with your account. With workbench sign-in on, other people are not shown it; an admin sees it only when acting as you, with a reason, on the record.", short: "kept with your account; with sign-in on, others are not shown it, except an admin acting as you, on the record" },
+  { tag: "on_server", label: "Stays on this server", means: "A service on this server reads it on your behalf.", short: "read for you by a service on this server" },
   { tag: "cloud", label: "Sent to a cloud provider", means: "The value leaves this server for a cloud provider. No setting carries this tag yet.", short: "the value goes to a cloud provider (no setting does yet)" },
   { tag: "admin_all", label: "Admin", means: "One value for everybody. Only an admin sees and changes it here.", short: "changes it for everyone" },
 ];
@@ -115,8 +115,8 @@ const BLURB: Record<string, string> = {
   [PRIVACY_ID]: "What happens to anything personal.",
   "user-research": "How your research runs start. You can change any of these on a single run. The limits every run obeys are admin settings.",
   "user-library": "Recently viewed is the row of things you just looked at in the Library: temporary, not the same as Saved. (The trail is something else: the history of changes, in What’s shifting.)",
-  [ATTENTION_ID]: "Off until you switch it on. It counts your activity per topic: counts and minutes only. It is private to you, stays on this server and no model reads it.",
-  "user-digest": "Your radios, episodes and discussions. Voices are made on this server. Who speaks, how they think and how they sound live in Cast and voices.",
+  [ATTENTION_ID]: "Off until you switch it on. It counts your activity per topic: counts and minutes only. It is private to you, and no model reads it.",
+  "user-digest": "Your radios, episodes and discussions. Who speaks, how they think and how they sound live in Cast and voices.",
   "user-ui": "How the workbench looks for you. The screens themselves have a fixed layout.",
   "user-notify": "The kinds of thing that can get your attention. Most kinds can be switched on or off in the workbench; one says it is always on.",
   "admin-research": "Presets inside fixed ranges, for every user. Each choice sets several limits together. Every change is recorded in a log.",
@@ -130,6 +130,7 @@ export function paneTags(entry: Pick<NavEntry, "kind"> | null, keys: Setting[], 
   const out = LEGEND.map((l) => l.tag).filter((t) => seen.has(t));
   return out.length ? out : tier === "admin" ? ["admin_all"] : [];
 }
+export const BLURBS: Readonly<Record<string, string>> = BLURB;
 export const blurbOf = (id: string): string | null => BLURB[id] ?? null;
 
 export type Section = { id: string; tier: "user" | "admin"; section: string; title: string; keys: Setting[] };

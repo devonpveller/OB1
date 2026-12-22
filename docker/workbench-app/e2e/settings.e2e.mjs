@@ -6,19 +6,28 @@ import { readFileSync } from "node:fs";
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
 let fails = 0;
-const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
+// rwr-set-account-privacy: nothing in this lab may hang silently. Every CDP call and every call to the stub has its own time limit; a watchdog ends the run
+// (exit 3) with the last step it finished when no step has finished for STALL_MS; an uncaught error says what it was (exit 4). The tester's run once stopped
+// after "the card says the server did not answer in time" with no output: an await with no limit (a CDP reply that never came, or a fetch to the stub) is the
+// only way this driver can stop without a word, and each of those now has a limit.
+const STALL_MS = 120000, CDP_MS = 30000, STUB_MS = 15000;
+let lastStep = "(start)", lastAt = Date.now();
+const ok = (c, m) => { lastStep = m; lastAt = Date.now(); console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
+setInterval(() => { if (Date.now() - lastAt > STALL_MS) { console.log(`FAIL STALLED: no step finished for ${STALL_MS / 1000} s; the last was: ${lastStep}`); process.exit(3); } }, 5000).unref();
+for (const ev of ["uncaughtException", "unhandledRejection"]) process.on(ev, (e) => { console.log(`FAIL ${ev} after "${lastStep}": ${e && e.message ? e.message : e}`); process.exit(4); });
+const withLimit = (p, ms, what) => Promise.race([p, new Promise((_r, rej) => setTimeout(() => rej(new Error(`${what} did not answer in ${ms / 1000} s`)), ms).unref())]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const AXE = readFileSync("/axe/axe.min.js", "utf8");
 
 // One browser TAB with its own event log. A second tab is "another browser": the lab clears its storage for the origin first
 // and the test checks the page holds nothing, so what it shows can only have come from the account.
 async function client() {
-  const tgt = await (await fetch(`http://${CH}:9222/json/new?about:blank`, { method: "PUT" })).json();
+  const tgt = await (await fetch(`http://${CH}:9222/json/new?about:blank`, { method: "PUT", signal: AbortSignal.timeout(STUB_MS) })).json();
   const ws = new WebSocket(tgt.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+/, `ws://${CH}:9222`));
   await new Promise((r) => (ws.onopen = r));
   let id = 0; const waiting = new Map(); const events = [];
   ws.onmessage = (e) => { const d = JSON.parse(e.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } else events.push(d); };
-  const send = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  const send = (method, params = {}) => withLimit(new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); }), CDP_MS, `Chrome (${method})`);
   const ev = async (x) => { const r = await send("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true }); return r.result?.result?.value; };
   for (const m of ["Network.enable", "Page.enable", "Log.enable", "Runtime.enable"]) await send(m);
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -49,7 +58,7 @@ async function client() {
   const waitFor = async (expr, ms = 4000) => { for (let t = 0; t < ms; t += 100) { if (await ev(expr)) return true; await sleep(100); } return false; };
   return { send, ev, key, go, reqs, problems, scheme, type, waitFor };
 }
-const stub = async (p, method = "GET") => (await fetch(`http://stub:9000${p}`, { method })).json();
+const stub = async (p, method = "GET") => (await fetch(`http://stub:9000${p}`, { method, signal: AbortSignal.timeout(STUB_MS) })).json();
 const setMode = (m) => stub(`/__mode/${m}`, "POST");
 
 async function axe(c, label) {
@@ -408,7 +417,6 @@ ok(await A.waitFor(`!!document.querySelector('[data-testid=privacy]')`), "7: Pri
 await shot(A, "acctpriv-privacy-1440");
 const BX = await pin(A, "stance box", "[data-testid=stance-box]", { borderTopWidth: "1px", borderTopColor: LINE, borderTopLeftRadius: "10px", paddingTop: "14px", paddingRight: "16px", paddingBottom: "14px", paddingLeft: "16px", marginTop: "12px", marginBottom: "4px", backgroundColor: WHITE });
 await pin(A, "stance title", "[data-testid=stance-box] h3", { fontSize: "14px", fontWeight: "600", marginBottom: "6px", h: 20.3 });
-const LD = await pin(A, "stance lead", ".pbox-lead", { fontSize: "12px", color: MUTED, marginBottom: "10px" }); // one line in the canvas (1152 px column); the app's column is capped at 960, so it may wrap: the height is not pinned
 const GR = await pin(A, "cards grid", ".grid3", { columnGap: "12px" });
 await pin(A, "card", "[data-testid=stance-card-private]", { paddingTop: "10px", paddingRight: "12px", paddingBottom: "10px", paddingLeft: "12px", borderTopWidth: "1px", borderTopColor: HAIR, borderTopLeftRadius: "8px", backgroundColor: PANEL2 });
 await pin(A, "card chip Private", "[data-testid=stance-card-private] .tag", { ...TAG, ...PRIV });
@@ -422,15 +430,15 @@ await pin(A, "table with-private cell", "[data-testid=stance-table] tbody td", {
 await pin(A, "lock chip", "[data-testid=lock-chip]", { fontSize: "12px", fontWeight: "500", ...PRIV, borderTopLeftRadius: "6px", paddingTop: "5px", paddingRight: "9px", paddingBottom: "5px", paddingLeft: "9px", columnGap: "6px", h: 29.39 });
 const BLP = await measure(A, "[data-testid=pane-blurb]");
 ok(BX && BLP && Math.abs(BX.y - BLP.b - 12) <= 0.6, "fidelity: the stance box starts 12px under the blurb (canvas margin 12)");
-ok(LD && GR && Math.abs(GR.y - LD.b - 10) <= 0.6, "fidelity: the cards start 10px under the lead (canvas margin 10)");
+ok(!(await A.ev(`!!document.querySelector('.pbox-lead')`)), "the stance has no lead sentence ('Everything runs on this server' is not true; the canvas's lead is left out)");
 const TBL = await measure(A, "[data-testid=stance-table]");
 ok(GR && TBL && Math.abs(TBL.y - GR.b - 12) <= 0.6, "fidelity: the table starts 12px under the cards (canvas margin 12)");
 const LKB = await measure(A, "[data-testid=lock-chip]"), LKR = await measure(A, "[data-testid=locked-local]");
 ok(LKB && LKR && Math.abs(LKB.r - LKR.r) <= 1, "fidelity: the lock chip sits at the row's right edge (canvas)");
 const CC = await measure(A, "[data-testid=stance-card-cloud]"), CT = await measure(A, "[data-testid=stance-card-cloud] .tag");
 ok(CC && CT && CT.r <= CC.r + 0.5, "the longest chip (Can reach a cloud provider) stays inside its card");
-const EW = await measure(A, '[data-testid="stance-row-Embeddings and search"] th');
-ok(EW && EW.w >= 100 && EW.h <= 90, "the 'Embeddings and search' cell is not broken in the middle of a word (width " + (EW && Math.round(EW.w)) + ", height " + (EW && Math.round(EW.h)) + ")");
+const EW = JSON.parse(await A.ev(`(()=>{const th=document.querySelector('[data-testid="stance-row-Embeddings and search"] th');const r=document.createRange();r.selectNodeContents(th);const tops=new Set([...r.getClientRects()].map((q)=>Math.round(q.top)));return JSON.stringify({w:th.getBoundingClientRect().width,lines:tops.size})})()`));
+ok(EW.w >= 100 && EW.lines <= 3, "the 'Embeddings and search' cell is not broken in the middle of a word (width " + Math.round(EW.w) + ", " + EW.lines + " lines of text; 'Embeddings' alone is wider than 70 px)");
 await pin(A, "Your data button", "[data-testid=see-your-data]", { h: 30, fontSize: "12px", fontWeight: "500", paddingLeft: "10px", paddingRight: "10px", borderTopLeftRadius: "8px" });
 ok(JSON.stringify(await texts(A, "[data-testid=stance-table] tbody th")) === JSON.stringify(["Chat", "Research", "Podcasts", "Embeddings and search", "Insights"]), "7: the table's five rows, in the canvas's order");
 ok(JSON.stringify(await texts(A, "[data-testid=stance-box] .cell-h .tag")) === JSON.stringify(["Private", "Shared", "Can reach a cloud provider"]), "7: the three cards");
@@ -499,8 +507,8 @@ await A.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, d
 await A.go("/settings");
 ok(await A.waitFor(`!!document.querySelector('[data-testid=account-failed]')`, 22000), "7: ... and it ends within 22 s with a failure card (no spinner for ever)");
 ok(/did not answer in time/.test((await text(A, "[data-testid=account-failed] [data-testid=fc-what]")) || ""), "7: the card says the server did not answer in time");
-await stub("/__acct/ok", "POST");
-// (the retry itself is proven in the unit suite; here the page is reloaded, because the lab proxy keeps the hung upstream call open)
+await A.send("Page.navigate", { url: "about:blank" }); // leave the page: its unanswered call is cancelled
+await stub("/__acct/ok", "POST"); // the stub also answers every call it was holding with a 503
 await A.go("/settings");
 ok(await A.waitFor(`!!document.querySelector('[data-testid=acct-who-value]')`, 8000), "7: after the server answers again, the pane reads the person");
 console.log(`7: ${pinned} visible properties pinned against the canvas`);

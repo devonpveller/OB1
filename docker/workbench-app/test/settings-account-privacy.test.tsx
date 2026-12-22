@@ -6,7 +6,8 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { Settings } from "../src/screens/settings/Settings";
-import { yoursNav, sectionsOf, rankOf, paneTags, blurbOf, ACCOUNT_ID, PRIVACY_ID, type Setting } from "../src/screens/settings/settings-data";
+import { Privacy } from "../src/screens/settings/Privacy";
+import { yoursNav, sectionsOf, rankOf, paneTags, blurbOf, BLURBS, ACCOUNT_ID, PRIVACY_ID, type Setting } from "../src/screens/settings/settings-data";
 import { parseMe, setAccountTimeout } from "../src/screens/settings/account-data";
 import { Account, ACCOUNT_MOVED, ACCOUNT_UNKNOWN, SIGN_IN_OFF_NOTE, HEADER_NOTE, SESSIONS_NOTE } from "../src/screens/settings/Account";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
@@ -156,8 +157,11 @@ describe("the strip and the pane head", () => {
     expect(within(strip).getByText("What the labels mean")).toBeTruthy();
     expect(Array.from(strip.querySelectorAll(".tag")).map((t) => t.textContent)).toEqual(["Only you", "Stays on this server", "Sent to a cloud provider", "Admin"]);
     expect(strip.textContent).not.toMatch(/not even an admin/i);
-    expect(screen.getByTestId("legend-only_you").textContent).toMatch(/an admin sees it only when acting as you, on the record/);
-    expect(screen.getByTestId("legend-admin_all").textContent).toMatch(/changes it for everyone/);
+    // the exact words of every phrase of the strip (a changed or added word is red)
+    expect(screen.getByTestId("legend-only_you").textContent).toBe("Only youkept with your account; with sign-in on, others are not shown it, except an admin acting as you, on the record");
+    expect(screen.getByTestId("legend-on_server").textContent).toBe("Stays on this serverread for you by a service on this server");
+    expect(screen.getByTestId("legend-cloud").textContent).toBe("Sent to a cloud providerthe value goes to a cloud provider (no setting does yet)");
+    expect(screen.getByTestId("legend-admin_all").textContent).toBe("Adminchanges it for everyone");
   });
   it("each pane has its title, tag chips from its own rows, and a one-line blurb; the 'Saved' chip appears after a save and goes with the pane", async () => {
     await open();
@@ -176,6 +180,19 @@ describe("the strip and the pane head", () => {
     // ... and it does not come back when the person returns to the pane (a stale "Saved" would say a save that is long past)
     fireEvent.click(screen.getByRole("button", { name: "Research defaults" }));
     expect(screen.getByTestId("pane-saved").textContent).toBe("");
+  });
+  it("EXACT WORDS of every pane blurb", () => {
+    expect(BLURBS).toEqual({
+      "user-account": "Who you are to the workbench. When sign-in is on, it is through your Authentik account.",
+      "user-privacy": "What happens to anything personal.",
+      "user-research": "How your research runs start. You can change any of these on a single run. The limits every run obeys are admin settings.",
+      "user-library": "Recently viewed is the row of things you just looked at in the Library: temporary, not the same as Saved. (The trail is something else: the history of changes, in What’s shifting.)",
+      "user-attention-tracking": "Off until you switch it on. It counts your activity per topic: counts and minutes only. It is private to you, and no model reads it.",
+      "user-digest": "Your radios, episodes and discussions. Who speaks, how they think and how they sound live in Cast and voices.",
+      "user-ui": "How the workbench looks for you. The screens themselves have a fixed layout.",
+      "user-notify": "The kinds of thing that can get your attention. Most kinds can be switched on or off in the workbench; one says it is always on.",
+      "admin-research": "Presets inside fixed ranges, for every user. Each choice sets several limits together. Every change is recorded in a log.",
+    });
   });
   it("paneTags: derived from the rows (the legend's order), 'Only you' for Account and Privacy, an admin pane without a tagged row says Admin", () => {
     expect(paneTags({ kind: "account" }, [], "user")).toEqual(["only_you"]);
@@ -282,6 +299,18 @@ describe("Account and sign-in", () => {
     expect(screen.getByTestId("acct-who-value").textContent).toBe("Bob Builder · user");
     expect(document.body.textContent).not.toMatch(/Alice Lab/);
   });
+  it("the Account read drops an answer that lands after the state epoch moved (the subject did not change yet): no name is shown", async () => {
+    let release: (r: Response) => void = () => {};
+    const gate = new Promise<Response>((r) => { release = r; });
+    meImpl = () => gate;
+    let n = 0;
+    render(<Account subject="u-alice" epoch={() => n} />);
+    n = 1; // another sign-in reset the page's account state while the read was out
+    await act(async () => { release(json(meBody())); });
+    await settle();
+    expect(screen.queryByTestId("acct-who-value")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Alice Lab/);
+  });
   it("a person change after the answer: the name of the earlier person is gone at once (no second of the old name)", async () => {
     const view = await open();
     await screen.findByTestId("acct-who-value");
@@ -352,6 +381,37 @@ describe("Account: reads that fail, or never answer", () => {
 
 describe("Privacy defaults", () => {
   const goPrivacy = async () => { await open(); fireEvent.click(screen.getByRole("button", { name: "Privacy defaults" })); await screen.findByTestId("privacy"); };
+  const signIn = async (v: string) => { await waitFor(() => expect(screen.getByTestId("privacy").getAttribute("data-signin")).toBe(v)); };
+  // THE EXACT WORDS, copied here on purpose: a sentence changed in privacy-data.ts without this file (and the findings table) is a red test.
+  const YOURS = "Items that are yours: your documents, what you bring in from your own accounts, and research you run privately.";
+  const WORDS = {
+    on: {
+      "stance-card-private": YOURS + " Other signed-in people are not shown them. An admin can act as you after giving a reason, and each request made that way is logged.",
+      "embed-priv": "With sign-in on, searches over your own items are scoped to you.",
+    },
+    off: {
+      "stance-card-private": YOURS + " Workbench sign-in is off, so everyone who reaches the workbench is treated as the same person: nothing here is kept apart by person.",
+      "embed-priv": "Sign-in is off, so searches are not scoped by person.",
+    },
+    unknown: {
+      "stance-card-private": YOURS + " Whether other people are shown them depends on sign-in, and whether it is on could not be read here.",
+      "embed-priv": "Whether searches are scoped to you depends on sign-in, which could not be read here.",
+    },
+  } as const;
+  const FIXED = {
+    "stance-card-shared": "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the claims in the Library. Research you run privately is not part of it.",
+    "stance-card-cloud": "Items marked for the cloud can be read by cloud tools such as Claude Code and ChatGPT through the cloud gateway, which puts that filter on every read. A second gateway gives Claude Code sessions agent memory. The models this workbench itself uses are reached through the gateway on this server, which has no route to the internet.",
+  } as const;
+  const ROWS: Record<string, [string, string]> = {
+    Chat: ["A model reached through the gateway on this server; the chat refuses any other address.", "Private text in a room goes only to that address."],
+    Research: ["Models on this server for planning and writing. Web searches go through the private search gateway; pages are fetched through the VPN proxy, as shipped.", "Text you select and send with Research this is queued as the question, and its first words can become web searches. A question from an idea is de-personalised first; when that cannot be done, the idea is researched as a private run."],
+    Podcasts: ["Scripts are written by models reached through the gateway on this server.", "Not stated here."],
+    "Embeddings and search": ["Embeddings come from the embedding model reached through the gateway on this server.", ""],
+    Insights: ["Computed from your activity counts.", "No code that calls a model reads those counts; a test scans all of OB1 for it."],
+  };
+  const WIRED = "The models this workbench uses are reached through the gateway on this server, which has no route to the internet. This is how the stack is wired, not a setting you can change.";
+  const YOUR_DATA = "Your data lists the kinds of thing an export holds and your past exports, and lets you make a copy. It does not list each item, and it is not everything of yours yet.";
+
   it("the stance: the title, three cards (Private, Shared, Can reach a cloud provider) and the table with five rows", async () => {
     await goPrivacy();
     expect(screen.getByRole("heading", { name: "Our privacy stance: local first" })).toBeTruthy();
@@ -359,41 +419,94 @@ describe("Privacy defaults", () => {
     expect(cards.map((c) => c.querySelector(".tag")!.textContent)).toEqual(["Private", "Shared", "Can reach a cloud provider"]);
     const t = screen.getByTestId("stance-table");
     expect(Array.from(t.querySelectorAll("thead th")).map((h) => h.textContent)).toEqual(["Where", "What it uses", "With private items"]);
-    expect(Array.from(t.querySelectorAll("tbody th")).map((h) => h.textContent)).toEqual(["Chat", "Research", "Podcasts", "Embeddings and search", "Insights"]);
+    expect(Array.from(t.querySelectorAll("tbody th")).map((h) => h.textContent)).toEqual(Object.keys(ROWS));
   });
-  it("says what is true of this system: an admin can act as you only with a reason, on the record; nothing here claims 'only you, not even an admin'", async () => {
+  it("EXACT WORDS with sign-in on: every sentence of the pane is exactly this (a changed, added or dropped word is red)", async () => {
     await goPrivacy();
-    const text = screen.getByTestId("stance-box").textContent!;
-    expect(text).toMatch(/An admin can act as you only after giving a reason, and every request made that way is logged/);
-    expect(text).not.toMatch(/not even an admin|nobody else can see/i);
-    expect(text).toMatch(/Nothing in this workbench sends anything to a cloud model/);
-    expect(text).not.toMatch(/your chat model|your research model|your podcast model|cloud one for that task/i); // there are no per-person model choices yet
+    await signIn("on");
+    for (const [id, t] of Object.entries({ ...FIXED, "stance-card-private": WORDS.on["stance-card-private"] })) expect(screen.getByTestId(id).querySelector(".cell-t")!.textContent, id).toBe(t);
+    for (const [where, [uses, priv]] of Object.entries(ROWS)) {
+      const cells = screen.getByTestId("stance-row-" + where).querySelectorAll("td");
+      expect(cells[0].textContent, where + " uses").toBe(uses);
+      expect(cells[1].textContent, where + " private").toBe(where === "Embeddings and search" ? WORDS.on["embed-priv"] : priv);
+    }
+    expect(screen.getByTestId("locked-local").querySelector(".meta")!.textContent).toBe(WIRED);
+    expect(screen.getByTestId("locked-local").querySelector(".s-label")!.textContent).toBe("The models are behind the gateway on this server");
+    expect(screen.getByTestId("lock-chip").textContent!.trim()).toBe("Not a setting");
+    expect(screen.getByTestId("private-items").querySelector(".meta")!.textContent).toBe(YOUR_DATA);
+    expect(screen.getByTestId("see-your-data").textContent).toBe("Open Your data");
+    // the pane holds nothing else: its whole text is the title, the three cards' tags and texts, the table, and the two rows
+    expect(screen.getByTestId("privacy").querySelectorAll("p").length).toBe(2);
   });
-  it("'Private knowledge is only processed by local models' is shown locked: no control, no switch, a lock chip that says it cannot be turned off", async () => {
+  it("sign-in OFF: the sentences that need sign-in change, as the Account pane does (no 'only you', no act-as, no 'scoped to you')", async () => {
+    meImpl = () => json(meBody("default", { name: "Operator" }));
+    await goPrivacy();
+    await signIn("off");
+    expect(screen.getByTestId("stance-card-private").querySelector(".cell-t")!.textContent).toBe(WORDS.off["stance-card-private"]);
+    expect(screen.getByTestId("stance-row-Embeddings and search").querySelectorAll("td")[1].textContent).toBe(WORDS.off["embed-priv"]);
+    expect(screen.getByTestId("privacy").textContent).not.toMatch(/act as you|not shown them|scoped to you/);
+  });
+  it("sign-in UNKNOWN (the read fails): the same sentences say it could not be read, and promise nothing", async () => {
+    meImpl = () => json({ error: "boom" }, 500);
+    await goPrivacy();
+    await signIn("unknown");
+    expect(screen.getByTestId("stance-card-private").querySelector(".cell-t")!.textContent).toBe(WORDS.unknown["stance-card-private"]);
+    expect(screen.getByTestId("stance-row-Embeddings and search").querySelectorAll("td")[1].textContent).toBe(WORDS.unknown["embed-priv"]);
+  });
+  it("while the sign-in read is out the sentences that depend on it say they are checking (never a guess)", async () => {
+    meImpl = () => new Promise<Response>(() => {});
+    await goPrivacy();
+    expect(screen.getByTestId("privacy").getAttribute("data-signin")).toBe("loading");
+    expect(screen.getByTestId("stance-card-private").querySelector(".cell-t")!.textContent).toBe("Checking whether sign-in is on...");
+    expect(screen.getByTestId("stance-card-shared").querySelector(".cell-t")!.textContent).toBe(FIXED["stance-card-shared"]);
+  });
+  it("the Privacy pane's own sign-in read drops an earlier person's or an earlier read's late answer (the epoch and the turn)", async () => {
+    let release: (r: Response) => void = () => {};
+    const gate = new Promise<Response>((r) => { release = r; });
+    meImpl = () => gate;
+    let n = 0;
+    render(<Privacy subject="u-alice" epoch={() => n} />);
+    n = 1; // the person's state epoch moved while the read was out
+    await act(async () => { release(json(meBody("default", { name: "Operator" }))); });
+    await settle();
+    expect(screen.getByTestId("privacy").getAttribute("data-signin")).toBe("loading"); // the late answer set nothing
+  });
+  it("an earlier read's late answer is dropped when a newer read has answered (another person, rendered alone)", async () => {
+    let release: (r: Response) => void = () => {};
+    const gate = new Promise<Response>((r) => { release = r; });
+    let calls = 0;
+    meImpl = () => { calls++; return calls === 1 ? gate : json(authMe("default", { sub: "u-bob", name: "Bob", kind: "default" }, null)); };
+    const epoch = () => 0;
+    const view = render(<Privacy subject="u-alice" epoch={epoch} />);
+    view.rerender(<Privacy subject="u-bob" epoch={epoch} />);
+    await waitFor(() => expect(screen.getByTestId("privacy").getAttribute("data-signin")).toBe("off"));
+    await act(async () => { release(json(meBody("forward-auth"))); }); // alice's read answers last, "on"
+    await settle();
+    expect(screen.getByTestId("privacy").getAttribute("data-signin")).toBe("off");
+  });
+  it("is the stance of THIS screen only: no lead, no absolute, nothing about 'everything runs here' or counts", async () => {
+    await goPrivacy();
+    await signIn("on");
+    const text = screen.getByTestId("privacy").textContent!;
+    expect(text).not.toMatch(/Everything runs|never leave|only you|always|not even|\d+ claims|New personal items|Keep my private notes/i);
+  });
+  it("'Private knowledge' is a statement, not a control: no input, button or switch; the chip says it is not a setting; clicking sends nothing", async () => {
     await goPrivacy();
     const row = screen.getByTestId("locked-local");
     expect(row.querySelector("input, select, button, [role=switch], [role=checkbox]")).toBeNull();
-    expect(within(row).getByTestId("lock-chip").textContent).toMatch(/Always · can’t be turned off/);
     fireEvent.click(within(row).getByTestId("lock-chip"));
     expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
-    expect(within(screen.getByTestId("locked-question")).getByTestId("lock-chip").textContent).toMatch(/Always/);
-  });
-  it("draws no control for a setting the server does not store ('New personal items are', 'Keep my private notes out of shared wiki pages'): nothing to switch, nothing kept in the browser", async () => {
-    await goPrivacy();
     const pane = screen.getByTestId("privacy");
-    expect(pane.textContent).not.toMatch(/New personal items are|Keep my private notes out/);
     expect(pane.querySelectorAll("input, select, textarea, [role=switch], [role=radio], [role=radiogroup]")).toHaveLength(0);
     expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
-    expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
   });
-  it("'See them in Your data' goes to Your data (no counts: the app has no read for them, so none is invented)", async () => {
+  it("'Open Your data' goes to Your data", async () => {
     await goPrivacy();
-    const a = screen.getByTestId("see-your-data") as HTMLAnchorElement;
-    expect(a.getAttribute("href")).toBe("/your-data");
-    expect(screen.getByTestId("private-items").textContent).not.toMatch(/\d+ claims|\d+ sources/);
+    expect((screen.getByTestId("see-your-data") as HTMLAnchorElement).getAttribute("href")).toBe("/your-data");
   });
-  it("Privacy writes nothing and reads nothing of its own (no request beyond the settings read and the shell's)", async () => {
+  it("Privacy writes nothing and reads only the settings, who is signed in and the sign-in answer", async () => {
     await goPrivacy();
+    await signIn("on");
     const own = requestLog().map((r) => r.method + " " + r.url.split("?")[0]);
     expect(own.filter((x) => !/^GET \/workbench\/(settings|workspace\/whoami|auth\/me|contract\/attention)/.test(x))).toEqual([]);
   });

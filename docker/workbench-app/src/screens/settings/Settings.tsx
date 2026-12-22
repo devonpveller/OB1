@@ -557,7 +557,7 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
               {entry?.kind === "account" ? (
                 <Account key={subject ?? "none"} subject={subject} epoch={epoch} />
               ) : entry?.kind === "privacy" ? (
-                <Privacy />
+                <Privacy key={subject ?? "none"} subject={subject} epoch={epoch} />
               ) : onAttention ? (
                 <Attention epoch={epoch} who={who} onStale={load} />
               ) : current ? (

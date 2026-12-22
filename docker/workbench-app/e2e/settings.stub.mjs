@@ -61,6 +61,7 @@ const TOMB = new Map();
 const ver = (id) => STORE.get(id)?.version ?? TOMB.get(id) ?? 0;
 let mode = "alice";
 let acct = "ok";
+const held = []; // calls the "hang" variant holds open; they are answered (503) as soon as the variant changes, so no socket is left open
 const log = [];
 const wire = [];
 const cast = createFake();
@@ -80,7 +81,7 @@ http.createServer((req, res) => {
   if (req.url === "/__wire") return json(wire);
   if (req.url === "/__store") return json(Object.fromEntries(STORE));
   const am = req.url.match(/^\/__acct\/(\w+)$/);
-  if (am) { acct = am[1]; return json({ acct }); }
+  if (am) { acct = am[1]; for (const r of held.splice(0)) { try { r.writeHead(503, { "content-type": "application/json" }); r.end("{}"); } catch { /* the browser already left */ } } return json({ acct }); }
   const m = req.url.match(/^\/__mode\/(\w+)$/);
   if (m && SUB[m[1]]) { mode = m[1]; return json({ mode }); }
   log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY });
@@ -174,7 +175,7 @@ http.createServer((req, res) => {
   if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
   if (p === "/workbench/auth/me") {
     const me = (o = {}) => authMe(o.mode ?? "forward-auth", { sub: SUB[mode], name: NAME[mode], admin: mode === "admin", kind: "user", ...(o.who ?? {}) }, "/outpost.goauthentik.io/sign_out");
-    if (acct === "hang") return; // never answers
+    if (acct === "hang") { held.push(res); return; } // never answers (until the variant changes)
     if (acct === "slow") return void setTimeout(() => json(me()), 3000);
     if (acct === "e401") return json({ error: "sign in" }, 401);
     if (acct === "e403") return json({ error: "no" }, 403);

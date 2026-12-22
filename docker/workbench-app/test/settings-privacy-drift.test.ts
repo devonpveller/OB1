@@ -1,43 +1,114 @@
-// rwr-set-account-privacy: the privacy stance says only what the code still does, and the lab's /auth/me is the server's.
-//  1. every sentence of the stance (privacy-data.ts) lists its proof; each proof file must still hold its text (a line that loses its proof fails here);
-//  2. the fake GET /auth/me (e2e/auth-me-fake.mjs) carries exactly the fields routes/auth.ts `me()` answers, with the same sign-in rules;
-//  3. nothing in the stance names a model provider, a host or a port (the page is read by every signed-in person).
-// Like the other drift tests it runs in the repo checkout (the server source is beside the app) and is skipped in the app image build (whose context holds only the app).
+// rwr-set-account-privacy: the privacy stance says only what a test of the behaviour backs, and the lab's /auth/me is the server's.
+//  1. every sentence of the pane (privacy-data.ts) lists its proof: a server or app test that must be DECLARED in the named file, a read-only SQL check that
+//     must hold its assertion, or a configuration the compose files must hold (parsed here, not searched for as a comment). A proof that stops holding
+//     fails this test; the checker itself is shown to notice an edited proof;
+//  2. no sentence names a model provider, a host or a port, and none is an absolute ("never", "always", "everything", "only you");
+//  3. the fake GET /auth/me (e2e/auth-me-fake.mjs) carries exactly the fields routes/auth.ts `me()` answers, with the same sign-in rules.
+// What this file does NOT do is run the server tests: it proves they exist where the page says. They are run by the server's own suites
+// (deno test, pytest, the SQL checks); the findings record the ones run at the time. It runs in the repo checkout (the server source is beside the app)
+// and is skipped in the app image build (whose context holds only the app).
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { CARDS, LOCKED, STANCE, type Proof } from "../src/screens/settings/privacy-data";
+import { allSentences, textOf, type Proof, type Mode } from "../src/screens/settings/privacy-data";
 import { authMe, AUTH_ME_KEYS } from "../e2e/auth-me-fake.mjs";
 
 const DOCKER = resolve(__dirname, "../..");
 const ROOT = resolve(DOCKER, "../..");
+const APP = resolve(__dirname, "..");
 const AUTH = resolve(DOCKER, "workbench/src/routes/auth.ts");
 const have = existsSync(AUTH);
-const at = (f: string) => (f.startsWith("root:") ? resolve(ROOT, f.slice(5)) : resolve(DOCKER, f));
+const at = (f: string) => (f.startsWith("root:") ? resolve(ROOT, f.slice(5)) : f.startsWith("app:") ? resolve(APP, f.slice(4)) : resolve(DOCKER, f));
 const read = (f: string) => readFileSync(f, "utf8").replace(/\r\n/g, "\n");
+const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const ALL: { what: string; proof: Proof[] }[] = [
-  ...CARDS.map((c) => ({ what: "card " + c.id, proof: c.proof })),
-  ...STANCE.map((r) => ({ what: "row " + r.where, proof: r.proof })),
-  { what: "locked local", proof: LOCKED.local.proof }, { what: "locked question", proof: LOCKED.question.proof },
-];
+// ---- a small reader for the compose files (indentation, no YAML library)
+function childLines(lines: string[], header: RegExp, fromIndent: number): string[] | null {
+  const i = lines.findIndex((l) => header.test(l));
+  if (i < 0) return null;
+  const out: string[] = [];
+  for (let j = i + 1; j < lines.length; j++) {
+    const l = lines[j];
+    if (l.trim() === "" || l.trim().startsWith("#")) { out.push(l); continue; }
+    if (l.length - l.trimStart().length <= fromIndent) break;
+    out.push(l);
+  }
+  return out;
+}
+const serviceBlock = (text: string, name: string) => childLines(text.split("\n"), new RegExp(`^  ${esc(name)}:\\s*$`), 2);
+const envValue = (block: string[], key: string): string | null => {
+  for (const l of block) {
+    const m = new RegExp(`^\\s+${esc(key)}:\\s*(.*?)\\s*(#.*)?$`).exec(l);
+    if (m) return m[1].replace(/^["']|["']$/g, "");
+  }
+  return null;
+};
+function check(p: Proof): string | null {
+  const f = at(p.file);
+  if (!existsSync(f)) return `${p.file} does not exist`;
+  const text = read(f);
+  if (p.kind === "deno") return new RegExp("(Deno\\.test\\(|\\bt\\()\\s*\\{?\\s*(name:\\s*)?[\"'`]" + esc(p.name)).test(text) ? null : `${p.file}: no Deno test named ${JSON.stringify(p.name)}`;
+  if (p.kind === "py") return new RegExp(`^def ${esc(p.name)}\\(`, "m").test(text) ? null : `${p.file}: no test function ${p.name}`;
+  if (p.kind === "vitest") return new RegExp("\\b(it|describe)\\([\"'`]" + esc(p.name)).test(text) ? null : `${p.file}: no vitest case named ${JSON.stringify(p.name)}`;
+  if (p.kind === "sql") return text.includes(p.has) ? null : `${p.file}: does not hold ${JSON.stringify(p.has)}`;
+  if (p.kind === "env") {
+    const b = serviceBlock(text, p.service);
+    if (!b) return `${p.file}: no service ${p.service}`;
+    const v = envValue(b, p.key);
+    return v === p.equals ? null : `${p.file}: ${p.service} ${p.key} is ${JSON.stringify(v)}, not ${JSON.stringify(p.equals)}`;
+  }
+  if (p.kind === "net") {
+    const lines = text.split("\n");
+    const top = lines.findIndex((l) => /^networks:\s*$/.test(l));
+    if (top < 0) return `${p.file}: no networks block`;
+    const b = childLines(lines.slice(top), new RegExp(`^  ${esc(p.name)}:\\s*$`), 2);
+    return b && b.some((l) => /^\s+internal:\s*true\s*$/.test(l)) ? null : `${p.file}: network ${p.name} is not internal: true`;
+  }
+  const b = serviceBlock(text, p.service);
+  const nets = b ? childLines(b, /^    networks:\s*$/, 4) : null;
+  if (!nets) return `${p.file}: ${p.service} has no networks block`;
+  const names = nets.map((l) => /^ {6}(?:- )?([A-Za-z0-9_-]+):?/.exec(l)?.[1]).filter(Boolean) as string[];
+  return JSON.stringify([...new Set(names)].sort()) === JSON.stringify([...p.only].sort()) ? null : `${p.file}: ${p.service} networks are ${JSON.stringify(names)}, not exactly ${JSON.stringify(p.only)}`;
+}
 
-describe("the stance is only what the code does", () => {
-  it("has five rows, three cards and every line lists at least one proof", () => {
-    expect(STANCE.map((r) => r.where)).toEqual(["Chat", "Research", "Podcasts", "Embeddings and search", "Insights"]);
-    expect(CARDS.map((c) => c.id)).toEqual(["private", "shared", "cloud"]);
-    for (const a of ALL) expect(a.proof.length, a.what).toBeGreaterThan(0);
+const NO_PROOF_NEEDED = new Set(["podcasts-priv"]); // "Not stated here.": it claims nothing
+const proofs = () => allSentences().flatMap((s) => s.proof);
+const modes: Mode[] = ["on", "off", "unknown"];
+
+describe("the stance is only what a test of the behaviour backs", () => {
+  it("every sentence has a proof (a sentence that claims nothing is the only exception)", () => {
+    const all = allSentences();
+    expect(all.length).toBe(15);
+    for (const s of all) if (!NO_PROOF_NEEDED.has(s.id)) expect(s.proof.length, s.id).toBeGreaterThan(0);
   });
-  it.skipIf(!have)("every proof file still holds its text", () => {
-    for (const a of ALL) for (const p of a.proof) {
-      const f = at(p.file);
-      expect(existsSync(f), `${a.what}: ${p.file} exists`).toBe(true);
-      expect(read(f).includes(p.has), `${a.what}: ${p.file} holds ${JSON.stringify(p.has)}`).toBe(true);
-    }
+  it.skipIf(!have)("every proof holds: the named test is declared, the named check holds its assertion, each configuration is as the sentence says", () => {
+    const bad: string[] = [];
+    for (const s of allSentences()) for (const p of s.proof) { const why = check(p); if (why) bad.push(`${s.id}: ${why}`); }
+    expect(bad).toEqual([]);
+  });
+  it.skipIf(!have)("the checker notices an edited proof (it is not a rubber stamp)", () => {
+    const env = proofs().find((p) => p.kind === "env")!;
+    expect(check(env)).toBeNull();
+    expect(check({ ...env, equals: "http://somewhere-else:1/v1" } as Proof)).toMatch(/is .*not/);
+    const net = proofs().find((p) => p.kind === "net")!;
+    expect(check(net)).toBeNull();
+    expect(check({ ...net, name: "default" } as Proof)).toMatch(/not internal/);
+    const sv = proofs().find((p) => p.kind === "svcnets")!;
+    expect(check(sv)).toBeNull();
+    expect(check({ ...sv, only: ["llm-net"] } as Proof)).toMatch(/not exactly/);
+    const dn = proofs().find((p) => p.kind === "deno")!;
+    expect(check(dn)).toBeNull();
+    expect(check({ ...dn, name: "no such test" } as Proof)).toMatch(/no Deno test/);
+    const py = proofs().find((p) => p.kind === "py")!;
+    expect(check({ ...py, name: "test_nothing" } as Proof)).toMatch(/no test function/);
   });
   it("names no host, port, address or key in any sentence (the page is read by every signed-in person)", () => {
-    const text = [...CARDS.map((c) => c.text), ...STANCE.flatMap((r) => [r.where, r.uses, r.priv]), LOCKED.local.help, LOCKED.question.help].join("\n");
+    const text = allSentences().flatMap((s) => modes.map((m) => textOf(s, m))).join("\n");
     expect(text).not.toMatch(/https?:\/\/|:\d{2,5}\b|\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|llama-cpp|llm-gateway|litellm|openrouter|searxng|mullvad|\.env|sk-[A-Za-z0-9]/i);
+  });
+  it("no sentence is an absolute the system cannot keep (never, always, everything, only you, not even)", () => {
+    const hits = allSentences().flatMap((s) => modes.map((m) => ({ id: s.id, m, t: textOf(s, m).match(/never|always|everything|only you|not even/i)?.[0] }))).filter((x) => x.t);
+    expect(hits).toEqual([]);
   });
 });
 
