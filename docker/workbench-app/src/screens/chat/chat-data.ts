@@ -6,14 +6,11 @@
 //   GET  /workbench/rooms/:id                  the chat: its subject (title, private), citations_go_to, scope, chat state, entries
 //   POST /workbench/rooms/:id/chat {text}      ask; the question and the answer are written together (201 {entries})
 // The answer actions (each one calls one existing route, named beside it):
-//   Add to references        POST contract/documents/pending-refs {path, source_id, added_from}   (library-data addToPlace)
 //   Use this: steer          GET contract/research/runs/:id (next steering point), POST contract/sessions/:id/steer {step_id, text}
 //   Save as a revision       POST ideas/:id/edit {summary}                                          (ideas-data revise)
-//   Add both sources         POST contract/documents/pending-refs, once per cited source
 // A refusal is ONE thing here: a 404 (missing, someone else's, or refused for this identity: the server answers them the same) and a
 // 403 are both "refused", never an empty chat; the wording is the app's own, never the server's text.
 import { api, ApiError } from "../../lib/api";
-import { addToPlace, type AddOutcome } from "../library/library-data";
 import { readRun, steerRun } from "../research/runs-data";
 import { revise } from "../ideas/ideas-data";
 import { readState } from "../documents/docs-data";
@@ -21,7 +18,7 @@ import { readState } from "../documents/docs-data";
 export type Kind = "idea" | "session" | "document" | "library" | "choice" | "source";
 export const KINDS: Kind[] = ["idea", "session", "document", "library", "choice", "source"];
 export const KIND_WORD: Record<Kind, string> = {
-  idea: "Idea", session: "Research run", document: "Document", library: "Library", choice: "Choice", source: "Source",
+  idea: "Idea", session: "Research run", document: "Document", library: "Whole library", choice: "Choice", source: "Source",
 };
 export const MAX_QUESTION = 4000; // rooms/repo.ts MAX_QUESTION
 export const LIST_CAP = 100;      // rooms/repo.ts listRooms' own cap
@@ -35,7 +32,7 @@ export type RoomRow = { id: string; kind: Kind; subjectId: string; goesTo: { kin
 export type Subject = {
   kind: Kind; id: string | null; title: string; private: boolean; gone: boolean; path: string | null; status: string | null; shared: boolean | null;
 };
-export type Cite = { n: number; sourceId: string; kind: string; held: boolean; private: boolean };
+export type Cite = { n: number; sourceId: string; kind: string; held: boolean; private: boolean; chunk: number };
 export type Entry = { id: string; seq: number; kind: "user" | "assistant" | "dossier"; body: string; cites: Cite[]; local: string | null; at: string };
 export type Room = {
   id: string; kind: Kind; scopeOn: boolean; scopeCount: number; goesTo: { kind: string; id: string | null };
@@ -72,6 +69,7 @@ export function parseCites(ctx: unknown): Cite[] {
   if (!Array.isArray(ctx)) return [];
   return ctx.map((c: any, i: number) => ({
     n: i + 1, sourceId: str(c?.source_id), kind: str(c?.kind) || "source", held: c?.held === true, private: c?.private === true || c?.held === true,
+    chunk: Number.isInteger(c?.chunk) && c.chunk >= 0 ? c.chunk : 0,
   }));
 }
 
@@ -184,25 +182,8 @@ export function backTo(room: Room): { to: string; label: string } | null {
 }
 
 // ── answer actions ──
-// The cited sources an answer may put into a document: shared sources only (a document, a thought, a private or held source is not
-// citable here: the server would refuse it, and a private title must not travel into a document).
-export const addable = (cites: Cite[]): Cite[] => {
-  const seen = new Set<string>();
-  return cites.filter((c) => (c.kind === "source" || c.kind === "reference") && !c.private && c.sourceId && !seen.has(c.sourceId) && !!seen.add(c.sourceId));
-};
-export type AddResult = { added: number; already: number; failed: number; stopped: AddOutcome | null };
-export async function addSources(path: string, ids: string[]): Promise<AddResult> {
-  const out: AddResult = { added: 0, already: 0, failed: 0, stopped: null };
-  for (const id of ids) {
-    const o = await addToPlace(path, { kind: "source", id }, "chat");
-    if (o === "added") out.added++;
-    else if (o === "already") out.already++;
-    else if (o === "no-document") { out.stopped = o; break; }
-    else out.failed++;
-  }
-  return out;
-}
-
+// What is added to references, to Coverage, saved or flagged is no longer an answer action: the "Used in this chat" panel (UsedPanel.tsx,
+// used-data.ts) does it for the ticked rows. What stays here is what only an answer can do: steer a run, save an answer as a revision.
 export type SteerRead = { ok: true; stepId: string } | { ok: false; why: "gone" | "no-point" | "cannot" | "failed" };
 export async function steerPoint(runId: string): Promise<SteerRead> {
   try {

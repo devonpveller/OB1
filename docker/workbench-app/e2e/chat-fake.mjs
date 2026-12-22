@@ -17,9 +17,18 @@
 //   citations_go_to per kind: idea -> idea, session -> session, document -> document, choice -> run, source -> source, library -> none
 // The routes an answer action calls are the other fakes' own (the SAME modules their screens' suites use): pending-refs and documents
 // (refs-fake), research runs + steer (runs-fake), ideas edit (ideas-fake); the shell's reads and the account's UI state keys answer here too.
+// rwr-chat-used-panel adds, each the real route's behaviour through the fake that already pins it: POST contract/saved (saved-fake), POST
+// contract/flags (flags-fake), POST/GET contract/gaps (gaps-fake), and GET contract/sources/<id>/reader (contracts/routes/source_reader.ts,
+// repo/source_reader.ts): a shared source's chunks in order with the claims placed in each chunk; a held or missing source is the ONE 404 body
+// `no source with this id`; a private source is its owner's only. The claims a chat's answers "used" are the claims placed in the cited chunks.
+// Test hooks added: plant-set (N shared sources and M claims, any size), inject (an error, a dropped connection or no answer for the next
+// request(s) that match), claim-at (place a claim in a chunk).
 // Planted data: every title and text of alice's carries ALPHA, every one of bob's BRAVO, so a leak is a string match.
 // Test hooks (never reachable on the real server): see hook().
-import { createRefsFake, CPU, BRAVO, S_SOCKET, S_POWER, S_COOL, S_NEW, S_BRAVO } from "./refs-fake.mjs";
+import { createRefsFake, CPU, BRAVO, S_SOCKET, S_POWER, S_COOL, S_NEW, S_BRAVO, C_POWER, PEOPLE } from "./refs-fake.mjs";
+import { createSavedFake } from "./saved-fake.mjs";
+import { createFlagsFake } from "./flags-fake.mjs";
+import { createGapsFake } from "./gaps-fake.mjs";
 import { createRunsFake } from "./runs-fake.mjs";
 import { createFake as createIdeasFake } from "./ideas-fake.mjs";
 import { uid as docUid } from "./docs-fake.mjs";
@@ -44,7 +53,24 @@ export function createChatFake(opts = {}) {
   const account = { alice: new Map(), bob: new Map(), nobody: new Map() };
   let seq = 0;
   const id = (p = "d") => `${p}0000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
-  const state = { mode: "alice", chat: "on", locality: "local", actAs: false, failList: false, answerCites: 2, log: [] };
+  const state = { mode: "alice", chat: "on", locality: "local", actAs: false, failList: false, answerCites: 2, log: [], inject: [] };
+  const saved = createSavedFake({ now });
+  const owns = (w, p) => refs.db().docs.get(p)?.owner === w.sub;
+  const flags = createFlagsFake({ ownsDocument: owns, now });
+  const gaps = createGapsFake({ ownsDocument: owns, isListed: owns, now });
+  // claims the reader places: claim id -> { source, chunk } (the claim's text and source are refs-fake's own claims table)
+  const claimsAt = new Map();
+  const lifecycles = new Map(); // source id -> "suppressed" | "unlinked" | "erased" (a source that was hidden after it was cited); else active
+  const CL_SOCKET = "c2000000-0000-4000-8000-000000000b01";
+  refs.state().claims.set(CL_SOCKET, { text: "ALPHA the socket takes 165 W", source_id: S_SOCKET });
+  claimsAt.set(CL_SOCKET, { source: S_SOCKET, chunk: 1 });
+  claimsAt.set(C_POWER, { source: S_POWER, chunk: 1 });
+  // every shared source and claim of this universe exists for the saved / flags fakes too (their own tables are another screen's planted data)
+  const register = () => {
+    for (const [sid, src] of refs.state().sources) if (!src.held) { saved.plant("source", sid, { title: src.title }); flags.plantItem("source", sid); }
+    for (const [cid, c] of refs.state().claims) { saved.plant("claim", cid, { title: c.text }); flags.plantItem("claim", cid); }
+  };
+  register();
   const iso = (ms = 0) => new Date(now() - ms).toISOString();
 
   const subOf = (who) => people[who]?.sub ?? null;
@@ -197,12 +223,56 @@ export function createChatFake(opts = {}) {
     return null;
   }
 
+  // GET /workbench/contract/sources/<id>/reader (contracts/routes/source_reader.ts): the chunks in order, the claims placed in the chunk they sit in
+  function reader(id, sub) {
+    const NF = { status: 404, body: { error: "no source with this id" } };
+    const sid = String(id).toLowerCase();
+    const src = refs.state().sources.get(sid);
+    const mineP = priv.get(sid);
+    if (!src && !(mineP && mineP.owner === sub)) return NF;
+    if (src && src.held) return NF;
+    const title = src ? src.title : mineP.title;
+    const content = src ? src.revs[src.revs.length - 1].content : "Private text.\n\nMore private text.";
+    const chunks = content.split("\n\n").map((c, idx) => ({
+      idx, chunk_id: `${sid}:${idx}`, section: null, content: c,
+      claims: [...claimsAt.entries()].filter(([, at]) => at.source === sid && at.chunk === idx).map(([cid]) => ({
+        claim_id: cid, text: refs.state().claims.get(cid)?.text ?? "", edge_type: "states", epistemic_tag: "sourced", status: "active", span: null, overlap: null,
+      })),
+    }));
+    return { status: 200, headers: { "cache-control": "no-store" }, body: { source_id: sid, state: src ? "active" : "current", state_detail: {}, lifecycle: src ? "active" : null, revision: src ? src.revs.length : null, private: !src, title, url: null, sections: [], chunks, unplaced_claims: [] } };
+  }
+
+  // POST /workbench/contract/source-states {ids} (contracts/repo/knowledge.ts sourceStates, as library-fake.mjs has it): a sources row's lifecycle or a tombstone's
+  // "erased"; a held source, an unknown id and a private source are ABSENT from by_id, never a hint; ids lower-cased, de-duplicated, at most 200 (else 400)
+  function sourceStates(body) {
+    if (!body || typeof body !== "object") return { status: 400, body: { error: "invalid request" } };
+    if (body.ids !== undefined && (!Array.isArray(body.ids) || body.ids.length > 200)) return { status: 400, body: { error: "invalid request", detail: { issues: ["ids: at most 200"] } } };
+    const ids = [...new Set((body.ids ?? []).filter((x) => typeof x === "string" && UUID_RE.test(x)).map((x) => x.toLowerCase()))].slice(0, 200);
+    const by_id = {};
+    for (const id of ids) {
+      const s = refs.state().sources.get(id);
+      if (s && !s.held) by_id[id] = { id, url: null, lifecycle: lifecycles.get(id) ?? "active", tombstone_id: null };
+      else if (lifecycles.get(id) === "erased") by_id[id] = { id, url: null, lifecycle: "erased", tombstone_id: null };
+    }
+    return { status: 200, body: { by_id, by_url: {} } };
+  }
+
   function handle(method, url, body, who = state.mode) {
     method = method.toUpperCase();
     const u = new URL(url, "http://x");
     const p = u.pathname;
     const sub = subOf(who);
-    state.log.push({ method, url, who });
+    state.log.push({ method, url, who, body });
+    // an injected failure (a status, a dropped connection, no answer at all) for the next request(s) that match; nothing else changes
+    const hit = state.inject.find((x) => (!x.method || x.method === method) && (!x.url || new RegExp(x.url).test(url)) && (!x.body || JSON.stringify(body ?? {}).includes(x.body)) && x.times > 0);
+    if (hit) { hit.times--; return hit.drop ? { drop: true, status: 0, body: {} } : hit.hang ? { hang: true, status: 0, body: {} } : { status: hit.status, body: hit.reply ?? { error: "injected" } }; }
+    const person = PEOPLE[who] ? { sub: PEOPLE[who].sub, key: PEOPLE[who].key } : null;
+    if (person && (p === "/workbench/contract/saved" || p.startsWith("/workbench/contract/saved/"))) return saved.handle(person, method, url, body ?? {});
+    if (person && p.startsWith("/workbench/contract/flags")) return flags.handle(person, method, url, body ?? {});
+    if (person && p.startsWith("/workbench/contract/gaps")) return gaps.handle(person, method, url, body ?? {});
+    if (p === "/workbench/contract/source-states" && method === "POST") return sourceStates(body);
+    const rd = /^\/workbench\/contract\/sources\/([^/]+)\/reader$/.exec(p);
+    if (rd && method === "GET") return sub ? reader(decodeURIComponent(rd[1]), sub) : { status: 401, body: { error: "sign in" } };
     if (p.startsWith("/workbench/rooms")) return sub ? handleRooms(method, p, body, sub) : { status: 401, body: { error: "sign in" } };
     if (p === "/workbench/settings" && method === "GET") return { status: 200, body: { admin: false, settings: UI_KEYS.map((k) => ({ key: k, value: account[who]?.get(k)?.value ?? null, version: account[who]?.get(k)?.version ?? 0 })) } };
     const sm = /^\/workbench\/settings\/(.+)$/.exec(p);
@@ -215,7 +285,6 @@ export function createChatFake(opts = {}) {
       if (method === "PUT") { acct.set(k, { value: body.value, version: n }); return { status: 200, body: { key: k, value: body.value, version: n } }; }
     }
     if (p === "/workbench/contract/attention" && method === "GET") return { status: 200, body: { state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } } };
-    if (p === "/workbench/contract/saved/of-item") return { status: 200, body: { saved: [] } };
     const s = handleSources(method, p, u);
     if (s) return s;
     if (p.startsWith("/workbench/contract/research/runs") || /^\/workbench\/contract\/sessions\/[^/]+\/(steer|cancel)$/.test(p)) {
@@ -235,11 +304,35 @@ export function createChatFake(opts = {}) {
     if (name === "fail-list") { state.failList = !!arg.on; return {}; }
     if (name === "answer-cites") { state.answerCites = Number(arg.n); return {}; }
     if (name === "plant-entry") { const r = rooms.get(arg.room); addEntry(r, arg.kind ?? "dossier", arg.body ?? "", arg.context ?? []); return {}; }
+    if (name === "inject") { state.inject.push({ times: 1_000_000, ...arg }); return {}; }
+    if (name === "inject-clear") { state.inject.length = 0; return {}; }
+    if (name === "source-state") { lifecycles.set(String(arg.id).toLowerCase(), arg.lifecycle); return {}; }
+    if (name === "claim-at") { claimsAt.set(arg.claim, { source: arg.source, chunk: arg.chunk ?? 1 }); return {}; }
+    if (name === "plant-set") {
+      // n shared sources (every other one with a long unbroken word in its title when `long`), m claims placed round-robin in their chunk 1
+      const n = Number(arg.n ?? 0), m = Number(arg.claims ?? 0), tag = arg.prefix ?? "SET";
+      const hex = (x, w) => x.toString(16).padStart(w, "0");
+      const sources = [], claimIds = [];
+      for (let i = 0; i < n; i++) {
+        const sid = `5e700000-0000-4000-8000-${hex(i + 1, 12)}`;
+        const title = `ALPHA ${tag} source ${i + 1}` + (arg.long && i % 2 === 0 ? " " + "Unbroken".repeat(14) : " with a title of ordinary length");
+        refs.state().sources.set(sid, { title, held: false, owner: null, quality: null, revs: [{ rev: 1, content: `Intro ${i + 1}.\n\nBody of source ${i + 1}.` }] });
+        sources.push(sid);
+      }
+      for (let j = 0; j < m && n > 0; j++) {
+        const cid = `5e800000-0000-4000-8000-${hex(j + 1, 12)}`;
+        refs.state().claims.set(cid, { text: `ALPHA ${tag} claim ${j + 1}` + (arg.long && j % 2 === 0 ? " " + "Unbroken".repeat(14) : " says something plain"), source_id: sources[j % n] });
+        claimsAt.set(cid, { source: sources[j % n], chunk: 1 });
+        claimIds.push(cid);
+      }
+      register();
+      return { sources, claims: claimIds };
+    }
     if (name === "remove-document") { refs.db().docs.delete(arg.path); return {}; }
     return { error: "no such hook" };
   }
 
-  return { handle, hook, state, people, refs, runs, ideas, rooms, choices, priv, addRoom, addEntry, id, iso, subOf, account, docRow, CPU, BRAVO, S_SOCKET, S_POWER, S_COOL, S_NEW, S_BRAVO };
+  return { handle, hook, state, people, refs, runs, ideas, rooms, choices, priv, saved, flags, gaps, claimsAt, addRoom, addEntry, id, iso, subOf, account, docRow, CPU, BRAVO, S_SOCKET, S_POWER, S_COOL, S_NEW, S_BRAVO, C_POWER, CL_SOCKET };
 }
 
 // Planted rooms for both people (every title carries ALPHA for alice, BRAVO for bob). Returns the ids a test needs.

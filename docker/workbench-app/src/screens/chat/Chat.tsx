@@ -1,6 +1,7 @@
 // Screen 6, Chat (rwr-chat): the person's chats, each saying what it is about; the open chat's header (what it is about, what it can
-// see, where its citations go, the way back, change what it is about); the messages with their citations; the answer actions; and
-// Search results mode (a search, no model call). Everything is for ONE known subject: the screen lives under a key made of the last
+// see, where its citations go, the way back, change what it is about); the messages with what each answer came from; the "Used in this
+// chat" panel beside them (rwr-chat-used-panel: UsedPanel.tsx - the ticks and the four actions); the answer actions that only an answer
+// can have (steer a choice's run, save an answer as an idea's revision); and Search results mode (a search, no model call). Everything is for ONE known subject: the screen lives under a key made of the last
 // known subject, so a different person on the page (an admin acting as someone, a sign-in change) drops the chat list, the open chat,
 // every title read, the draft, the dialogs and the statuses at once, and reads again for the new person. A chat's subject and text are
 // shown here and nowhere else: not in the page title, the URL, a toast or the browser's storage (the screen keeps nothing).
@@ -8,16 +9,19 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "../../shell/Link";
 import { navigate, replaceUrl, useRoute } from "../../lib/router";
-import { getLockedDocument, stateEpoch } from "../../lib/state";
+import { stateEpoch } from "../../lib/state";
 import { ItemPicker, PickerResults, type PickerItem } from "../../components/picker";
 import { titles } from "../../lib/recent";
 import { itemUrl, searchMyDocuments } from "../library/library-data";
 import { readIdeas, type IdeaRow } from "../ideas/ideas-data";
 import { readRuns, type RunRow } from "../research/runs-data";
 import {
-  addable, addSources, ask, backTo, canSee, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
+  ask, backTo, canSee, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
   readSourceTitle, Refused, saveRevision, steer, steerPoint, type Cite, type Entry, type Kind, type Room, type RoomRow,
 } from "./chat-data";
+import { UsedPanel, rowDomId } from "./UsedPanel";
+import { isSharedCite, sourceKey, type StateOf } from "./used-model";
+import { chipLabel, readSourceStates, type ChipState } from "../library/library-data";
 import "./chat.css";
 
 type Load<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: T };
@@ -52,12 +56,12 @@ export function Chat({ subject, whoAnswered, onRetry = () => window.location.rel
       </div>
     );
   }
-  return <ChatScreen key={known} switched={switched} />;
+  return <ChatScreen key={known} switched={switched} subject={known} />;
 }
 
 const params = () => new URLSearchParams(window.location.search);
 
-function ChatScreen({ switched }: { switched: boolean }) {
+function ChatScreen({ switched, subject }: { switched: boolean; subject: string }) {
   useRoute(); // the address (?room=) is the state: a popstate re-renders this screen even when it is mounted without the shell
   const clean = useRef(!switched);
   useEffect(() => { if (switched) replaceUrl("/chat"); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -146,14 +150,11 @@ function ChatScreen({ switched }: { switched: boolean }) {
 
   return (
     <div className="screen chat" data-testid="chat">
-      <h1>Chat</h1>
-      <p className="meta">Every chat is about something. Pick one, or start one about the library, a document, an idea, a research run or a source.</p>
+      <h1 className="sr-only">Chat</h1>
       <div className="chat-grid">
         <aside className="card chat-list" aria-label="Your chats" data-testid="chat-list">
-          <div className="chat-list-head">
-            <h2>Your chats</h2>
-            <button type="button" data-testid="new-chat" onClick={() => setChanging((c) => !c)} aria-expanded={changing}>New chat</button>
-          </div>
+          <button type="button" className="btn chat-new" data-testid="new-chat" onClick={() => setChanging((c) => !c)} aria-expanded={changing}>+ New chat</button>
+          <span className="meta chat-help">Every chat is about something. The label says what.</span>
           {list.state === "loading" && <p className="meta" role="status" data-testid="chat-loading">Loading...</p>}
           {list.state === "failed" && <p className="meta" data-testid="chat-list-failed">Could not read your chats. <button type="button" onClick={() => { setList({ state: "loading" }); loadList(); }}>Try again</button></p>}
           {list.state === "ok" && rows.length === 0 && <p className="empty" data-testid="chat-empty">You have no chats yet. Start one with New chat.</p>}
@@ -163,8 +164,8 @@ function ChatScreen({ switched }: { switched: boolean }) {
                 const n = names[r.id];
                 return (
                   <li key={r.id}>
-                    <button type="button" className="chat-row" data-testid="chat-row" data-room={r.id} data-kind={r.kind} aria-current={roomId === r.id ? "true" : undefined} onClick={() => go(r.id)}>
-                      <span className="chat-kind" data-testid="chat-row-kind">{KIND_WORD[r.kind]}</span>
+                    <button type="button" className={"chat-row conv" + (roomId === r.id ? " csel" : "")} data-testid="chat-row" data-room={r.id} data-kind={r.kind} aria-current={roomId === r.id ? "true" : undefined} onClick={() => go(r.id)}>
+                      <span className={"kind " + KIND_CLASS[r.kind]} data-testid="chat-row-kind">{KIND_WORD[r.kind]}</span>
                       <span className="chat-title" data-testid="chat-row-title">{n ? (n.gone ? "No longer available" : n.title || (r.kind === "library" ? "The library" : "")) : "..."}</span>
                     </button>
                   </li>
@@ -180,12 +181,15 @@ function ChatScreen({ switched }: { switched: boolean }) {
           {open.state === "loading" && <p className="meta" role="status" data-testid="chat-open-loading">Opening the chat...</p>}
           {open.state === "refused" && <p className="card refused" role="alert" data-testid="chat-refused">This chat is not available to you. It may have been removed, or it is not one you can open.</p>}
           {open.state === "failed" && <p className="meta" data-testid="chat-open-failed">Could not open the chat. <button type="button" onClick={() => roomId && loadRoom(roomId)}>Try again</button></p>}
-          {open.state === "ok" && <OpenChat key={open.room.id} room={open.room} onChange={() => setChanging(true)} onAsked={loadList} onStart={start} />}
+          {open.state === "ok" && <OpenChat key={open.room.id} room={open.room} subject={subject} onChange={() => setChanging(true)} onAsked={loadList} onStart={start} />}
         </section>
       </div>
     </div>
   );
 }
+
+const KIND_CLASS: Record<Kind, string> = { idea: "k-idea", session: "k-run", document: "k-doc", library: "k-all", choice: "k-choice", source: "k-src" };
+const THIS_ONE: Partial<Record<Kind, string>> = { document: " (this document)", idea: " (this idea)", source: " (this source)" };
 
 // ── change what it is about / start a chat ──
 function AboutPicker({ onStart, onCancel }: { onStart: (k: Kind, id: string | null) => void; onCancel: () => void }) {
@@ -217,10 +221,10 @@ function AboutPicker({ onStart, onCancel }: { onStart: (k: Kind, id: string | nu
       {problem && <p className="err" role="alert">{problem}</p>}
       {which === "idea" && (ideas.state === "loading" ? <p className="meta" role="status">Loading...</p> : ideas.state === "failed" ? <p className="err">Could not read your ideas.</p>
         : ideas.data.length === 0 ? <p className="empty">You have no ideas yet.</p>
-          : <ul className="plain" data-testid="about-ideas">{ideas.data.map((i) => <li key={i.id}><button type="button" className="chat-row" data-testid="about-idea-row" onClick={() => onStart("idea", i.id)}><span className="chat-title">{i.title}</span></button></li>)}</ul>)}
+          : <ul className="plain" data-testid="about-ideas">{ideas.data.map((i) => <li key={i.id}><button type="button" className="chat-row conv" data-testid="about-idea-row" onClick={() => onStart("idea", i.id)}><span className="chat-title">{i.title}</span></button></li>)}</ul>)}
       {which === "run" && (runs.state === "loading" ? <p className="meta" role="status">Loading...</p> : runs.state === "failed" ? <p className="err">Could not read your research runs.</p>
         : runs.data.length === 0 ? <p className="empty">You have no research runs yet.</p>
-          : <ul className="plain" data-testid="about-runs">{runs.data.map((r) => <li key={r.id}><button type="button" className="chat-row" data-testid="about-run-row" onClick={() => onStart("session", r.id)}><span className="chat-title">{r.question || "A research run"}</span></button></li>)}</ul>)}
+          : <ul className="plain" data-testid="about-runs">{runs.data.map((r) => <li key={r.id}><button type="button" className="chat-row conv" data-testid="about-run-row" onClick={() => onStart("session", r.id)}><span className="chat-title">{r.question || "A research run"}</span></button></li>)}</ul>)}
       {which === "document" && (
         <ItemPicker mode="single" title="Which document?" subtitle="The chat reads that document's text and its references, nothing else."
           scope={{ kind: "library+mine" }} onlyKinds={["document"]} mineSearch={searchMyDocuments} confirmLabel={() => "Chat about it"}
@@ -236,18 +240,26 @@ function AboutPicker({ onStart, onCancel }: { onStart: (k: Kind, id: string | nu
 }
 
 // ── the open chat ──
-function citeLabel(c: Cite, titleOf: Record<string, string | null>): string {
+// what an answer says it came from: a shared source is named by its title, anything private by its state (never its title)
+function citeLabel(c: Cite, titleOf: Record<string, string | null>, stateOf: StateOf): string {
   if (c.held) return "Your held source";
   switch (c.kind) {
     case "document": return "This document";
     case "private_source": return "Your private source";
     case "thought": return "Your thought";
     case "choice": return "The run's choice";
-    default: return titleOf[c.sourceId] || "A source in the library";
+    default: {
+      // a hidden, cut-loose, erased or unavailable source is named by its state instead of its title; an unknown state never shows a title either
+      const st = stateOf[c.sourceId.toLowerCase()];
+      if (st === "suppressed" || st === "unlinked" || st === "erased" || st === "unavailable" || st === "unknown") return chipLabel({ kind: "source", id: c.sourceId }, st);
+      return titleOf[c.sourceId] || "A source in the library";
+    }
   }
 }
+// the panel row a citation [n] stands for (a shared source; a private one has a named, untickable row; the chat's own subject has none)
+const rowKeyOf = (c: Cite): string | null => (isSharedCite(c) ? sourceKey(c.sourceId) : c.kind === "document" || c.kind === "choice" || !c.sourceId ? null : `private:${c.kind}:${c.sourceId.toLowerCase()}`);
 
-function Body({ text, entry, cites }: { text: string; entry: string; cites: Cite[] }) {
+function Body({ text, cites }: { text: string; cites: Cite[] }) {
   const parts = text.split(/(\[\d{1,2}\])/);
   return (
     <p className="chat-text" data-testid="msg-text">
@@ -255,7 +267,9 @@ function Body({ text, entry, cites }: { text: string; entry: string; cites: Cite
         const m = /^\[(\d{1,2})\]$/.exec(p);
         const n = m ? Number(m[1]) : 0;
         if (m && n >= 1 && n <= cites.length) {
-          return <button type="button" key={i} className="cite-ref" aria-label={"Citation " + n} data-testid="cite-ref" onClick={() => document.getElementById(`cite-${entry}-${n}`)?.focus()}>[{n}]</button>;
+          // a click on [n] moves focus to that source's row in "Used in this chat" (its tick); nothing moves unless the person asks
+          const k = rowKeyOf(cites[n - 1]);
+          return <button type="button" key={i} className="cite-ref" aria-label={"Citation " + n} data-testid="cite-ref" onClick={() => { if (k) document.getElementById(rowDomId(k))?.focus(); }}>[{n}]</button>;
         }
         return <span key={i}>{p}</span>;
       })}
@@ -265,38 +279,69 @@ function Body({ text, entry, cites }: { text: string; entry: string; cites: Cite
 
 type Mode = "ask" | "search";
 
-function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: () => void; onAsked: () => void; onStart: (k: Kind, id: string | null) => void }) {
+function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; subject: string; onChange: () => void; onAsked: () => void; onStart: (k: Kind, id: string | null) => void }) {
   const [entries, setEntries] = useState<Entry[]>(room.entries);
   const [titleOf, setTitleOf] = useState<Record<string, string | null>>({});
+  const [stateOf, setStateOf] = useState<Record<string, ChipState | undefined>>({});
+  const [statesTick, setStatesTick] = useState(0);
   const [text, setText] = useState("");
   const [mode, setMode] = useState<Mode>("ask");
   const [asked, setAsked] = useState("");       // the search the Search results mode is showing
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState("");
   const [say, setSay] = useState<Say>(null);
-  const [picking, setPicking] = useState<{ entry: string; ids: string[] } | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null); // the entry whose "Save as a revision" is awaiting its yes
   const [busy, setBusy] = useState(false);
   const live = useRef(true);
   const epoch = useRef(stateEpoch());
   const stale = () => !live.current || epoch.current !== stateEpoch();
   const uid = useId();
+  const titlesAsked = useRef<Set<string>>(new Set());
+  const statesAsked = useRef<Set<string>>(new Set());
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
   // the title of each shared source an answer cites (a citation's label); a private or held cite is never asked for
-  const wanted = [...new Set(entries.flatMap((e) => e.cites.filter((c) => (c.kind === "source" || c.kind === "reference") && !c.private && c.sourceId).map((c) => c.sourceId)))].filter((id) => !(id in titleOf));
-  const wantedKey = wanted.join(",");
+  const shared = [...new Set(entries.flatMap((e) => e.cites.filter(isSharedCite).map((c) => c.sourceId)))];
+  // the state of each cited shared source is read FIRST (one read for up to 200): a title is asked for only when the source is active
+  const needStates = shared.filter((id) => !(id.toLowerCase() in stateOf) && !statesAsked.current.has(id.toLowerCase()));
+  const needStatesKey = needStates.join(",");
   useEffect(() => {
-    for (const id of wanted) {
-      readSourceTitle(id).then((t) => { if (!stale()) setTitleOf((m) => ({ ...m, [id]: t })); });
-    }
+    if (!needStates.length) return;
+    needStates.forEach((id) => statesAsked.current.add(id.toLowerCase()));
+    readSourceStates(needStates).then(
+      (m) => { if (!stale()) setStateOf((p) => ({ ...p, ...Object.fromEntries(m) })); },
+      () => { if (!stale()) setStateOf((p) => ({ ...p, ...Object.fromEntries(needStates.map((id) => [id.toLowerCase(), "unknown" as ChipState])) })); },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needStatesKey, statesTick]);
+  const retryStates = () => {
+    setStateOf((p) => Object.fromEntries(Object.entries(p).filter(([id, s]) => { if (s === "unknown") { statesAsked.current.delete(id); return false; } return true; })));
+    setStatesTick((n) => n + 1);
+  };
+  const wanted = shared.filter((id) => stateOf[id.toLowerCase()] === "active" && !(id in titleOf));
+  const wantedKey = wanted.join(",");
+  // at most four reads at once, and the titles are shown in groups (not one render per title: a chat can have two hundred sources)
+  useEffect(() => {
+    const todo = wanted.filter((id) => !titlesAsked.current.has(id));
+    todo.forEach((id) => titlesAsked.current.add(id));
+    let at = 0, buf: Record<string, string | null> = {}, timer: ReturnType<typeof setTimeout> | null = null;
+    const flush = () => { timer = null; if (stale()) return; const b = buf; buf = {}; setTitleOf((m) => ({ ...m, ...b })); };
+    const worker = async () => {
+      while (at < todo.length && !stale()) {
+        const id = todo[at++];
+        buf[id] = await readSourceTitle(id);
+        if (!timer) timer = setTimeout(flush, 120);
+      }
+    };
+    void Promise.all([worker(), worker(), worker(), worker()]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantedKey]);
 
   const s = room.subject;
   const back = backTo(room);
-  const subjectTitle = room.kind === "library" ? "The library" : s.gone ? "No longer available" : s.title || KIND_WORD[room.kind];
-  const runId = room.kind === "session" || room.kind === "choice" ? (room.goesTo.id ?? s.id) : null;
+  const subjectTitle = (room.kind === "library" ? "The library" : s.gone ? "No longer available" : s.title || KIND_WORD[room.kind]) + (s.gone ? "" : THIS_ONE[room.kind] ?? "");
+  // Use this: steer is drawn on the choice chat only (canvas Chat.dc.html, "Research choice"); a research-run chat has no steer here
+  const runId = room.kind === "choice" ? (room.goesTo.id ?? s.id) : null;
 
   const send = async () => {
     const q = text.trim();
@@ -309,27 +354,6 @@ function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: 
     setSending(false);
     if (out.ok) { setEntries((l) => [...l, ...out.entries]); setText(""); onAsked(); }
     else setProblem(ASK_WHY[out.why] ?? ASK_WHY.failed);
-  };
-
-  // Add to references / Add both sources: the locked document, or - with none locked - ask which one BEFORE anything is sent
-  const startAdd = (entry: string, ids: string[]) => {
-    setSay(null);
-    const locked = getLockedDocument();
-    if (locked) void runAdd(entry, ids, locked.id, locked.title);
-    else setPicking({ entry, ids });
-  };
-  const runAdd = async (entry: string, ids: string[], path: string, title: string) => {
-    if (busy) return;
-    setPicking(null); setBusy(true);
-    const r = await addSources(path, ids);
-    if (stale()) return;
-    setBusy(false);
-    const bits: string[] = [];
-    if (r.added) bits.push(`${r.added} added to the To place list of ${title}`);
-    if (r.already) bits.push(`${r.already} already there`);
-    if (r.failed) bits.push(`${r.failed} could not be added`);
-    if (r.stopped) bits.push("that document is not available");
-    setSay({ entry, text: (bits.join("; ") || "Nothing was added") + ".", tone: r.added || r.already ? "ok" : "err" });
   };
 
   const useAsSteer = async (e: Entry) => {
@@ -357,100 +381,96 @@ function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: 
     setSay({ entry: e.id, tone: r.ok ? "ok" : "err", text: r.message });
   };
 
-  const nSearchLabel = mode === "search" ? "Search" : "Ask";
   const off = room.chat !== "on";
+  const noAsk = mode === "ask" && (off || s.gone);
+  const quiet = mode === "ask" && !off && !s.gone; // the usual hint is read to a screen reader only; a hint that changes what the box does is shown
 
   return (
     <div className="chat-open" data-testid="chat-open" data-kind={room.kind}>
       <header className="card chat-head" data-testid="chat-head">
-        <h2 data-testid="chat-about"><span className="chat-kind" data-testid="head-kind">{KIND_WORD[room.kind]}</span> <span data-testid="head-title">{subjectTitle}</span></h2>
-        {s.private && <p className="meta" data-testid="head-private">Private to you.</p>}
-        <dl className="chat-facts">
-          <dt>It can see</dt><dd data-testid="head-see">{canSee(room)}</dd>
-          <dt>Citations go to</dt><dd data-testid="head-goes">{goesToText(room)}</dd>
-        </dl>
+        <div className="chat-head-main">
+          <h2 className="chat-head-row" data-testid="chat-about"><span className="meta">This chat is about</span><span className={"kind " + KIND_CLASS[room.kind]} data-testid="head-kind">{KIND_WORD[room.kind]}</span></h2>
+          <span className="chat-head-title" data-testid="head-title">{subjectTitle}</span>
+          {s.private && <span className="meta" data-testid="head-private">Private to you.</span>}
+          <span className="meta">It can see: <span data-testid="head-see">{canSee(room)}</span></span>
+          <span className="meta">Citations go to: <b data-testid="head-goes">{room.kind === "document" && s.title && !s.gone ? s.title + " (this document)" : goesToText(room)}</b></span>
+          {room.kind === "document" && <span className="meta chat-bound" data-testid="head-bound">Bound to this document; locking another document does not change it.</span>}
+        </div>
         <div className="chat-head-actions">
-          {back && <Link to={back.to} className="btn" data-testid="head-back">{back.label}</Link>}
-          <button type="button" data-testid="change-about" onClick={onChange}>Change what it is about</button>
+          {back && <Link to={back.to} className="btn sm" data-testid="head-back">{back.label}</Link>}
+          <button type="button" className="btn sm" data-testid="change-about" onClick={onChange}>Change what it is about</button>
         </div>
       </header>
 
       {s.gone && <p className="note" role="status" data-testid="subject-gone">What this chat was about is no longer available. Earlier messages stay; new questions are refused.</p>}
 
-      <ol className="chat-msgs" aria-label="Messages" data-testid="msgs">
-        {entries.length === 0 && <li className="empty" data-testid="msgs-empty">Nothing asked yet.</li>}
-        {entries.map((e) => (
-          <li key={e.id} className={"msg " + e.kind} data-testid="msg" data-kind={e.kind} data-entry={e.id}>
-            <h3 className="msg-who">{e.kind === "user" ? "You" : e.kind === "dossier" ? "Dossier" : "Answer"}</h3>
-            {e.kind === "assistant" ? <Body text={e.body} entry={e.id} cites={e.cites} /> : <p className="chat-text" data-testid="msg-text">{e.body}</p>}
-            {e.kind === "assistant" && e.local === "private-local" && <p className="meta" data-testid="msg-local">This answer used your private items and came from the local model.</p>}
-            {e.kind === "assistant" && e.cites.length > 0 && (
-              <ol className="cites" aria-label="Citations" data-testid="cites">
-                {e.cites.map((c) => {
-                  const addableHere = addable([c]).length === 1;
-                  const label = citeLabel(c, titleOf);
-                  return (
-                    <li key={c.n} id={`cite-${e.id}-${c.n}`} tabIndex={-1} className="cite" data-testid="cite" data-source={c.sourceId} data-kind={c.kind}>
-                      <span className="cite-n">[{c.n}]</span>{" "}
-                      {addableHere ? <Link to={itemUrl("source", c.sourceId)} data-testid="cite-link">{label}</Link> : <span data-testid="cite-label">{label}</span>}
-                      {c.private && <span className="meta"> (only you can see this)</span>}
-                      {addableHere && <button type="button" data-testid="act-add" disabled={busy} aria-label={`Add to references, citation ${c.n}`} onClick={() => startAdd(e.id, [c.sourceId])}>Add to references</button>}
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-            {e.kind === "assistant" && (() => {
-              const ids = addable(e.cites).map((c) => c.sourceId);
-              return (
-                <div className="msg-actions" role="group" aria-label="What to do with this answer" data-testid={"actions"}>
-                  {ids.length >= 2 && <button type="button" data-testid="act-both" disabled={busy} onClick={() => startAdd(e.id, ids)}>{ids.length === 2 ? "Add both sources" : `Add all ${ids.length} sources`}</button>}
-                  {runId && <button type="button" data-testid="act-steer" disabled={busy} onClick={() => void useAsSteer(e)}>Use this: steer</button>}
-                  {room.kind === "idea" && <button type="button" data-testid="act-revision" disabled={busy} onClick={() => setConfirm(e.id)}>Save as a revision of the idea</button>}
-                </div>
-              );
-            })()}
-            {confirm === e.id && (
-              <div key={"confirm-" + e.id} className="confirm" role="group" aria-label="Confirm the new revision" data-testid="confirm-revision" data-entry={e.id}>
-                <p>This answer becomes the idea's next wording. Earlier runs stay with theirs.</p>
-                <div className="confirm-actions">
-                  <button type="button" className="danger" data-testid="confirm-yes" onClick={() => void saveAsRevision(e)}>Save as a revision</button>
-                  <button type="button" data-testid="confirm-no" onClick={() => setConfirm(null)}>Cancel</button>
-                </div>
-              </div>
-            )}
-            <div role="status" aria-live="polite" data-testid={"say"}>{say && say.entry === e.id && <p className={say.tone === "err" ? "err" : "meta"} data-testid="say-text">{say.text}</p>}</div>
-          </li>
-        ))}
-      </ol>
+      <div className="chat-body">
+        <section className="card chat-talk" aria-label="Messages and reply">
+          <ol className="chat-msgs" aria-label="Messages" data-testid="msgs">
+            {entries.length === 0 && <li className="empty" data-testid="msgs-empty">Nothing asked yet.</li>}
+            {entries.map((e) => (
+              <li key={e.id} className={"msg " + e.kind} data-testid="msg" data-kind={e.kind} data-entry={e.id}>
+                <h3 className="msg-who sr-only">{e.kind === "user" ? "You" : e.kind === "dossier" ? "Dossier" : "Answer"}</h3>
+                {e.kind === "assistant" ? <Body text={e.body} cites={e.cites} /> : <p className="chat-text" data-testid="msg-text">{e.body}</p>}
+                {e.kind === "assistant" && e.local === "private-local" && <p className="meta" data-testid="msg-local">This answer used your private items and came from the local model.</p>}
+                {e.kind === "assistant" && e.cites.length > 0 && (
+                  <span className="meta chat-from" data-testid="cites">from{" "}
+                    {e.cites.map((c) => {
+                      const label = citeLabel(c, titleOf, stateOf);
+                      return (
+                        <span key={c.n} id={`cite-${e.id}-${c.n}`} className="cite" data-testid="cite" data-source={c.sourceId} data-kind={c.kind}>
+                          <span className="cite-n">[{c.n}]</span>{" "}
+                          {isSharedCite(c) ? <Link to={itemUrl("source", c.sourceId)} data-testid="cite-link">{label}</Link> : <span data-testid="cite-label">{label}</span>}
+                          {c.private && <span> (only you can see this)</span>}
+                        </span>
+                      );
+                    })}
+                  </span>
+                )}
+                {e.kind === "assistant" && (runId || room.kind === "idea") && (
+                  <div className="msg-actions" role="group" aria-label="What to do with this answer" data-testid="actions">
+                    {runId && <button type="button" className="btn sm pri" data-testid="act-steer" disabled={busy} onClick={() => void useAsSteer(e)}>Use this: steer</button>}
+                    {room.kind === "idea" && <button type="button" className="btn sm" data-testid="act-revision" disabled={busy} onClick={() => setConfirm(e.id)}>Save as a revision of the idea</button>}
+                  </div>
+                )}
+                {confirm === e.id && (
+                  <div key={"confirm-" + e.id} className="confirm" role="group" aria-label="Confirm the new revision" data-testid="confirm-revision" data-entry={e.id}>
+                    <p>This answer becomes the idea's next wording. Earlier runs stay with theirs.</p>
+                    <div className="confirm-actions">
+                      <button type="button" className="danger" data-testid="confirm-yes" onClick={() => void saveAsRevision(e)}>Save as a revision</button>
+                      <button type="button" data-testid="confirm-no" onClick={() => setConfirm(null)}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+                <div role="status" aria-live="polite" data-testid={"say"}>{say && say.entry === e.id && <p className={say.tone === "err" ? "err" : "meta"} data-testid="say-text">{say.text}</p>}</div>
+              </li>
+            ))}
+          </ol>
 
-      {picking && (
-        <ItemPicker mode="single" title="Which document?" subtitle="No document is locked, so nothing has been added yet. The cites go to that document's To place list."
-          scope={{ kind: "library+mine" }} onlyKinds={["document"]} mineSearch={searchMyDocuments} confirmLabel={() => "Add here"}
-          onCancel={() => setPicking(null)}
-          onConfirm={(sel: PickerItem[]) => { const d = sel[0]; if (d) void runAdd(picking.entry, picking.ids, d.id, d.title); }} />
-      )}
+          <form className="chat-reply" data-testid="compose" onSubmit={(ev) => { ev.preventDefault(); void send(); }}>
+            <div className="chat-modes" role="group" aria-label="What the box does">
+              <button type="button" className="fl" data-testid="mode-ask" aria-pressed={mode === "ask"} onClick={() => setMode("ask")}>Ask</button>
+              <button type="button" className="fl" data-testid="mode-search" aria-pressed={mode === "search"} onClick={() => setMode("search")}>Search results</button>
+            </div>
+            <div className="chat-replybar">
+              <label htmlFor={uid + "-q"} className="meta">{mode === "ask" ? "Reply" : "Search"}</label>
+              <input type="text" id={uid + "-q"} data-testid="compose-text" maxLength={MAX_QUESTION} value={text} onChange={(ev) => setText(ev.target.value)}
+                placeholder={mode === "ask" ? PLACEHOLDER[room.kind] : "What to search for"} disabled={sending || noAsk} aria-describedby={uid + "-hint"} autoComplete="off" />
+              <button type="submit" className="btn pri sm" data-testid="compose-send" disabled={sending || !text.trim() || noAsk}>{sending ? "Asking" : mode === "search" ? "Search" : "Send"}</button>
+            </div>
+            <p className={"meta" + (quiet ? " sr-only" : "")} id={uid + "-hint"} data-testid="compose-hint">
+              {mode === "search"
+                ? "Search results mode lists what the library holds on this. It does not ask the model and adds nothing to the chat."
+                : off ? "Chat is not switched on on this server, so questions are refused."
+                  : s.gone ? "What this chat was about is gone, so new questions are refused."
+                    : "The model answers from what this chat can see and cites it."}
+            </p>
+            <div role="status" aria-live="polite">{problem && <p className="err" data-testid="compose-problem">{problem}</p>}</div>
+          </form>
+        </section>
 
-      <form className="card chat-compose" data-testid="compose" onSubmit={(ev) => { ev.preventDefault(); void send(); }}>
-        <div className="chat-modes" role="group" aria-label="What the box does">
-          <button type="button" data-testid="mode-ask" aria-pressed={mode === "ask"} onClick={() => setMode("ask")}>Ask</button>
-          <button type="button" data-testid="mode-search" aria-pressed={mode === "search"} onClick={() => setMode("search")}>Search results</button>
-        </div>
-        <label htmlFor={uid + "-q"}>{mode === "ask" ? "Your question" : "What to search for"}</label>
-        <textarea id={uid + "-q"} data-testid="compose-text" rows={3} maxLength={MAX_QUESTION} value={text} onChange={(ev) => setText(ev.target.value)}
-          disabled={sending || (mode === "ask" && (off || s.gone))} aria-describedby={uid + "-hint"} />
-        <p className="meta" id={uid + "-hint"} data-testid="compose-hint">
-          {mode === "search"
-            ? "Search results mode lists what the library holds on this. It does not ask the model and adds nothing to the chat."
-            : off ? "Chat is not switched on on this server, so questions are refused."
-              : s.gone ? "What this chat was about is gone, so new questions are refused."
-                : "The model answers from what this chat can see and cites it."}
-        </p>
-        <div className="chat-send">
-          <button type="submit" className="btn pri" data-testid="compose-send" disabled={sending || !text.trim() || (mode === "ask" && (off || s.gone))}>{sending ? "Asking" : nSearchLabel}</button>
-        </div>
-        <div role="status" aria-live="polite">{problem && <p className="err" data-testid="compose-problem">{problem}</p>}</div>
-      </form>
+        <UsedPanel room={room} entries={entries} subject={subject} titleOf={titleOf} stateOf={stateOf} retryStates={retryStates} stale={stale} />
+      </div>
 
       {mode === "search" && asked && (
         <section className="card" aria-label="Search results" data-testid="search-mode">
@@ -465,6 +485,11 @@ function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: 
     </div>
   );
 }
+
+const PLACEHOLDER: Record<Kind, string> = {
+  document: "Ask about this document", library: "Ask the whole library", session: "Ask about this run", choice: "Tell it what matters to you",
+  idea: "Refine the idea", source: "Ask about this source",
+};
 
 // your own documents that match the search (the shared search never returns a document): each can open a chat about it
 function MyDocuments({ q, onStart }: { q: string; onStart: (k: Kind, id: string | null) => void }) {

@@ -34,8 +34,13 @@ describe("chat.css is scoped and cannot overflow", () => {
   });
   it("the grid, rows, actions, citations and the confirmation wrap and can shrink; the list stacks under 800 px", () => {
     expect(css).toMatch(/\.chat \.chat-grid\s*\{[^}]*minmax\(0,\s*1fr\)/);
-    expect(css).toMatch(/\.chat \.chat-row\s*\{[^}]*min-width:\s*0/);
-    expect(css).toMatch(/\.chat \.chat-row\s*\{[^}]*white-space:\s*normal/);
+    expect(css).toMatch(/\.chat \.conv\s*\{[^}]*min-width:\s*0/);
+    expect(css).toMatch(/\.chat \.conv\s*\{[^}]*white-space:\s*normal/);
+    expect(css).toMatch(/\.chat \.used-row\s*\{[^}]*min-width:\s*0/);
+    expect(css).toMatch(/\.chat \.used-main\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(css).toMatch(/\.chat \.used-lists\s*\{[^}]*overflow:\s*auto/);
+    expect(css).toMatch(/\.chat \.used\s*\{[^}]*width:\s*340px/);
+    expect(css).toMatch(/@media \(max-width: 800px\)[\s\S]*\.chat \.used\s*\{[^}]*order:\s*-1/);
     expect(css).toMatch(/\.chat \.msg-actions[^{]*\{[^}]*flex-wrap:\s*wrap/);
     expect(css).toMatch(/\.chat \.cite\s*\{[^}]*overflow-wrap:\s*anywhere/);
     expect(css).toMatch(/\.chat \.chat-text\s*\{[^}]*overflow-wrap:\s*anywhere/);

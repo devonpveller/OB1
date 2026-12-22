@@ -1,0 +1,164 @@
+{
+  "_howto": "rwr-chat-used-panel mutants. Each one edits ONE file of src/ (find -> replace, find must occur exactly once), runs the named vitest cases and must make at least one of them go RED. node e2e/run-chat-used-mutants.mjs [id ...]  (from OB1/docker/workbench-app; restores every file, also on a crash). A mutant that hangs the run is not a pass: each run has a hard time limit.",
+  "tests": "test/chat-used.test.tsx",
+  "mutants": [
+    {
+      "id": "M-epoch",
+      "why": "the page's epoch is no longer checked before each write (anchor mutant 1)",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "    if (stale()) return \"stale\";\n    const st = await signedState(subject);\n    if (stale()) return \"stale\";",
+      "replace": "    const st = await signedState(subject);",
+      "expect": "same person"
+    },
+    {
+      "id": "M-person",
+      "why": "who is signed in is no longer asked before each write (anchor mutant 2)",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "    const st = await signedState(subject);",
+      "replace": "    const st = \"same\" as Awaited<ReturnType<typeof signedState>>;",
+      "expect": "person changes after the first write|signed out|cannot be read"
+    },
+    {
+      "id": "M-done-skip",
+      "why": "a row that already went through is written again (Retry and a second press)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "    if (done.has(k)) { res.set(r.key, { state: \"already\" }); continue; }",
+      "replace": "",
+      "expect": "Retry sends ONLY|already went through"
+    },
+    {
+      "id": "M-untick-all",
+      "why": "a failed row is un-ticked with the ones that went through",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "      if (x.state === \"done\") { done++; okKeys.add(r.key); } else if (x.state === \"already\") { already++; okKeys.add(r.key); }\n      else if (x.why) fails.set",
+      "replace": "      okKeys.add(r.key);\n      if (x.state === \"done\") { done++; } else if (x.state === \"already\") { already++; }\n      else if (x.why) fails.set",
+      "expect": "Retry sends ONLY|gone item"
+    },
+    {
+      "id": "M-lock",
+      "why": "the lock is never taken (the ref is not set), so a second press, a row Flag or the question's button can start a second write while one is out",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "    busyRef.current = action; setBusy(action); setNote(\"\");",
+      "replace": "    setBusy(action); setNote(\"\");",
+      "expect": "locked on every path|never comes"
+    },
+    {
+      "id": "M-private-tick",
+      "why": "a private source can be ticked (the tick button takes a click and the tick survives the filter)",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "onClick={() => { if (!disabled) onToggle(); }}",
+      "replace": "onClick={() => onToggle()}",
+      "expect": "named by state",
+      "also": [
+        {
+          "file": "src/screens/chat/used-model.ts",
+          "find": "const live = new Set(rows.filter((r) => !r.priv).map((r) => r.key));",
+          "replace": "const live = new Set(rows.map((r) => r.key));"
+        }
+      ]
+    },
+    {
+      "id": "M-private-listed-shared",
+      "why": "a private source is treated as a shared one (its title is asked for)",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "export const isSharedCite = (c: Cite) => (c.kind === \"source\" || c.kind === \"reference\") && !c.private && !c.held && c.sourceId !== \"\";",
+      "replace": "export const isSharedCite = (c: Cite) => (c.kind === \"source\" || c.kind === \"reference\" || c.kind === \"private_source\") && c.sourceId !== \"\";",
+      "expect": "named by state"
+    },
+    {
+      "id": "M-coverage-sources",
+      "why": "Add to Coverage is sent the ticked sources too",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const rows = action === \"coverage\" ? tickedRows.filter((r) => r.kind === \"claim\") : tickedRows;",
+      "replace": "const rows = tickedRows;",
+      "expect": "CLAIMS only"
+    },
+    {
+      "id": "M-ask-first",
+      "why": "with no document chosen the references go to the locked one without asking",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "      if (refsTarget) { void run(\"refs\", rows, refsTarget); return; }",
+      "replace": "      if (refsTarget || lockedDoc) { void run(\"refs\", rows, refsTarget ?? lockedDoc); return; }",
+      "expect": "locked one is chosen for the person"
+    },
+    {
+      "id": "M-key-by-position",
+      "why": "a source's tick key is made from its position in the answer, not from the item",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "export const sourceKey = (id: string) => \"source:\" + lc(id);",
+      "replace": "let __n = 0; export const sourceKey = (id: string) => \"source:\" + lc(id) + \"#\" + (__n++ % 3);",
+      "expect": "pure model|ticks follow the item|counts and lists"
+    },
+    {
+      "id": "M-dedupe",
+      "why": "a source cited by two answers is listed twice",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "        if (seen.has(key)) continue;\n        seen.add(key);\n        const st = stateOf[lc(c.sourceId)];",
+      "replace": "        const st = stateOf[lc(c.sourceId)];",
+      "expect": "sources and"
+    },
+    {
+      "id": "M-came-last",
+      "why": "a row names the LAST answer it came up in instead of the first",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "  for (const { e, answer } of answers(entries)) {\n    for (const c of e.cites) {\n      if (isSubjectCite(c)) continue;",
+      "replace": "  for (const { e, answer } of [...answers(entries)].reverse()) {\n    for (const c of e.cites) {\n      if (isSubjectCite(c)) continue;",
+      "expect": "sources and|pure model"
+    },
+    {
+      "id": "M-claims-overwrite",
+      "why": "a failed claims read wipes the claims already known",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "      setClaims((prev) => new Map([...prev, ...m]));",
+      "replace": "      setClaims(() => new Map([...m]));",
+      "expect": "nothing already known"
+    },
+    {
+      "id": "M-flag-twice",
+      "why": "a row's Flag is sent again after it was flagged (both the row guard and the page's memory of what went through are gone: either alone is covered by the other)",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "  const flagOne = (r: UsedRow) => { if (!busyRef.current && !flagged.has(r.key)) void run(\"flag\", [r], null); };",
+      "replace": "  const flagOne = (r: UsedRow) => { if (!busyRef.current) void run(\"flag\", [r], null); };",
+      "expect": "never twice",
+      "also": [
+        {
+          "file": "src/screens/chat/used-data.ts",
+          "find": "    if (done.has(k)) { res.set(r.key, { state: \"already\" }); continue; }",
+          "replace": ""
+        }
+      ]
+    },
+    {
+      "id": "M-failcard-false-retry",
+      "why": "a gone item offers Retry (it would not help)",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const RETRYABLE = new Set<Why>([\"failed\", \"signed-out\", \"unknown\"]);",
+      "replace": "const RETRYABLE = new Set<Why>([\"failed\", \"signed-out\", \"unknown\", \"gone\", \"full\"]);",
+      "expect": "gone item"
+    },
+    {
+      "id": "M-claims-batch-rowwise",
+      "why": "the claims are committed one source at a time (the panel changes while an answer is still being handled)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  const out = new Map<string, ClaimsRead>();\n  let at = 0;",
+      "replace": "  const out = new Map<string, ClaimsRead>(); void isStale;\n  let at = 0; if (ids.length > 1) ids = ids.slice(0, 1);",
+      "expect": "sources and"
+    },
+    {
+      "id": "M-hidden-title",
+      "why": "a hidden or erased source is shown by its title (the state does not replace it)",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "export const isHiddenState = (s: ChipState | undefined): boolean => !!s && HIDDEN_STATES.includes(s);",
+      "replace": "export const isHiddenState = (s: ChipState | undefined): boolean => false;",
+      "expect": "STATE"
+    },
+    {
+      "id": "M-title-before-state",
+      "why": "a title is asked for before the source's state is known (a hidden source's title is read)",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "  const wanted = shared.filter((id) => stateOf[id.toLowerCase()] === \"active\" && !(id in titleOf));",
+      "replace": "  const wanted = shared.filter((id) => !(id in titleOf));",
+      "expect": "STATE"
+    }
+  ]
+}
