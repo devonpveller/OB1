@@ -238,6 +238,19 @@ for (const place of ["document", "gaps", "chat"]) {
   const shown = await ev(`[...document.querySelectorAll('[data-testid=tc-text]')].map(t=>t.value)`), drawn = await ev(`[...document.querySelectorAll('[data-testid=tc-draw]')].map(t=>t.textContent.replace(/\\u200b/g,''))`);
   ok(shown[0].startsWith("Please: ") && JSON.stringify(shown) === JSON.stringify(drawn), `${place}: typing shows in the drawing at once`);
   ok(await ev(`${T("tc-text")}.selectionStart`) === 8, `${place}: the caret stays where the person types`);
+  // a wrong key inside a coloured word, taken back with Ctrl+Z and with Backspace: the mark, the button and the counting line are back
+  const look = () => ev(`JSON.stringify([document.querySelectorAll('[data-testid=tc-mark]').length, document.querySelectorAll('[data-testid=tc-toggle]').length, ${T("tc-summary")}.textContent, [...document.querySelectorAll('[data-testid=tc-text]')].map(t=>t.value)])`);
+  const right = await look();
+  for (const how of ["Ctrl+Z", "Backspace"]) {
+    await ev(`(()=>{const m=${T("tc-mark")}, r=document.createRange(), d=m.closest('[data-testid=tc-draw]'); r.setStart(d,0); r.setEndBefore(m); const t=m.closest('[data-testid=tc-box]').querySelector('textarea'), i=r.toString().length+3; t.focus(); t.setSelectionRange(i,i)})()`);
+    await send("Input.insertText", { text: "x" }); await sleep(80);
+    const wrong = await look();
+    const z = { key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 }, b = { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 };
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...(how === "Ctrl+Z" ? { ...z, commands: ["undo"] } : b) });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...(how === "Ctrl+Z" ? z : b) }); await sleep(80);
+    const back = await look();
+    ok(/you changed 1/i.test(wrong) && back === right, `${place}: a wrong key in a coloured word, taken back with ${how}, leaves nothing behind${back === right ? "" : `: ${wrong} -> ${back}`}`);
+  }
   await ev(`${T("tc-start")}.focus()`); await key("Enter");
   ok(await until(closed), `${place}: Start closes the window`);
   let s = await starts();

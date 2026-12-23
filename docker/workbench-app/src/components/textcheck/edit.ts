@@ -2,7 +2,8 @@
 // where those words stand while the person edits around them, and putting one back or taking it out again. What `text` holds is
 // exactly what is sent; everything on the screen is drawn from it.
 export type Part = { start: number; end: number; kind: string; word: string };
-export type Row = { id: string; kind: string; word: string; original: string; state: "out" | "in" | "changed"; start: number; end: number };
+export type Row = { id: string; kind: string; word: string; original: string; state: "out" | "in" | "changed"; start: number; end: number; was?: "out" | "in" };
+// start and end: where the part stands; of a changed one, the stretch of text that was touched. was: what a changed part was before
 export type Draft = { text: string; rows: Row[] };
 
 /** One way to write a text: line ends as \n, nothing around it (the server's sameWords). A text sent as it was selected and the same
@@ -31,20 +32,41 @@ export function draftOf(original: string, parts: Part[], cut?: number): Draft {
   return { text: text + original.slice(at, Math.max(at, to)), rows };
 }
 
+/** The rows after old[head, to) became next[head, to + by). A row whose words were touched is "changed": it is the person's own text
+ *  from then on - until its words stand again in the stretch that was touched (a wrong key taken back, undo, pasted back): then it
+ *  is what it was. */
+function moved(rows: Row[], old: string, next: string, head: number, to: number): Row[] {
+  const by = next.length - old.length;
+  const after = rows.map((r): Row => {
+    const off = r.state === "changed"; // of a changed part the edges belong to it: its words can come back right there
+    if (off ? r.end < head : r.end <= head) return r;
+    if (off ? r.start > to : r.start >= to) return { ...r, start: r.start + by, end: r.end + by };
+    return { ...r, state: "changed", was: r.was ?? (r.state as "out" | "in"), start: Math.min(r.start, head), end: Math.max(r.end, to) + by };
+  });
+  for (let i = 0; i < after.length; i++) {
+    const { was, ...r } = after[i];
+    if (r.state !== "changed" || !was) continue;
+    const words = was === "out" ? r.word : r.original;
+    for (let at = next.indexOf(words, r.start); at >= 0 && at + words.length <= r.end; at = next.indexOf(words, at + 1)) {
+      if (after.some((x) => x.state !== "changed" && x.start < at + words.length && x.end > at)) continue; // another part stands there
+      after[i] = { ...r, state: was, start: at, end: at + words.length };
+      break;
+    }
+  }
+  return after;
+}
+
 export function toggle(d: Draft, id: string): Draft {
   const r = d.rows.find((x) => x.id === id);
   if (!r || r.state === "changed") return d;
-  const into = r.state === "out" ? r.original : r.word, by = into.length - (r.end - r.start);
-  return {
-    text: d.text.slice(0, r.start) + into + d.text.slice(r.end),
-    rows: d.rows.map((x): Row =>
-      x.id === id ? { ...x, state: r.state === "out" ? "in" : "out", end: r.start + into.length }
-        : x.state !== "changed" && x.start >= r.end ? { ...x, start: x.start + by, end: x.end + by } : x),
-  };
+  const into = r.state === "out" ? r.original : r.word;
+  const text = d.text.slice(0, r.start) + into + d.text.slice(r.end);
+  const others = moved(d.rows.filter((x) => x !== r), d.text, text, r.start, r.end);
+  return { text, rows: d.rows.map((x): Row => (x === r ? { ...x, state: r.state === "out" ? "in" : "out", end: r.start + into.length } : others.find((y) => y.id === x.id)!)) };
 }
 
 /** The person typed: `next` is the whole new text, `caret` where the caret stands after it (it tells which of two equal letters
- *  is the new one). A row whose words were touched is "changed": it is the person's own text from then on. */
+ *  is the new one). */
 export function typed(d: Draft, next: string, caret: number = next.length): Draft {
   const old = d.text;
   if (next === old) return d;
@@ -53,15 +75,7 @@ export function typed(d: Draft, next: string, caret: number = next.length): Draf
   while (tail < Math.min(room, next.length - caret) && old[old.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
   let head = 0;
   while (head < room - tail && old[head] === next[head]) head++;
-  const to = old.length - tail, by = next.length - old.length;
-  return {
-    text: next,
-    rows: d.rows.map((r): Row => {
-      if (r.state === "changed" || r.end <= head) return r;
-      if (r.start >= to) return { ...r, start: r.start + by, end: r.end + by };
-      return { ...r, state: "changed", start: 0, end: 0 };
-    }),
-  };
+  return { text: next, rows: moved(d.rows, old, next, head, old.length - tail) };
 }
 
 /** The text in pieces, for drawing: a marked piece names its row. */

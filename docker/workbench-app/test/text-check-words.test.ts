@@ -128,6 +128,52 @@ describe("the text in the window", () => {
     expect([behind.rows[0].state, behind.text.slice(behind.rows[0].start, behind.rows[0].end)]).toEqual(["out", "a person"]);
     expect(typed(d, "", 0)).toMatchObject({ text: "", rows: [{ state: "changed" }, { state: "changed" }, { state: "changed" }] });
   });
+  // what a person's keys do to the text: put `ins` in the place of [a, b); the caret stands behind it
+  const key = (d: Draft, a: number, b: number, ins = "") => typed(d, d.text.slice(0, a) + ins + d.text.slice(b), a + ins.length);
+  it("a part whose text is back is back itself: mark, button and counts", () => {
+    const d = draft(), [p, q] = d.rows, mid = p.start + 3;
+    const wrong = key(d, mid, mid, "x");
+    expect([wrong.rows[0].state, summary(wrong.rows, 1, 1)]).toEqual(["changed", "3 private details were found. 2 are taken out, and you changed 1. There may be more, so read the text through."]);
+    expect(key(wrong, mid, mid + 1), "Backspace").toEqual(d);
+    expect(typed(wrong, d.text, d.text.length), "undo, wherever the browser leaves the caret").toEqual(d);
+    expect(typed(wrong, d.text, 0)).toEqual(d);
+    let step = d; // typed over letter by letter, and back
+    for (let i = 0; i < p.word.length; i++) step = key(step, p.end - 1 - i, p.end - i);
+    expect([step.rows[0].state, step.text.startsWith("My neighbour  at an address")]).toEqual(["changed", true]);
+    for (let i = 0; i < p.word.length; i++) step = key(step, p.start + i, p.start + i, p.word[i]);
+    expect(step, "the word typed again").toEqual(d);
+    const cut = key(d, p.start, p.end);
+    expect(key(cut, p.start, p.start, p.word), "pasted back").toEqual(d);
+    const wide = key(d, p.start - 5, p.end + 3); // more than the word was cut out
+    expect(key(wide, p.start - 5, p.start - 5, d.text.slice(p.start - 5, p.end + 3))).toEqual(d);
+    expect(key(wide, p.start - 5, p.start - 5, "see a person").rows[0]).toMatchObject({ state: "out", start: p.start - 1, end: p.end - 1 }); // only the word came back
+    const both = key(d, p.start + 2, q.end - 2, "zz"); // one change across two parts
+    expect(both.rows.map((r) => r.state)).toEqual(["changed", "changed", "out"]);
+    expect(typed(both, d.text, 5), "taken back").toEqual(d);
+  });
+  it("a part that was put back in comes back as that; other typing in between does not matter; it can be put back and taken out again", () => {
+    const d = draft(), inn = toggle(d, d.rows[1].id), r = inn.rows[1];
+    const wrong = key(inn, r.start + 1, r.start + 1, "x");
+    expect(wrong.rows[1].state).toBe("changed");
+    expect(key(wrong, r.start + 1, r.start + 2)).toEqual(inn);
+    // typed in front of it, behind it and right at its edge before it is mended; another part is put back meanwhile
+    let far = key(wrong, 0, 0, "Well. ");
+    far = toggle(far, far.rows[0].id);
+    far = key(far, far.text.length, far.text.length, " Thanks.");
+    const x = far.text.indexOf("1x4 Elm Street") + 1;
+    far = key(far, x + 13, x + 13, "s");
+    const mended = key(far, x, x + 1);
+    expect(mended.rows[1].state).toBe("in");
+    expect(mended.text.slice(mended.rows[1].start, mended.rows[1].end)).toBe("14 Elm Street");
+    expect(toggle(mended, d.rows[1].id).text).toBe("Well. My neighbour Marisol Featherstone at an addresss, Springfield, IL a postcode, wants to put a heat pump next to our fence. Thanks.");
+  });
+  it("two parts with the same word never claim the same place", () => {
+    const two = draftOf("Marisol Featherstone Marisol Featherstone", partsOf("Marisol Featherstone Marisol Featherstone"));
+    expect(two.text).toBe("a person a person");
+    const gone = key(two, 0, two.text.length);
+    expect(key(gone, 0, 0, "a person").rows.map((r) => r.state).sort()).toEqual(["changed", "out"]);
+    expect(key(gone, 0, 0, "a person a person")).toEqual(two);
+  });
   it("random typing, deleting, pasting, putting back: every row that is not changed stands exactly on its words, and the drawing is the text", () => {
     let seed = 7;
     const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
@@ -140,6 +186,14 @@ describe("the text in the window", () => {
         }
         for (const r of d.rows) if (r.state !== "changed") expect(d.text.slice(r.start, r.end)).toBe(r.state === "out" ? r.word : r.original);
         expect(pieces(d).map((p) => p.text).join("")).toBe(d.text);
+        const on = d.rows.filter((r) => r.state !== "changed").sort((a, b) => a.start - b.start);
+        for (let i = 1; i < on.length; i++) expect(on[i].start).toBeGreaterThanOrEqual(on[i - 1].end);
+      }
+      { // the last change taken back in one go: every part is as it was before it
+        const a = rnd(d.text.length + 1), b = Math.min(d.text.length, a + rnd(30)), was = d;
+        const after = typed(d, d.text.slice(0, a) + "qq" + d.text.slice(b), a + 2);
+        const back = typed(after, was.text, a + (b - a));
+        was.rows.forEach((r, i) => { if (r.state !== "changed") expect(back.rows[i]).toEqual(r); });
       }
     }
   });

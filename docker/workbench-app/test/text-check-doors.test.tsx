@@ -214,6 +214,22 @@ for (const d of DOORS) {
       expect(wordsOf(starts()[0].body)).toBe(words.trim());
       expect(words).toContain("14 Elm Street");
     });
+    it("a wrong key in a coloured word, taken back: the mark, the button and the counts are back, and the start sends the words as shown", async () => {
+      await opened();
+      const t = screen.getByTestId("tc-text") as HTMLTextAreaElement, was = t.value, line = screen.getByTestId("tc-summary").textContent;
+      const marks = () => screen.getAllByTestId("tc-mark").length, puts = () => screen.getAllByTestId("tc-toggle").length;
+      fireEvent.change(t, { target: { value: was.replace("a person", "a pxerson") } });
+      expect([marks(), puts()]).toEqual([3, 3]);
+      expect(screen.getByTestId("tc-summary").textContent).toContain("you changed 1");
+      fireEvent.change(t, { target: { value: was } });
+      expect([marks(), puts(), screen.getByTestId("tc-summary").textContent]).toEqual([4, 4, line]);
+      fireEvent.click(screen.getAllByTestId("tc-toggle")[0]);
+      expect(t.value).toContain("My neighbour Marisol Featherstone at an address");
+      fireEvent.click(screen.getAllByTestId("tc-toggle")[0]);
+      fireEvent.click(screen.getByTestId("tc-start"));
+      await waitFor(() => expect(starts().length).toBe(1));
+      expect(wordsOf(starts()[0].body)).toBe(was.trim());
+    });
     it("Cancel and Escape start nothing and give the focus back to the button", async () => {
       for (const close of [() => fireEvent.click(screen.getByTestId("tc-cancel")), () => fireEvent.keyDown(document.activeElement!, { key: "Escape" })]) {
         const b = screen.queryByTestId("tc-window") ? null : screen.queryByTestId(d.name === "Research this" ? "research-this" : d.name === "Use this: steer" ? "act-steer" : "cov-research");
