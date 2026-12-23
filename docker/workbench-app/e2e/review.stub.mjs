@@ -83,6 +83,14 @@ function plantInline() {
     { start: at("- item two"), old: ["- item two"], neu: ["- item two", "    - a nested item"] },
     { start: at("code line"), old: ["code line"], neu: ["    code line"] },
   ]);
+  // round 4: 60 parts on a 100 KB document (1,100 paragraphs): the cost of opening and of a decision
+  const BIG = "documents/k-a/alpha-big.md";
+  fake.handle("alice", "POST", "/workbench/documents", { title: "ALPHA Big" });
+  fake.db().docs.get(BIG).id = uid(BIG);
+  const paras = Array.from({ length: 1100 }, (_, i) => `Paragraph ${i} of the long document is a sentence long enough to matter, and so on and on and on.`);
+  commitText(BIG, paras.join("\n\n") + "\n", "ALPHA Big");
+  chg.plant({ owner: "alice", path: BIG, title: "INLINE-BIG 60 parts", origin_kind: "chat", origin_class: "local",
+    parts: Array.from({ length: 60 }, (_, i) => ({ start: 3 + 2 * (i * 18), old: [paras[i * 18]], neu: [paras[i * 18].replace(" is a ", " was a ")] })) });
   // 60 parts on a document of 130 short paragraphs; part 7 carries the 1,500-character sentence
   fake.handle("alice", "POST", "/workbench/documents", { title: "ALPHA Many parts" });
   const rows = Array.from({ length: 130 }, (_, i) => `Row ${i} is here.`);

@@ -87,7 +87,6 @@ export function kindOfLine(line: string, fence: Fence, front = false): Kind | "b
   if (/^ {0,3}>/.test(l)) return "quote";
   return "paragraph";
 }
-const headingText = (l: string) => bare(l).replace(/^ {0,3}#{1,6}[ \t]*/, "").replace(/[ \t]+#+[ \t]*$/, "").trim();
 
 // units of a text, given the fence state it starts in (null = not in code) and whether it starts in front matter
 function unitsOf(text: string, fence0: Fence, front: boolean): { units: string[]; kinds: (Kind | "blank")[] } {
@@ -227,7 +226,7 @@ function sentenceBefore(before: string): string {
   const lines = toLines(before).map(bare).filter((l) => !blank(l));
   const last = lines[lines.length - 1];
   if (last === undefined) return "";
-  const text = HEADING.test(last) ? headingText(last) : last;
+  const text = last;   // exactly as it is in the text (a "# line" in code stays "# line")
   const us = sentences(text).map((u) => u.trim()).filter((u) => u !== "");
   return us[us.length - 1] ?? text;
 }
@@ -275,7 +274,9 @@ export function describePart(p: PartIn, k: Known): PartView {
       i = ai + 1; j = bj + 1;
     }
     flush(A.units.length, B.units.length);
-    const view: PartView = { ...base, rows };
+    // an unchanged sentence at the start of the part already is the context line: no second grey line above it
+    const r0 = rows[0];
+    const view: PartView = { ...base, rows, before: r0 && r0.k === "same" && !isBlank(r0.t) ? "" : base.before };
     const back = rebuild(view);
     if (back.old !== p.oldText || back.neu !== p.newText) return raw("This part could not be split into sentences without a doubt, so the full old text and the full new text are shown as they are.");
     return view;

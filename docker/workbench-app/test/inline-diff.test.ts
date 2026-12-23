@@ -33,117 +33,65 @@ const DOC = [
 ].join("\n");
 const swap = (a: string, b: string) => DOC.replace(a, b);
 
-describe("where and what, for the shapes the server makes", () => {
-  it("a reword that adds a cite: 'rewords, adds a cite', under its heading, with the paragraph number", () => {
-    const { views: v } = views(DOC, swap("far more than the 7820X under all-core load [3].", "about 165 W more than the 7820X [3][4]."));
+describe("the anchor's fixtures keep their labels (the allow-list contract: test/inline-labels.test.ts)", () => {
+  it("a reword, with its heading and paragraph number", () => {
+    const { views: v } = views(DOC, swap("far more than the 7820X under all-core load [3].", "about 165 W more than the 7820X [3]."));
     expect(v).toHaveLength(1);
-    expect(v[0].what).toBe("rewords, adds a cite");
+    expect(v[0].what).toBe("rewords");
     expect(v[0].where).toBe("§ Power and cooling · ¶1");
     expect(v[0].mode).toBe("prose");
   });
-  it("only a cite added: 'adds a cite', not 'rewords'", () => {
-    const { views: v } = views(DOC, swap("load [3].", "load [3][4]."));
-    expect(v[0].what).toBe("adds a cite");
+  it("an added cite; and the canvas's 'rewords, adds a cite'", () => {
+    expect(views(DOC, swap("load [3].", "load [3][4].")).views[0].what).toBe("adds a cite");
+    expect(views(DOC, swap("far more than the 7820X under all-core load [3].", "about 165 W more than the 7820X [3][4].")).views[0].what).toBe("rewords, adds a cite");
   });
-  it("a cite taken out: 'removes a cite'; a chip counts like a number", () => {
-    const withChip = DOC.replace("load [3].", "load [@ref:0a1b2c3d-0000-4000-8000-000000000001].");
-    const { views: v } = views(withChip, withChip.replace(" [@ref:0a1b2c3d-0000-4000-8000-000000000001]", ""));
-    expect(v[0].what).toBe("removes a cite");
+  it("a removed cite", () => {
+    const withTwo = DOC.replace("load [3].", "load [3][4].");
+    expect(views(withTwo, withTwo.replace("[3][4].", "[3].")).views[0].what).toBe("removes a cite");
   });
-  it("a removed sentence (one of two on a line)", () => {
-    const base = DOC.replace("load [3].", "load [3]. Extra sentence here.");
-    const { views: v } = views(base, base.replace(" Extra sentence here.", ""));
-    expect(v[0].what).toBe("removes a sentence");
+  it("a removed sentence, and an added one", () => {
+    const base = DOC.replace("Last paragraph.", "Last paragraph. Gone soon.");
+    expect(views(base, base.replace(" Gone soon.", "")).views[0].what).toBe("removes a sentence");
+    expect(views(DOC, swap("Last paragraph.", "Last paragraph. Another sentence here.")).views[0].what).toBe("adds a sentence");
   });
-  it("an added sentence on a line", () => {
-    const { views: v } = views(DOC, swap("before buying.", "before buying. A 280 mm cooler is usual advice [4]."));
-    expect(v[0].what).toBe("adds a sentence, adds a cite");
-  });
-  it("an added paragraph: 'adds a paragraph', placed as a new paragraph", () => {
+  it("an added paragraph", () => {
     const { views: v } = views(DOC, swap("before buying.\n", "before buying.\n\nBoards with an 8-phase stage throttle in long runs.\n"));
     expect(v[0].what).toBe("adds a paragraph");
     expect(v[0].where).toBe("§ Power and cooling · new ¶");
-  });
-  it("a removed paragraph: 'removes a paragraph'", () => {
-    const { views: v } = views(DOC, swap("The current cooler and the board's power stages need checking before buying.\n\n", ""));
-    expect(v[0].what).toBe("removes a paragraph");
   });
   it("a part before any heading", () => {
     const { views: v } = views(DOC, swap("Intro line before any heading.", "Intro line, reworded."));
     expect(v[0].where).toMatch(/^Before any heading/);
     expect(v[0].what).toBe("rewords");
   });
-  it("a part inside a list: where says list, what counts list items", () => {
-    const { views: v } = views(DOC, swap("- second item", "- second item\n- third item"));
+  it("a part inside a list: the place is named, the change is not described (a list item is not a plain paragraph)", () => {
+    const { views: v } = views(DOC, swap("- second item", "- the second item, reworded"));
     expect(v[0].where).toBe("§ Power and cooling · list");
-    expect(v[0].what).toBe("adds a list item");
+    expect(v[0].what).toBe("changes the text");
+    expect(views(DOC, swap("- second item", "- second item\n- third item")).views[0].what).toBe("adds a list item");
   });
-  it("a table row", () => {
-    const { views: v } = views(DOC, swap("| A | 8 |", "| A | 12 |"));
-    expect(v[0].where).toBe("§ Power and cooling · table");
-    expect(v[0].what).toBe("edits a table");
-  });
-  it("a heading", () => {
-    const { views: v } = views(DOC, swap("## Focus", "## Focus and scope"));
-    expect(v[0].what).toBe("edits a heading");
-  });
-  it("code: a '# line' inside a fence is code, not a heading, when the document is known", () => {
-    const { views: v } = views(DOC, swap("code line", "changed code line"));
-    expect(v[0].where).toBe("§ Power and cooling · code block");
-    expect(v[0].what).toBe("edits a code block");
-    const { views: w } = views(DOC, swap("# not a heading", "# still not"));
-    expect(w[0].where).toBe("§ Power and cooling · code block");   // a "# line" in a fence is not a heading
-    expect(w[0].what).toBe("edits a code block");
-  });
-  it("front matter", () => {
-    const { views: v } = views(DOC, swap('title: "Upgrading the CPU"', 'title: "Upgrading the CPU, now"'));
-    expect(v[0].where).toMatch(/^Front matter/);
-  });
-  it("several edits in one sentence are one reword", () => {
-    const { views: v } = views(DOC, swap("The 10980XE draws far more than the 7820X under all-core load [3].", "The 10980XE draws far less than the 7820X under light load [3]."));
-    expect(v).toHaveLength(1);
-    expect(v[0].what).toBe("rewords");
-    const row = v[0].rows.find((r) => r.k === "chg")!;
-    expect(row.k === "chg" && row.del!.filter((s) => s.diff).map((s) => s.t.trim()).filter(Boolean)).toEqual(["more", "all-core"]);
-  });
-  it("a part at the very start and a part at the very end", () => {
-    const text = "First line.\n\nMiddle.\n\nLast line.\n";
-    const a = views(text, text.replace("First line.", "First line, new."));
-    expect(a.views[0].where).toBe("Before any heading · ¶1 · start of the document");
-    expect(a.views[0].before).toBe("");
-    const b = views(text, text.replace("Last line.", "Last line, new."));
-    expect(b.views[0].where).toMatch(/end of the document$/);
-    const c = views(text, text + "\nAppended paragraph.\n");
-    expect(c.views[0].what).toBe("adds a paragraph");
-    expect(c.views[0].where).toMatch(/end of the document$/);
-  });
-  it("text with no sentence breaks is one unit and still a reword", () => {
-    const text = "one long line with no full stop at all just words\n";
-    const { views: v } = views(text, "one long line with no full stop at all just other words\n");
-    expect(v[0].what).toBe("rewords");
-    expect(v[0].rows.filter((r) => r.k === "chg")).toHaveLength(1);
-  });
-  it("whitespace only and hidden characters only say so", () => {
-    expect(views(DOC, swap("far more", "far  more")).views[0].what).toBe("changes spacing only");
-    expect(views(DOC, swap("far more", "far​ more")).views[0].what).toBe("changes hidden characters");
-    expect(views(DOC, swap("far more", "far more")).views[0].what).toBe("changes hidden characters");
-  });
-  it("the sentence before is the last sentence of the nearest line before, a heading without its marks", () => {
-    const { views: v } = views(DOC, swap("The current cooler", "The present cooler"));
-    expect(v[0].before).toBe("The 10980XE draws far more than the 7820X under all-core load [3].");
-    const { views: w } = views(DOC, swap("The 10980XE draws far more", "The 10980XE draws less"));
-    expect(w[0].before).toBe("Power and cooling");
-  });
-  it("without the document's text nothing about blocks is certain: a heading in the context is NOT the section (it may sit in a fence or a comment), the label is the plain one", () => {
+  it("without the document's text: the plain place, the plain words, spacing and hidden characters still said", () => {
     const { views: v } = views(DOC, swap("far more than the 7820X under all-core load [3].", "about 165 W more [3][4]."), false);
     expect(v[0].where).toBe("near line 8");
     expect(v[0].what).toBe("changes the text");
+    expect(views(DOC, swap("far more", "far​ more"), false).views[0].what).toBe("changes hidden characters");
+    expect(views(DOC, swap("far more", "far  more"), false).views[0].what).toBe("changes spacing only");
   });
   it("a heading not in sight gives 'near line N', never a guess", () => {
     const parts = [P({ line: 120, oldText: "A line.\n", newText: "A new line.\n", before: "x\ny\nz\n", after: "p\nq\nr\n" })];
     const v = describePart(parts[0], knownOf(parts, null));
     expect(v.where).toBe("near line 120");
     expect(v.what).toBe("changes the text");
+  });
+  it("the sentence before is shown exactly as it is in the text (a '# line' in code stays '# line'; a heading keeps its marks)", () => {
+    const { views: v } = views(DOC, swap("code line", "changed code line"));
+    expect(v[0].before).toBe("# not a heading");
+    const { views: w } = views(DOC, swap("The 10980XE draws far more", "The 10980XE draws less"));
+    expect(w[0].before).toBe("## Power and cooling");
+    const { views: x } = views(DOC, swap("before buying.", "before buying. A new sentence."));
+    expect(x[0].before).toBe("");            // the part starts with an unchanged sentence: that sentence is the context, no second grey line above it
+    const { views: y } = views(DOC, swap("The current cooler", "The present cooler"));
+    expect(y[0].before).toBe("The 10980XE draws far more than the 7820X under all-core load [3].");   // it starts with a change: the line above is the context
   });
   it("the plain fallback when no phrase fits", () => {
     const v = describePart(P({ oldText: "same\n", newText: "same\n", before: "a\n", after: "b\n" }), knownOf([], null));

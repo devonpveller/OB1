@@ -310,7 +310,7 @@ await fidelity(I4, GWP, "4 parts");
 const wheres = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=rev-where]')].map(e=>e.textContent))`));
 const whats = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=rev-what]')].map(e=>e.textContent))`));
 ok(JSON.stringify(wheres) === JSON.stringify(["§ Cooling · ¶1", "§ Cooling · ¶2", "§ Cooling · list", "§ Cooling · new ¶"]), "4 parts: where " + JSON.stringify(wheres));
-ok(JSON.stringify(whats) === JSON.stringify(["rewords, adds a cite", "adds a sentence, adds a cite", "adds a list item", "adds a paragraph"]), "4 parts: what " + JSON.stringify(whats));
+ok(JSON.stringify(whats) === JSON.stringify(["rewords, adds a cite", "rewords, adds a cite", "adds a list item", "adds a paragraph"]), "4 parts: what " + JSON.stringify(whats));
 ok(/The 10980XE draws far more/.test(await text("[data-testid=rev-part-0] [data-testid=rev-del]")) && /165 W more/.test(await text("[data-testid=rev-part-0] [data-testid=rev-ins]")), "4 parts: the old sentence is struck and the new one inserted");
 ok(await ev(`(()=>{const p=document.querySelector('[data-testid=rev-part-0]'); const d=p.querySelector('del'), i=p.querySelector('ins'); return getComputedStyle(d).textDecorationLine.includes('line-through') && getComputedStyle(i).textDecorationLine.includes('underline') && d.querySelector('.rev-sr').textContent==='Removed: ' && i.querySelector('.rev-sr').textContent==='Added: ' && d.querySelector('.rev-sign').textContent==='\\u2212' && i.querySelector('.rev-sign').textContent==='+'})()`), "struck and inserted differ by more than colour: strike against underline, a - against a +, and the spoken labels 'Removed:' and 'Added:'");
 
@@ -319,7 +319,7 @@ const bare_ = (sel) => ev(`(()=>{const c=document.querySelector(${JSON.stringify
 const IR3 = await idOf("INLINE-R3");
 await fidelity(IR3, GWP, "nested item, indentation, removed cite");
 const w3 = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=rev-what]')].map(e=>e.textContent))`));
-ok(JSON.stringify(w3) === JSON.stringify(["removes a cite", "adds a list item", "edits a code block"]), "round 3 shapes: what " + JSON.stringify(w3));
+ok(JSON.stringify(w3) === JSON.stringify(["removes a cite", "changes the text", "changes spacing only"]), "round 3 shapes: what " + JSON.stringify(w3));
 ok((await ev(`document.querySelectorAll('[data-testid=rev-part-1] .rev-lead, [data-testid=rev-part-2] .rev-lead').length`)) === 0 && /^ {4}- a nested item/.test(await bare_('[data-testid=rev-part-1] ins')), "a nested list item keeps its four spaces; none is hidden in a zero-width box");
 ok(/^ {4}code line/.test(await bare_('[data-testid=rev-part-2] ins')) && (await ev(`document.querySelectorAll('[data-testid=rev-part-2] .rev-vis').length`)) > 0, "an indentation-only code change shows the added spaces as marks");
 await openChange(I4, GWP);
@@ -417,6 +417,21 @@ await openChange(IX, GWP); await axeBoth("hidden characters at 400px");
 await openChange(IH, GWP); await axeBoth("hostile markup at 400px");
 await viewport(1440, 900);
 await openChange(I0, GWP).catch(() => {}); await axeBoth("0 parts");
+// round 4: the cost. 60 parts on a 100 KB document: opening blocks the page for under 200 ms at a time, a decision for under 50 ms (no long task at all)
+await stub("/__reset", "POST"); await setMode("alice");
+const BIGP = "documents/k-a/alpha-big.md";
+const IB = await idOf("INLINE-BIG");
+await send("Page.addScriptToEvaluateOnNewDocument", { source: "window.__lt=[];try{new PerformanceObserver((l)=>l.getEntries().forEach((e)=>window.__lt.push(Math.round(e.duration)))).observe({entryTypes:['longtask']})}catch(e){}" });
+await openChange(IB, BIGP);
+ok(await until(`document.querySelectorAll('[data-testid=rev-where]').length===60 && !/near line/.test(document.querySelectorAll('[data-testid=rev-where]')[59].textContent)`, 400), "the big change: 60 parts, all labelled");
+const openLong = JSON.parse(await ev(`JSON.stringify(window.__lt)`));
+const docKB = Math.round((await docText(BIGP)).length / 1024);
+ok(docKB >= 90 && Math.max(0, ...openLong) < 200, `opening 60 parts on a ${docKB} KB document: the longest block of the page is ${Math.max(0, ...openLong)} ms (long tasks ${JSON.stringify(openLong)}; budget 200)`);
+await ev(`window.__lt.length=0`);
+const dec = await ev(`(async()=>{const b=document.querySelector('[data-testid=rev-accept-30]'); const t0=performance.now(); b.click(); await new Promise((r)=>{const i=setInterval(()=>{ if(document.querySelector('[data-testid=rev-part-30]').dataset.decision==='accepted'){clearInterval(i); r()} },0)}); const t=performance.now()-t0; await new Promise((r)=>setTimeout(r,300)); return JSON.stringify({ms:Math.round(t), long:window.__lt.slice()})})()`);
+const dj = JSON.parse(dec);
+ok(Math.max(0, ...dj.long) < 50 && dj.ms < 400, `a decision on 60 parts of a ${docKB} KB document: ${dj.ms} ms from click to shown, long tasks ${JSON.stringify(dj.long)} (budget: none, i.e. under 50 ms)`);
+await ev(`window.__lt.length=0`);
 if (process.env.SHOTS) {
   const shot = async (name) => { const r = await send("Page.captureScreenshot", { format: "png" }); await (await import("node:fs/promises")).writeFile(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
   await stub("/__reset", "POST"); await setMode("alice");

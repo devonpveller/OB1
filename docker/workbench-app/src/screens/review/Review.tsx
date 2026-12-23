@@ -23,6 +23,7 @@ import {
   readDocText, summaryText, type Change, type Decision, type Listing, type Merged, type Part, type Summary,
 } from "./review-data";
 import { baseOf, describeSafe, knownOf, type PartIn } from "./inline-diff";
+import { prepareDoc } from "./inline-labels";
 import { InlineDiff } from "./InlineDiff";
 import "./review.css";
 
@@ -369,15 +370,51 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
     void write(() => discardChange(id), (c) => { adopt(c); setAsking(false); toastRef.current({ message: "Change discarded. It stays readable in History." }); }, "Not discarded. Nothing was changed.");
   };
 
-  // each part as prose: the document's text names the heading and paragraph only while it is the text the change was written against
-  // (an open change on a document that has not moved on) and every part sits where it says; otherwise what the parts themselves show
-  const views = useMemo(() => {
-    if (!change) return [];
-    const parts: PartIn[] = change.partsList.map((p) => ({ index: p.index, line: p.line, oldText: p.oldText, newText: p.newText, before: p.before, after: p.after }));
-    const lines = change.state === "open" && !change.movedOn ? baseOf(parts, docText) : null;
-    const k = knownOf(parts, lines);
+  // each part as prose. The rows (what changed, word by word) are cheap and come first, with the plain place; the labels (where and what, from a parse of
+  // the document's text) follow in small batches AFTER the first paint, so opening 60 parts on a large document never blocks the page for long. The document
+  // text names a heading and a paragraph only while it is the text the change was written against (an open change on a document that has not moved on) and
+  // every part sits where it says. Computed ONCE per change and text: a decision changes `change` but not its parts, so nothing is parsed or diffed again.
+  // After a merge the labels the change had while it was open are kept (they describe the part, which has not changed); a change first read when already
+  // closed has the plain ones.
+  const changeRef = useRef<Change | null>(null);
+  changeRef.current = change;
+  const labelCache = useRef(new Map<string, { where: string; whereFull: string; what: string }>());
+  const [labelsDone, setLabelsDone] = useState(0);          // how many batches of labels have landed (a render trigger)
+  const usable = !!change && change.state === "open" && !change.movedOn;
+  const viewsKey = change ? [change.id, change.state, change.movedOn ? "moved" : "same", change.partsList.map((p) => p.id + ":" + p.line + ":" + p.oldText.length + ":" + p.newText.length).join(","), docText === null ? "-" : docText.length].join("|") : "";
+  const rowViews = useMemo(() => {
+    const c = changeRef.current;
+    if (!c) return [];
+    const parts: PartIn[] = c.partsList.map((p) => ({ index: p.index, line: p.line, oldText: p.oldText, newText: p.newText, before: p.before, after: p.after }));
+    const k = knownOf(parts, null);
     return parts.map((p) => describeSafe(p, k));
-  }, [change, docText]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [change ? change.id + "|" + change.partsList.length : ""]);
+  useEffect(() => {
+    const c = changeRef.current;
+    if (!c) return;
+    if (!usable) { if (c.state === "open") labelCache.current.clear(); return; }   // an open change on a document that moved on: nothing from the text
+    const parts: PartIn[] = c.partsList.map((p) => ({ index: p.index, line: p.line, oldText: p.oldText, newText: p.newText, before: p.before, after: p.after }));
+    const lines = baseOf(parts, docText);
+    if (!lines) return;
+    const k = knownOf(parts, lines);
+    let i = 0;
+    let dead = false;
+    let timer = 0;
+    const step = () => {
+      if (dead) return;
+      const end = Math.min(parts.length, i + 6);
+      for (; i < end; i++) { const v = describeSafe(parts[i], k); labelCache.current.set(c.partsList[i].id, { where: v.where, whereFull: v.whereFull, what: v.what }); }
+      setLabelsDone((n) => n + 1);
+      if (i < parts.length) timer = window.setTimeout(step, 0);
+    };
+    // the document is parsed first, in slices the page can paint between; then the parts follow in batches
+    void prepareDoc(k).then(() => { if (!dead) timer = window.setTimeout(step, 0); });
+    return () => { dead = true; window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewsKey]);
+  void labelsDone;
+  const views = rowViews.map((v, i) => { const id = change?.partsList[i]?.id; const l = id ? labelCache.current.get(id) : undefined; return l ? { ...v, ...l } : v; });
 
   const back = <Link to={reviewHref(docRef)} className="btn" data-testid="rev-back">All changes</Link>;
   if (read.s === "loading") return <section className="screen rev" data-testid="review"><h1>Review</h1><p className="meta" role="status">Loading...</p></section>;

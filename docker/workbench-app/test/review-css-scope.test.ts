@@ -89,6 +89,10 @@ describe("the inline diff keeps the canvas's measures", () => {
   it("the note line is the canvas's: tool-head ground, a dashed hairline, 12 px", () => {
     expect(rule(".rev .rev-hunk .rev-comment")).toMatch(/display: flex; gap: 8px; padding: 8px 12px; border-top: 1px dashed var\(--hair\); background: var\(--tool-head\); font-size: 12px/);
   });
+  it("the strike line is the canvas's: the same red at 50 %; the line breaks that end a block take no room", () => {
+    expect(rule(".rev .rev-idel")).toMatch(/text-decoration-color: color-mix\(in srgb, var\(--del-ink\) 50%, transparent\)/);
+    expect(rule(".rev .rev-eol")).toMatch(/white-space: normal/);
+  });
   it("round 3: hunks are 12 px apart; the hint sits at the right of the label row; the decision word is spoken, not drawn", () => {
     expect(rule(".rev .rev-parts")).toMatch(/gap: 12px/);
     expect(rule(".rev .rev-lab .rev-hint")).toMatch(/margin-left: auto; text-align: right/);

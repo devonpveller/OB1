@@ -7,6 +7,7 @@ import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testi
 import { Review } from "../src/screens/review/Review";
 import { InlineDiff } from "../src/screens/review/InlineDiff";
 import { describePart, knownOf, baseOf, RAW_LIMIT } from "../src/screens/review/inline-diff";
+import { parseLog } from "../src/screens/review/inline-labels";
 import { ToastProvider } from "../src/shell/Toast";
 import { parseRoute } from "../src/lib/router";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
@@ -474,5 +475,99 @@ describe("point 5: the head, the pill, the hint", () => {
     renderReview(plant(TWO).id);
     await ready();
     expect(screen.getByTestId("rev-hint").textContent).toBe("Choose Accept, Reject or Send back for each part. Send back asks for a comment and keeps it with that part for whoever proposed the change.");
+  });
+});
+
+// ── round 4: the cost of a decision, the labels after a merge, the spoken decision word (U12) ──
+describe("a decision does not recompute the labels (counted parses, not a timing)", () => {
+  it("60 parts on a large document: one whole-document parse and small windows on opening; a decision parses NOTHING", async () => {
+    const paras = Array.from({ length: 400 }, (_, i) => `Paragraph ${i} of the long document is a sentence long enough to matter, and so on and on.`);
+    commit(paras.join("\n\n") + "\n");
+    // file lines: 3 of front matter, then paragraph i on line 4 + 2i (1-based)
+    const parts = Array.from({ length: 60 }, (_, i) => ({ start: 3 + 2 * (i * 6), old: [paras[i * 6]], neu: [paras[i * 6].replace(" is a ", " was a ")] }));
+    const c = plant(parts);
+    parseLog.length = 0;
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(within(part(0)).getByTestId("rev-what").textContent).toBe("rewords"));
+    await waitFor(() => expect(within(part(59)).getByTestId("rev-where").textContent).toMatch(/^Before any heading · ¶\d+$/));
+    const whole = parseLog.filter((n) => n > 20_000);
+    expect(whole, "whole-document parses on opening").toHaveLength(1);
+    expect(parseLog.length, "parses on opening").toBeLessThanOrEqual(1 + 2 * 60);
+    const before = parseLog.length;
+    fireEvent.click(screen.getByTestId("rev-accept-0"));
+    await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"));
+    fireEvent.click(screen.getByTestId("rev-reject-1"));
+    await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("rejected"));
+    expect(parseLog.length - before, "parses caused by two decisions").toBe(0);
+  });
+});
+
+describe("the spoken decision word says the state of every part (U12)", () => {
+  it("undecided, accepted, rejected, sent back", async () => {
+    renderReview(plant(TWO).id);
+    await ready();
+    const word = (i: number) => within(part(i)).getByTestId("rev-decision").textContent;
+    expect(word(0)).toBe("Decision: undecided");
+    fireEvent.click(screen.getByTestId("rev-accept-0"));
+    await waitFor(() => expect(word(0)).toBe("Decision: accepted"));
+    fireEvent.click(screen.getByTestId("rev-reject-1"));
+    await waitFor(() => expect(word(1)).toBe("Decision: rejected"));
+    fireEvent.click(screen.getByTestId("rev-sendback-0"));
+    fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "why" } });
+    fireEvent.click(screen.getByTestId("rev-comment-send"));
+    await waitFor(() => expect(word(0)).toBe("Decision: sent back"));
+    fireEvent.click(screen.getByTestId("rev-reject-1"));   // pressed again: back to undecided
+    await waitFor(() => expect(word(1)).toBe("Decision: undecided"));
+  });
+});
+
+describe("after a merge the labels the change had are kept; a change first read when already closed has the plain ones (U11)", () => {
+  it("merge in the page: where and what stay", async () => {
+    const c = plant(TWO.slice(0, 1));
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(within(part(0)).getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1"));
+    fireEvent.click(screen.getByTestId("rev-accept-all"));
+    await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"));
+    await waitFor(() => expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId("rev-merge"));
+    await waitFor(() => expect(screen.getByTestId("rev-merged")).toBeTruthy());
+    expect(within(part(0)).getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1");
+    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("rewords");
+  });
+  it("a change first read when it is already merged: the plain place and words (the document's text is the merged text)", async () => {
+    const c = plant(TWO.slice(0, 1));
+    const part0 = (chg.all().find((x: any) => x.id === c.id) as any).parts[0].id;
+    chg.handle("alice", "POST", `/workbench/documents/changes/${c.id}/decide`, { part_id: part0, decision: "accepted" });
+    expect(chg.handle("alice", "POST", `/workbench/documents/changes/${c.id}/merge`, {})!.status).toBe(200);
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-merged")).toBeTruthy());
+    expect(within(part(0)).getByTestId("rev-where").textContent).toMatch(/^near line \d+/);
+    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("changes the text");
+  });
+});
+
+describe("U11: a discarded change (the document is still the base text) has the plain labels, not the text's", () => {
+  it("a change first read when discarded", async () => {
+    const c = plant(TWO.slice(0, 1));
+    expect(chg.handle("alice", "POST", `/workbench/documents/changes/${c.id}/discard`, {})!.status).toBe(200);
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-discarded")).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 200));
+    expect(within(part(0)).getByTestId("rev-where").textContent).toMatch(/^near line \d+/);
+    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("changes the text");
+  });
+});
+
+describe("the line breaks that end a block take no room (no empty line under an added paragraph) and stay in the text", () => {
+  it("an added paragraph followed by a blank line", () => {
+    const NN = "\n\n";
+    const v = describePart({ index: 0, line: 5, oldText: "", newText: "Boards throttle." + NN, before: "x" + "\n", after: "y" + "\n" }, knownOf([], null));
+    const { container } = render(<InlineDiff v={v} n={1} />);
+    expect(container.querySelector("ins .rev-eol")!.textContent).toBe(NN);
+    expect(rebuildDom(container)).toEqual({ old: "", neu: "Boards throttle." + NN });
   });
 });
