@@ -34,7 +34,7 @@ type Last = { action: Action; target: Doc | null; keys: string[]; why: Why; boun
 
 const ROW_WHY: Record<Why, string> = {
   gone: "it is no longer available", full: "that list is full", "no-document": "that document is not available", refused: "it was not accepted",
-  failed: "it could not be sent just now", maybe: "the answer was lost, so it is not known whether it was saved", "too-long": "this claim is longer than the 2,000 characters Coverage takes: nothing was sent", "flags-unread": "your own flags could not be read first, so nothing was sent", "flags-timeout": "your own flags did not answer within 12 seconds, so nothing was sent", stopped: "not started: you pressed Stop", "flags-incomplete": "you have more open flags of this kind than the page can read, so nothing was sent", "not-claim": "only claims go to Coverage", changed: "not sent: the person signed in changed",
+  failed: "it could not be sent just now", maybe: "the answer was lost, so it is not known whether it was saved", "too-long": "this claim is longer than the 2,000 characters Coverage takes: nothing was sent", "flags-unread": "your own flags could not be read first, so nothing was sent", "flags-timeout": "your own flags did not answer within 12 seconds, so nothing was sent", stopped: "not started: you pressed Stop", forbidden: "the server said you may not do this", "flags-incomplete": "you have more open flags of this kind than the page can read, so nothing was sent", "not-claim": "only claims go to Coverage", changed: "not sent: the person signed in changed",
   "signed-out": "not sent: you are signed out", unknown: "not sent: could not tell who is signed in",
 };
 const ALREADY_WORD: Record<Action, string> = { refs: "already there", coverage: "already on its list", save: "already saved for reading", flag: "already flagged" };
@@ -49,6 +49,8 @@ const WHAT = wordsTable({
   "flag:failed": words("Some of the ticked items were not flagged: the server did not take them just now."),
   "flag:maybe": words("Some of the ticked items may or may not have been flagged: the answer did not come back."),
   "coverage:too-long": words("Some of the ticked claims are longer than the 2,000 characters Coverage takes, so they were not sent."),
+  "flag:forbidden": words("Some of the ticked items were not flagged: the server said you may not do this."),
+  "coverage:forbidden": words("Some of the ticked claims were not added to Coverage: the server said you may not do this."),
   "flag:flags-timeout": words("Some of the ticked items were not flagged: your own flags did not answer within 12 seconds, so a second flag could not be told from the first."),
   "flag:flags-unread": words("Some of the ticked items were not flagged: your own flags could not be read first, so a second flag could not be told from the first."),
   "flag:flags-incomplete": words("Some of the ticked items were not flagged: you have more open flags of this kind than the page can read (the newest 500), so it cannot tell whether they are already flagged."),
@@ -83,6 +85,7 @@ const NO_FIX = wordsTable({
   failed: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
   maybe: words("No. It is not something in your settings: the connection dropped or the server was busy, and the server may have saved the flag."),
   "too-long": words("No. Coverage takes shorter texts; this claim cannot be added there from here."),
+  "forbidden": words("No. The server decides who may do this, and it said you may not; nothing in your settings changes that here."),
   "flags-timeout": words("No. It is not something in your settings: the server did not answer the read of your flags in time."),
   "flags-unread": words("No. It is not something in your settings: the server did not answer the read of your flags, or answered with something the page could not use."),
   "flags-incomplete": words("No. The page reads at most the newest 500 of your open flags of one kind, and the server does not page them."),
@@ -99,6 +102,7 @@ const NEXT = wordsTable({
   failed: words("The ones that went through are done and are not sent again. The rest stay ticked; Retry sends only those."),
   maybe: words("Retry first reads your own flags and sends only the ones that are not there; if your flags cannot be read, it sends nothing."),
   "too-long": words("Nothing was cut and sent in its place. The rows stay ticked; untick them."),
+  "forbidden": words("The rows stay ticked. Untick them: a retry would be refused the same way."),
   "flags-timeout": words("Nothing was sent. The rows stay ticked; Retry reads your flags again first."),
   "flags-unread": words("Nothing was sent. The rows stay ticked; Retry reads your flags again first."),
   "flags-incomplete": words("Nothing was sent. The rows stay ticked; untick them, or take back some of your open flags."),
@@ -352,11 +356,11 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
         </div>
         <span className="meta used-hint" id={uid + "-hint"} data-testid="used-hint">{busy ? (progress && progress.total > 1 ? `${BUSY_WORD[busy]} ${progress.n} of ${progress.total}...` : "Working on the ticked rows...") : hint}</span>
         {busy && <button type="button" className="fl used-stop" data-testid="used-stop" onClick={() => { stopRef.current = true; }}>Stop</button>}
+        <div className="used-scroll" data-testid="used-scroll">
         {askRef && nT > 0 && (
           <div className="used-ask" role="group" aria-labelledby={uid + "-askq"} data-testid="used-ask">
             <span className="meta used-ask-q" id={uid + "-askq"}>Which document gets these references?{lockedDoc && chosen === lockedDoc.path ? " The locked one is chosen for you." : ""}</span>
             <input ref={askSearchEl} type="search" className="used-search" data-testid="used-ask-search" aria-label="Search your documents" placeholder="Search your documents" value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="used-scroll" data-testid="used-scroll">
             <div role="radiogroup" aria-label="Which document" className="used-radios" data-testid="used-radios">
               {docs === null && <span className="meta" role="status">Looking for your documents...</span>}
               {docs === "failed" && <span className="err" role="alert">Your documents could not be read just now. Nothing was added.</span>}
@@ -415,8 +419,8 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
           return <div data-return="used-lists"><FailureCard {...props} /></div>;
         })()}
         <span className="meta used-foot">Nothing is ticked for you. The lists grow as the chat goes on; the bar stays here.</span>
+        </div>
       </div>
     </section>
   );
 }
-        </div>

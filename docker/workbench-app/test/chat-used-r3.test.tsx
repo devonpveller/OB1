@@ -377,7 +377,7 @@ describe("every failure card says what is true: one state per (action, cause), a
     { action: "save", why: "failed", inject: { method: "POST", url: "contract/saved", status: 503 }, expect: R("not saved for reading: the server did not take") },
     { action: "save", why: "gone", inject: { method: "POST", url: "contract/saved", status: 404 }, expect: R("no longer available, so they were not saved") },
     { action: "save", why: "full", inject: { method: "POST", url: "contract/saved", status: 409 }, expect: R("Saved list is full") },
-    { action: "flag", why: "failed", inject: { method: "POST", url: "contract/flags", status: 403 }, expect: R("not flagged: the server did not take them") },
+    { action: "flag", why: "failed", inject: { method: "POST", url: "contract/flags", status: 401 }, expect: R("not flagged: the server did not take them") },
     { action: "flag", why: "maybe", inject: { method: "POST", url: "contract/flags", after: true }, expect: R("may or may not have been flagged") },
     { action: "flag", why: "gone", inject: { method: "POST", url: "contract/flags", status: 404 }, expect: R("no longer available, so they were not flagged") },
     { action: "flag", why: "refused", inject: { method: "POST", url: "contract/flags", status: 422 }, expect: R("not accepted as flags") },

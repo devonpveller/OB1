@@ -1,6 +1,6 @@
 {
   "_howto": "rwr-chat-used-panel mutants. Each one edits ONE file of src/ (find -> replace, find must occur exactly once), runs the named vitest cases and must make at least one of them go RED. node e2e/run-chat-used-mutants.mjs [id ...]  (from OB1/docker/workbench-app; restores every file, also on a crash). A mutant that hangs the run is not a pass: each run has a hard time limit.",
-  "tests": "test/chat-used.test.tsx test/chat-used-r2.test.tsx test/chat-used-r3.test.tsx test/chat.test.tsx test/chat-css-scope.test.ts",
+  "tests": "test/chat-used.test.tsx test/chat-used-r2.test.tsx test/chat-used-r3.test.tsx test/chat-used-r5.test.tsx test/chat.test.tsx test/chat-css-scope.test.ts",
   "mutants": [
     {
       "id": "M-epoch",
@@ -30,16 +30,16 @@
       "id": "M-untick-all",
       "why": "a failed row is un-ticked with the ones that went through",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "      if (x.state === \"done\") { done++; okKeys.add(r.key); } else if (x.state === \"already\") { already++; okKeys.add(r.key); }\n      else if (x.why) fails.set",
-      "replace": "      okKeys.add(r.key);\n      if (x.state === \"done\") { done++; } else if (x.state === \"already\") { already++; }\n      else if (x.why) fails.set",
+      "find": "      if (x.state === \"done\") { done++; okKeys.add(r.key); } else if (x.state === \"already\") { already++; okKeys.add(r.key); }\n      else if (x.why === \"stopped\")",
+      "replace": "      okKeys.add(r.key);\n      if (x.state === \"done\") { done++; } else if (x.state === \"already\") { already++; }\n      else if (x.why === \"stopped\")",
       "expect": "Retry sends ONLY|gone item"
     },
     {
       "id": "M-lock",
       "why": "the lock is never taken (the ref is not set), so a second press, a row Flag or the question's button can start a second write while one is out",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "    busyRef.current = action; lastAction.current = action; setBusy(action); setNote(\"\");",
-      "replace": "    lastAction.current = action; setBusy(action); setNote(\"\");",
+      "find": "busyRef.current = action; lastAction.current = action; stopRef.current = false;",
+      "replace": "lastAction.current = action; stopRef.current = false;",
       "expect": "locked on every path|never comes"
     },
     {
@@ -117,8 +117,8 @@
       "id": "M-failcard-false-retry",
       "why": "a gone item offers Retry (it would not help)",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "const RETRYABLE = new Set<Why>([\"failed\", \"maybe\", \"flags-unread\", \"signed-out\", \"unknown\"]);",
-      "replace": "const RETRYABLE = new Set<Why>([\"failed\", \"maybe\", \"flags-unread\", \"signed-out\", \"unknown\", \"gone\", \"full\"]);",
+      "find": "\"flags-unread\", \"flags-timeout\", \"signed-out\", \"unknown\"]);",
+      "replace": "\"flags-unread\", \"flags-timeout\", \"signed-out\", \"unknown\", \"gone\", \"full\"]);",
       "expect": "gone item"
     },
     {
@@ -378,13 +378,6 @@
       "replace": "`${r.title}: only you can see this, so it cannot be ticked`"
     },
     {
-      "id": "R3-flag-no-read",
-      "why": "a flag is sent without reading the person's own flags first",
-      "file": "src/screens/chat/used-data.ts",
-      "find": "  const read = await readOpenFlags(r.kind, guard);\n  if (!read.ok) return { ok: false, why: read.why === \"stale\" ? \"unknown\" : read.why }; // a stale page is dropped by the batch's own guard right after\n  if (read.has.has(`${r.kind}:${r.id.toLowerCase()}`)) return ALREADY;\n",
-      "replace": ""
-    },
-    {
       "id": "R3-flag-limit",
       "why": "only the newest 100 flags are asked for",
       "file": "src/screens/chat/used-data.ts",
@@ -497,25 +490,88 @@
       "replace": ""
     },
     {
-      "id": "R3-min-height",
-      "why": "the lists can shrink to nothing",
-      "file": "src/screens/chat/chat.css",
-      "find": ".chat .used-lists { flex: 1 0 140px; min-height: 140px;",
-      "replace": ".chat .used-lists { flex: 1; min-height: 0;"
-    },
-    {
-      "id": "R3-body-scroll",
-      "why": "the panel does not scroll",
-      "file": "src/screens/chat/chat.css",
-      "find": "flex: 1; overflow-y: auto; }",
-      "replace": "flex: 1; }"
-    },
-    {
       "id": "R3-person-pick",
       "why": "the person's pick is remembered for the next question",
       "file": "src/screens/chat/UsedPanel.tsx",
       "find": "manualPick.current = false; setAskRef(true);",
       "replace": "setAskRef(true);"
+    },
+    {
+      "id": "S3-flag-no-read",
+      "why": "a flag is sent without reading the person's own flags first",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  if (read.has.has(`${r.kind}:${r.id.toLowerCase()}`)) return ALREADY;\n",
+      "replace": ""
+    },
+    {
+      "id": "S3-wrong-kind-read",
+      "why": "a claim's duplicate check uses the source flags read",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "const read = snap.get(r.kind);",
+      "replace": "const read = snap.get(\"source\");"
+    },
+    {
+      "id": "S3-read-every-write",
+      "why": "flag reads happen again for each kind per row (speed)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (rows.some((r) => r.kind === kind)) snap.set(kind, await readOpenFlags(kind, guard));",
+      "replace": "snap.set(kind, await readOpenFlags(kind, guard));"
+    },
+    {
+      "id": "S3-idea-gone-lock",
+      "why": "a gone idea no longer blocks: Coverage goes to the locked document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const blocked = docBlocked || ideaGone;",
+      "replace": "const blocked = docBlocked;"
+    },
+    {
+      "id": "S3-raw-length",
+      "why": "the length is counted before the blanks are trimmed",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (chars(text) > COVERAGE_MAX)",
+      "replace": "if (chars(raw) > COVERAGE_MAX)"
+    },
+    {
+      "id": "S3-clip-units",
+      "why": "the title is cut in UTF-16 units, so half an emoji can remain",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "return cps.slice(0, CLAIM_TITLE_MAX - 1).join(\"\")",
+      "replace": "return t.slice(0, CLAIM_TITLE_MAX - 1)"
+    },
+    {
+      "id": "S3-403-failed",
+      "why": "a 403 on a flag is a 'failed' (a busy server), not its own words",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "      if (e.status === 403) return { ok: false, why: \"forbidden\" }; // the server said you may not\n",
+      "replace": ""
+    },
+    {
+      "id": "S3-bar-in-scroll",
+      "why": "the action bar scrolls away with the lists (the region opens before the bar)",
+      "file": "src/screens/chat/chat.css",
+      "find": ".chat .used-scroll { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; flex: 1; overflow-y: auto; }",
+      "replace": ".chat .used-scroll { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; flex: 1; }"
+    },
+    {
+      "id": "S3-stop-ignored",
+      "why": "Stop does nothing",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (opts.stop?.()) {",
+      "replace": "if (false) {"
+    },
+    {
+      "id": "S3-flag-timeout-off",
+      "why": "a flags read that never answers is never given up",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (got === \"timeout\") return { ok: false, why: \"flags-timeout\" };",
+      "replace": "if (got === \"timeout\") return { ok: false, why: \"flags-unread\" };"
+    },
+    {
+      "id": "S3-403-coverage",
+      "why": "a 403 on Coverage is a 'failed'",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "      if (e.status === 403) return { ok: false, why: \"forbidden\" };\n      if (e.status === 404) return { ok: false, why: \"no-document\" };",
+      "replace": "      if (e.status === 404) return { ok: false, why: \"no-document\" };"
     }
   ]
 }

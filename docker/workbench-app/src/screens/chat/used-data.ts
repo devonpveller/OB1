@@ -20,7 +20,7 @@ export type Action = "refs" | "coverage" | "save" | "flag";
 export const ACTION_WORD: Record<Action, string> = { refs: "Add to references", coverage: "Add to Coverage", save: "Save for reading", flag: "Flag it" };
 
 // why one row did not go through, in the app's own words' keys
-export type Why = "stopped" | "flags-timeout" | "flags-unread" | "flags-incomplete" | "maybe" | "too-long" | "gone" | "full" | "no-document" | "refused" | "failed" | "not-claim" | "changed" | "signed-out" | "unknown";
+export type Why = "forbidden" | "stopped" | "flags-timeout" | "flags-unread" | "flags-incomplete" | "maybe" | "too-long" | "gone" | "full" | "no-document" | "refused" | "failed" | "not-claim" | "changed" | "signed-out" | "unknown";
 export type Out = { ok: true; already: boolean } | { ok: false; why: Why };
 const OK: Out = { ok: true, already: false };
 const ALREADY: Out = { ok: true, already: true };
@@ -81,6 +81,7 @@ export async function writeCoverage(path: string, r: UsedRow): Promise<Out> {
   try { await addGap(path, t.text, "user"); return OK; } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 409) return ALREADY;
+      if (e.status === 403) return { ok: false, why: "forbidden" };
       if (e.status === 404) return { ok: false, why: "no-document" };
       if (e.status === 400 || e.status === 422) return { ok: false, why: "refused" };
     }
@@ -142,8 +143,9 @@ async function postFlag(r: UsedRow, from: { kind: "document" | "source"; ref: st
   } catch (e) {
     if (e instanceof ApiError && e.status < 500) {
       if (e.status === 404) return { ok: false, why: "gone" };
+      if (e.status === 403) return { ok: false, why: "forbidden" }; // the server said you may not
       if (e.status === 400 || e.status === 422) return { ok: false, why: "refused" };
-      return { ok: false, why: "failed" }; // another refusal (401, 403, 409 ...): the server answered, so nothing was saved
+      return { ok: false, why: "failed" }; // another refusal (401, 409 ...): the server answered, so nothing was saved
     }
     return { ok: false, why: "maybe" }; // a lost answer or a 5xx: the server may have saved it
   }

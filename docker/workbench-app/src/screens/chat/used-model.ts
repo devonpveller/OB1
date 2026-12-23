@@ -91,7 +91,13 @@ export function sourceRows(entries: readonly Entry[], titleOf: Readonly<Record<s
 // what reading one source's claims said: the claims by the passage (chunk) they are placed in, or why there are none
 export type ClaimsRead = { state: "ok"; byChunk: ReadonlyMap<number, readonly { id: string; text: string }[]> } | { state: "gone" } | { state: "failed" };
 
-const clip = (s: string) => { const t = s.replace(/\s+/g, " ").trim(); return t.length <= CLAIM_TITLE_MAX ? t : t.slice(0, CLAIM_TITLE_MAX - 1).trimEnd() + "…"; };
+// a display title: cut by CHARACTERS (code points), never in the middle of one, and never left ending in a joiner or a variation selector
+const clip = (s: string) => {
+  const t = s.replace(/\s+/g, " ").trim();
+  const cps = Array.from(t);
+  if (cps.length <= CLAIM_TITLE_MAX) return t;
+  return cps.slice(0, CLAIM_TITLE_MAX - 1).join("").replace(/[‍︎️]+$/, "").trimEnd() + "…";
+};
 
 export function claimRows(entries: readonly Entry[], reads: ReadonlyMap<string, ClaimsRead>): UsedRow[] {
   const seen = new Set<string>();
