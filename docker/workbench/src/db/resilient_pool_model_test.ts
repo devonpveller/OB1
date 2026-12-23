@@ -252,6 +252,17 @@ const STEPS = 1500;
 // survived (q19, n24 and the notes are caught only by the named cap tests or by the old-sockets test below):
 // findings, round 5.
 // ===================================================================================================================================================
+// What the stories really reached, summed over the seeds: asserted after the run (round 6, test 5: six of the tester's twelve ways of emptying the model left it green).
+const COVERAGE = {
+  seeds: 0, outagesPlanned: 0, outagesPlayed: 0, recovered: 0, calls: 0, ticks: 0, checks: 0, virtualMs: 0, queued: 0, capReached: 0, refused: 0,
+  probeAnswered: 0, probeFailed: 0, probeHung: 0, kinds: {} as Record<string, number>, kindsWithCap: {} as Record<string, number>,
+};
+function resetCoverage() {
+  for (const k of Object.keys(COVERAGE) as (keyof typeof COVERAGE)[]) {
+    const v = COVERAGE[k];
+    if (typeof v === "number") (COVERAGE[k] as number) = 0; else (COVERAGE[k] as Record<string, number>) = {};
+  }
+}
 type StoryKind = "down" | "silent" | "silentDead" | "chaos" | "silentThenDown" | "flap";
 async function story(seed: number): Promise<boolean> {
   const r = rng(seed), pick = (n: number) => Math.floor(r() * n);
@@ -263,6 +274,10 @@ async function story(seed: number): Promise<boolean> {
     if (!viol.size) firstAt = `tick ${tickNo} (${(tickNo * TICK / 1000).toFixed(1)} s): ${m}`;
     viol.set(m, (viol.get(m) ?? 0) + 1);
   };
+  bad("(self-test)");
+  if ([...viol.keys()].length !== 1) throw new Error("the story violation counter does not count");
+  viol.clear(); firstAt = "";
+  const t0Virtual = now;
   // the database
   let mode: "up" | "down" | "silent" | "chaos" = "up", epoch = 0, outageId = 0, outageStart = 0, hungThis = 0, answeredThis = 0, kind: StoryKind = "down", settleOnUp = false;
   type Cl = { id: number; pool: number; open: boolean; epoch: number; queryObject: () => Promise<unknown>; queryArray: () => Promise<unknown>; end: () => Promise<void>; release: () => void };
@@ -299,9 +314,11 @@ async function story(seed: number): Promise<boolean> {
       const got = p.stack.length ? p.stack.pop()! : await new Promise<Cl | null>((res) => p.q.push(res));
       if (got && got.open) return got; // the library hands out a client it still thinks is connected, dead or not
       const fresh = () => { if (got) { got.open = true; got.epoch = epoch; return got; } return make(); };
-      if (mode === "up") return fresh();
-      if (mode === "down") throw new Error("connection refused"); // the slot is lost, as in the library
+      const probe = pool.unanswered >= CAP; // the pool lets an attempt through while capped only as a probe
+      if (mode === "up") { if (probe) COVERAGE.probeAnswered++; return fresh(); }
+      if (mode === "down") { if (probe) COVERAGE.probeFailed++; throw new Error("connection refused"); } // the slot is lost, as in the library
       const how = mode === "chaos" ? pick(3) : 2; // chaos: 0 answers, 1 fails, 2 hangs; silent: always hangs
+      if (probe) { if (how === 0) COVERAGE.probeAnswered++; else if (how === 1) COVERAGE.probeFailed++; else COVERAGE.probeHung++; }
       if (how === 2) hungThis++; // a socket that is open and waiting
       if (mode === "chaos" && how === 0) { await new Promise<void>((res) => g.setTimeout(res, pick(B / 2))); answeredThis++; return fresh(); }
       if (mode === "chaos" && how === 1) { await new Promise<void>((res) => g.setTimeout(res, pick(B / 2))); throw new Error("connection reset"); }
@@ -317,8 +334,10 @@ async function story(seed: number): Promise<boolean> {
   // callers
   type Call = { id: number; t0: number; st: "wait" | "held" | "done" | "err"; c?: Cl; releaseTick: number; late: boolean; outage: number; openAtHandover?: boolean };
   const open = new Set<Call>();
+  let capSeen = false, ticksNotUp = 0;
   let nCalls = 0, healthyFrom: number | null = -1, tUp: number | null = null, firstCallAfterUp: number | null = null, served = 0, refusedHealthy = 0;
   const call = () => {
+    COVERAGE.calls++;
     const k: Call = { id: nCalls++, t0: now, st: "wait", releaseTick: 0, late: healthyFrom !== null && mode === "up", outage: outageId };
     if (tUp !== null && firstCallAfterUp === null) firstCallAfterUp = now;
     open.add(k);
@@ -326,6 +345,7 @@ async function story(seed: number): Promise<boolean> {
       k.st = "held"; k.c = c; k.releaseTick = tickNo + pick(4); k.openAtHandover = c.open;
     }, (e: Error) => {
       k.st = "err"; open.delete(k);
+      if (e.message.includes("not opening another")) COVERAGE.refused++;
       // refused while the database is up, in the same up phase the caller started in, after the pool has been served since the last outage
       if (k.late && mode === "up" && k.outage === outageId && healthyFrom !== null) { refusedHealthy++; bad(`a connect() was refused while the database was up and the pool healthy: ${e.message.slice(0, 70)}`); }
     });
@@ -344,6 +364,8 @@ async function story(seed: number): Promise<boolean> {
   const held = () => [...open].filter((k) => k.st === "held").length;
   const check = () => {
     const f = pool.free, h = held(), wt = waiting(), connecting = wt - pool.waiting;
+    if (pool.waiting > 0) COVERAGE.queued++;
+    if (mode !== "up" && pool.unanswered >= CAP) { COVERAGE.capReached++; capSeen = true; }
     if (f < 0 || f > size) bad("free permits outside 0..size");
     if (f + h + connecting !== size) bad(`permits not conserved: free ${f} + held ${h} + connecting ${connecting} != ${size}`);
     if (pool.waiting > 0 && f > 0) bad("a caller waits while a permit is free");
@@ -361,6 +383,7 @@ async function story(seed: number): Promise<boolean> {
       if (kind !== "chaos" && pool.unanswered > hungThis) bad("unanswered > hung attempts started"); // (chaos: a slow answer can also be abandoned)
     }
     if (firstCallAfterUp !== null && healthyFrom === null && now - firstCallAfterUp > 2 * B + 3 * TICK) bad(`not served within 2 bounds after the database answered (outage ${outageId})`);
+    COVERAGE.checks++; // the last line: a check that returns early does not count
   };
   // the script
   const traffic = (pattern: "steady" | "idle" | "burst" | "heavy") => {
@@ -370,6 +393,8 @@ async function story(seed: number): Promise<boolean> {
   };
   const tick = async (pattern: "steady" | "idle" | "burst" | "heavy") => {
     tickNo++;
+    COVERAGE.ticks++;
+    if (mode !== "up") ticksNotUp++;
     if (pick(150) === 0 || (waiting() > 0 && pick(12) === 0)) skewMs += (pick(2) ? 1 : -1) * (1 + pick(3_600_000)); // the wall clock jumps; the pool's clock must not care
     for (const k of [...open]) if (k.st === "held" && k.releaseTick <= tickNo) finish(k);
     traffic(pattern);
@@ -379,6 +404,7 @@ async function story(seed: number): Promise<boolean> {
   };
   const patterns = ["steady", "burst", "heavy"] as const;
   const outages = 2 + pick(3);
+  COVERAGE.seeds++; COVERAGE.outagesPlanned += outages;
   const kinds: StoryKind[] = ["down", "silent", "silentDead", "chaos", "silentThenDown", "flap"];
   for (let o = 0; o < outages; o++) {
     // up: busy or idle (idle = dead sockets and no traffic since: the known limit)
@@ -389,7 +415,7 @@ async function story(seed: number): Promise<boolean> {
       if (clients.some((c) => !c.open)) bad("a healthy connection was closed before any failure");
     }
     // the database restarts into an outage
-    kind = kinds[pick(6)]; settleOnUp = pick(2) === 0;
+    kind = kinds[pick(6)]; settleOnUp = pick(2) === 0; capSeen = false; ticksNotUp = 0;
     epoch++; outageId++; outageStart = now; hungThis = 0; answeredThis = 0; healthyFrom = null; tUp = null; firstCallAfterUp = null;
     mode = kind === "down" ? "down" : kind === "chaos" ? "chaos" : "silent";
     const flapLen = 8 + pick(12); // flap: the database alternates between hanging and refusing every few seconds, with no answer in between
@@ -411,6 +437,10 @@ async function story(seed: number): Promise<boolean> {
     const recTicks = Math.ceil((2 * B + 8 * TICK) / TICK) + pick(40);
     for (let i = 0; i < recTicks; i++) await tick("steady");
     if (healthyFrom === null) bad(`never served after outage ${outageId} (${kind})`);
+    else COVERAGE.recovered++;
+    COVERAGE.outagesPlayed++;
+    if (ticksNotUp > 0) COVERAGE.kinds[kind] = (COVERAGE.kinds[kind] ?? 0) + 1; // the database really was away for some ticks
+    if (capSeen) COVERAGE.kindsWithCap[kind] = (COVERAGE.kindsWithCap[kind] ?? 0) + 1;
     if (healthyFrom !== null) healthyFrom = healthyFrom; // served: from here on no connect() may be refused while the database stays up
   }
   // drain: stop the traffic, hand everything back, let the late attempts land
@@ -441,6 +471,13 @@ async function story(seed: number): Promise<boolean> {
   if (clients.filter((c) => c.open && c.pool === cur).length > size) bad("more than size open in the current generation");
   const retiredOpen = clients.filter((c) => c.open && c.pool !== cur).length;
   if (retiredOpen) bad(`${retiredOpen} open client(s) of a retired generation after the drain`);
+  COVERAGE.virtualMs += now - t0Virtual;
+  {
+    const minTicks = outages * (24 + 60 + Math.ceil((2 * B + 8 * TICK) / TICK)) + 60; // up + outage + recovery per outage, and the drain
+    if (tickNo < minTicks) bad(`only ${tickNo} ticks ran, at least ${minTicks} expected`);
+    if (now - t0Virtual < tickNo * TICK) bad("virtual time did not advance a full tick per tick");
+    if (nCalls < tickNo / 2) bad(`only ${nCalls} callers in ${tickNo} ticks`);
+  }
   if (viol.size) console.log(`story seed ${seed} size ${size} outages ${outages}: VIOLATIONS  calls ${nCalls} served ${served} gens ${pool.generations}`);
   for (const [m, n] of viol) console.log(`    ${n}x ${m}`);
   if (viol.size) console.log(`    first: ${firstAt}`);
@@ -464,6 +501,7 @@ Deno.test(`permit model: ${SEEDS.length} seeds x ${STEPS} steps keep every permi
 const STORY_SEEDS = [20261301, 20261302, 20261303, 20261304, 20261305, 20261306, 20261307, 20261308, 20261309, 20261310, 20261311, 20261312];
 Deno.test(`stories: ${STORY_SEEDS.length} seeds of 2-4 outages in a row with traffic, queued callers, answered/failed/hung probes, dead sockets and clock jumps`, async () => {
   const fails: number[] = [];
+  resetCoverage();
   install();
   try {
     for (const seed of STORY_SEEDS) {
@@ -475,6 +513,22 @@ Deno.test(`stories: ${STORY_SEEDS.length} seeds of 2-4 outages in a row with tra
     restore();
   }
   assert(fails.length === 0, `seeds with violations: ${fails.join(", ")}`);
+  // What the stories really reached (an emptied model must not stay green): every kind of outage, queued callers, the cap, refusals, the three outcomes of a
+  // probe, a recovery after EVERY outage, and the ticks, checks, callers and virtual time that were meant to run.
+  const C = COVERAGE;
+  assert(C.seeds === STORY_SEEDS.length && C.seeds >= 12, `seeds run: ${C.seeds}`);
+  assert(C.outagesPlayed === C.outagesPlanned && C.outagesPlanned >= 2 * C.seeds, `outages played ${C.outagesPlayed} of ${C.outagesPlanned}`);
+  assert(C.recovered === C.outagesPlayed, `served again after ${C.recovered} of ${C.outagesPlayed} outages`);
+  for (const k of ["down", "silent", "silentDead", "chaos", "silentThenDown", "flap"]) assert((C.kinds[k] ?? 0) >= 1, `no outage of kind ${k} was played: ${JSON.stringify(C.kinds)}`);
+  for (const k of ["silent", "silentDead", "silentThenDown", "flap"]) assert((C.kindsWithCap[k] ?? 0) >= 1, `the cap was never reached in an outage of kind ${k}: ${JSON.stringify(C.kindsWithCap)}`);
+  assert(C.queued >= 1, "no caller ever waited for a permit");
+  assert(C.capReached >= 1, "the cap was never reached");
+  assert(C.refused >= 1, "no caller was ever refused by the cap");
+  assert(C.probeAnswered >= 1 && C.probeFailed >= 1 && C.probeHung >= 1, `probes: answered ${C.probeAnswered}, failed ${C.probeFailed}, hung ${C.probeHung}`);
+  assert(C.ticks >= C.outagesPlayed * 172 + 60 * C.seeds, `ticks run: ${C.ticks}`);
+  assert(C.checks === C.ticks, `checks run ${C.checks} of ${C.ticks} ticks`);
+  assert(C.virtualMs >= C.ticks * 250, `virtual time advanced ${C.virtualMs} ms for ${C.ticks} ticks`);
+  assert(C.calls >= C.ticks / 2, `callers: ${C.calls}`);
 });
 
 // q10, on the virtual clock (it used to depend on real timing and passed once with the fault in place on a loaded host): the interval has passed but the
