@@ -39,9 +39,8 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
   const fonts = Deno.env.get("TYPST_FONT_PATHS");
   if (fonts) env.TYPST_FONT_PATHS = fonts;
   const child = new Deno.Command("setsid", { args: [PANDOC, ...args], cwd: o.cwd, clearEnv: true, env, stdin: o.stdin ? "piped" : "null", stdout: "piped", stderr: "piped" }).spawn();
-  let timedOut = false, killed = false;
+  let timedOut = false;
   const kill = () => {
-    killed = true;
     for (const p of [-child.pid, child.pid]) { // the group; the process alone if it is not one yet
       try {
         Deno.kill(p, "SIGKILL");
@@ -55,31 +54,6 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
   }, Math.max(0, o.timeoutMs));
   o.signal?.addEventListener("abort", kill, { once: true });
   if (o.signal?.aborted) kill();
-  const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
-  const drain = async (s: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
-    const r = s.getReader();
-    readers.push(r);
-    const parts: Uint8Array[] = [];
-    for (;;) {
-      const { done, value } = await r.read();
-      if (done) break;
-      parts.push(value);
-    }
-    const out = new Uint8Array(parts.reduce((k, c) => k + c.byteLength, 0));
-    let at = 0;
-    for (const c of parts) {
-      out.set(c, at);
-      at += c.byteLength;
-    }
-    return out;
-  };
-  // A killed run is over when its process is: a child of it that lived on would hold the pipes open, and
-  // the export with them (reading to the end would wait for that child).
-  const ended = async () => {
-    const st = await child.status;
-    if (killed) for (const r of readers) await r.cancel().catch(() => {});
-    return st;
-  };
   const feed = async () => {
     if (!o.stdin) return;
     const w = child.stdin.getWriter();
@@ -95,8 +69,9 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
     } catch { /* no prlimit outside the image: the wall clock still bounds the run */ }
   };
   try {
-    const [stdout, stderr, status] = await Promise.all([drain(child.stdout), drain(child.stderr), ended(), feed(), limit()]);
-    return { code: status.code, stdout, stderr: new TextDecoder().decode(stderr), timedOut };
+    // (a killed run's pipes close with its group: nothing is left that could hold them)
+    const [out] = await Promise.all([child.output(), feed(), limit()]);
+    return { code: out.code, stdout: out.stdout, stderr: new TextDecoder().decode(out.stderr), timedOut };
   } finally {
     clearTimeout(timer);
     o.signal?.removeEventListener("abort", kill);

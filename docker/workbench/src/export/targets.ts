@@ -31,7 +31,7 @@ export const readTarget = (dest: string, image = false): boolean =>
 // are http(s) and mail). It can run nothing, and the text is the address, so what is read is what is seen. Only such
 // a link: one a person wrote is judged by safeTarget, and no other scheme is on this list.
 export function selfMadeLink(text: string, target: string): boolean {
-  if (!/^ftp:\/\/[^\s<>"'`]+$/i.test(target)) return false;
+  if (!/^ftp:\/\/[^\s<]+$/i.test(target)) return false; // (the reader takes in everything up to a space or `<`)
   try {
     return decodeURIComponent(target) === decodeURIComponent(text);
   } catch {
