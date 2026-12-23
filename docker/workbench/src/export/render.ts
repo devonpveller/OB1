@@ -45,7 +45,7 @@ import type { CslItem } from "./csl.ts";
 import { describe, uncovered } from "./glyphs.ts";
 import { DEFAULT_LIMITS, type Limits, TooComplex } from "./markdown.ts";
 import { type ImageReader, ImagesTooLarge, MAX_IMAGES, MAX_IMAGES_BYTES } from "./images.ts";
-import { asPandocReads, MAX_TREE_BYTES, treeArgs, unpreparedImage } from "./pandoc_read.ts";
+import { asPandocReads, MAX_TREE_BYTES, treeArgs } from "./pandoc_read.ts";
 import { embedsImages, type Prepared, UnnumberedCitation } from "./prepare.ts";
 import { Budget, OutputRejected, unverifiableWriter, verifyDrawnText, verifyOutput } from "./verify.ts";
 // the pandoc input (prepare.ts), re-exported where the tests and the exporter have always found it
@@ -277,7 +277,7 @@ export const parseTimeoutMs = () => {
 // small pool kept for the process's life (a worker's start costs seconds: it loads the parser), at
 // most EXPORT_PARSE_WORKERS (default 2) at once; a job waits for a free one, and its time counts from
 // when it starts.
-interface ParseJob { args: unknown[]; ms: number; resolve: (p: Prepared) => void; reject: (e: unknown) => void }
+interface ParseJob { args: unknown; ms: number; resolve: (answer: unknown) => void; reject: (e: unknown) => void }
 interface Slot { w: Worker; busy: boolean }
 const pool: Slot[] = [];
 const waiting: ParseJob[] = [];
@@ -320,7 +320,7 @@ function runJob(slot: Slot, job: ParseJob) {
   slot.w.onmessage = (e: MessageEvent) => {
     finish();
     const d = e.data;
-    if (d.ok) return job.resolve(d.prepared as Prepared);
+    if (d.ok) return job.resolve(d.answer);
     if (d.name === "TooComplex") return job.reject(new TooComplex(d.limit, d.value, d.max));
     if (d.name === "UnnumberedCitation") return job.reject(new UnnumberedCitation(d.message));
     job.reject(new Error(d.message));
@@ -335,8 +335,11 @@ function runJob(slot: Slot, job: ParseJob) {
   slot.w.postMessage(job.args);
 }
 export function prepareBounded(md: string, refs: RefItem[], format: FormatDef, limits: Limits, ms: number, leaveOut: string[] = []): Promise<Prepared> {
-  return new Promise<Prepared>((resolve, reject) => {
-    waiting.push({ args: [md, refs, format, limits, leaveOut], ms, resolve, reject });
+  return inWorker([md, refs, format, limits, leaveOut], ms);
+}
+function inWorker<T>(args: unknown, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    waiting.push({ args, ms, resolve: resolve as (answer: unknown) => void, reject });
     dispatch();
   });
 }
@@ -346,13 +349,13 @@ export function closeParserPool() {
 }
 
 // The second layer (pandoc_read.ts): what pandoc read in the text it is about to convert.
-async function onlyPrepared(dir: string, read: { code: number; stderr: string }, prepared: Set<string>) {
+async function onlyPrepared(dir: string, read: { code: number; stderr: string }, prepared: string[], ms: number) {
   const refused = (why: string, detail: string) => new RenderFailed(`the document can't be exported: ${why}`, detail.slice(0, 2000), "images");
   let found: string | null;
   try {
     if (read.code !== 0) throw new Error(`pandoc: ${read.stderr}`);
     if ((await Deno.stat(`${dir}/tree.json`)).size > MAX_TREE_BYTES) throw new Error("the parsed form is too large");
-    found = unpreparedImage(await Deno.readTextFile(`${dir}/tree.json`), prepared);
+    found = await inWorker<string | null>({ tree: `${dir}/tree.json`, prepared }, ms);
   } catch (e) {
     throw refused("its images could not be checked", String((e as Error)?.message ?? e));
   }
@@ -432,7 +435,7 @@ export async function render(i: RenderInput): Promise<RenderOutput> {
     await Deno.writeTextFile(`${dir}/meta.json`, JSON.stringify(p.metadata));
     await Deno.mkdir(`${dir}/images`);
     for (const { src, name } of p.images) if (files.has(src)) await Deno.writeFile(`${dir}/images/${name}`, files.get(src)!);
-    const prepared = new Set(p.images.map((x) => asPandocReads(x.name)));
+    const prepared = p.images.map((x) => asPandocReads(x.name));
     const args = pandocArgs(dir, i);
     let markdown = p.markdown;
     const timeoutMs = i.timeoutMs ?? pandocTimeoutMs();
@@ -440,7 +443,7 @@ export async function render(i: RenderInput): Promise<RenderOutput> {
       const until = performance.now() + timeoutMs; // reading the text and converting it, together
       await Deno.writeTextFile(`${dir}/in.md`, markdown);
       const read = await runPandoc([...PANDOC_RTS, ...treeArgs(dir, INPUT_FORMAT)], dir, timeoutMs);
-      if (!read.timedOut) await onlyPrepared(dir, read, prepared);
+      if (!read.timedOut) await onlyPrepared(dir, read, prepared, Math.max(1, until - performance.now()));
       const { code, stderr: err, timedOut } = read.timedOut ? read : await runPandoc(args, dir, Math.max(1, until - performance.now()));
       if (timedOut) {
         throw new RenderFailed(`the document could not be converted within ${Math.round(timeoutMs / 1000)} s (pandoc was stopped)`, err.slice(0, 2000), "too-complex", { limit: "pandoc's time", max: timeoutMs });
