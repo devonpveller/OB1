@@ -95,10 +95,18 @@ export async function readDocTrail(): Promise<DocTrailLine[]> {
   return listOf(data, "lines").map((l) => ({ id: str(l.id), kind: str(l.kind), path: typeof l.path === "string" ? l.path : null, actor: str(l.actor_sub), at: str(l.created_at) }));
 }
 export type TombstoneFacts = { mayLift: boolean; byYou: boolean };
+// A 200 answer that does not say who erased it is a FAILED read, never "Someone else".
+export class TombstoneUnreadable extends Error {}
 export async function readTombstone(id: string): Promise<TombstoneFacts> {
   const { data } = await api("GET", "/workbench/contract/tombstones/" + encodeURIComponent(id));
-  return { mayLift: data?.may_lift === true, byYou: data?.erased_by_you === true };
+  if (typeof data?.erased_by_you !== "boolean") throw new TombstoneUnreadable("the answer does not say who erased it");
+  return { mayLift: data.may_lift === true, byYou: data.erased_by_you };
 }
+// Who erased a marker never changes (every erase inserts a new marker with its own id), so a known author is kept when a re-read fails for a
+// passing reason (a 5xx, a dropped connection, no answer, an answer without the field). It is dropped only when the server says this viewer
+// may not see the marker or it is gone: 401, 403, 404.
+export const AUTHOR_GONE_STATUSES: readonly number[] = [401, 403, 404];
+export const authorGone = (e: unknown): boolean => e instanceof ApiError && AUTHOR_GONE_STATUSES.includes(e.status);
 
 // ---- actions: one POST each, to the route that already exists
 const enc = encodeURIComponent;
