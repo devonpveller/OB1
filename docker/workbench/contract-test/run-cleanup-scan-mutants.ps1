@@ -11,6 +11,7 @@ param([string]$Only = '', [string]$Evidence = '')
 $ErrorActionPreference = 'Continue'
 $wb = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # rw-mutant-runner-align: killed = non-zero AND a named failing test; a crash is a MUTANT ERROR
+Assert-MutantFile (Join-Path $PSScriptRoot 'cleanup-scan-mutants.txt') 'run-cleanup-scan-mutants.ps1'
 $rows = @()
 foreach ($ln in (Get-Content (Join-Path $PSScriptRoot 'cleanup-scan-mutants.txt'))) {
   if ($ln -match '^#' -or -not $ln.Trim() -or $ln -match '^lab-') { continue }

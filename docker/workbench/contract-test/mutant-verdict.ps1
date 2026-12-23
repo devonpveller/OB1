@@ -114,3 +114,37 @@ function Assert-MutantsSelected([int]$Count, [string]$Runner) {
   exit 2
 }
 # (the PowerShell runners mutate a COPY of the tree: a hard kill leaves nothing mutated in the source; the runners that mutate the real tree are the python and node ones, which keep a marker)
+
+# round 6: read AND check a mutant list in ONE place (the same function exists in python: mutant_verdict.read_mutant_list). A missing file, unreadable
+# JSON, `{}` (no list), an empty list, and an entry without a name or without a change are all REFUSED (exit 2): in Windows PowerShell 5.1 `@($null).Count`
+# is 1, so a list that failed to parse used to count as one selected mutant and the run ended 'ALL KILLED' / exit 0 having judged nothing.
+# -Property: the JSON object holds the list under this key (else the file is the list). -NameKey / -ChangeKeys: what an entry must carry.
+function Read-MutantList([string]$Path, [string]$Runner, [string]$Property = '', [string]$NameKey = 'name', [string[]]$ChangeKeys = @('edits')) {
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Write-Host "REFUSED: $Runner - the mutant list $Path does not exist"; exit 2 }
+  $data = $null
+  try { $data = Get-Content -Raw -LiteralPath $Path -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { Write-Host "REFUSED: $Runner - the mutant list $Path cannot be read as JSON ($($_.Exception.Message))"; exit 2 }
+  if ($null -eq $data) { Write-Host "REFUSED: $Runner - the mutant list $Path is empty"; exit 2 }
+  $items = $data
+  if ($Property) {
+    if (-not ($data.PSObject.Properties.Name -contains $Property)) { Write-Host "REFUSED: $Runner - the mutant list $Path has no '$Property' list"; exit 2 }
+    $items = $data.$Property
+  }
+  $list = New-Object System.Collections.ArrayList
+  foreach ($i in $items) { if ($null -ne $i) { [void]$list.Add($i) } }
+  if ($list.Count -eq 0) { Write-Host "REFUSED: $Runner - the mutant list $Path is empty"; exit 2 }
+  $n = 0
+  foreach ($m in $list) {
+    $n++
+    $nm = if ($m -is [string]) { '' } else { [string]$m.$NameKey }
+    if ([string]::IsNullOrWhiteSpace($nm)) { Write-Host "REFUSED: $Runner - the mutant list ${Path}: entry $n has no '$NameKey'"; exit 2 }
+    $hasChange = $false
+    foreach ($k in $ChangeKeys) { $v = $m.$k; if ($null -ne $v -and -not ($v -is [string] -and $v -eq '') -and @($v).Count -gt 0) { $hasChange = $true } }
+    if (-not $hasChange) { Write-Host "REFUSED: $Runner - the mutant list ${Path}: entry $n ($nm) has no change ($($ChangeKeys -join ' / '))"; exit 2 }
+  }
+  return $list.ToArray()  # (unrolled: the caller wraps it in @(), which keeps a single entry an array of one)
+}
+# the tab-separated lists (cleanup-scan-mutants.txt, import-batch-mutants.txt): a missing file is refused (exit 2); a file with no usable row is refused by
+# Assert-MutantsSelected right after the rows are parsed
+function Assert-MutantFile([string]$Path, [string]$Runner) {
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Write-Host "REFUSED: $Runner - the mutant list $Path does not exist"; exit 2 }
+}

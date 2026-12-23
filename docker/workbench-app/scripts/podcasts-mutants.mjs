@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { judge, baselineProblem, vitestJson, refuseIfNoneSelected, markMutation, clearMutation, restoreHint } from "./mutant-verdict.mjs";
+import { judge, baselineProblem, vitestJson, refuseIfNoneSelected, redBaselineNote } from "./mutant-verdict.mjs";
 
 const D = "src/screens/podcasts/podcasts-data.ts", S = "src/screens/podcasts/Podcasts.tsx", C = "src/screens/podcasts/podcasts.css", F = "e2e/podcasts-fake.mjs";
 export const MUTANTS = [
@@ -60,8 +60,7 @@ if (process.argv[1] && process.argv[1].endsWith("podcasts-mutants.mjs")) {
   refuseIfNoneSelected(MUTANTS.filter((x) => !only || x.name === only).length, "podcasts-mutants.mjs");
   const base = run();
   const problem = baselineProblem(base.exit, base.timedOut, base.report);
-  if (problem) { console.log(`REFUSED: ${problem}; stop`); console.log(base.text.slice(-2000)); console.log(restoreHint("podcasts-mutants.mjs")); process.exit(2); }
-  clearMutation("podcasts-mutants.mjs");
+  if (problem) { console.log(`REFUSED: ${problem}; stop`); console.log(base.text.slice(-2000)); redBaselineNote(process.cwd()); process.exit(2); }
   const baselineRan = base.report.ran; const baselineInc = base.report.incomplete;
   console.log(`baseline: green, ${baselineRan} test(s) ran`);
   let survived = 0;
@@ -72,7 +71,6 @@ if (process.argv[1] && process.argv[1].endsWith("podcasts-mutants.mjs")) {
     if (edits.some(([f]) => typeof f !== "string" || !text.includes(f))) { console.log(`NOT APPLIED ${m.name}: its target text is not in ${m.file}`); survived++; continue; }
     try {
       for (const [f, t] of edits) text = text.replace(f, () => t);
-      markMutation("podcasts-mutants.mjs", resolve(m.file));
       writeFileSync(m.file, text);
       const r = run();
       // rw-mutant-runner-align: killed = a non-zero exit AND a named failing test; a crash or a timeout (no failing test) is a MUTANT ERROR, never a kill
@@ -82,7 +80,7 @@ if (process.argv[1] && process.argv[1].endsWith("podcasts-mutants.mjs")) {
       const by = killed ? r.report.failed.slice(0, 2).join(" | ") : "";
       console.log(`${killed ? "KILLED  " : "SURVIVED"} ${m.name}${killed ? "  (" + by + ")" : ""}`);
       if (!killed) survived++;
-    } finally { writeFileSync(m.file, orig); clearMutation("podcasts-mutants.mjs"); }
+    } finally { writeFileSync(m.file, orig);}
   }
   console.log(survived ? `${survived} mutant(s) survived or did not apply` : "all mutants killed");
   process.exit(survived ? 1 : 0);

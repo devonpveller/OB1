@@ -8,7 +8,7 @@ $ct = $PSScriptRoot
 . (Join-Path $ct 'mutant-verdict.ps1')  # rw-mutant-runner-align: judged from deno's junit report, after the unmutated tree ran green
 $wb = Split-Path -Parent $ct
 New-Item -ItemType Directory -Force $Out | Out-Null
-$mut = Get-Content -Raw (Join-Path $ct 'private-sources-list-mutants.json') | ConvertFrom-Json
+$mut = @(Read-MutantList (Join-Path $ct 'private-sources-list-mutants.json') 'run-private-sources-list-mutants.ps1' -NameKey 'name' -ChangeKeys @('edits'))  # read AND checked: missing / garbage / {} / an entry without a name or a change is refused (exit 2)
 $want = if ($Only) { @($Only -split ',' | ForEach-Object { $_.Trim() }) } else { @($mut | ForEach-Object { $_.name }) }
 $killed = 0; $survived = @(); $bad = @()
 Assert-MutantsSelected @($mut | Where-Object { $want -contains $_.name }).Count 'run-private-sources-list-mutants.ps1'  # an empty list or a filter that keeps none judges nothing: refused before the baseline

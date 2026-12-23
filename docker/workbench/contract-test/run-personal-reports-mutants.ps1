@@ -7,14 +7,14 @@ param([string]$Evidence = '')
 $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # rw-mutant-runner-align: judged from deno's junit report, after the unmutated copy ran green
 $ob1 = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
-$spec = Get-Content -Raw (Join-Path $PSScriptRoot 'personal-reports-mutants.json') | ConvertFrom-Json
-Assert-MutantsSelected @($spec.unit).Count 'run-personal-reports-mutants.ps1'  # an empty list judges nothing: refused
+$unitList = @(Read-MutantList (Join-Path $PSScriptRoot 'personal-reports-mutants.json') 'run-personal-reports-mutants.ps1' -Property 'unit' -NameKey 'id' -ChangeKeys @('find'))  # read AND checked: missing / garbage / {} / an entry without an id or a change is refused (exit 2)
+Assert-MutantsSelected $unitList.Count 'run-personal-reports-mutants.ps1'
 $fail = 0; $lines = @()
 function Run-Deno([string]$dir, [string]$test) {
   $d = Invoke-DenoJunit (Get-Command deno).Source $dir @('--allow-read', '--no-check', $test) 900
   return @{ rc = $d.rc; timedOut = $d.timedOut; report = $d.report; out = $d.out }
 }
-foreach ($m in $spec.unit) {
+foreach ($m in $unitList) {
   $src = Join-Path $ob1 $m.dir
   $tmp = Join-Path $env:TEMP ("prp-mut-" + $m.id + "-" + [guid]::NewGuid().ToString('N').Substring(0, 6))
   New-Item -ItemType Directory -Force $tmp | Out-Null

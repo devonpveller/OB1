@@ -22,7 +22,7 @@ EXPECT_HANG = set()
 EXPECT_UNCAUGHT = set()
 
 def main():
-    muts = json.load(open(os.path.join(ct, "outcome-mutants.json"), encoding="utf-8"))
+    muts = mutant_verdict.read_mutant_list(os.path.join(ct, "outcome-mutants.json"), "run-outcome-mutants.py", change_keys=("from",))  # read AND checked (exit 2)
     want = set(sys.argv[1:])
     unknown = sorted(want - {m["name"] for m in muts})
     if unknown:
@@ -34,8 +34,7 @@ def main():
     code0, to0, rep0, text0 = mutant_verdict.deno_junit(DENO_ARGS, wb)
     problem = mutant_verdict.baseline_problem(code0, to0, rep0)
     if problem:
-        print(f"REFUSED: {problem}; no mutant can be judged"); print(chr(10).join(text0.splitlines()[-15:])); print(mutant_verdict.restore_hint("run-outcome-mutants.py")); return 2
-    mutant_verdict.clear_mutation("run-outcome-mutants.py")
+        print(f"REFUSED: {problem}; no mutant can be judged"); print(chr(10).join(text0.splitlines()[-15:])); mutant_verdict.red_baseline_note(wb); return 2
     baseline = rep0["ran"]; baseline_inc = rep0["incomplete"]
     print(f"baseline: green, {baseline} test(s) ran")
     bad = judged = 0
@@ -45,13 +44,11 @@ def main():
         norm = orig.replace("\r\n", "\n")
         if m["from"] not in norm:
             print(f"{m['name']}: DOES NOT APPLY"); bad += 1; continue
-        mutant_verdict.mark_mutation("run-outcome-mutants.py", os.path.abspath(p))
         open(p, "w", encoding="utf-8", newline="").write(norm.replace(m["from"], m["to"], 1))
         try:
             code, timed_out, report, out = mutant_verdict.deno_junit(DENO_ARGS, wb)
         finally:
             open(p, "w", encoding="utf-8", newline="").write(orig)
-            mutant_verdict.clear_mutation("run-outcome-mutants.py")
         judged += 1
         allow = "hang" if m["name"] in EXPECT_HANG else ("uncaught" if m["name"] in EXPECT_UNCAUGHT else "")
         kind = mutant_verdict.judge(code, timed_out, report, baseline, allow, baseline_inc)

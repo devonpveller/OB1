@@ -4,7 +4,7 @@
 // (needs `deno` on PATH; never touches a database).
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { judge, baselineProblem, runTool, refuseIfNoneSelected, markMutation, clearMutation, restoreHint } from "./mutant-verdict.mjs";
+import { judge, baselineProblem, runTool, refuseIfNoneSelected, redBaselineNote } from "./mutant-verdict.mjs";
 import { resolve } from "node:path";
 
 const APP = resolve(import.meta.dirname, "..");
@@ -63,16 +63,13 @@ for (const m of M) {
     baselines.set(key, { problem: baselineProblem(b.exit, b.timedOut, b.report), ran: b.report?.ran, inc: b.report?.incomplete ?? 0, text: b.text });
   }
   const base = baselines.get(key);
-  if (base.problem) { console.log(`M-${m.id}: REFUSED - ${base.problem}; nothing can be judged`); console.log(base.text.slice(-1500)); console.log(restoreHint("attention-mutants.mjs")); survived++; continue; }
-  clearMutation("attention-mutants.mjs");
-  markMutation("attention-mutants.mjs", path);
+  if (base.problem) { console.log(`M-${m.id}: REFUSED - ${base.problem}; nothing can be judged`); console.log(base.text.slice(-1500)); redBaselineNote(m.cwd); survived++; continue; }
   writeFileSync(path, mutated);
   let r;
   try {
     r = structured(m);
   } finally {
     writeFileSync(path, orig);
-    clearMutation("attention-mutants.mjs");
   }
   // rw-mutant-runner-align: judged from the tool's structured report: a test ran and failed, as many tests ran as on the baseline
   const verdict = judge(r.exit, r.timedOut, r.report, base.ran, "", base.inc);

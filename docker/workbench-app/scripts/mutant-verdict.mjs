@@ -11,7 +11,7 @@
 // report = null (no readable report) or { ran, failed: [names], incomplete }.
 // The same table of cases (contract-test/mutant-judge-cases.json) is run against the python judge (mutant_verdict.py) and the
 // PowerShell judge (mutant-verdict.ps1). Self test: node scripts/mutant-verdict.test.mjs
-import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,13 +118,11 @@ export function refuseIfNoneSelected(count, runner) {
   console.log(`REFUSED: no mutant was selected in ${runner} (an empty list, or a filter that keeps none): nothing would be judged, and that is not a pass`);
   process.exit(2);
 }
-// a hard kill (taskkill /F, power loss) while a source file is mutated in place leaves it mutated; the marker names the file for the next run
-const markerPath = (runner) => join(tmpdir(), "mutant-in-progress-" + runner.replace(/[^A-Za-z0-9_.-]/g, "_") + ".txt");
-export function markMutation(runner, path) { try { writeFileSync(markerPath(runner), path); } catch { /* none */ } }
-export function clearMutation(runner) { try { rmSync(markerPath(runner), { force: true }); } catch { /* none */ } }
-export function restoreHint(runner) {
-  let path = "";
-  try { path = readFileSync(markerPath(runner), "utf8").trim(); } catch { /* none */ }
-  if (path) return `A previous run of ${runner} was killed hard while it had changed ${path}: that file is still mutated, which is why the unmutated tree is red. Restore it with:  git checkout -- ${path}   (then run again; the marker ${markerPath(runner)} goes away on a green baseline)`;
-  return "If an earlier run of this runner was killed hard it may have left a source file mutated: look at `git status --short` and restore it with `git checkout -- <file>`.";
+// round 6: printed when the unmutated tree is red. A run that was stopped hard can leave a planted change in a source file; we do not guess which:
+// one neutral sentence plus `git status --short` of the tree that was being tested. It cannot be false.
+export function redBaselineNote(treeDir) {
+  console.log("If a run was stopped hard, a planted change may still be in one of these files.");
+  const r = spawnSync("git", ["-C", treeDir, "status", "--short", "--", "."], { encoding: "utf8", timeout: 60000 });
+  if (r.status === 0) console.log((r.stdout ?? "").trim() || `(git status --short shows no change in ${treeDir})`);
+  else console.log(`(git status --short could not be read in ${treeDir})`);
 }

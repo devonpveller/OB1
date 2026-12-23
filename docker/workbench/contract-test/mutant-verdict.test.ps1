@@ -107,5 +107,17 @@ foreach ($rn in 'run-topics-cache-unit-mutants.ps1', 'data-export-mutants.ps1', 
   $rt = Get-Content -Raw (Join-Path $PSScriptRoot $rn)
   Expect ($rt.Contains('Get-BaselineProblem') -and $rt.Contains('Get-MutantJudgement') -and $rt.Contains('Invoke-DenoJunit') -and -not $rt.Contains('Get-MutantVerdict')) "$rn runs the unmutated tree first and judges from deno's junit report"
 }
+# round 6: Read-MutantList reads AND checks a list; a single entry stays an array of one (the caller wraps it in @())
+$lt = Join-Path ([System.IO.Path]::GetTempPath()) ("mvl-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force $lt | Out-Null
+try {
+  [System.IO.File]::WriteAllText((Join-Path $lt 'one.json'), '[{"name":"a","edits":[{"file":"x","find":"y","replace":"z"}]}]')
+  [System.IO.File]::WriteAllText((Join-Path $lt 'two.json'), '[{"name":"a","edits":[1]},{"name":"b","edits":[2]}]')
+  [System.IO.File]::WriteAllText((Join-Path $lt 'unit.json'), '{"unit":[{"id":"U1","find":"a"}]}')
+  $one = @(Read-MutantList (Join-Path $lt 'one.json') 'test' -ChangeKeys @('edits'))
+  $two = @(Read-MutantList (Join-Path $lt 'two.json') 'test' -ChangeKeys @('edits'))
+  $un = @(Read-MutantList (Join-Path $lt 'unit.json') 'test' -Property 'unit' -NameKey 'id' -ChangeKeys @('find'))
+  Expect ($one.Count -eq 1 -and $one[0].name -eq 'a' -and $two.Count -eq 2 -and $two[1].name -eq 'b' -and $un.Count -eq 1 -and $un[0].id -eq 'U1') 'Read-MutantList: one entry stays one, two stay two, a list under a property is read (the refusals are tested per runner in test_mutants_selected.py)'
+} finally { Remove-Item -Recurse -Force $lt -ErrorAction SilentlyContinue }
 if ($bad) { Write-Host "$bad check(s) FAILED"; exit 1 }
 Write-Host 'all checks passed'

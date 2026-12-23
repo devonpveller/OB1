@@ -11,7 +11,7 @@ const expect = (ok, m) => { console.log((ok ? "  PASS  " : "  FAIL  ") + m); if 
 const here = dirname(fileURLToPath(import.meta.url));
 const cases = JSON.parse(readFileSync(join(here, "..", "..", "workbench", "contract-test", "mutant-judge-cases.json"), "utf8"));
 for (const c of cases.judge) {
-  const got = judge(c.exit, c.timed_out, c.report, c.baseline_ran, c.allow, c.baseline_incomplete ?? 0);
+  const got = judge(c.exit, c.timed_out, c.report, c.baseline_ran, c.allow, c.baseline_incomplete);
   expect(got === c.expect, `judge: ${c.name} -> ${c.expect}${got === c.expect ? "" : ` (got ${got})`}`);
 }
 for (const c of cases.baseline) {

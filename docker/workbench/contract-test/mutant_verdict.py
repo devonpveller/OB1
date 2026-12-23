@@ -161,35 +161,40 @@ def refuse_if_none_selected(count, runner):
     return 2
 
 
-def _marker(runner):
-    return os.path.join(tempfile.gettempdir(), "mutant-in-progress-" + re.sub(r"[^A-Za-z0-9_.-]", "_", runner) + ".txt")
-
-
-def mark_mutation(runner, path):
-    """call right BEFORE a source file is mutated in place; clear_mutation() right after it is restored. A hard kill (taskkill /F, power loss)
-    in between leaves the file mutated and this marker behind, so the next run can say which file."""
+def red_baseline_note(tree_dir):
+    """round 6: printed when the unmutated tree is red. A run that was stopped hard (taskkill /F, power loss) can leave a planted change in a source
+    file; we do not guess which: one neutral sentence plus `git status --short` of the tree that was being tested. It cannot be false."""
+    print("If a run was stopped hard, a planted change may still be in one of these files.")
     try:
-        with open(_marker(runner), "w", encoding="utf-8") as f:
-            f.write(path)
-    except OSError:
-        pass
+        r = subprocess.run(["git", "-C", tree_dir, "status", "--short", "--", "."], capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
+        out = (r.stdout or "").strip()
+        print(out if out else f"(git status --short shows no change in {tree_dir})" if r.returncode == 0 else f"(git status --short could not be read in {tree_dir})")
+    except (OSError, subprocess.SubprocessError):
+        print(f"(git status --short could not be run in {tree_dir})")
 
 
-def clear_mutation(runner):
+def read_mutant_list(path, runner, key=None, name_key="name", change_keys=("from",)):
+    """round 6: read AND check a mutant list in one place. A missing file, unreadable JSON, `{}` (no list), an empty list, and an entry without a
+    name or without a change are all REFUSED (exit 2): they used to end 'all killed' / exit 0 having judged nothing. -> the list of entries."""
+    import json
+    def refuse(why):
+        print(f"REFUSED: {runner} - the mutant list {path} {why}")
+        raise SystemExit(2)
+    if not os.path.isfile(path):
+        refuse("does not exist")
     try:
-        os.remove(_marker(runner))
-    except OSError:
-        pass
-
-
-def restore_hint(runner):
-    """text for the 'unmutated tree is not green' refusal: names the file a hard-killed earlier run left mutated and the command to restore it."""
-    try:
-        with open(_marker(runner), encoding="utf-8") as f:
-            path = f.read().strip()
-    except OSError:
-        path = ""
-    if path:
-        return (f"A previous run of {runner} was killed hard while it had changed {path}: that file is still mutated, which is why the unmutated tree is red. "
-                f"Restore it with:  git checkout -- {path}   (then run again; the marker {_marker(runner)} goes away on a green baseline)")
-    return "If an earlier run of this runner was killed hard it may have left a source file mutated: look at `git status --short` and restore it with `git checkout -- <file>`."
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        refuse(f"cannot be read as JSON ({e})")
+    items = data.get(key) if (key and isinstance(data, dict)) else data
+    if not isinstance(items, list):
+        refuse(f"has no list{' under ' + repr(key) if key else ''} (it is {type(items).__name__})")
+    if not items:
+        refuse("is empty")
+    for n, m in enumerate(items, 1):
+        if not isinstance(m, dict) or not str(m.get(name_key) or "").strip():
+            refuse(f"entry {n} has no '{name_key}'")
+        if not any(m.get(k) not in (None, "", [], {}) for k in change_keys):
+            refuse(f"entry {n} ({m.get(name_key)}) has no change ({' / '.join(change_keys)})")
+    return items

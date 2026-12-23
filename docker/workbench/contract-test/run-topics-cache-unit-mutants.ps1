@@ -23,7 +23,7 @@ $tests = @('src/contracts/topics_cache_test.ts', 'src/contracts/topics_cache_att
 # rw-mutant-runner-align round 4: deno's JUNIT report (a file) is what is judged, never printed text. The runner NAMES the mutants that are expected
 # to die by a hang (U1: the time limit is never armed, the awaited read never answers: deno ends 'Promise resolution is still pending') or by an
 # uncaught module error (U14, P-1, P-4: a dangling rejection or timer in a test module): any other mutant that does so is a MUTANT ERROR.
-$mutsAll = @(Get-Content -Raw (Join-Path $ct 'topics-cache-unit-mutants.json') | ConvertFrom-Json | ForEach-Object { $_ })  # (ConvertFrom-Json hands an array over as ONE object on 5.1: enumerate it, so an empty list counts 0)
+$mutsAll = @(Read-MutantList (Join-Path $ct 'topics-cache-unit-mutants.json') 'run-topics-cache-unit-mutants.ps1' -NameKey 'name' -ChangeKeys @('edits'))  # (ConvertFrom-Json hands an array over as ONE object on 5.1: enumerate it, so an empty list counts 0)
 Assert-MutantsSelected $mutsAll.Count 'run-topics-cache-unit-mutants.ps1'  # an empty list judges nothing: refused before the baseline
 # Measured on the real mutants (round 5): U1 hangs a test in topics_cache_test.ts; P-1 and P-4 hang the FIRST test of db_abandon_test.ts ("a silent connection
 # hangs for good" is the very behaviour that test exists to catch: the mutant removes the abandon, so the test never finishes and deno ends the run with

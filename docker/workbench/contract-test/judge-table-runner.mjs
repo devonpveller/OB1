@@ -7,6 +7,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const m = await import(pathToFileURL(resolve(process.argv[2])).href);
 const cases = JSON.parse(readFileSync(join(here, "mutant-judge-cases.json"), "utf8"));
 let wrong = 0;
-for (const c of cases.judge) if (m.judge(c.exit, c.timed_out, c.report, c.baseline_ran, c.allow, c.baseline_incomplete ?? 0) !== c.expect) wrong++;
+for (const c of cases.judge) if (m.judge(c.exit, c.timed_out, c.report, c.baseline_ran, c.allow, c.baseline_incomplete) !== c.expect) wrong++;
 for (const c of cases.baseline) if ((m.baselineProblem(c.exit, c.timed_out, c.report) === null ? "ok" : "refuse") !== c.expect) wrong++;
 console.log(wrong);

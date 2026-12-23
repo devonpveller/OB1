@@ -85,19 +85,12 @@ rc, out, restored = run(["m-surv-named"], MUTANTS_X, extra_tests={"name_test.ts"
 expect(rc != 0 and "m-surv-named: SURVIVED" in out and "KILLED" not in out, "a test with 'FAILED' in its NAME that passes is not a failure (text is not read)")
 rc, out, restored = run(["m-killed"], MUTANTS_X, extra_tests={"empty_test.ts": ""})
 expect(rc == 0 and "m-killed: KILLED" in out, "the baseline test count is read from the report (an empty extra test file changes nothing)")
-# round 5: a hard kill leaves the source mutated and a marker behind; the next run refuses (red baseline) and says which file and how to restore it
-import tempfile as _tf
-_marker = os.path.join(_tf.gettempdir(), "mutant-in-progress-run-outcome-mutants.py.txt")
-open(_marker, "w", encoding="utf-8").write("C:/repo/docker/workbench/src/outcome/x.ts")
+# round 6: a red baseline prints one neutral sentence (a run stopped hard may have left a planted change) and git status --short of the tree being tested
 rc, out, restored = run(["m-killed"], MUTANTS_X, extra_tests={"red_test.ts": 'Deno.test("always red", () => { throw new Error("red"); });' + chr(10)})
-rc2, out2, _ = run(["m-killed"], MUTANTS_X, extra_tests={"red_test.ts": ""})
-expect(rc == 2 and "killed hard" in out and "git checkout -- C:/repo/docker/workbench/src/outcome/x.ts" in out, "after a hard kill, the refusal names the file the dead run left mutated and the command to restore it")
-expect(rc2 == 0 and not os.path.exists(_marker), "a green baseline clears the stale marker, and the run goes on")
-if os.path.exists(_marker):
-    os.remove(_marker)
+expect(rc == 2 and "If a run was stopped hard, a planted change may still be in one of these files." in out and "killed hard while it had changed" not in out, "a red baseline says, neutrally, that a run stopped hard may have left a planted change (no file guessed, no restore command, no marker)")
 # an empty mutant list is refused before anything runs
 rc, out, _ = run([], [])
-expect(rc == 2 and "no mutant was selected" in out and "all killed" not in out, "an EMPTY mutant list is refused (exit 2), never 'all killed'")
+expect(rc == 2 and "REFUSED" in out and "all killed" not in out, "an EMPTY mutant list is refused (exit 2), never 'all killed'")
 if bad:
     print(f"{bad} check(s) FAILED"); sys.exit(1)
 print("all checks passed")

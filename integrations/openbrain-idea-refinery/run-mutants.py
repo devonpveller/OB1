@@ -19,7 +19,7 @@ def self_test():
     print("all checks passed" if not badc else f"{len(badc)} check(s) FAILED"); sys.exit(1 if badc else 0)
 if "--self-test" in sys.argv: self_test()
 bad = 0
-muts = json.load(open(os.path.join(here, "mutants.gap.json"), encoding="utf-8"))
+muts = mutant_verdict.read_mutant_list(os.path.join(here, "mutants.gap.json"), "run-mutants.py", name_key="id", change_keys=("from",))  # read AND checked (exit 2)
 _none = mutant_verdict.refuse_if_none_selected(len(muts), "run-mutants.py")
 if _none: sys.exit(_none)
 for m in muts:
