@@ -508,7 +508,8 @@ describe("6: the limit gives the request up; nothing holds the connection (D4, D
     expect(w.open).toBeGreaterThanOrEqual(6);
     await tick(DEADLINE_MS + 100);
     expect(w.open).toBe(0);
-    expect(document.querySelectorAll("[data-testid$=-failed][data-class=noanswer]").length).toBeGreaterThanOrEqual(5);
+    expect(document.querySelectorAll("[data-testid$=-failed][data-class=noanswer]").length).toBe(6);
+    expect(document.querySelector("[data-testid=details] [data-testid$=-loading]")).toBeNull(); // no spinner is left once the limit has passed
   });
   it("a late answer is NOT taken: the request was given up; Retry asks again", async () => {
     vi.useFakeTimers();
@@ -690,7 +691,7 @@ describe("7: what makes a line wrong on this page, and what refreshes it", () =>
 describe("the screen tells the panel what it must hear", () => {
   it("DocEditor passes a save tick (every confirmed save and adopted version) and a research tick (every 'Research this' queued here)", () => {
     const src = readFileSync("src/screens/document-editor/DocEditor.tsx", "utf8");
-    expect(src).toContain('saveTick={savedAt + "|" + (version?.n ?? "")}');
+    expect(src).toContain('saveTick={version ? savedAt + "|" + version.n : ""}');
     expect(src).toContain("runTick={runTick}");
     expect(src).toMatch(/if \(alive\.current\) setRunTick\(\(n\) => n \+ 1\);/);
   });
@@ -730,6 +731,19 @@ describe("8: any wrong shape is the failure card, never a crash (D8)", () => {
     mount();
     await settleAll();
     expect(screen.getByTestId("dtl-idea-failed").getAttribute("data-class")).toBe("unreadable");
+  });
+});
+
+describe("the screen's own first version read is not a save", () => {
+  it("saveTick going from '' (version not read yet) to its first value reads nothing again; the next change does", async () => {
+    const v = mount({ saveTick: "" });
+    await settleAll();
+    const n = { ...w.calls };
+    v.rerender(<DetailsTab {...props({ saveTick: "t0|1" })} />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    expect(w.calls.refs).toBe(n.refs); expect(w.calls.versions).toBe(n.versions); expect(w.calls.snaps).toBe(n.snaps);
+    v.rerender(<DetailsTab {...props({ saveTick: "t1|2" })} />);
+    await waitFor(() => expect(w.calls.versions).toBe(n.versions + 1));
   });
 });
 

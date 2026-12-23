@@ -180,8 +180,9 @@ function DetailsBody({ path, getBody, cov, pending = null, queued = null, saveTi
   // the citations (they are what the topics are made from)
   const savedSeen = useRef(saveTick);
   useEffect(() => {
-    if (savedSeen.current === saveTick) return;
+    const was = savedSeen.current;
     savedSeen.current = saveTick;
+    if (was === saveTick || was === "") return; // "" = the screen has not read its version yet: the first value is not a save
     void reloadHolders(); void reloadVersions(); void reloadSnaps();
   }, [saveTick, reloadHolders, reloadVersions, reloadSnaps]);
   // the tool list's numbers moved (a cite placed, a change merged): what they were counted from may have moved too
