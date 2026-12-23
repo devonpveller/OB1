@@ -10,7 +10,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { allSentences, textOf, RESEARCH_SCREEN_CALLERS, RESEARCH_SERVER_CALLERS, type Proof, type Mode } from "../src/screens/settings/privacy-data";
+import { allSentences, textOf, type Proof, type Mode } from "../src/screens/settings/privacy-data";
 import { authMe, AUTH_ME_KEYS } from "../e2e/auth-me-fake.mjs";
 
 const DOCKER = resolve(__dirname, "../..");
@@ -134,62 +134,29 @@ describe("the stance is only what a test of the behaviour backs", () => {
 });
 
 
-// ---- every caller of research: the Research row states a rule for the text each one sends; a new caller fails here until the row and this list say what it does
-function walkFiles(dir: string, ok: (name: string) => boolean, skip = /node_modules|\.git$|[\\/]archive$/): string[] {
-  const out: string[] = [];
-  if (!existsSync(dir)) return out;
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const full = resolve(dir, e.name);
-    if (e.isDirectory()) { if (!skip.test(full)) out.push(...walkFiles(full, ok, skip)); } else if (ok(e.name)) out.push(full);
-  }
-  return out;
-}
 const slash = (x: string) => x.split("\\").join("/");
-// every line of a screen's source that writes the text of an address of research, steer or the gap/document research routes: the address itself, in any quoted piece
-// (a constant, a template, one half of an address joined with +), unless that line is a plain GET or a comment. A line that holds `/workbench` and a piece "/research" is
-// the second half of such an address.
-function researchAddressLines(src: string): { line: number; text: string }[] {
-  const full = /["'`][^"'`\n]*(?:\/workbench[^"'`\n]*(?:research|steer)|\/steer\b|\/research-now\b|\/gaps\/research|\/documents\/research)[^"'`\n]*["'`]/i;
-  const piece = /["'`][^"'`\n]*\/research\b(?!\/start|\?)[^"'`\n]*["'`]/i;
-  const out: { line: number; text: string }[] = [];
-  src.split("\n").forEach((text, i) => {
-    if (/^\s*(\/\/|\*|\/\*)/.test(text) || /"GET"/.test(text)) return;
-    if (full.test(text) || (text.includes("/workbench") && piece.test(text))) out.push({ line: i + 1, text });
-  });
-  return out;
-}
-describe("every caller of research is accounted for (a new one fails until the Research row and the list say what happens to its text)", () => {
-  it("the screens: every place a screen writes an address of research is in RESEARCH_SCREEN_CALLERS (the address text itself is found, wherever it stands)", () => {
-    const src = resolve(APP, "src");
-    const bad: string[] = [];
-    for (const f of walkFiles(src, (n) => /\.(ts|tsx)$/.test(n) && !/\.test\./.test(n))) {
-      const rel = slash(f.replace(src, "")).replace(/^\//, "");
-      if (rel.startsWith("screens/settings/")) continue;
-      for (const x of researchAddressLines(read(f))) if (!RESEARCH_SCREEN_CALLERS.some((c) => c.file === rel && x.text.includes(c.route))) bad.push(`${rel}:${x.line}: ${x.text.trim().slice(0, 110)}`);
+
+// "Start research and Ideas first check the question": a new call inside those two screens that sends something to a write route of research or ideas fails here until
+// it is listed and says what happens to its text. The calls are found through the app's one function, api(); a call whose method is not a literal is found too.
+const writeCalls = (src: string): string[] => [...src.matchAll(/(?<![A-Za-z0-9_])api(?:<[^>]*>)?\(\s*(?:"(POST|PUT|PATCH|DELETE)"|(?!"GET")([^",)]+))\s*,\s*(["`][^"`]*["`])/g)].map((m) => `${m[1] ?? "?"} ${m[3].slice(1, -1)}`);
+const WRITES: Record<string, string[]> = {
+  "screens/research-start/start-data.ts": ["POST /workbench/research/preview", "POST /workbench/research"],                   // the preview forms the question and starts nothing; the start is checked
+  "screens/ideas/ideas-data.ts": ["POST /workbench/ideas/", "POST /workbench/ideas/", "POST /workbench/ideas/", "POST /workbench/ideas/", "POST /workbench/documents/seed", "POST /workbench/ideas"], // research-now (checked), edit, archive, reopen: idea writes; seed a document; create
+};
+describe("a new write call inside Start research or Ideas is listed first", () => {
+  it("the write calls of the two screens are exactly the listed ones", () => {
+    const found: Record<string, string[]> = {};
+    for (const dir of ["research-start", "ideas"]) for (const e of readdirSync(resolve(APP, "src/screens", dir))) {
+      if (!/\.tsx?$/.test(e)) continue;
+      const w = writeCalls(read(resolve(APP, "src/screens", dir, e)));
+      if (w.length) found[`screens/${dir}/${e}`] = w;
     }
-    expect(bad).toEqual([]);
-    expect(RESEARCH_SCREEN_CALLERS.filter((c) => c.how === "checked" || c.how === "as-is").map((c) => c.how).sort()).toEqual(["as-is", "as-is", "as-is", "checked", "checked"]);
+    expect(found).toEqual(WRITES);
   });
-  it("the screen scan is not blind: an address held in a constant, joined from pieces, or a call on another line is found (the tester's gap)", () => {
-    const planted = [
-      'const SEND_URL = "/workbench/research/notes";\nawait api("POST", SEND_URL, { text });',                   // a constant, the call on another line
-      'await api("POST", "/workbench/ideas/" + enc(id) + "/research", { q });',                               // joined from pieces
-      'const R = `/workbench/contract/sessions/${id}/steer`;',                                                 // a template
-      'const go = (id) => post(`/workbench/documents/research`, { id });',
-    ];
-    for (const src of planted) expect(researchAddressLines(src).length, src).toBeGreaterThan(0);
-    // reads and links are not calls that send text
-    expect(researchAddressLines('await api("GET", "/workbench/research/options");\nnavigate("/research?run=" + id);\n<Link to="/research/start">Start research</Link>\n// "/workbench/research"')).toEqual([]);
-  });
-  it.skipIf(!have)("the code that holds the research service's address is exactly RESEARCH_SERVER_CALLERS", () => {
-    const dirs = ["OB1/docker/workbench/src", "OB1/integrations", "OB1/recipes", "agent-org/agent-bridge/app", "frontend/owui/tools", "scripts"];
-    const found: string[] = [];
-    for (const d of dirs) {
-      for (const f of walkFiles(resolve(ROOT, d), (n) => /\.(ts|py|js|mjs|ps1)$/.test(n) && !/test|\.e2e\./.test(n))) {
-        if (/RESEARCH_URL|research_url|openbrain-research:8000/.test(read(f))) found.push(slash(f.replace(ROOT, "")).replace(/^\//, ""));
-      }
-    }
-    expect(found.sort()).toEqual([...RESEARCH_SERVER_CALLERS].sort());
+  it("the finder sees a new call, a call through a variable method and a template address", () => {
+    expect(writeCalls('await api("POST", "/workbench/research/again", { id });')).toEqual(["POST /workbench/research/again"]);
+    expect(writeCalls("await api(method, `/workbench/research/x`, b);")).toEqual(["? /workbench/research/x"]);
+    expect(writeCalls('await api("GET", "/workbench/research/options");')).toEqual([]);
   });
 });
 

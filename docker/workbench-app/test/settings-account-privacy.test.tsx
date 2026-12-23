@@ -3,12 +3,13 @@
 // The back end is a small fake of GET /settings, /settings/<key> and GET /auth/me (the fields e2e/auth-me-fake.mjs shares with the lab, pinned to
 // routes/auth.ts by test/settings-privacy-drift.test.ts). Nothing here writes: the two panes only read.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { Settings } from "../src/screens/settings/Settings";
 import { Privacy } from "../src/screens/settings/Privacy";
 import { allSentences, textOf, CARDS } from "../src/screens/settings/privacy-data";
 import { APPROVED } from "./settings-approved-strings";
+import { FOUR } from "./settings-four-states";
 import { yoursNav, sectionsOf, rankOf, paneTags, blurbOf, BLURBS, ACCOUNT_ID, PRIVACY_ID, LEGEND, type Setting } from "../src/screens/settings/settings-data";
 import { parseMe, setAccountTimeout } from "../src/screens/settings/account-data";
 import { Account, ACCOUNT_MOVED, ACCOUNT_UNKNOWN, SIGN_IN_OFF_NOTE, HEADER_NOTE, SESSIONS_NOTE } from "../src/screens/settings/Account";
@@ -234,7 +235,7 @@ describe("Account and sign-in", () => {
     expect(screen.getByTestId("acct-signin-value").textContent).toBe("Not switched on");
     expect(screen.getByTestId("acct-who-value").textContent).toBe("Nobody: sign-in is not switched on");
     expect(screen.getByTestId("account").textContent).not.toMatch(/Operator|Alice Lab/);
-    expect(screen.getByTestId("acct-sessions-note").textContent).toBe(SESSIONS_NOTE); // true with sign-in off too; no button
+    expect(screen.queryByTestId("acct-sessions")).toBeNull(); // with sign-in off there is no Authentik session to point to: the sentence is not shown
   });
   it("a header identity (sign-in off, a front door sets who you are): its own note, no name", async () => {
     meImpl = () => json(meBody("header", { kind: "header" }));
@@ -242,6 +243,7 @@ describe("Account and sign-in", () => {
     await screen.findByTestId("acct-off-note");
     expect(screen.getByTestId("acct-off-note").textContent).toBe(HEADER_NOTE);
     expect(screen.getByTestId("account").textContent).not.toMatch(/Alice Lab/);
+    expect(screen.queryByTestId("acct-sessions")).toBeNull();
   });
   it("signed out (sign-in on, no valid sign-in): says so and shows no name", async () => {
     meImpl = () => json(meBody("forward-auth", { kind: "anonymous", sub: "anonymous:", name: "" }));
@@ -407,7 +409,7 @@ describe("Privacy defaults", () => {
     },
   } as const;
   const FIXED = {
-    "stance-card-shared": "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research from an idea that ran privately is not part of it.",
+    "stance-card-shared": "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library.",
     "stance-card-cloud": "Items marked for the cloud can be read by cloud tools connected to this server, such as Claude Code or ChatGPT.\nWorkbench items without that mark are not given to them.\nNo screen in this workbench lets you set that mark yet.\nThe workbench's own models are reached through one door on this server, the model gateway. It has no route to the internet.",
   } as const;
   const SEARCH = "Search (embeddings)";
@@ -510,14 +512,14 @@ describe("Privacy defaults", () => {
     const text = screen.getByTestId("privacy").textContent!;
     expect(text).not.toMatch(/Everything runs|never leave|only you|always|not even|\d+ claims|New personal items|Keep my private notes/i);
   });
-  it("no other sentence of the pane makes a promise about a private report: the three that mention one are exactly these (the one case that holds is a private run of an idea)", () => {
+  it("no other sentence of the pane makes a promise about a private report: the sentences that mention one are exactly these (the one case that holds is a private run of an idea)", () => {
     const modes = ["on", "off", "header", "unknown"] as const;
     const hits = new Set<string>();
     for (const x of allSentences()) for (const m of modes) for (const line of textOf(x, m).split(String.fromCharCode(10))) if (/report|ran privately|private run|runs? privately|researched privately/i.test(line)) hits.add(line);
     expect([...hits].sort()).toEqual([
-      "Expect everyone who uses this workbench to be able to read the report. A private run of an idea is the exception.",
+      "Expect everyone who uses this workbench to be able to read the report.", // sign-in off, header, unreadable: everyone is (or may be) the same person
+      "Expect everyone who uses this workbench to be able to read the report. A private run of an idea is the exception.", // sign-in on
       "Items that are yours: your documents, what you bring in from your own accounts, and research from an idea that ran privately.",
-      "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research from an idea that ran privately is not part of it.",
     ].sort());
   });
   it("'Private knowledge' is a statement, not a control: no input, button or switch; the chip says it is not a setting; clicking sends nothing", async () => {
@@ -636,6 +638,53 @@ describe("EVERY STRING the item shows is an approved one (tooltips and spoken te
     for (const l of LEGEND) fromData.push(l.label, l.short, "[title] " + l.means);
     for (const t of fromData) expect(APPROVED, t).toContain(t.startsWith("[title]") ? t : t);
   });
+});
+
+// THE FOUR SIGN-IN STATES: every sentence of the Account pane and of the Privacy pane, in each of the four states (sign-in on, off, off with a header naming the
+// person, not readable), against test/settings-four-states.ts: the exact words, in reading order, text and tooltips and spoken text, as the pane draws them. The
+// findings (section 19) hold the same table with, for each sentence and state, why it is true. A sentence that changes, appears or goes in any state is red.
+// Regenerate on purpose: GEN_FOUR=1 npx vitest run test/settings-account-privacy.test.tsx -t "FOUR SIGN-IN STATES"
+describe("THE FOUR SIGN-IN STATES: both panes, every sentence, against the table", () => {
+  const STATES: [keyof typeof FOUR, () => (() => Response | Promise<Response>) | null][] = [
+    ["on", () => null],
+    ["off", () => () => json(meBody("default", { name: "Operator" }))],
+    ["header", () => () => json(meBody("header", { kind: "header" }))],
+    ["unknown", () => () => json({ error: "x" }, 500)],
+  ];
+  const lines = (root: Element | null): string[] => {
+    const out: string[] = [];
+    const walk = (el: Element) => {
+      for (const a of ["title", "aria-label", "data-label"]) { const v = el.getAttribute(a); if (v) out.push(`[${a}] ${v}`); }
+      const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => (n.textContent ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" ");
+      if (own) out.push(own);
+      Array.from(el.children).forEach(walk);
+    };
+    if (root) walk(root);
+    return out;
+  };
+  it("renders each state and compares", async () => {
+    const got: Record<string, { account: string[]; privacy: string[] }> = {};
+    for (const [name, impl] of STATES) {
+      cleanup(); meImpl = impl(); who = { sub: "u-alice", name: "Alice Lab", admin: false };
+      await open();
+      await waitFor(() => expect(document.querySelector("[data-testid=account-loading]")).toBeNull());
+      const account = lines(document.querySelector("[data-testid=spanel]"));
+      fireEvent.click(screen.getByRole("button", { name: "Privacy defaults" }));
+      await screen.findByTestId("privacy");
+      await waitFor(() => expect(screen.getByTestId("privacy").getAttribute("data-signin")).not.toBe("loading"));
+      got[name] = { account, privacy: lines(document.querySelector("[data-testid=spanel]")) };
+    }
+    meImpl = null;
+    if (process.env.GEN_FOUR) {
+      writeFileSync("test/settings-four-states.ts", "// THE FOUR SIGN-IN STATES: what the Account pane and the Privacy pane say in each, in reading order (text, tooltips, spoken text, column names).\n// Compared by test/settings-account-privacy.test.tsx; the findings (section 19) say why each is true. Regenerate on purpose (GEN_FOUR=1).\nexport const FOUR: Record<\"on\" | \"off\" | \"header\" | \"unknown\", { account: string[]; privacy: string[] }> = " + JSON.stringify(got, null, 1) + ";\n");
+      return;
+    }
+    for (const [name] of STATES) { expect(got[name].account, name + " account").toEqual(FOUR[name].account); expect(got[name].privacy, name + " privacy").toEqual(FOUR[name].privacy); }
+    // the line that follows sign-in: the exception to "everyone can read the report" is said only where sign-in is on
+    expect(got.on.privacy.join("\n")).toContain("A private run of an idea is the exception.");
+    for (const n of ["off", "header", "unknown"]) expect(got[n].privacy.join("\n"), n).not.toMatch(/exception|ran privately is not part/);
+    expect(got.off.privacy.join("\n")).not.toContain("Other signed-in people are not shown them");
+  }, 120000);
 });
 
 describe("what never reaches the page title or the browser's storage", () => {
