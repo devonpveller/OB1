@@ -154,14 +154,23 @@ describe("ONE function flags (the bar, the row and Retry), and it asks the serve
     expect(tickOf(r).getAttribute("aria-checked")).toBe("true");
     expect(posts().length).toBe(0);
   });
-  it("the person changes between the batch's own check and the read (the read's own check): no read is made", async () => {
+  it("the person changes before the read starts (the read's own check): no read is made, nothing is sent", async () => {
     const t = await one(ids.rLibrary);
     let n = 0;
-    wrap = async (u) => { if (/whoami/.test(u) && ++n === 2) return new Response(JSON.stringify({ subject_sub: "u-bob", actor_sub: "u-bob", name: "Bob" }), { status: 200 }); return null; };
+    wrap = async (u) => { if (/whoami/.test(u) && ++n === 1) return new Response(JSON.stringify({ subject_sub: "u-bob", actor_sub: "u-bob", name: "Bob" }), { status: 200 }); return null; };
     clearRequestLog();
     fireEvent.click(tickOf(t.src())); fireEvent.click(btn("act-flag"));
     await waitFor(() => expect(screen.getByTestId("used-failure").textContent).toMatch(/the person signed in changed/));
     expect(requestLog().some((q) => /contract\/flags/.test(q.url))).toBe(false);
+    expect(posts().length).toBe(0);
+  });
+  it("the person changes after the read and before the write (the person check stays before EVERY write): nothing is sent", async () => {
+    const t = await one(ids.rLibrary);
+    let n = 0;
+    wrap = async (u) => { if (/whoami/.test(u) && ++n === 3) return new Response(JSON.stringify({ subject_sub: "u-bob", actor_sub: "u-bob", name: "Bob" }), { status: 200 }); return null; };
+    clearRequestLog();
+    fireEvent.click(tickOf(t.src())); fireEvent.click(btn("act-flag"));
+    await waitFor(() => expect(screen.getByTestId("used-failure").textContent).toMatch(/the person signed in changed/));
     expect(posts().length).toBe(0);
   });
   it("a flag on a gone item is 'gone', not 'maybe' (the server answered)", async () => {

@@ -23,7 +23,7 @@ import { FailureCard, words, wordsTable } from "../../components/failure";
 import type { FailureCardProps } from "../../components/failure";
 import type { Entry, Room } from "./chat-data";
 import {
-  ACTION_WORD, flagOnce, readClaimsBatch, readFlaggedForDisplay, runBatch, writeCoverage, writeRefs, writeSave,
+  ACTION_WORD, flagOnce, readClaimsBatch, readFlagSnapshot, readFlaggedForDisplay, runBatch, writeCoverage, writeRefs, writeSave,
   type Action, type Guard, type RowResult, type Why,
 } from "./used-data";
 import { came, claimRows, keepTicks, sharedSourceIds, sourceRows, type ClaimsRead, type StateOf, type UsedRow } from "./used-model";
@@ -34,10 +34,11 @@ type Last = { action: Action; target: Doc | null; keys: string[]; why: Why; boun
 
 const ROW_WHY: Record<Why, string> = {
   gone: "it is no longer available", full: "that list is full", "no-document": "that document is not available", refused: "it was not accepted",
-  failed: "it could not be sent just now", maybe: "the answer was lost, so it is not known whether it was saved", "too-long": "this claim is longer than the 2,000 characters Coverage takes: nothing was sent", "flags-unread": "your own flags could not be read first, so nothing was sent", "flags-incomplete": "you have more open flags of this kind than the page can read, so nothing was sent", "not-claim": "only claims go to Coverage", changed: "not sent: the person signed in changed",
+  failed: "it could not be sent just now", maybe: "the answer was lost, so it is not known whether it was saved", "too-long": "this claim is longer than the 2,000 characters Coverage takes: nothing was sent", "flags-unread": "your own flags could not be read first, so nothing was sent", "flags-timeout": "your own flags did not answer within 12 seconds, so nothing was sent", stopped: "not started: you pressed Stop", "flags-incomplete": "you have more open flags of this kind than the page can read, so nothing was sent", "not-claim": "only claims go to Coverage", changed: "not sent: the person signed in changed",
   "signed-out": "not sent: you are signed out", unknown: "not sent: could not tell who is signed in",
 };
 const ALREADY_WORD: Record<Action, string> = { refs: "already there", coverage: "already on its list", save: "already saved for reading", flag: "already flagged" };
+const BUSY_WORD: Record<Action, string> = { refs: "Adding", coverage: "Adding", save: "Saving", flag: "Flagging" };
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 // What happened (the app's sentences, one literal per action and cause: the card refuses anything else)
@@ -48,6 +49,7 @@ const WHAT = wordsTable({
   "flag:failed": words("Some of the ticked items were not flagged: the server did not take them just now."),
   "flag:maybe": words("Some of the ticked items may or may not have been flagged: the answer did not come back."),
   "coverage:too-long": words("Some of the ticked claims are longer than the 2,000 characters Coverage takes, so they were not sent."),
+  "flag:flags-timeout": words("Some of the ticked items were not flagged: your own flags did not answer within 12 seconds, so a second flag could not be told from the first."),
   "flag:flags-unread": words("Some of the ticked items were not flagged: your own flags could not be read first, so a second flag could not be told from the first."),
   "flag:flags-incomplete": words("Some of the ticked items were not flagged: you have more open flags of this kind than the page can read (the newest 500), so it cannot tell whether they are already flagged."),
   "refs:no-document-bound": words("This chat's document is no longer available, so the ticked items were not added to it. Nothing is sent to another document."),
@@ -81,6 +83,7 @@ const NO_FIX = wordsTable({
   failed: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
   maybe: words("No. It is not something in your settings: the connection dropped or the server was busy, and the server may have saved the flag."),
   "too-long": words("No. Coverage takes shorter texts; this claim cannot be added there from here."),
+  "flags-timeout": words("No. It is not something in your settings: the server did not answer the read of your flags in time."),
   "flags-unread": words("No. It is not something in your settings: the server did not answer the read of your flags, or answered with something the page could not use."),
   "flags-incomplete": words("No. The page reads at most the newest 500 of your open flags of one kind, and the server does not page them."),
   "no-document-bound": words("No. The document may have been moved or removed; this chat stays bound to it."),
@@ -96,6 +99,7 @@ const NEXT = wordsTable({
   failed: words("The ones that went through are done and are not sent again. The rest stay ticked; Retry sends only those."),
   maybe: words("Retry first reads your own flags and sends only the ones that are not there; if your flags cannot be read, it sends nothing."),
   "too-long": words("Nothing was cut and sent in its place. The rows stay ticked; untick them."),
+  "flags-timeout": words("Nothing was sent. The rows stay ticked; Retry reads your flags again first."),
   "flags-unread": words("Nothing was sent. The rows stay ticked; Retry reads your flags again first."),
   "flags-incomplete": words("Nothing was sent. The rows stay ticked; untick them, or take back some of your open flags."),
   "no-document-bound": words("Nothing more can be added from this chat. The rows stay ticked."),
@@ -107,7 +111,7 @@ const NEXT = wordsTable({
   "signed-out": words("Nothing more was sent. The rest stay ticked; Retry checks again once you are signed in."),
   unknown: words("Nothing more was sent. The rest stay ticked; Retry checks again."),
 }, words("The rest stay ticked."));
-const RETRYABLE = new Set<Why>(["failed", "maybe", "flags-unread", "signed-out", "unknown"]);
+const RETRYABLE = new Set<Why>(["failed", "maybe", "flags-unread", "flags-timeout", "signed-out", "unknown"]);
 
 function CheckBox({ on, label, disabled, onToggle, id }: { on: boolean; label: string; disabled?: boolean; onToggle: () => void; id: string }) {
   return (
@@ -125,6 +129,8 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
   const [reading, setReading] = useState(0);
   const [retryTick, setRetryTick] = useState(0);
   const [busy, setBusy] = useState<Action | null>(null);
+  const [progress, setProgress] = useState<{ n: number; total: number } | null>(null);
+  const stopRef = useRef(false);
   const busyRef = useRef<Action | null>(null);
   const [placed, setPlaced] = useState<Map<string, Placed>>(() => new Map());
   const [note, setNote] = useState("");
@@ -230,13 +236,14 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
 
   const run = async (action: Action, rows: UsedRow[], target: Doc | null): Promise<void> => {
     if (busyRef.current || rows.length === 0) return; // locked from the first press (a ref: two presses in one tick cannot both start)
-    busyRef.current = action; lastAction.current = action; setBusy(action); setNote("");
-    const write = (r: UsedRow) => action === "refs" ? writeRefs(target!.path, r) : action === "coverage" ? writeCoverage(target!.path, r) : action === "save" ? writeSave(r) : flagOnce(r, fromOf(r), guard);
+    busyRef.current = action; lastAction.current = action; stopRef.current = false; setProgress(null); setBusy(action); setNote("");
+    const snap = action === "flag" ? await readFlagSnapshot(rows, guard) : undefined; // once per kind of row, right before the batch
+    const write = (r: UsedRow) => action === "refs" ? writeRefs(target!.path, r) : action === "coverage" ? writeCoverage(target!.path, r) : action === "save" ? writeSave(r) : flagOnce(r, fromOf(r), snap!);
     const tag = action === "refs" ? "refs|" + target!.path : action === "coverage" ? "cov|" + target!.path : action;
-    const res = await runBatch(rows, write, guard, action === "flag" ? new Set<string>() : doneRef.current, tag); // flags: the server's own list decides, not a memory here
-    busyRef.current = null; setBusy(null);
+    const res = await runBatch(rows, write, guard, action === "flag" ? new Set<string>() : doneRef.current, tag, { onProgress: (n, total) => setProgress({ n, total }), stop: () => stopRef.current }); // flags: the server's own list decides, not a memory here
+    busyRef.current = null; setBusy(null); setProgress(null);
     if (res.stale) return; // the person changed or the chat was left: nothing is shown from this run (the panel is dropped)
-    let done = 0, already = 0;
+    let done = 0, already = 0, notStarted = 0;
     const fails = new Map<Why, string[]>();
     const nextPlaced = new Map(placed);
     const okKeys = new Set<string>();
@@ -245,6 +252,7 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
       if (!x) continue;
       nextPlaced.set(r.key, { action, state: x.state, why: x.why });
       if (x.state === "done") { done++; okKeys.add(r.key); } else if (x.state === "already") { already++; okKeys.add(r.key); }
+      else if (x.why === "stopped") notStarted++;
       else if (x.why) fails.set(x.why, [...(fails.get(x.why) ?? []), r.key]);
     }
     setPlaced(nextPlaced);
@@ -256,6 +264,7 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
     if (done && action === "refs") bits.push("They wait in its References tab until you place them.");
     if (done && action === "flag") bits.push("See Cleanup, Flagged by you.");
     if (already) bits.push(`${plural(already, "item")} ${already === 1 ? "was" : "were"} ${ALREADY_WORD[action]}.`);
+    if (notStarted) bits.push(`Stopped: ${done + already} of ${rows.length} done, ${notStarted} not started. The rest stay ticked.`);
     setNote(bits.join(" "));
     const bound = !!target && (target.path === own?.path || target.path === ideaD?.path);
     if (bound && fails.has("no-document")) setVanished(true); // a bound document that answers "not there" is gone for this chat: no other document is offered
@@ -341,7 +350,8 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
               onClick={() => press(b.a)}>{ACTION_WORD[b.a]}</button>
           ))}
         </div>
-        <span className="meta used-hint" id={uid + "-hint"} data-testid="used-hint">{busy ? "Working on the ticked rows..." : hint}</span>
+        <span className="meta used-hint" id={uid + "-hint"} data-testid="used-hint">{busy ? (progress && progress.total > 1 ? `${BUSY_WORD[busy]} ${progress.n} of ${progress.total}...` : "Working on the ticked rows...") : hint}</span>
+        {busy && <button type="button" className="fl used-stop" data-testid="used-stop" onClick={() => { stopRef.current = true; }}>Stop</button>}
         {askRef && nT > 0 && (
           <div className="used-ask" role="group" aria-labelledby={uid + "-askq"} data-testid="used-ask">
             <span className="meta used-ask-q" id={uid + "-askq"}>Which document gets these references?{lockedDoc && chosen === lockedDoc.path ? " The locked one is chosen for you." : ""}</span>

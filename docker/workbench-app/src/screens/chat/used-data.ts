@@ -20,7 +20,7 @@ export type Action = "refs" | "coverage" | "save" | "flag";
 export const ACTION_WORD: Record<Action, string> = { refs: "Add to references", coverage: "Add to Coverage", save: "Save for reading", flag: "Flag it" };
 
 // why one row did not go through, in the app's own words' keys
-export type Why = "flags-unread" | "flags-incomplete" | "maybe" | "too-long" | "gone" | "full" | "no-document" | "refused" | "failed" | "not-claim" | "changed" | "signed-out" | "unknown";
+export type Why = "stopped" | "flags-timeout" | "flags-unread" | "flags-incomplete" | "maybe" | "too-long" | "gone" | "full" | "no-document" | "refused" | "failed" | "not-claim" | "changed" | "signed-out" | "unknown";
 export type Out = { ok: true; already: boolean } | { ok: false; why: Why };
 const OK: Out = { ok: true, already: false };
 const ALREADY: Out = { ok: true, already: true };
@@ -93,18 +93,28 @@ export async function writeSave(r: UsedRow): Promise<Out> {
   return { ok: false, why: o.kind };
 }
 // ── Flag it: ONE function (flagOnce) is the only way to flag, for the bar, the row and Retry ──
-// A flag has no dedupe on the server (flags.ts inserts; init-flags.sql has no unique rule), so just before EACH write the person's own OPEN flags are read
-// (the route filters by state and by item kind; it has no paging and no item filter, so the newest 500 of one kind are what can be read) and only what is
-// not there is sent. The read has the same person and epoch check as a write, before it starts and before its answer is used. A read that fails or is
-// incomplete (more open flags of that kind than the route returns) sends nothing and says which. What this cannot close is a flag made elsewhere between
-// the read and the write (another tab, a late landing): that needs a server rule (findings).
+// A flag has no dedupe on the server (flags.ts inserts; init-flags.sql has no unique rule), so right before a batch the person's own OPEN flags are read,
+// ONCE per kind of row in it (the route filters by state and by item kind; it has no paging and no item filter, so the newest 500 of one kind are what can
+// be read), and only what is not there is sent. Retry reads again. The read has the same person and epoch check as a write, before it starts and before its
+// answer is used, and it gives up after FLAG_READ_TIMEOUT.ms (the request is aborted: api() takes a signal, as on rwr-doc-details-fid). A read that fails,
+// times out or is incomplete (more open flags of that kind than the route returns) sends nothing for that kind and says which. The person check also stays
+// before every single write (runBatch). What this cannot close is a flag made elsewhere between the read and the write (another tab, a late landing):
+// that needs a server rule (findings).
 export const FLAG_READ_LIMIT = 500;
+export const FLAG_READ_TIMEOUT = { ms: 12000 };
 type FlagRead = { ok: true; has: ReadonlySet<string> } | { ok: false; why: Why | "stale" };
 export async function readOpenFlags(kind: "source" | "claim", guard: Guard): Promise<FlagRead> {
   const g1 = await guard();
   if (g1 !== "ok") return { ok: false, why: g1 };
   let data: any;
-  try { data = (await api<any>("GET", `/workbench/contract/flags?state=open&item_kind=${kind}&limit=${FLAG_READ_LIMIT}`)).data; } catch { return { ok: false, why: "flags-unread" }; }
+  const ctl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<"timeout">((res) => { timer = setTimeout(() => { ctl.abort(); res("timeout"); }, FLAG_READ_TIMEOUT.ms); });
+    const got = await Promise.race([api<any>("GET", `/workbench/contract/flags?state=open&item_kind=${kind}&limit=${FLAG_READ_LIMIT}`, undefined, { signal: ctl.signal }), timeout]);
+    if (got === "timeout") return { ok: false, why: "flags-timeout" };
+    data = got.data;
+  } catch { return { ok: false, why: "flags-unread" }; } finally { if (timer) clearTimeout(timer); }
   const g2 = await guard(); // the answer is used only for the person it was asked for
   if (g2 !== "ok") return { ok: false, why: g2 };
   if (!data || !Array.isArray(data.flags) || typeof data.total !== "number") return { ok: false, why: "flags-unread" };
@@ -117,6 +127,13 @@ export async function readOpenFlags(kind: "source" | "claim", guard: Guard): Pro
 export async function readFlaggedForDisplay(guard: Guard): Promise<Set<string> | null> {
   const a = await readOpenFlags("source", guard), b = await readOpenFlags("claim", guard);
   return a.ok && b.ok ? new Set([...a.has, ...b.has]) : null;
+}
+// one read per kind of row in the batch, right before it
+export type FlagSnapshot = Map<"source" | "claim", FlagRead>;
+export async function readFlagSnapshot(rows: readonly UsedRow[], guard: Guard): Promise<FlagSnapshot> {
+  const snap: FlagSnapshot = new Map();
+  for (const kind of ["source", "claim"] as const) if (rows.some((r) => r.kind === kind)) snap.set(kind, await readOpenFlags(kind, guard));
+  return snap;
 }
 async function postFlag(r: UsedRow, from: { kind: "document" | "source"; ref: string }): Promise<Out> {
   try {
@@ -131,8 +148,9 @@ async function postFlag(r: UsedRow, from: { kind: "document" | "source"; ref: st
     return { ok: false, why: "maybe" }; // a lost answer or a 5xx: the server may have saved it
   }
 }
-export async function flagOnce(r: UsedRow, from: { kind: "document" | "source"; ref: string }, guard: Guard): Promise<Out> {
-  const read = await readOpenFlags(r.kind, guard);
+export async function flagOnce(r: UsedRow, from: { kind: "document" | "source"; ref: string }, snap: FlagSnapshot): Promise<Out> {
+  const read = snap.get(r.kind);
+  if (!read) return { ok: false, why: "unknown" }; // no read was made for this kind: nothing is sent
   if (!read.ok) return { ok: false, why: read.why === "stale" ? "unknown" : read.why }; // a stale page is dropped by the batch's own guard right after
   if (read.has.has(`${r.kind}:${r.id.toLowerCase()}`)) return ALREADY;
   return postFlag(r, from);
@@ -151,16 +169,21 @@ export type BatchResult = { stale: boolean; rows: Map<string, RowResult> };
 // Run one write over the ticked rows, ONE AT A TIME, and say what happened to each. The guard (the page's epoch AND who is signed in) is
 // asked before EACH write, so a person who changed halfway stops the rest: those rows are "skipped", never written under the new person.
 // `done` holds the rows already written (this page, this action, this target): they are not sent again, so Retry never writes one twice.
-export async function runBatch(rows: readonly UsedRow[], write: (r: UsedRow) => Promise<Out>, guard: Guard, done: Set<string>, tag: string): Promise<BatchResult> {
+export type BatchOpts = { onProgress?: (n: number, total: number) => void; stop?: () => boolean };
+export async function runBatch(rows: readonly UsedRow[], write: (r: UsedRow) => Promise<Out>, guard: Guard, done: Set<string>, tag: string, opts: BatchOpts = {}): Promise<BatchResult> {
   const res = new Map<string, RowResult>();
   let halted: Why | null = null;
+  const total = rows.filter((r) => !done.has(tag + "|" + r.key)).length;
+  let started = 0;
   for (const r of rows) {
     const k = tag + "|" + r.key;
     if (done.has(k)) { res.set(r.key, { state: "already" }); continue; }
+    if (opts.stop?.()) { res.set(r.key, { state: "skipped", why: "stopped" }); continue; } // Stop: what was started is finished, the rest is not started
     if (halted) { res.set(r.key, { state: "skipped", why: halted }); continue; }
     const g = await guard();
     if (g === "stale") return { stale: true, rows: res };
     if (g !== "ok") { halted = g; res.set(r.key, { state: "skipped", why: g }); continue; }
+    opts.onProgress?.(++started, total);
     const o = await write(r);
     if (o.ok) { done.add(k); res.set(r.key, { state: o.already ? "already" : "done" }); }
     else res.set(r.key, { state: "failed", why: o.why });
