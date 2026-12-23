@@ -20,6 +20,7 @@
 // Planted data: every title and text of alice's carries ALPHA, every one of bob's BRAVO, so a leak is a string match.
 // Test hooks (never reachable on the real server): see hook().
 import { createRefsFake, CPU, BRAVO, S_SOCKET, S_POWER, S_COOL, S_NEW, S_BRAVO } from "./refs-fake.mjs";
+import { textCheck } from "./text-check-fake.mjs";
 import { createRunsFake } from "./runs-fake.mjs";
 import { createFake as createIdeasFake } from "./ideas-fake.mjs";
 import { uid as docUid } from "./docs-fake.mjs";
@@ -198,6 +199,7 @@ export function createChatFake(opts = {}) {
   }
 
   function handle(method, url, body, who = state.mode) {
+    if (method === "POST" && String(url).split("?")[0] === "/workbench/text-check" && who !== "nobody") return textCheck(body); // textcheck/routes.ts
     method = method.toUpperCase();
     const u = new URL(url, "http://x");
     const p = u.pathname;

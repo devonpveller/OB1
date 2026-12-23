@@ -2,6 +2,7 @@
 // only), for the signed-in subject the server resolves: this code names no person, and nothing is kept in the browser (no
 // storage, no cache, no module state): a run's question is its owner's text. A 200 that is not the route's shape is a FAILED
 // read, never an empty list.
+import type { Review } from "../../components/textcheck/check-data";
 import { api, apiStream, ApiError } from "../../lib/api";
 import { statusDetails, type Details } from "./details";
 
@@ -91,7 +92,8 @@ export const archiveRun = async (id: string) => (await post(`${BASE}/${encodeURI
 export const unarchiveRun = async (id: string) => (await post(`${BASE}/${encodeURIComponent(id)}/unarchive`)).out;
 export const cancelRun = async (id: string) => (await post(`/workbench/contract/sessions/${encodeURIComponent(id)}/cancel`, {})).out;
 // steer and "add a follow-up" are ONE route: a branch rooted at the run's next steering point, with the person's words
-export const steerRun = async (id: string, stepId: string, text: string) => (await post(`/workbench/contract/sessions/${encodeURIComponent(id)}/steer`, { step_id: stepId, text })).out;
+// rw-research-text-check: `review` says how the text was looked at; a steer typed by hand says so
+export const steerRun = async (id: string, stepId: string, text: string, review: Review) => (await post(`/workbench/contract/sessions/${encodeURIComponent(id)}/steer`, { step_id: stepId, text, review })).out;
 export async function reportAsDocument(id: string): Promise<Outcome & { path?: string }> {
   const { out, data } = await post(`${BASE}/${encodeURIComponent(id)}/document`);
   if (!out.ok) return out;

@@ -5,11 +5,12 @@
 //   POST   contract/gaps                         { path, text, origin } -> 201 gap; 409 { detail: { existing } } the text is already there
 //   PATCH  contract/gaps/<id>                    { state } open | covered | dismissed
 //   DELETE contract/gaps/<id>                    open or covered gaps only
-//   POST   contract/gaps/research                { ids } -> 202 { job_id, gaps }: ONE run for the ticked gaps
+//   POST   contract/gaps/research                { ids, review, texts? } -> 202 { job_id, gaps }: ONE run for the ticked gaps
 //   GET    contract/documents/coverage?path=     { sessions: [{ id, status, created_at }] } the person's own research runs for the document
 //   GET    contract/sessions/<id>/coverage       { needs: [{ need, status }], gaps: [text] } what that run says is still needed
 // A gap has no field for the passage it came from (the store is another item); a gap added from selected text therefore IS
 // the passage: its text is the selected words and its origin is "selection", and "Show in the text" finds those words again.
+import type { Review } from "../../components/textcheck/check-data";
 import { StateEffect, StateField } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { api, ApiError } from "../../lib/api";
@@ -55,8 +56,9 @@ export async function markGap(id: string, state: "open" | "covered"): Promise<vo
 export async function removeGap(id: string): Promise<void> {
   await api("DELETE", `/workbench/contract/gaps/${encodeURIComponent(id)}`);
 }
-export async function researchGaps(ids: string[]): Promise<{ job: string; n: number }> {
-  const { data } = await api<any>("POST", "/workbench/contract/gaps/research", { ids });
+export async function researchGaps(ids: string[], review: Review, words: string[], signal?: AbortSignal): Promise<{ job: string; n: number }> {
+  const { data } = await api<any>("POST", "/workbench/contract/gaps/research",
+    { ids, review, ...(review.state === "shown" ? { texts: ids.map((id, i) => ({ id, text: words[i] })) } : {}) }, { signal });
   if (!data || typeof data.job_id !== "string" || !Array.isArray(data.gaps)) throw new Error("unexpected answer");
   return { job: data.job_id, n: data.gaps.length };
 }

@@ -422,7 +422,7 @@ describe("selected-text toolbar: Research this", () => {
     await waitFor(() => expect(screen.getByTestId("sel-bar").textContent).toMatch(/5 characters selected/));
     fireEvent.click(b());
     await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Research queued on the selected text\./));
-    expect(bodies.filter((x) => x.url === "/workbench/documents/research").map((x) => x.body)).toEqual([{ path: CPU, query: "ALPHA", kind: "research" }]);
+    expect(bodies.filter((x) => x.url === "/workbench/documents/research").map((x) => x.body)).toEqual([{ path: CPU, query: "ALPHA", kind: "research", review: { state: "checked", ref: expect.any(String) } }]);
     // the toast does not carry the words
     expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA/);
     select(3, 3);

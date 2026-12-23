@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "../../shell/Toast";
 import { isSamePerson } from "./editor-data";
+import { useTextCheck } from "../../components/textcheck/TextCheck";
+import { QUIET } from "../../components/textcheck/words";
 import {
   addGap, chars, SESSIONS_READ, cleanText, gapProblem, GAP_MAX, markGap, normalizeGapText, POLL_MS, readFound, readGaps, removeGap, researchGaps, runLabel,
   type Found, type Gap, type GapList, type Shown,
@@ -106,19 +108,33 @@ export function useCoverage(ctx: CoverageCtx | null) {
   };
   const mark = (id: string, state: "open" | "covered") => run("change", () => markGap(id, state));
   const remove = (id: string) => run("remove", async () => { setRemoving(null); await removeGap(id); });
-  const research = () => run("research", async () => {
-    const ids = ticked;
-    if (!ids.length) return false;
-    const r = await researchGaps(ids);
-    setTicked([]);
-    if (alive.current) toastRef.current({ message: `Research started on ${r.n} ${r.n === 1 ? "gap" : "gaps"} in one run.` });
+  // rw-research-text-check: the ticked gaps' words are looked at first; the window opens only when something private is found
+  const asked = useRef<string[]>([]);
+  const n = useRef(0);
+  const check = useTextCheck({
+    place: "gaps", scope: path + "\n" + subject, notSame: NOT_SAME,
+    start: async (words, review, signal) => { n.current = (await researchGaps(asked.current, review, words, signal)).n; },
+    started: () => {
+      setTicked([]);
+      toastRef.current({ message: `Research started on ${n.current} ${n.current === 1 ? "gap" : "gaps"} in one run.` });
+      void load();
+    },
+    explain: (e) => { void load(); return gapProblem(e, "research"); },
+    say: setErr,
+    fallback: () => document.getElementById("cov-h-mine"), // nothing is ticked any more, so the button is off
   });
+  const research = (from: HTMLElement | null) => {
+    if (read.s !== "ready" || working.current) return;
+    const mine = read.list.gaps.filter((g) => ticked.includes(g.id) && g.state === "open");
+    asked.current = mine.map((g) => g.id);
+    check.go(mine.map((g) => g.text), from);
+  };
   const tick = (id: string, on: boolean) => setTicked((t) => (on ? (t.includes(id) ? t : [...t, id]) : t.filter((x) => x !== id)));
 
   // a number only while it is known: a failed re-read leaves the list on screen but no number on the tab
   const open = read.s === "ready" && !read.stale ? read.list.counts.open : null;
   const recheck = () => { setFoundTick((n) => n + 1); return load(); };
-  return { read, load, recheck, foundTick, ticked, tick, err, setErr, busy, removing, setRemoving, add, mark, remove, research, open };
+  return { read, load, recheck, foundTick, ticked, tick, err, setErr, busy: busy || check.busy, dialog: check.dialog, removing, setRemoving, add, mark, remove, research, open };
 }
 export type CoverageState = ReturnType<typeof useCoverage>;
 
@@ -154,7 +170,7 @@ export function CoverageTab({ cov, ctx }: { cov: CoverageState; ctx: CoverageCtx
       {list && (
         <>
           <section aria-labelledby="cov-h-mine" className="cov-sec">
-            <h3 id="cov-h-mine" className="cov-h">Your gaps <span className="meta">{mine.length === 1 ? "1 open" : `${mine.length} open`}</span></h3>
+            <h3 id="cov-h-mine" className="cov-h" tabIndex={-1}>Your gaps <span className="meta">{mine.length === 1 ? "1 open" : `${mine.length} open`}</span></h3>
             <div className="cov-add">
               <label className="meta" htmlFor="cov-box">A question this document still has to answer</label>
               <textarea id="cov-box" data-testid="cov-box" rows={2} value={draft} disabled={busy} onChange={(e) => setDraft(e.target.value)}
@@ -173,11 +189,13 @@ export function CoverageTab({ cov, ctx }: { cov: CoverageState; ctx: CoverageCtx
               </ul>
             )}
             <div className="cov-acts">
-              <button type="button" className="btn sm pri" data-testid="cov-research" disabled={busy || cov.ticked.length === 0 || cov.removing !== null} onClick={() => void cov.research()}>
+              <button type="button" className="btn sm pri" data-testid="cov-research" disabled={busy || cov.ticked.length === 0 || cov.removing !== null} aria-describedby="cov-quiet" onClick={(e) => cov.research(e.currentTarget)}>
                 {cov.ticked.length === 0 ? "Research the ticked gaps (one run)" : `Research the ${cov.ticked.length} ticked ${cov.ticked.length === 1 ? "gap" : "gaps"} (one run)`}
               </button>
               <button type="button" className="btn sm" data-testid="cov-recheck" disabled={busy} onClick={() => void cov.recheck()}>Check again</button>
             </div>
+            <p className="meta quiet-line" id="cov-quiet" data-testid="cov-quiet">{QUIET.gaps}</p>
+            {cov.dialog}
           </section>
           {going.length > 0 && (
             <section aria-labelledby="cov-h-going" className="cov-sec">

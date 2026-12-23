@@ -8,6 +8,7 @@
 //   POST documents/research { path, query, kind } -> 202 { job_id, refinery_id, kind }
 //   GET  contract/references/<id>                  the reference record at its pin and its source
 //   GET  contract/chunks/<source>:<idx>/context    the cited passage and its neighbours
+import type { Review } from "../../components/textcheck/check-data";
 import { api, ApiError } from "../../lib/api";
 import { parseFrontmatter } from "../../lib/grammar";
 import { folderOf, NOT_FOUND, problem, splitFront } from "../documents/docs-data";
@@ -142,8 +143,9 @@ export async function readCited(referenceId: string): Promise<Cited> {
 }
 
 // ── "Research this" until Start research lands (phase 3): the document's own research route ──
-export async function queueResearch(path: string, query: string): Promise<void> {
-  await api("POST", "/workbench/documents/research", { path, query, kind: "research" });
+// rw-research-text-check: `review` says how the text was looked at (components/textcheck); without it the server starts nothing
+export async function queueResearch(path: string, query: string, review: Review, signal?: AbortSignal): Promise<void> {
+  await api("POST", "/workbench/documents/research", { path, query, kind: "research", review }, { signal });
 }
 export function researchProblem(e: unknown): string {
   if (e instanceof ApiError && e.status === 503) return "Research is not set up on this stack yet.";

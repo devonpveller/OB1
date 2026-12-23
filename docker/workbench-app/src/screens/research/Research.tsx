@@ -16,6 +16,8 @@
 //    Report are stubs until they exist); "Established so far" (rwr-stance-map) and "A choice is waiting" (rwr-choice-point) are not
 //    drawn until those items land;
 //  - every failure says what happened, whether the person can fix it, what happens next, and has Try again and Show details (Failure).
+import { refKeeper } from "../../components/textcheck/check-data";
+import { QUIET } from "../../components/textcheck/words";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ScreenProps } from "../../routes";
 import { navigate } from "../../lib/router";
@@ -219,6 +221,7 @@ function RunView({ id, subject, view, onView, changed }: { id: string; subject: 
   const [busy, setBusy] = useState(false);
   const [about, setAbout] = useState(false); // the shared About dialog ("Discuss it as a podcast") for this run
   const [note, setNote] = useState<Note | null>(null);
+  const steerRef = useRef(refKeeper()); // the same words sent again after a lost answer make no second branch
   const alive = useRef(true);
   const token = useRef(0);
   const running = state.state === "ok" && state.d.running;
@@ -294,7 +297,8 @@ function RunView({ id, subject, view, onView, changed }: { id: string; subject: 
   const doSend = () => {
     const text = draft.trim();
     if (!text || !stepId) return;
-    return run(() => steerRun(id, stepId, text), () => { setForm(false); setDraft(""); toast({ message: "Steered: a new branch is on its way." }); },
+    // rw-research-text-check: the person typed these words, and the line under the box says where they go
+    return run(() => steerRun(id, stepId, text, { state: "typed", ref: steerRef.current.of(id + "\n" + text) }), () => { steerRef.current.done(); setForm(false); setDraft(""); toast({ message: "Steered: a new branch is on its way." }); },
       "This run can no longer be steered.");
   };
   const doReport = async () => {
@@ -388,7 +392,7 @@ function RunView({ id, subject, view, onView, changed }: { id: string; subject: 
             <form className="rs-form" data-testid="steer-form" onSubmit={(e) => { e.preventDefault(); void doSend(); }}>
               <label htmlFor="rs-draft">Which way should it go?</label>
               <textarea id="rs-draft" rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} data-testid="steer-text" maxLength={2000} />
-              <p className="meta">This starts a new branch from the run's next steering point. The rest of the run carries on.</p>
+              <p className="meta">This starts a new branch from the run's next steering point. The rest of the run carries on. <span data-testid="steer-quiet">{QUIET.typed}</span></p>
               <div className="rs-form-actions">
                 <button type="button" onClick={() => { setForm(false); setDraft(""); }} data-testid="steer-cancel">Cancel</button>
                 <button type="submit" className="btn pri" disabled={busy || !draft.trim()} data-testid="steer-send">Send</button>

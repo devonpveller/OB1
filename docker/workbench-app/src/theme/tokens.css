@@ -25,6 +25,12 @@
   --tool-head: #fffcf6; /* the tool panel header */
   --tool-hair: #f0e2c4; /* the hairlines between them */
   --danger: #9b2c1f;
+  --note-bg: #faf6ec; /* the text check window (rw-research-text-check, the picture approved 2026-12-22): its note, a word that was taken out, its hairlines */
+  --note-line: #eadfc4;
+  --note-fg: #5a4a20;
+  --mark-bg: #f6efe0;
+  --mark-fg: #7a5200;
+  --hair: #ece9e1;
   --danger-soft: #fbe9e7;
   --edge-contradicts: #a33b2b;
   --focus: #0f6e6e;
@@ -62,6 +68,12 @@
     --tool-head: #221d12;
     --tool-hair: #4a3612;
     --danger: #ee8a7c;
+    --note-bg: #2a2314;
+    --note-line: #5c4a22;
+    --note-fg: #ecd9ae;
+    --mark-bg: #3a2d10;
+    --mark-fg: #f0c984;
+    --hair: #2c353a;
     --danger-soft: #3a1c17;
     --edge-contradicts: #ee8a7c;
     --focus: #7fd0cd;
@@ -97,6 +109,12 @@
   --tool-head: #221d12;
   --tool-hair: #4a3612;
   --danger: #ee8a7c;
+  --note-bg: #2a2314;
+  --note-line: #5c4a22;
+  --note-fg: #ecd9ae;
+  --mark-bg: #3a2d10;
+  --mark-fg: #f0c984;
+  --hair: #2c353a;
   --danger-soft: #3a1c17;
   --edge-contradicts: #ee8a7c;
   --focus: #7fd0cd;

@@ -23,7 +23,7 @@ const PAIRS: [string, string, string][] = [
   ["muted", "panel", "section labels, counts, kbd"], ["muted", "panel-2", "search box"], ["muted", "sunken", "hovered muted item"],
   ["accent-strong", "accent-soft", "current menu item, teal chip"], ["accent-strong", "panel", "links"], ["accent-strong", "bg", "links on the ground"],
   ["amber-text", "amber-soft", "banner, For document bar, amber chip, current document"], ["amber-text", "panel", "Locked document label"],
-  ["on-accent", "accent", "+ Start research"], ["on-accent", "accent-strong", "+ Start research hovered"],
+  ["note-fg", "note-bg", "text check: the note"], ["mark-fg", "mark-bg", "text check: a word taken out"], ["danger", "danger-soft", "text check: a word put back, a problem"], ["on-accent", "accent", "+ Start research"], ["on-accent", "accent-strong", "+ Start research hovered"],
   ["lock-fg", "lock-bg", "locked-document chip"], ["lock-fg", "lock-btn", "chip buttons"],
   ["danger", "panel", "Settings: a refused save"], ["accent-strong", "sunken", "Settings: a hovered section"], ["bg", "fg", "toast, avatar"], ["bg", "danger", "typed-confirm button"], ["fg", "panel-2", "typed-confirm input"],
 ];

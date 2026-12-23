@@ -5,6 +5,8 @@
 // every title read, the draft, the dialogs and the statuses at once, and reads again for the new person. A chat's subject and text are
 // shown here and nowhere else: not in the page title, the URL, a toast or the browser's storage (the screen keeps nothing).
 // A refusal (a chat that is missing, someone else's, or refused for this identity) is ONE message, never an empty chat.
+import { useTextCheck } from "../../components/textcheck/TextCheck";
+import { QUIET } from "../../components/textcheck/words";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "../../shell/Link";
 import { navigate, replaceUrl, useRoute } from "../../lib/router";
@@ -16,7 +18,7 @@ import { readIdeas, type IdeaRow } from "../ideas/ideas-data";
 import { readRuns, type RunRow } from "../research/runs-data";
 import {
   addable, addSources, ask, backTo, canSee, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
-  readSourceTitle, Refused, saveRevision, steer, steerPoint, type Cite, type Entry, type Kind, type Room, type RoomRow,
+  readSourceTitle, Refused, saveRevision, NoPoint, steer, steerPoint, steerProblem, type Cite, type Entry, type Kind, type Room, type RoomRow,
 } from "./chat-data";
 import "./chat.css";
 
@@ -332,20 +334,25 @@ function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: 
     setSay({ entry, text: (bits.join("; ") || "Nothing was added") + ".", tone: r.added || r.already ? "ok" : "err" });
   };
 
-  const useAsSteer = async (e: Entry) => {
-    if (!runId || busy) return;
-    setSay(null); setBusy(true);
-    const p = await steerPoint(runId);
-    if (stale()) return;
-    if (!p.ok) {
-      setBusy(false);
-      setSay({ entry: e.id, tone: "err", text: p.why === "gone" ? "That run is not available." : p.why === "cannot" ? "You cannot steer that run." : p.why === "no-point" ? "That run has no point to steer from right now." : "Could not read the run. Try again." });
-      return;
-    }
-    const o = await steer(runId, p.stepId, e.body);
-    if (stale()) return;
-    setBusy(false);
-    setSay({ entry: e.id, tone: o.ok ? "ok" : "err", text: o.ok ? "A steer from this answer was added to the run." : "The steer was not added. " + (o.kind === "conflict" ? "The run has moved on; try again." : "Try again.") });
+  // rw-research-text-check: the answer is looked at before it becomes a steer; the window opens only when something private is found
+  const steering = useRef("");
+  const check = useTextCheck({
+    place: "chat", scope: room.id,
+    before: async () => { const p = await steerPoint(runId ?? ""); if (!p.ok) throw new NoPoint(p.why); },
+    start: async ([words], review, signal) => {
+      const p = await steerPoint(runId ?? ""); // asked again: the run may have moved on while the window was open
+      if (!p.ok) throw new NoPoint(p.why);
+      if (signal.aborted || stale()) throw new NoPoint("failed");
+      await steer(runId ?? "", p.stepId, words, review, signal);
+    },
+    started: () => setSay({ entry: steering.current, tone: "ok", text: "A steer from this answer was added to the run." }),
+    explain: steerProblem,
+    say: (text) => setSay(text ? { entry: steering.current, tone: "err", text } : null),
+  });
+  const useAsSteer = (e: Entry, from: HTMLElement) => {
+    if (!runId || busy || check.busy) return;
+    steering.current = e.id;
+    check.go([e.body], from);
   };
 
   const saveAsRevision = async (e: Entry) => {
@@ -362,6 +369,7 @@ function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: 
 
   return (
     <div className="chat-open" data-testid="chat-open" data-kind={room.kind}>
+      {check.dialog}
       <header className="card chat-head" data-testid="chat-head">
         <h2 data-testid="chat-about"><span className="chat-kind" data-testid="head-kind">{KIND_WORD[room.kind]}</span> <span data-testid="head-title">{subjectTitle}</span></h2>
         {s.private && <p className="meta" data-testid="head-private">Private to you.</p>}
@@ -405,11 +413,12 @@ function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: 
               return (
                 <div className="msg-actions" role="group" aria-label="What to do with this answer" data-testid={"actions"}>
                   {ids.length >= 2 && <button type="button" data-testid="act-both" disabled={busy} onClick={() => startAdd(e.id, ids)}>{ids.length === 2 ? "Add both sources" : `Add all ${ids.length} sources`}</button>}
-                  {runId && <button type="button" data-testid="act-steer" disabled={busy} onClick={() => void useAsSteer(e)}>Use this: steer</button>}
+                  {runId && <button type="button" data-testid="act-steer" disabled={busy || check.busy} aria-describedby={uid + "q" + e.id} onClick={(ev) => useAsSteer(e, ev.currentTarget)}>Use this: steer</button>}
                   {room.kind === "idea" && <button type="button" data-testid="act-revision" disabled={busy} onClick={() => setConfirm(e.id)}>Save as a revision of the idea</button>}
                 </div>
               );
             })()}
+            {e.kind === "assistant" && runId && <p className="meta quiet-line" id={uid + "q" + e.id} data-testid="steer-quiet">{QUIET.chat}</p>}
             {confirm === e.id && (
               <div key={"confirm-" + e.id} className="confirm" role="group" aria-label="Confirm the new revision" data-testid="confirm-revision" data-entry={e.id}>
                 <p>This answer becomes the idea's next wording. Earlier runs stay with theirs.</p>
