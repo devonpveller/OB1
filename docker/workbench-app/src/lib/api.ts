@@ -101,7 +101,8 @@ function routedPath(target: string): string {
   return p.replace(/\/{2,}/g, "/");
 }
 export const isSettingsPath = (target: string): boolean => /^\/workbench\/settings(?:\/|$)/.test(routedPath(target));
-export type ApiOptions = { expectSubject?: string | null };
+// signal: abort the request (rwr-doc-details-fid: a read that has not answered by its deadline is given up, not left holding one of the browser's few connections to this server). Every other caller sends none, as before.
+export type ApiOptions = { expectSubject?: string | null; signal?: AbortSignal };
 
 // THE ONE DOOR (rwr-callers-subject): every helper below (api, apiForm, putBytes, raw, blob, apiStream) sends through this function, so the guard, the log and the
 // subject header are applied in ONE place and a helper cannot skip them. Every request under /workbench/settings carries the subject: an explicit string wins (a
@@ -123,7 +124,7 @@ function send(method: string, url: string, init: { headers?: Record<string, stri
 }
 
 export async function api<T = any>(method: string, url: string, body?: unknown, opts: ApiOptions = {}): Promise<{ status: number; data: T }> {
-  const r = await send(method, url, { headers: body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }, opts.expectSubject);
+  const r = await send(method, url, { headers: body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), ...(opts.signal ? { signal: opts.signal } : {}) }, opts.expectSubject);
   noteServerDate(r);
   const text = await r.text();
   let data: any = {};
