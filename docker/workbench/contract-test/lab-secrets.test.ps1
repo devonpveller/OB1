@@ -265,7 +265,9 @@ try {
     @('run-contract-tests.ps1', 'docker-splat', '651aa64cbbc18de2', '$o = (& docker @a 2>&1 | ForEach-Object { "$_" }', 1, 'Dk, the one docker door; its arguments are the callers (a cp with a host-path destination, save, export, -o and buildx through Dk are flagged at every caller)'),
     @('run-contract-tests.ps1', 'native', 'de56556e565bec97', '$t480 = (& git -C $ob1 show "${PrivateViewRef}:d', 1, 'git read: a commit id, a file at a ref, or the working-tree status, to stdout captured into a variable (no output option on the command line)'),
     @('run-contract-tests.ps1', 'native', '357996ec6eac65df', '$sha = (& git -C $ob1 rev-parse HEAD).Trim()', 2, 'git read: a commit id, a file at a ref, or the working-tree status, to stdout captured into a variable (no output option on the command line)'),
-    @('run-contract-tests.ps1', 'random', '4a7b6846a68e1326', '$script:plantedUuid = [guid]::NewGuid().ToString', 1, 'a planted fixture uuid for the evidence-gate red (not a secret)')
+    @('run-contract-tests.ps1', 'random', '4a7b6846a68e1326', '$script:plantedUuid = [guid]::NewGuid().ToString', 1, 'a planted fixture uuid for the evidence-gate red (not a secret)'),
+    @('mutant-verdict.ps1', 'random', 'e2d6323e91315873', '$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("mutant-junit-" + ', 1, 'a unit test''s junit folder under %TEMP% (Invoke-DenoJunit): removed in finally, holds only deno test output (junit.xml, stdout, stderr of a test tree), never a lab log'),
+    @('mutant-verdict.ps1', 'write-command', '7a2ad82027064dfc', '$p = Start-Process -FilePath $DenoExe -ArgumentList $argLine -WorkingD', 1, 'a unit test''s junit folder under %TEMP% (Invoke-DenoJunit): removed in finally, holds only deno test output (junit.xml, stdout, stderr of a test tree), never a lab log')
   )
   $sha = [System.Security.Cryptography.SHA256]::Create()
   # the closure: the two runners and EVERY script they dot-source, followed to helpers of helpers (a dot-source that cannot be resolved, or a missing file, is a failure)
