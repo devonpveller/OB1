@@ -199,7 +199,7 @@ function renderPodcastBrief(d: PodcastBriefPayload): string {
         if (it.emailOnly) {
           return `<div style="margin:10px 0;padding:8px 14px;border-left:3px solid #bbb;background:#fafafa;">
   <a href="${escHtml(it.url)}" style="color:#1967d2;font-size:14px;">${escHtml(it.title || it.url)}</a>
-  <div style="color:#999;font-size:12px;margin-top:3px;">${it.lookupFailed ? "Only the newsletter blurb — the article's address could not be checked tonight; it is tried again tomorrow." : "Only the newsletter blurb — couldn't open the linked article."}</div>
+  <div style="color:#999;font-size:12px;margin-top:3px;">${it.lookupFailed ? "Only the newsletter blurb — the article was not opened (its address could not be checked tonight) and is not tried again by itself." : "Only the newsletter blurb — couldn't open the linked article."}</div>
 </div>`;
         }
         const points = it.keyPoints.length > 0

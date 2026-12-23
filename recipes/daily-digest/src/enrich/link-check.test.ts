@@ -6,7 +6,8 @@ import { HtmlRenderer } from "../renderers/html.ts";
 import { MarkdownRenderer } from "../renderers/markdown.ts";
 import type { EmailEnrichment } from "../podcast/enrichment.ts";
 
-const tally = (...answers: (string | null)[]) => { const t = new LinkCheckTally(); for (const a of answers) t.answered(a); return t.value; };
+// a refusal other than the lookup failure is taken as judged by a real lookup here (D2 below is where it is not)
+const tally = (...answers: (string | null)[]) => { const t = new LinkCheckTally(); for (const a of answers) t.answered(a, { lookups: a === null ? undefined : 1 }); return t.value; };
 const L = LOOKUP_REFUSAL;
 
 Deno.test("the reason is the research service's (boundary.ts Refusal)", async () => {
@@ -32,8 +33,8 @@ Deno.test("words: empty when every link could be checked; the count otherwise; D
   assertEquals(linkCheckLine(undefined), "");
   assertEquals(linkCheckLine(tally(null, null, null)), "");
   assertEquals(linkCheckLine(tally("link_not_public")), "");
-  assertEquals(linkCheckLine(tally(L, null)), "1 of 2 article links could not be checked tonight (the name lookup service did not answer); they are tried again tomorrow night.");
-  assertEquals(linkCheckLine(tally(L)), "1 of 1 article link could not be checked tonight (the name lookup service did not answer); they are tried again tomorrow night.");
+  assertEquals(linkCheckLine(tally(L, null)), "1 of 2 article links could not be checked tonight (no name lookup service gave an answer). They were not opened and are not tried again by themselves: open or add the ones you want.");
+  assertEquals(linkCheckLine(tally(L)), "1 of 1 article link could not be checked tonight (no name lookup service gave an answer). They were not opened and are not tried again by themselves: open or add the ones you want.");
   const d = linkCheckLine(tally(L, L, L));
   assert(d.startsWith("DEGRADED: 3 of 3 article links could not be checked tonight") && d.includes("no article was researched"), d);
 });
@@ -53,11 +54,11 @@ Deno.test("mail: the brief carries the count and the DEGRADED mark, in HTML and 
   const html = new HtmlRenderer().render(data(b), { generatedAt: b.generatedAt });
   assert(html.includes("DEGRADED: 3 of 3 article links could not be checked tonight"));
   assert(html.includes("#d32f2f"), "the degraded block is red");
-  assert(html.includes("the article's address could not be checked tonight; it is tried again tomorrow."), "the lookup-failed item's own words");
+  assert(html.includes("the article was not opened (its address could not be checked tonight) and is not tried again by itself."), "the lookup-failed item's own words");
   assert(html.includes("couldn't open the linked article."), "the other email-only item keeps today's words");
   const md = new MarkdownRenderer().render(data(b), { subject: "s" });
   assert(md.includes("> DEGRADED: 3 of 3 article links could not be checked tonight"));
-  assert(md.includes("the article's address could not be checked tonight"));
+  assert(md.includes("the article was not opened (its address could not be checked tonight) and is not tried again by itself"));
   const some = new HtmlRenderer().render(data(brief({ linkCheck: tally(L, null, null) })), { generatedAt: b.generatedAt });
   assert(some.includes("1 of 3 article links could not be checked tonight") && !some.includes("DEGRADED") && !some.includes("#d32f2f"));
 });
@@ -73,7 +74,7 @@ Deno.test("link-enrich wiring, run not read: each boundary answer is counted and
   const t = new LinkCheckTally();
   assertEquals(noteBoundaryAnswer(t, { jobId: "j1" }), { refused: false });
   assertEquals(noteBoundaryAnswer(t, { refused: "link_lookup_failed" }), { refused: true, note: "boundary: link_lookup_failed", lookupFailed: true });
-  assertEquals(noteBoundaryAnswer(t, { refused: "link_not_public" }), { refused: true, note: "boundary: link_not_public", lookupFailed: false });
+  assertEquals(noteBoundaryAnswer(t, { refused: "link_not_public", lookups: 1 }), { refused: true, note: "boundary: link_not_public", lookupFailed: false });
   assertEquals(t.value, { tried: 3, couldNotCheck: 1, degraded: false });
   noteBoundaryAnswer(t, { refused: "link_lookup_failed" });
   assertEquals(noteBoundaryAnswer(new LinkCheckTally(), { refused: "x" }).refused, true);
@@ -87,5 +88,36 @@ Deno.test("the result file carries the night's check; link-enrich.ts calls both 
   for (let i = 0; i < 4; i++) noteBoundaryAnswer(t, { refused: "link_lookup_failed" });
   assertEquals(resultWith({ date: "2026-12-23", at: "x", outcome: "produced" }, t).links, { tried: 4, couldNotCheck: 4, degraded: true });
   const src = await Deno.readTextFile(new URL("../../link-enrich.ts", import.meta.url));
-  for (const needle of ["noteBoundaryAnswer(linkTally, a)", "resultWith({", "linkCheck: linkTally.value", "report.degraded = true"]) assert(src.includes(needle), needle);
+  for (const needle of ["noteBoundaryAnswer(linkTally, a, inlet)", "resultWith({", "linkCheck: linkTally.value", "report.degraded = true"]) assert(src.includes(needle), needle);
+});
+
+Deno.test("D1: the words are true to what happens - nothing retries these links, and the person is told what to do", () => {
+  for (const c of [tally(L, null), tally(L, L, L)]) {
+    const line = linkCheckLine(c);
+    assertFalse(/tried again tomorrow|tomorrow night|will be tried|retried/i.test(line), line);
+    assert(line.includes("not tried again by themselves") && line.includes("open or add"), line);
+  }
+});
+
+Deno.test("D2: a link refused before any lookup was asked is not 'tried', so it cannot hide a night in which no lookup worked", () => {
+  const t = new LinkCheckTally();
+  for (let i = 0; i < 5; i++) t.answered(L, { lookups: 1, key: `l${i}` });
+  t.answered("link_not_public", { lookups: 0, key: "path-token" }); // refused by its path: no lookup asked
+  assertEquals(t.value, { tried: 5, couldNotCheck: 5, degraded: true }, "the attempt-1 case: 5 failed + 1 refused by its path");
+  const u = new LinkCheckTally();
+  u.answered("link_not_public", { lookups: 1 }); // judged by a real lookup (private): that lookup worked
+  u.answered(L, { lookups: 1 }); u.answered(L, { lookups: 1 }); u.answered(L, { lookups: 1 });
+  assertEquals(u.value, { tried: 4, couldNotCheck: 3, degraded: false });
+  const v = new LinkCheckTally();
+  v.answered("link_not_public"); v.answered("no_owner", { lookups: 0 }); v.answered(null);
+  assertEquals(v.value, { tried: 1, couldNotCheck: 0, degraded: false }, "an accepted link was looked up; a refusal that does not say it asked is not counted");
+});
+
+Deno.test("M1: a link submitted again (after a model outage) is counted once, by its first answer", () => {
+  const t = new LinkCheckTally();
+  noteBoundaryAnswer(t, { jobId: "j1" }, "inlet-a");
+  noteBoundaryAnswer(t, { jobId: "j2" }, "inlet-a");
+  noteBoundaryAnswer(t, { refused: "link_lookup_failed", handbackId: null, lookups: 1 } as never, "inlet-b");
+  noteBoundaryAnswer(t, { refused: "link_lookup_failed", handbackId: null, lookups: 1 } as never, "inlet-b");
+  assertEquals(t.value, { tried: 2, couldNotCheck: 1, degraded: false });
 });

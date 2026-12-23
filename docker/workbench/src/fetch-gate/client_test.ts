@@ -7,7 +7,7 @@
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import * as gate from "./client.ts";
 import {
-  GATE_REASONS, GATE_ROUTE, GateRefusal, GateUnavailable, NOT_CONFIGURED, OFF_SHAPE, UNAVAILABLE, gateClient,
+  GATE_LOOKUP_REASON, GATE_REASONS, GATE_ROUTE, GateRefusal, LOOKUP_FAILED_TEXT, GateUnavailable, NOT_CONFIGURED, OFF_SHAPE, UNAVAILABLE, gateClient,
   gateErrorBody, readAnswer,
 } from "./client.ts";
 import { refetchClient } from "../documents/clients.ts";
@@ -79,6 +79,20 @@ Deno.test("A2: a 3xx FROM the gate itself is never followed (one request, the st
     assertEquals(err.httpStatus, 503);
     assertEquals(seen.map((s) => s.path), [GATE_ROUTE], "the Location was not requested");
   });
+});
+
+Deno.test("D3 (rw-link-lookup-repair): a lookup that did not answer reads as the person's words wherever the failure is stored or shown; the gate's own reason is kept for the code that checks it", async () => {
+  const e = new GateRefusal("error", GATE_LOOKUP_REASON, null);
+  assertEquals([e.reason, e.message], [GATE_LOOKUP_REASON, LOOKUP_FAILED_TEXT]);
+  const body = gateErrorBody(e) as { error: string; gate: { reason: string; status: string } };
+  assertEquals([body.error, body.gate.reason, body.gate.status], [LOOKUP_FAILED_TEXT, GATE_LOOKUP_REASON, "error"]);
+  // the other reasons are unchanged, word for word
+  const other = new GateRefusal("refused", "refused: the name does not resolve to public addresses only", null);
+  assertEquals([other.message, (gateErrorBody(other) as { error: string }).error], [other.reason, other.reason]);
+  // the two routes that store or return a gate failure (POST /import and its Retry) take the words from gateErrorBody, never e.reason
+  const imp = await Deno.readTextFile(new URL("../routes/import.ts", import.meta.url));
+  assert(imp.includes("gateErrorBody(e), e.httpStatus") && imp.includes("(gateErrorBody(e) as { error?: unknown }).error"));
+  assert(!/failJob\([^)]*\.reason/.test(imp), "no failure is stored from a raw gate reason");
 });
 
 Deno.test("A3: refused / withheld / error keep the gate's reason unchanged; one call, never a retry", async () => {

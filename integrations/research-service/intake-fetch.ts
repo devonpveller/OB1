@@ -150,6 +150,7 @@ function v6Blocked(b: number[]): boolean {
   if (b[0] === 0x20 && b[1] === 0x01 && b[2] === 0x0d && b[3] === 0xb8) return true; // 2001:db8::/32 documentation
   if (b[0] === 0x20 && b[1] === 0x02) return true; // 2002::/16 6to4
   if (b[0] === 0x20 && b[1] === 0x01 && b[2] === 0 && b[3] === 0) return true; // 2001::/32 Teredo
+  if (b[0] === 0x3f && b[1] === 0xff && (b[2] & 0xf0) === 0) return true; // 3fff::/20 documentation (RFC 9637)
   return false;
 }
 /** Every resolved address of `host` must be public; an empty or mixed answer refuses the name. */
@@ -207,15 +208,19 @@ function dnsRead(m: Uint8Array): { addrs: string[]; nx: boolean } | null {
     }
     return false;
   };
-  const qd = (m[4] << 8) | m[5], an = (m[6] << 8) | m[7];
+  const qd = (m[4] << 8) | m[5], an = (m[6] << 8) | m[7], ns = (m[8] << 8) | m[9], ar = (m[10] << 8) | m[11];
   for (let i = 0; i < qd; i++) { if (!skipName()) return null; o += 4; }
+  if (o > m.length) return null;
   const out: string[] = [];
-  for (let i = 0; i < an; i++) {
+  // every record of every section is walked (as the gate's DNS library does): a wrong count, a cut record or bytes after
+  // the last record make the reply unusable, never a partial reading
+  for (let i = 0; i < an + ns + ar; i++) {
     if (!skipName() || o + 10 > m.length) return null;
     const type = (m[o] << 8) | m[o + 1], rdlen = (m[o + 8] << 8) | m[o + 9];
     if (o + 10 + rdlen > m.length) return null;
     const rd = m.subarray(o + 10, o + 10 + rdlen);
     o += 10 + rdlen;
+    if (i >= an) continue; // authority and additional records are walked, not read
     if (type === 1 && rd.length === 4) out.push([...rd].join("."));
     if (type === 28 && rd.length === 16) {
       const g = Array.from({ length: 8 }, (_, k) => ((rd[2 * k] << 8) | rd[2 * k + 1]).toString(16));
@@ -230,6 +235,7 @@ function dnsRead(m: Uint8Array): { addrs: string[]; nx: boolean } | null {
       out.push(best < 0 ? g.join(":") : `${g.slice(0, best).join(":")}::${g.slice(best + bestLen).join(":")}`);
     }
   }
+  if (o !== m.length) return null;
   return { addrs: out, nx: false };
 }
 
@@ -250,8 +256,20 @@ async function dohOne(f: (url: string, init?: RequestInit) => Promise<Response>,
       headers: { accept: "application/dns-message" }, signal: ac.signal, redirect: "manual",
     });
     if (r.status !== 200) { await r.body?.cancel().catch(() => {}); throw new Error(`DoH answered ${r.status}`); }
-    const bytes = new Uint8Array(await r.arrayBuffer());
-    if (bytes.length > MAX_DOH_BYTES) throw new Error("DoH answer too large");
+    // read at most MAX_DOH_BYTES: a body that goes on is cut (the reader cancelled), not read to the end
+    const reader = r.body?.getReader();
+    const chunks: Uint8Array[] = [];
+    let n = 0;
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      n += value.length;
+      if (n > MAX_DOH_BYTES) { await reader.cancel().catch(() => {}); throw new Error("DoH answer too large"); }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(n);
+    let at = 0;
+    for (const c of chunks) { bytes.set(c, at); at += c.length; }
     const read = dnsRead(bytes);
     if (!read) throw new Error("DoH answer unusable");
     return read;

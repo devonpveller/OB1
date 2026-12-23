@@ -32,7 +32,7 @@ import { resolveContract } from "./contract.ts";
 import { createChat, isModelDownError, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
 import { cancelQueued, DeadlineError, Dispatcher, JobCancelled, jobStatus, markCancelled, parseDeadline, pauseForModelDown, SlotGate, type ClaimedJob } from "./jobs.ts";
 import { type Caller, callerFor, inletRef, MismatchLog, onBehalfOf, parseCallers, parseServiceCallers, promptOwner, requestKindOf, resolveOrigin } from "./origin.ts";
-import { type BoundaryDeps, derivedResultVisible, handbackRefused, insertDerivedJob, openHandback, parseDeliveries, parseDoorBody, recordDelivery, parseProposals, PROPOSER_SYSTEM, proposerUser, lookupAddress, sha256Hex } from "./boundary.ts";
+import { type BoundaryDeps, derivedResultVisible, handbackRefused, insertDerivedJob, openHandback, parseDeliveries, parseDoorBody, recordDelivery, parseProposals, PROPOSER_SYSTEM, proposerUser, recheckLink, sha256Hex } from "./boundary.ts";
 import { canonicalLink } from "./boundary-gate.ts";
 import { approveIdeaQuestion, drainIdeaHandbacks } from "./boundary-ideas.ts";
 import { runCeilings } from "./depth.ts";
@@ -292,6 +292,8 @@ const INTAKE_TIMEOUT_MS = parseInt(env("INTAKE_FETCH_TIMEOUT_MS", "30000"), 10);
 // only when the one before gave no usable answer. The default is Cloudflare, then Mullvad (Mullvad's service stopped
 // answering through the tunnel about 2026-12-18). Every request still goes through the proxy-bound fetch.
 const INTAKE_DOH = parseDohList(env("INTAKE_DOH_URLS", ""), DEFAULT_DOH_URLS);
+// the old single-service name is not read: the list above is the one setting (a value left over from an interim fix is ignored)
+if (env("INTAKE_DOH_URL", "")) console.warn("intake name lookup: INTAKE_DOH_URL is ignored; set INTAKE_DOH_URLS (compose RESEARCH_INTAKE_DOH_URLS)");
 if (INTAKE_DOH.dropped) console.warn(`intake name lookup: ${INTAKE_DOH.dropped} entry(ies) of INTAKE_DOH_URLS dropped (not an https URL)`);
 console.log(`intake name lookup: ${INTAKE_DOH.urls.length} service(s) in order: ${INTAKE_DOH.urls.map((u) => new URL(u).hostname).join(", ")}`);
 let lookupWarnedAt = 0;
@@ -924,9 +926,10 @@ async function executeJob(job: ClaimedJob, signal: AbortSignal, gate: SlotGate =
         const r = await realDeps.fetchPage(u).catch(() => null);
         if (!r?.page) continue;
         const fin = canonicalLink(r.finalUrl ?? u);
-        const verdict = "url" in fin ? await lookupAddress(fin.url, { resolve: intakeResolve }) : "not_public";
-        if (!("url" in fin) || verdict !== "public") {
-          console.warn(`[job ${jobId}] ${verdict === "lookup_failed" ? "a public link could not be looked up again at run time" : "a public link left the public web at run time"} - not used`);
+        if (!("url" in fin)) { console.warn(`[job ${jobId}] a public link left the public web at run time - not used`); continue; }
+        const chk = await recheckLink(fin.url, { resolve: intakeResolve });
+        if (!chk.use) {
+          console.warn(`[job ${jobId}] ${chk.why === "lookup_failed" ? "a public link could not be looked up again at run time" : "a public link left the public web at run time"} - not used`);
           continue;
         }
         if (snap.get(u) !== await sha256Hex(`${r.page.title}
@@ -1589,7 +1592,7 @@ Deno.serve({ port: PORT }, async (req) => {
         wake();
         return Response.json({ job_id: jobId, status: "queued", ...(purpose === "user-start" ? previewBody(verdict, run, ceilings) : {}) }, { status: 202 });
       }
-      return Response.json({ refused: (verdict as { refusal: string }).refusal, handback_id: handbackId }, { status: 200 });
+      return Response.json({ refused: (verdict as { refusal: string }).refusal, handback_id: handbackId, lookups: verdict.record.lookups ?? 0 }, { status: 200 });
     } catch (e) {
       await c.queryObject("ROLLBACK").catch(() => {});
       // rw-brainstorm-gap-caller (slot 805): another caller's open brainstorm hand-back, or no caller: the job insert above is rolled

@@ -5,7 +5,7 @@
  *  Run: deno test --allow-read lookup-repair.test.ts */
 import { assert, assertEquals, assertFalse, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { DEFAULT_DOH_URLS, dohResolver, IntakeRefused, intakeFetch, LookupUnavailable, parseDohList } from "./intake-fetch.ts";
-import { formDerivedRequest, lookupAddress, publicAddress, type PersonalItem } from "./boundary.ts";
+import { formDerivedRequest, lookupAddress, publicAddress, type PersonalItem, recheckLink } from "./boundary.ts";
 import { proxiedFetch } from "./scholarly.ts";
 import { CASES, CLIENT, fakeDoh, reply, urlOf } from "./lookup-fakes.ts";
 
@@ -182,4 +182,55 @@ Deno.test("logs: the resolver and the boundary write nothing on a failed lookup;
   const own = idx.split("\n").filter((l) => l.includes("[lookup]") || l.includes("intake name lookup:"));
   assert(own.length >= 3);
   for (const l of own) assertFalse(/\$\{(host|link|url|name|subject|u)\b/.test(l.replace("new URL(u).hostname", "")), l);
+});
+
+// ── attempt 2 ────────────────────────────────────────────────────────────────────────────────────────────────
+Deno.test("D2: the record counts the names really looked up; a link refused before any lookup adds none", async () => {
+  let asked = 0;
+  const counting = (h: string) => { asked++; void h; return Promise.resolve(["10.0.0.5"]); };
+  // refused by its path (an id-shaped token) before any lookup
+  const byPath = await formDerivedRequest(item(["https://blog.example.org/p/a1b2c3d4e5f6a7b8c9d0"]), "digest-article", deps(counting));
+  assertEquals([!byPath.ok && byPath.refusal, asked, byPath.record.lookups], ["link_not_public", 0, undefined]);
+  // a private name: a real lookup judged it
+  const priv = await formDerivedRequest(item(["https://news.example.org/solar-roofs"]), "digest-article", deps(counting));
+  assertEquals([!priv.ok && priv.refusal, asked, priv.record.lookups], ["link_not_public", 1, 1]);
+  // an IP literal is judged without asking the resolver
+  const lit = await formDerivedRequest(item(["http://93.184.216.34/a"]), "digest-article", deps(counting));
+  assertEquals([asked, lit.record.lookups], [1, undefined]);
+  // a failed lookup counts as asked
+  const failed = await formDerivedRequest(item(["https://news.example.org/solar-roofs"]), "digest-article", deps(failing));
+  assertEquals(failed.record.lookups, 1);
+  const src = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+  assert(src.includes("lookups: verdict.record.lookups ?? 0"), "the door says how many lookups it asked");
+});
+
+Deno.test("D4: the run-time re-check lets a link through only when its name still resolves to public addresses", async () => {
+  assertEquals(await recheckLink("https://news.example.org/a", { resolve: () => Promise.resolve(["93.184.216.34"]) }), { use: true });
+  assertEquals(await recheckLink("https://news.example.org/a", { resolve: () => Promise.resolve(["10.0.0.5"]) }), { use: false, why: "not_public" });
+  assertEquals(await recheckLink("https://news.example.org/a", { resolve: () => Promise.resolve([]) }), { use: false, why: "not_public" });
+  assertEquals(await recheckLink("https://news.example.org/a", { resolve: failing }), { use: false, why: "lookup_failed" }, "a page let through after a failed lookup is the defect");
+  const src = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+  const at = src.indexOf("recheckLink(fin.url");
+  assert(at > 0, "index.ts re-checks every seed link with recheckLink");
+  assert(/if \(!chk\.use\) \{[\s\S]{0,400}?continue;/.test(src.slice(at, at + 700)), "a link that does not pass is skipped, not used");
+});
+
+Deno.test("M2: an entry that cannot even be parsed is dropped, never an error; the old single name is not read", async () => {
+  assertEquals(parseDohList("https://[bad https://ok.test/q", DEFAULT_DOH_URLS), { urls: ["https://ok.test/q"], dropped: 1 });
+  assertEquals(parseDohList("https://[bad", DEFAULT_DOH_URLS).urls, [...DEFAULT_DOH_URLS]);
+  const src = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+  assert(!/env\("INTAKE_DOH_URL"[,)]/.test(src.replace(/env\("INTAKE_DOH_URL", ""\)\) console\.warn/, "")), "INTAKE_DOH_URL is only named in the ignore warning");
+  assert(src.includes("INTAKE_DOH_URL is ignored"), "its presence is said at start-up (the name, never a value)");
+});
+
+Deno.test("size: a body that never ends is cut at 64 KiB, not read until the time runs out (and the service after it is asked)", async () => {
+  let pulled = 0;
+  const endless = () => new Response(new ReadableStream({ pull(c) { pulled++; c.enqueue(new Uint8Array(1024)); } }), { status: 200 });
+  const good = fakeDoh([{ a: { addrs: ["93.184.216.34"] }, aaaa: { addrs: [] } }]);
+  const raw = (url: string, init: RequestInit & { client?: unknown } = {}) =>
+    url.startsWith("https://endless.test/") ? Promise.resolve(endless()) : good.fetch(url.replace("https://doh2.test/", urlOf(0).replace("/dns-query", "/dns-query")), init as never);
+  const f = proxiedFetch(raw as never, CLIENT);
+  const out = await dohResolver(f, ["https://endless.test/dns-query", urlOf(0)], 800)("example.org");
+  assertEquals(out, ["93.184.216.34"]);
+  assert(pulled < 300, `read ${pulled} KiB of an endless body`);
 });

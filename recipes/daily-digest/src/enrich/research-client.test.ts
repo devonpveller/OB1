@@ -27,6 +27,8 @@ function stubEngine(job: (n: number, cancelSeen: boolean) => Partial<JobRecord>,
     if (req.method === "POST" && path === "/research/derived") {
       // rw-boundary-digest: the door answers a job or a refusal
       if ((body as { item?: { id?: string } } | null)?.item?.id === "refuse-me") return Response.json({ refused: "no_candidate_passed", handback_id: "h1" });
+      // rw-link-lookup-repair: the door says how many names it really looked up
+      if ((body as { item?: { id?: string } } | null)?.item?.id === "refuse-lookups") return Response.json({ refused: "link_not_public", handback_id: "h2", lookups: 1 });
       return Response.json({ job_id: ID, status: "queued" }, { status: 202 });
     }
     if (req.method === "POST" && path === "/research/derived/delivered") {
@@ -105,6 +107,14 @@ Deno.test("submitDerived carries the caller deadline as ISO run.deadline_at; omi
     const posts = e.seen.filter((s) => s.path === "/research/derived");
     assertEquals(posts[0].body?.run, { mode: "article", gap_research: "preliminary", deadline_at: "2026-10-13T12:00:00.000Z" });
     assertEquals(posts[1].body?.run, {});
+  } finally { await e.close(); }
+});
+
+Deno.test("rw-link-lookup-repair: the door's lookup count rides on a refusal; absent stays absent", async () => {
+  const e = stubEngine(() => ({ status: "done" }));
+  try {
+    assertEquals(await e.client.submitDerived({ item: { ...ITEM, id: "refuse-lookups" }, purpose: "digest-article", deliver: {} }), { refused: "link_not_public", handbackId: "h2", lookups: 1 });
+    assertEquals(await e.client.submitDerived({ item: { ...ITEM, id: "refuse-me" }, purpose: "digest-article", deliver: {} }), { refused: "no_candidate_passed", handbackId: "h1" });
   } finally { await e.close(); }
 });
 

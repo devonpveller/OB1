@@ -21,7 +21,7 @@ export const GAP_STARTED =
 // rw-link-lookup-repair: the boundary could not look up a link's address (no name-lookup service answered): not a reason to
 // rephrase, and no verdict on the link
 export const GAP_LINKS_UNCHECKED =
-  "⚠ I couldn't check the links in this thread just now, so research on that gap did not start. Nothing is wrong with them: try again in a little while.";
+  "⚠ I couldn't check the links in this thread just now, so research on that gap did not start. Try again in a little while.";
 export const LINK_LOOKUP_REFUSAL = "link_lookup_failed";
 export const LANDED_HEAD = "🔬 **Research landed on that gap** — now grounded, so we can keep honing:";
 export const GAP_UNAVAILABLE =

@@ -68,6 +68,9 @@ export interface GateRecord {
   /** rw-link-lookup-repair: how many of the dropped links could not be looked up at all (no name-lookup service
    *  answered): not a verdict on those links, they can be tried again. Absent = 0. */
   lookup_failed?: number;
+  /** rw-link-lookup-repair (attempt 2, D2): how many names were really looked up (the resolver was asked). A link refused
+   *  before any lookup (an id or identity in its path, a private host, a non-canonical link) is not one. Absent = 0. */
+  lookups?: number;
 }
 
 export type BoundaryVerdict =
@@ -113,6 +116,13 @@ export async function lookupAddress(url: string, deps: Pick<BoundaryDeps, "resol
   let addrs: string[];
   try { addrs = await deps.resolve(host); } catch { return "lookup_failed"; }
   return judgeAddresses(host, addrs).ok ? "public" : "not_public";
+}
+
+/** The run-time re-check of a link a run is about to use (index.ts, the derived run's seeds): use it only when its name
+ *  still resolves to public addresses only. A lookup that failed is not "public" (fail closed) and says so. */
+export async function recheckLink(url: string, deps: Pick<BoundaryDeps, "resolve">): Promise<{ use: true } | { use: false; why: "lookup_failed" | "not_public" }> {
+  const v = await lookupAddress(url, deps);
+  return v === "public" ? { use: true } : { use: false, why: v };
 }
 
 /** Why no public page was gathered: a lookup that failed for any link is its own reason (try again later), else the
@@ -169,12 +179,14 @@ async function prepare(item: PersonalItem, purpose: Purpose, deps: BoundaryDeps)
   const pages: PublicPage[] = [];
   const finalOf = new Map<string, string>();   // rwr-research-sources attempt 2: link -> where it led
   const seen = new Set<string>();
+  let asked = 0; // names really looked up (the resolver was asked)
+  const counting = { ...deps, resolve: (h: string) => { asked++; return deps.resolve(h); } };
   for (const l of rawLinks) {
     const c = canonicalLink(l);
     if (!("url" in c) || seen.has(c.url)) { if (!("url" in c)) record.links_dropped++; continue; }
     seen.add(c.url);
     if (pages.length >= MAX_LINKS || linkPathRefusal(c.url, baseDeny)) { record.links_dropped++; continue; }
-    const look = await lookupAddress(c.url, deps);
+    const look = await lookupAddress(c.url, counting);
     if (look !== "public") {
       record.links_dropped++;
       if (look === "lookup_failed") record.lookup_failed = (record.lookup_failed ?? 0) + 1;
@@ -186,6 +198,7 @@ async function prepare(item: PersonalItem, purpose: Purpose, deps: BoundaryDeps)
     pages.push({ url: c.url, title, text, sha256: await sha256Hex(`${title}\n${text}`) });
     if (got.finalUrl && got.finalUrl !== c.url) finalOf.set(c.url, String(got.finalUrl));
   }
+  if (asked) record.lookups = asked;
   record.evidence = pages.map((p) => ({ url: p.url, sha256: p.sha256 }));
   if (purpose === "digest-article" && !pages.length) return refuse(rawLinks.length ? noPageRefusal(record, "link_not_public") : "no_public_evidence");
 

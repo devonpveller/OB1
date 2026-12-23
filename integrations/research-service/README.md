@@ -96,7 +96,7 @@ them, an empty answer, "no such name". The whole lookup stays within 8 seconds (
 services still to ask); A and AAAA are asked in parallel. A name with any non-public address is refused, and when no
 service answers the link is not opened - and that is its own outcome, not "not public": the intake fetch answers
 `lookup_failed` (503), the boundary refuses a digest article as `link_lookup_failed` (`link_not_public` stays for a
-judged answer), and the gate record counts them (`lookup_failed`). The next try asks again; nothing remembers it. The
+judged answer), and the gate record counts them (`lookup_failed`). Nothing remembers a failure and nothing retries it: the digest reads the last day's mail only and keeps no list, so the mail says plainly that these links were not opened and are not tried again by themselves. The old `INTAKE_DOH_URL` is not read (ignored with a start-up warning); entries other than `https://` are dropped. The
 service logs at most one line a minute for it, with no name in it.
 
 **The academic class (P5a).** A job whose contract names `sources.classes: ["academic"]` allows PubMed / NCBI

@@ -658,7 +658,7 @@ async function processLink(item: WorkItem) {
         // The engine never starts this job after we stop waiting for it.
         deadlineAt: Date.now() + RESEARCH_WAIT_MS,
       });
-      const noted = noteBoundaryAnswer(linkTally, a);
+      const noted = noteBoundaryAnswer(linkTally, a, inlet); // once per link, by its first answer
       if (noted.refused) return fallback(noted.note, noted.lookupFailed);
       jobId = "jobId" in a ? a.jobId : "";
     } catch (err) { return fallback(`research-submit: ${err}`); }

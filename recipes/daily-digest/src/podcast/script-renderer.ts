@@ -404,7 +404,7 @@ function renderSegmentForPrompt(seg: Segment): string {
     // An email-only item WITH a dive is no longer just a blurb — mark it so the
     // hosts say "the newsletter only mentioned it, but our own digging filled it in".
     const incomplete = it.emailOnly && !it.dive;
-    lines.push(`### ${it.title || headlineOf(it)}${incomplete ? (it.lookupFailed ? "  (EMAIL-ONLY / incomplete: the article's address could not be checked tonight, it is tried again tomorrow)" : "  (EMAIL-ONLY / incomplete)") : ""}`);
+    lines.push(`### ${it.title || headlineOf(it)}${incomplete ? (it.lookupFailed ? "  (EMAIL-ONLY / incomplete: the article was not opened because its address could not be checked tonight, and it is not tried again by itself)" : "  (EMAIL-ONLY / incomplete)") : ""}`);
     if (it.threadName) lines.push(`(ongoing thread: ${it.threadName})`);
     if (it.synthesis.trim()) lines.push(it.synthesis.trim());
     if (it.newsletter && it.newsletter.trim()) {

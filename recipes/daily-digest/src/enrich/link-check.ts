@@ -2,7 +2,7 @@
  * rw-link-lookup-repair: the nightly count of links whose address could not be looked up.
  *
  * The research service refuses a digest article as `link_lookup_failed` when no name-lookup service answered (as against
- * `link_not_public`: an answer was judged). That is not a verdict on the article: it is tried again the next night. This
+ * `link_not_public`: an answer was judged). That is not a verdict on the article: nothing retries it by itself. This
  * module counts it and says when the night is DEGRADED (at least 3 links tried and none could be looked up) so that the
  * routine's result file, its day record, the digest mail's brief and the link report all carry the same figures.
  * Pure: no network, no clock.
@@ -25,8 +25,20 @@ export interface LinkCheck {
 export class LinkCheckTally {
   #tried = 0;
   #failed = 0;
-  /** One boundary answer: `refused` is the refusal reason, or null when the link was accepted. */
-  answered(refused: string | null): void {
+  #seen = new Set<string>();
+  /** One boundary answer: `refused` is the refusal reason, or null when the link was accepted. `lookups` is how many
+   *  names the research service really looked up for it (its door answer says; absent = it did not say). A link counts
+   *  as TRIED only when a lookup was really asked for it: accepted (it was looked up), refused because the lookup
+   *  failed, or refused with lookups > 0. A link refused before any lookup (an id or identity in its path, a private
+   *  host) is not tried here, so it cannot hide a night in which no lookup worked. `key` names the link: the same link
+   *  answered again (submitted again after a model outage) counts once, by its first answer. */
+  answered(refused: string | null, opts: { lookups?: number; key?: string } = {}): void {
+    if (opts.key !== undefined) {
+      if (this.#seen.has(opts.key)) return;
+      this.#seen.add(opts.key);
+    }
+    const lookedUp = refused === null || refused === LOOKUP_REFUSAL || (opts.lookups ?? 0) > 0;
+    if (!lookedUp) return;
     this.#tried++;
     if (refused === LOOKUP_REFUSAL) this.#failed++;
   }
@@ -39,20 +51,23 @@ export class LinkCheckTally {
 export function linkCheckLine(c: LinkCheck | undefined | null): string {
   if (!c || c.couldNotCheck <= 0) return "";
   const n = c.couldNotCheck, of = c.tried;
-  const head = `${n} of ${of} article link${of === 1 ? "" : "s"} could not be checked tonight (the name lookup service did not answer)`;
+  const head = `${n} of ${of} article link${of === 1 ? "" : "s"} could not be checked tonight (no name lookup service gave an answer)`;
+  // true to what happens: nothing retries these links (the digest reads the last day's mail only and keeps no list)
+  const after = "They were not opened and are not tried again by themselves: open or add the ones you want.";
   return c.degraded
-    ? `DEGRADED: ${head} - none of the links was looked up, so no article was researched. They are tried again tomorrow night.`
-    : `${head}; they are tried again tomorrow night.`;
+    ? `DEGRADED: ${head} - none of the links was looked up, so no article was researched. ${after}`
+    : `${head}. ${after}`;
 }
 
 /** What link-enrich does with one boundary answer (a job id, or a refusal): count it, and say whether it is a refusal and
  *  whether that refusal is "the address could not be looked up". Pure, so the wiring is tested by running it. */
 export function noteBoundaryAnswer(
   t: LinkCheckTally,
-  a: { jobId: string } | { refused: string },
+  a: { jobId: string } | { refused: string; lookups?: number },
+  key?: string,
 ): { refused: false } | { refused: true; note: string; lookupFailed: boolean } {
   const refused = "refused" in a ? a.refused : null;
-  t.answered(refused);
+  t.answered(refused, { lookups: "refused" in a ? a.lookups : undefined, key });
   return refused === null ? { refused: false } : { refused: true, note: `boundary: ${refused}`, lookupFailed: refused === LOOKUP_REFUSAL };
 }
 

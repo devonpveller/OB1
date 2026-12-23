@@ -11,8 +11,8 @@ describe("a link that could not be looked up (link_lookup_failed)", () => {
   it("has its own sentence: what happened, that the link is not at fault, and what to do", () => {
     const w = refusalWords("link_lookup_failed");
     expect(w.what).toBe("A link in this could not be checked just now, so it was not used and nothing was sent.");
-    expect(w.fix).toBe("Nothing is wrong with the link. Try again in a few minutes.");
-    expect(w.what + w.fix).not.toMatch(/public|private|refused/i);
+    expect(w.fix).toBe("That can be the checking service or the link's own site. Try again in a few minutes; if it keeps failing, take the link out or use another.");
+    expect(w.what + w.fix).not.toMatch(/public|private|refused|nothing is wrong/i);
   });
   it("the other reasons keep their words; an unknown reason keeps the general words", () => {
     expect(refusalWords("no_public_evidence").what).toBe("There is no public page it could use to back this question.");

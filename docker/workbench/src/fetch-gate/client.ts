@@ -75,7 +75,9 @@ export class GateUnavailable extends Error {
 export class GateRefusal extends Error {
   readonly httpStatus: number;
   constructor(readonly status: "refused" | "withheld" | "error", readonly reason: string, readonly gateHttpStatus: number | null) {
-    super(reason);
+    // rw-link-lookup-repair (attempt 2, D3): `reason` stays the gate's text (the allow-list and the dead-link scan read it);
+    // the MESSAGE, which every caller that stores or shows the failure reads, is the person's words for the lookup reason
+    super(reason === GATE_LOOKUP_REASON ? LOOKUP_FAILED_TEXT : reason);
     this.name = "GateRefusal";
     this.httpStatus = status === "error" ? 502 : 422;
   }
@@ -92,7 +94,7 @@ export type GateFetch = (url: string) => Promise<GatePage>;
 
 // The answer body a caller of the workbench gets for a gate failure (the routes' error shape).
 export function gateErrorBody(e: GateUnavailable | GateRefusal) {
-  if (e instanceof GateRefusal) return { error: e.reason, gate: { status: e.status, reason: e.reason, http_status: e.gateHttpStatus } };
+  if (e instanceof GateRefusal) return { error: e.message, gate: { status: e.status, reason: e.reason, http_status: e.gateHttpStatus } };
   return { error: e.message, gate: { status: "unavailable" } };
 }
 
