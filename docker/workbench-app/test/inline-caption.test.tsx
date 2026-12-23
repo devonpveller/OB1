@@ -47,6 +47,15 @@ describe("the caption: a table of shapes", () => {
     expect(captionOfTexts("a", "b")).toBe("changes text");
     expect(captionOfTexts("a b", "a  b")).toBe("changes spacing or line breaks only");
   });
+  it("a part too large for prose is captioned too (adds text, removes text)", () => {
+    const big = "x ".repeat(60000) + "\n";
+    const a = describePart({ index: 0, line: 1, oldText: "", newText: big, before: "", after: "" }, knownOf([], null));
+    expect(a.mode).toBe("raw");
+    expect(a.what).toBe("adds text");
+    const b = describePart({ index: 0, line: 1, oldText: big, newText: "", before: "", after: "" }, knownOf([], null));
+    expect(b.mode).toBe("raw");
+    expect(b.what).toBe("removes text");
+  });
   it("it never names a paragraph, a heading, a sentence, a list item or a cite", () => {
     for (const c of CAPTIONS) expect(c).not.toMatch(/paragraph|heading|sentence|list|cite|reword/);
   });

@@ -393,12 +393,12 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   useEffect(() => {
     const c = changeRef.current;
     if (!c) return;
-    // an open change on a document that has moved on (or a text that no longer agrees with the parts): nothing from the text, and the screen is drawn again without it
+    // an open change on a document that has moved on: nothing from the text, and the screen is drawn again without it
     const forget = () => { if (labelCache.current.size) { labelCache.current.clear(); setLabelsDone((n) => n + 1); } };
     if (!usable) { if (c.state === "open") forget(); return; }
     const parts: PartIn[] = c.partsList.map((p) => ({ index: p.index, line: p.line, oldText: p.oldText, newText: p.newText, before: p.before, after: p.after }));
     const lines = baseOf(parts, docText);
-    if (!lines) { forget(); return; }
+    if (!lines) return;
     const k = knownOf(parts, lines);
     let i = 0;
     let dead = false;

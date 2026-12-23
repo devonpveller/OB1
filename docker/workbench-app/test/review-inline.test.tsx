@@ -676,3 +676,16 @@ describe("round 5: a decision draws no other part again (the 70 ms block)", () =
     expect(drawn.n - before, "diffs drawn again by two decisions").toBe(0);
   });
 });
+
+describe("round 5: a setext heading inside a quote is no heading", () => {
+  it("a setext heading inside a quote is shown as written", async () => {
+    const t = ["# Title", "", "> Quoted head", "> -----", "", "Para here.", ""].join("\n");
+    commit(t);
+    const c = plant([{ start: 8, old: ["Para here."], neu: ["Para there."] }]);
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(within(part(0)).getByTestId("rev-where").textContent).toMatch(/^§ Title/));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(screen.getByTestId("rev-before").textContent).toContain("> -----");
+  });
+});
