@@ -22,7 +22,7 @@ for (const m of cfg.mutants) {
     writeFileSync(e.file, parts[0] + e.replace + parts[1]);
   }
   if (bad) { restore(); alive++; continue; }
-  const r = spawnSync("npx", ["vitest", "run", cfg.tests, "--testTimeout", "8000", "--bail", "1"], { encoding: "utf8", shell: true, timeout: 240000 });
+  const r = spawnSync("npx", ["vitest", "run", "--maxWorkers=2", cfg.tests, "--testTimeout", "8000", "--bail", "1"], { encoding: "utf8", shell: true, timeout: 240000 });
   restore();
   const out = (r.stdout || "") + (r.stderr || "");
   const red = /Tests\s+.*\d+ failed/.test(out.replace(/\x1b\[[0-9;]*m/g, "")) || r.status === 1;
