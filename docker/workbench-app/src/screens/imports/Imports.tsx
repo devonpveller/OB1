@@ -328,7 +328,9 @@ function FailedImport({ job, onRetry }: { job: Job; onRetry?: () => Promise<unkn
     case "unchecked":
       // rw-link-lookup-repair: the link was not judged; nothing is wrong with it that the person can fix
       return <FailureCard {...common} what={words("This link could not be checked, so nothing was added.")} fixable={false}
-        next={words("No answer came back from the check of where this link leads, so the link was not judged either way. Retry in a few minutes. Nothing was changed.")} />;
+        next={words(onRetry
+          ? "No usable answer came back from the check of where this link leads, so the link was not judged either way. Retry once in a few minutes; if it fails again, add the link again later. Nothing was changed."
+          : "No usable answer came back from the check of where this link leads, so the link was not judged either way. Add the link again later. Nothing was changed.")} />;
     case "slow":
       return <FailureCard {...common} what={words("The page did not answer, so nothing was added.")} fixable={false}
         next={words("The site may only have been slow or away. Retry once; if it fails again, add the link again later. Nothing was changed.")} />;

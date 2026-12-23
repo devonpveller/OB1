@@ -26,7 +26,7 @@ Deno.test({
     try {
       const [mail] = h.gmail.sent;
       assertMatch(mail.html, /Research degraded: the article links could not be checked/);
-      assertMatch(mail.html, /4 of 4 article links could not be checked tonight/);
+      assertMatch(mail.html, /4 of 4 article links could not be checked when the digest tried them/);
       assertMatch(mail.html, /DEGRADED/);
       const row = await h.store.load(DATE);
       assertEquals(row.chain.links, { tried: 4, couldNotCheck: 4, degraded: true });
@@ -46,7 +46,7 @@ Deno.test({
     const h = await night("produce-some-unchecked");
     try {
       const [mail] = h.gmail.sent;
-      assertMatch(mail.html, /1 of 4 article links could not be checked tonight/);
+      assertMatch(mail.html, /1 of 4 article links could not be checked when the digest tried them/);
       assertFalse(/Research degraded/.test(mail.html));
       const row = await h.store.load(DATE);
       assertEquals(row.chain.links?.degraded, false);

@@ -54,7 +54,7 @@ function renderPodcastBrief(d: PodcastBriefPayload): string {
     lines.push(`### ${label}`, "");
     for (const it of s.items) {
       lines.push(`**[${it.title || it.url}](${it.url})**`);
-      if (it.emailOnly) lines.push(it.lookupFailed ? `- _Only the newsletter blurb — the article was not opened (its address could not be checked tonight) and is not tried again by itself._` : `- _Only the newsletter blurb — couldn't open the article._`);
+      if (it.emailOnly) lines.push(it.lookupFailed ? `- _Only the newsletter blurb — the article was not opened (its address could not be checked when the digest tried it)._` : `- _Only the newsletter blurb — couldn't open the article._`);
       for (const p of it.keyPoints) lines.push(`- ${p}`);
       if (it.preliminary[0]) lines.push(`- _Preliminary: ${it.preliminary[0]}_`);
       lines.push("");

@@ -33,10 +33,10 @@ Deno.test("words: empty when every link could be checked; the count otherwise; D
   assertEquals(linkCheckLine(undefined), "");
   assertEquals(linkCheckLine(tally(null, null, null)), "");
   assertEquals(linkCheckLine(tally("link_not_public")), "");
-  assertEquals(linkCheckLine(tally(L, null)), "1 of 2 article links could not be checked tonight (no name lookup service gave an answer). They were not opened and are not tried again by themselves: open or add the ones you want.");
-  assertEquals(linkCheckLine(tally(L)), "1 of 1 article link could not be checked tonight (no name lookup service gave an answer). They were not opened and are not tried again by themselves: open or add the ones you want.");
+  assertEquals(linkCheckLine(tally(L, null)), "1 of 2 article links could not be checked when the digest tried them (no name lookup service gave a usable answer). Open or add the ones you still want.");
+  assertEquals(linkCheckLine(tally(L)), "1 of 1 article link could not be checked when the digest tried them (no name lookup service gave a usable answer). Open or add the ones you still want.");
   const d = linkCheckLine(tally(L, L, L));
-  assert(d.startsWith("DEGRADED: 3 of 3 article links could not be checked tonight") && d.includes("no article was researched"), d);
+  assert(d.startsWith("DEGRADED: 3 of 3 article links could not be checked when the digest tried them") && d.includes("none of the links could be looked up") && !d.includes("researched"), d);
 });
 
 const brief = (over: Partial<EmailEnrichment> = {}): EmailEnrichment => ({
@@ -52,15 +52,15 @@ const data = (b: EmailEnrichment) => [{ kind: "podcast_brief", payload: b }] as 
 Deno.test("mail: the brief carries the count and the DEGRADED mark, in HTML and in the markdown copy; an item says its address could not be checked", () => {
   const b = brief({ linkCheck: tally(L, L, L) });
   const html = new HtmlRenderer().render(data(b), { generatedAt: b.generatedAt });
-  assert(html.includes("DEGRADED: 3 of 3 article links could not be checked tonight"));
+  assert(html.includes("DEGRADED: 3 of 3 article links could not be checked when the digest tried them"));
   assert(html.includes("#d32f2f"), "the degraded block is red");
-  assert(html.includes("the article was not opened (its address could not be checked tonight) and is not tried again by itself."), "the lookup-failed item's own words");
+  assert(html.includes("the article was not opened (its address could not be checked when the digest tried it)."), "the lookup-failed item's own words");
   assert(html.includes("couldn't open the linked article."), "the other email-only item keeps today's words");
   const md = new MarkdownRenderer().render(data(b), { subject: "s" });
-  assert(md.includes("> DEGRADED: 3 of 3 article links could not be checked tonight"));
-  assert(md.includes("the article was not opened (its address could not be checked tonight) and is not tried again by itself"));
+  assert(md.includes("> DEGRADED: 3 of 3 article links could not be checked when the digest tried them"));
+  assert(md.includes("the article was not opened (its address could not be checked when the digest tried it)"));
   const some = new HtmlRenderer().render(data(brief({ linkCheck: tally(L, null, null) })), { generatedAt: b.generatedAt });
-  assert(some.includes("1 of 3 article links could not be checked tonight") && !some.includes("DEGRADED") && !some.includes("#d32f2f"));
+  assert(some.includes("1 of 3 article links could not be checked when the digest tried them") && !some.includes("DEGRADED") && !some.includes("#d32f2f"));
 });
 
 Deno.test("mail: no link check, no line (no visible change on a normal night)", () => {
@@ -91,11 +91,22 @@ Deno.test("the result file carries the night's check; link-enrich.ts calls both 
   for (const needle of ["noteBoundaryAnswer(linkTally, a, inlet)", "resultWith({", "linkCheck: linkTally.value", "report.degraded = true"]) assert(src.includes(needle), needle);
 });
 
-Deno.test("D1: the words are true to what happens - nothing retries these links, and the person is told what to do", () => {
+Deno.test("D1/B1: the words say only what is known when the count is made - nothing about a retry either way, nothing about what was or was not researched", () => {
   for (const c of [tally(L, null), tally(L, L, L)]) {
     const line = linkCheckLine(c);
-    assertFalse(/tried again tomorrow|tomorrow night|will be tried|retried/i.test(line), line);
-    assert(line.includes("not tried again by themselves") && line.includes("open or add"), line);
+    assertFalse(/tried again|tomorrow|will be tried|retried|by themselves|researched/i.test(line), line);
+    assert(line.includes("when the digest tried them") && line.includes("Open or add the ones you still want."), line);
+  }
+});
+
+Deno.test("B1: no sentence the digest writes (count line, mail, markdown, script prompt, README) makes a claim about a retry that a gap dive of the same night can make untrue", async () => {
+  const files = ["src/enrich/link-check.ts", "src/renderers/html.ts", "src/renderers/markdown.ts", "src/podcast/script-renderer.ts", "../../integrations/research-service/README.md"];
+  for (const f of files) {
+    const text = await Deno.readTextFile(new URL(`../../${f}`, import.meta.url)).catch(() => "");
+    for (const line of text.split("\n")) {
+      if (!/lookupFailed|lookup service|lookup failed|looked up|could not be checked|link_lookup_failed/i.test(line)) continue;
+      assertFalse(/not tried again|are not retried|is not tried again|tried again tomorrow|by themselves/i.test(line), `${f}: ${line.slice(0, 160)}`);
+    }
   }
 });
 

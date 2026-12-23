@@ -2,7 +2,7 @@
  *  proxy-bound fetch behind which each DoH service answers as its script says. */
 import { proxiedFetch } from "./scholarly.ts";
 
-type Script = { addrs?: string[]; nx?: boolean; rcode?: number; http?: number; readable?: boolean; damage?: "notresponse" | "cutrecord" | "oversized" | "trailing" | "wrongcount" } | "timeout" | "drop" | "garbage";
+type Script = { addrs?: string[]; nx?: boolean; rcode?: number; http?: number; readable?: boolean; extra?: boolean; damage?: "notresponse" | "cutrecord" | "oversized" | "trailing" | "wrongcount" } | "timeout" | "drop" | "garbage";
 export interface Case {
   name: string;
   services: { a: Script; aaaa: Script }[];
@@ -26,7 +26,7 @@ function ip6(a: string): number[] {
   return b;
 }
 /** A DNS reply to query `q` carrying `addrs` (A or AAAA by the query's type). */
-export function reply(q: Uint8Array, s: { addrs?: string[]; nx?: boolean; rcode?: number }): Uint8Array {
+export function reply(q: Uint8Array, s: { addrs?: string[]; nx?: boolean; rcode?: number; extra?: boolean }): Uint8Array {
   const type = q[q.length - 3];
   const rcode = s.nx ? 3 : s.rcode ?? 0;
   const rrs: number[] = [];
@@ -35,7 +35,11 @@ export function reply(q: Uint8Array, s: { addrs?: string[]; nx?: boolean; rcode?
     const rd = type === 1 ? ip4(a) : ip6(a);
     rrs.push(0xc0, 12, 0, type, 0, 1, 0, 0, 0, 60, 0, rd.length, ...rd);
   }
-  return new Uint8Array([q[0], q[1], 0x81, 0x80 | rcode, 0, 1, addrs.length >> 8, addrs.length & 255, 0, 0, 0, 0, ...q.subarray(12), ...rrs]);
+  // extra: one authority record (an SOA) and one additional record (glue), as an IPv4-only site's empty AAAA reply carries
+  const soa = [0xc0, 12, 0, 6, 0, 1, 0, 0, 0, 60, 0, 22, 0, 0, ...new Array(20).fill(0)];
+  const glue = [0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 53];
+  const extra = s.extra && rcode === 0 ? { ns: 1, ar: 1, bytes: [...soa, ...glue] } : { ns: 0, ar: 0, bytes: [] as number[] };
+  return new Uint8Array([q[0], q[1], 0x81, 0x80 | rcode, 0, 1, addrs.length >> 8, addrs.length & 255, 0, extra.ns, 0, extra.ar, ...q.subarray(12), ...rrs, ...extra.bytes]);
 }
 
 /** A reply damaged in one of the ways a real service or a middlebox can: no usable answer whatever it says. */

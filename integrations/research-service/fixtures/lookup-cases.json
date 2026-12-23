@@ -1,6 +1,6 @@
 {
   "_what": "rw-link-lookup-repair: ONE table of name-lookup cases, read by both test suites (the research service, Deno: lookup-cases.test.ts; the search gate, Python: search/gateway/tests/test_lookup_cases.py). The gate keeps an EQUAL copy (search/gateway/tests/lookup_cases.json) and a test fails when the two differ (test_lookup_table_parity.py), so a rule changed on one side shows on the other.",
-  "_shape": "Each case: `services` = the ordered list of lookup services, each scripted per record type (`a`, `aaaa`); a script is {addrs:[...]} (a valid answer, rcode 0, empty = no data), {nx:true} (a valid 'no such name', rcode 3), {rcode:N} (SERVFAIL etc.), {http:N} (a status other than 200), \"timeout\" (never answers), \"drop\" (connection error), \"garbage\" (a 200 whose body is not a DNS message), {http:N, readable:true, addrs} (a non-200 status whose body is a readable answer: still no answer), {damage:K, addrs} (a 200 whose body is a damaged reply, K = notresponse | cutrecord | oversized | trailing | wrongcount: no usable answer, whatever addresses it holds). `expect`: outcome = public | not_public | lookup_failed (public: every address public; not_public: an answer was judged and refused; lookup_failed: no service gave a usable answer), `asked` = the indexes of the services that were contacted, in order (a private, empty or no-such-name answer is final: the later services are never asked).",
+  "_shape": "Each case: `services` = the ordered list of lookup services, each scripted per record type (`a`, `aaaa`); a script is {addrs:[...]} (a valid answer, rcode 0, empty = no data), {nx:true} (a valid 'no such name', rcode 3), {rcode:N} (SERVFAIL etc.), {http:N} (a status other than 200), \"timeout\" (never answers), \"drop\" (connection error), \"garbage\" (a 200 whose body is not a DNS message), {http:N, readable:true, addrs} (a non-200 status whose body is a readable answer: still no answer), {damage:K, addrs} (a 200 whose body is a damaged reply, K = notresponse | cutrecord | oversized | trailing | wrongcount: no usable answer, whatever addresses it holds). `expect`: outcome = public | not_public | lookup_failed (public: every address public; not_public: an answer was judged and refused; lookup_failed: no service gave a usable answer), `asked` = the indexes of the services that were contacted, in order (a private, empty or no-such-name answer is final: the later services are never asked). `extra:true` on a script adds an authority (SOA) record and an additional (A, glue) record to the reply, which a reader must read past (an IPv4-only site's empty AAAA reply carries an SOA): a reader that refuses replies holding them goes red.",
   "cases": [
     {
       "name": "public v4 and v6",
@@ -1120,6 +1120,39 @@
       ],
       "expect": {
         "outcome": "not_public",
+        "asked": [
+          0
+        ]
+      }
+    },
+    {
+      "name": "public A, empty AAAA with an authority (SOA) and an additional record, as an IPv4-only site answers",
+      "services": [
+        {
+          "a": {
+            "addrs": [
+              "93.184.216.34"
+            ],
+            "extra": true
+          },
+          "aaaa": {
+            "addrs": [],
+            "extra": true
+          }
+        },
+        {
+          "a": {
+            "addrs": [
+              "10.0.0.5"
+            ]
+          },
+          "aaaa": {
+            "addrs": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "public",
         "asked": [
           0
         ]

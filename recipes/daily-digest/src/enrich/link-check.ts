@@ -2,7 +2,7 @@
  * rw-link-lookup-repair: the nightly count of links whose address could not be looked up.
  *
  * The research service refuses a digest article as `link_lookup_failed` when no name-lookup service answered (as against
- * `link_not_public`: an answer was judged). That is not a verdict on the article: nothing retries it by itself. This
+ * `link_not_public`: an answer was judged). That is not a verdict on the article: a gap dive (the same night's, or a later night's carryover) may ask again and succeed. This
  * module counts it and says when the night is DEGRADED (at least 3 links tried and none could be looked up) so that the
  * routine's result file, its day record, the digest mail's brief and the link report all carry the same figures.
  * Pure: no network, no clock.
@@ -51,11 +51,12 @@ export class LinkCheckTally {
 export function linkCheckLine(c: LinkCheck | undefined | null): string {
   if (!c || c.couldNotCheck <= 0) return "";
   const n = c.couldNotCheck, of = c.tried;
-  const head = `${n} of ${of} article link${of === 1 ? "" : "s"} could not be checked tonight (no name lookup service gave an answer)`;
-  // true to what happens: nothing retries these links (the digest reads the last day's mail only and keeps no list)
-  const after = "They were not opened and are not tried again by themselves: open or add the ones you want.";
+  const head = `${n} of ${of} article link${of === 1 ? "" : "s"} could not be checked when the digest tried them (no name lookup service gave a usable answer)`;
+  // only what is known when the count is made: a gap dive of the same night may send a failed link again and succeed, so
+  // nothing here says that the links are, or are not, tried again, or that nothing was researched
+  const after = "Open or add the ones you still want.";
   return c.degraded
-    ? `DEGRADED: ${head} - none of the links was looked up, so no article was researched. ${after}`
+    ? `DEGRADED: ${head}: none of the links could be looked up. ${after}`
     : `${head}. ${after}`;
 }
 

@@ -18,7 +18,7 @@ export interface EnrichedArticle {
   preliminary: string[]; // [UNCERTAIN] — "preliminary research suggests…"
   gaps: string[]; // [GAP] — open questions
   emailOnly: boolean; // couldn't enrich → narrate the caveat
-  /** rw-link-lookup-repair: email-only because the article's address could not be looked up tonight (it was not opened and is not tried again by itself) */
+  /** rw-link-lookup-repair: email-only because the article's address could not be looked up tonight (it was not opened) */
   lookupFailed?: boolean;
 }
 export interface EnrichedSegment {
