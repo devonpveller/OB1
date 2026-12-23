@@ -47,10 +47,12 @@ Deno.test({ name: `preslot (${PHASE})`, ignore, sanitizeOps: false, sanitizeReso
     const again = await flag("claim", CLAIM);
     assertEquals(again.status, 200, again.text);
     assertEquals(again.json.already_flagged, true);
-    const fresh = await flag("reference", REF);
+    // a new item per phase (the person is the same in both): REF inside the window, the source itself after it
+    const [kind, id] = PHASE === "inside" ? ["reference", REF] : ["source", SRC];
+    const fresh = await flag(kind, id);
     assertEquals(fresh.status, 201, fresh.text);
-    assertEquals((await flag("reference", REF)).status, 200);
+    assertEquals((await flag(kind, id)).status, 200);
     assertEquals(await open("claim", CLAIM), 1);
-    assertEquals(await open("reference", REF), 1);
+    assertEquals(await open(kind, id), 1);
   } else throw new Error(`unknown phase ${PHASE}`);
 } });

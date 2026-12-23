@@ -36,6 +36,7 @@ param(
   [string]$CaddyImage = 'caddy:2-alpine',
   [string]$BaseSha = 'ea41dd8',
   [switch]$Red,
+  [string]$Mutant = '',   # rw-flag-once lab mutants: M1b (no index), M3b (the first note overwritten), M4c (owner out of the index key); runs F9-F15 only and demands the named case FAILS
   [switch]$Prebuilt,
   [switch]$KeepImages
 )
@@ -48,6 +49,9 @@ $subnets = Split-HarnessSubnet $Subnet
 if ($Evidence -and (Test-Path $Evidence) -and @(Get-ChildItem -Force $Evidence).Count) { Write-Host "REFUSED: -Evidence $Evidence is not empty"; exit 2 }
 
 $label = "ai-stack.harness.owner=$Id"
+$mutantKiller = @{ M1b = 'F9'; M3b = 'F10'; M4c = 'F13' }
+if ($Mutant -and -not $mutantKiller.ContainsKey($Mutant)) { Write-Host "REFUSED: -Mutant is one of $($mutantKiller.Keys -join ', ')"; exit 2 }
+if ($Mutant -and $Red) { Write-Host 'REFUSED: -Mutant and -Red do not go together'; exit 2 }
 $ct = $PSScriptRoot
 $wb = Split-Path -Parent $ct
 $dockerDir = Split-Path -Parent $wb
@@ -165,6 +169,16 @@ try {
   $chain = @($rx.Matches($compose) | ForEach-Object { , @($_.Groups[1].Value, $_.Groups[2].Value) })
   foreach ($m in $chain) { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage $m[1]) }
   # rw-flag-once -Red: the base has no slot 823, so the base database has no rule either (several open flags on the base are the red)
+  if ($Mutant -eq 'M1b') {
+    $f = Join-Path $stage '823-init-flag-once.sql'
+    $t = [System.IO.File]::ReadAllText($f); $t2 = [regex]::Replace($t, "CREATE UNIQUE INDEX IF NOT EXISTS uq_user_flags_one_open\s+ON public\.user_flags \(owner_sub, item_kind, item_id\) WHERE state = 'open';", 'SELECT 1;')
+    Check ($t2 -ne $t) 'M1b: the index is left out of the staged slot 823'; [System.IO.File]::WriteAllText($f, $t2, (New-Object System.Text.UTF8Encoding $false))
+  }
+  if ($Mutant -eq 'M4c') {
+    $f = Join-Path $stage '823-init-flag-once.sql'
+    $t = [System.IO.File]::ReadAllText($f); $t2 = $t.Replace("ON public.user_flags (owner_sub, item_kind, item_id) WHERE state = 'open'", "ON public.user_flags (item_kind, item_id) WHERE state = 'open'")
+    Check ($t2 -ne $t) 'M4c: the owner is left out of the staged index key'; [System.IO.File]::WriteAllText($f, $t2, (New-Object System.Text.UTF8Encoding $false))
+  }
   if ($Red) { $chain = @($chain | Where-Object { $_[1] -ne '823-init-flag-once.sql' }); Remove-Item -Force (Join-Path $stage '823-init-flag-once.sql') -ErrorAction SilentlyContinue }
   Check (@($chain | Where-Object { $_[1] -eq '500-init-flags.sql' }).Count -eq 1) "the chain mounts 500-init-flags.sql ($($chain.Count) migrations)"
 
@@ -244,9 +258,17 @@ try {
       '-e', 'WIKI_ASSETS_DIR=/wiki/assets', '-e', 'CONTRACT_MOUNTS_ROOT=/mounts', '-e', 'RESEARCH_URL=http://stub-research:8000',
       '-e', "RESEARCH_WORKSPACE_KEY=$wsKey", '-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub',
       '-v', "${vault}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro")
+  if ($Mutant -eq 'M3b') {
+    $src = [System.IO.File]::ReadAllText((Join-Path $wb 'src\contracts\repo\flags.ts'))
+    $mut = $src.Replace('DO NOTHING RETURNING', 'DO UPDATE SET note = EXCLUDED.note, reason = EXCLUDED.reason RETURNING')
+    Check ($mut -ne $src) 'M3b: the conflict overwrites the first flag (mutated repo/flags.ts)'
+    $mf = Join-Path $env:TEMP "$P-flags-mutant.ts"; [System.IO.File]::WriteAllText($mf, $mut, (New-Object System.Text.UTF8Encoding $false)); $script:made.dirs += $mf
+    $wbArgs += @('-v', "${mf}:/app/src/contracts/repo/flags.ts:ro")
+  }
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up"
 
+  if (-not $Mutant) {
   Write-Host '[5a] the flags integration test (F1-F8)'
   $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
     '-e', "FLAGS_TEST_BASE=http://$P-wb:8000", '-e', "FLAGS_TEST_KEY=$key",
@@ -256,10 +278,11 @@ try {
   Save 'flags-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^F\d:|error:|Assertion|=> ' }) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
-  if ($Red) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 7 -and $clean -notmatch 'F[1-7]: [^
-]*\.\.\. ok') "RED: every route case F1-F7 fails on the base $BaseSha ($($sum.Value); F8 reads only the database, which is this tree's chain, and the pool close pass)" }
+  # rw-flag-once: the base already has the flags routes (rwr-flags-api is long merged), so F1-F8 PASS on it; the red of THIS item is F9-F15 (step 5a2)
+  if ($Red) { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0) "the base passes the existing cases F1-F8 and the others of this file ($($sum.Value)): the new rule is not in them" }
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 9) "the flags integration test ($($sum.Value))" }
 
+  }
   Write-Host '[5a2] the flag-once integration test (F9-F15: the race, the answer, withdrawn, reopen, two people, the list, the index)'
   $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
     '-e', "FLAGS_TEST_BASE=http://$P-wb:8000", '-e', "FLAGS_TEST_KEY=$key",
@@ -270,9 +293,13 @@ try {
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   if ($Red) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 7) "RED: F9-F15 fail on the base $BaseSha with the base database ($($sum.Value)): the same-moment flags leave several open rows there" }
+  elseif ($Mutant) {
+    $k = $mutantKiller[$Mutant]
+    Check ($clean -match "(?m)^$k[: ].*\.\.\. FAILED") "MUTANT $Mutant is KILLED: the named case $k ran and failed ($($sum.Value))"
+  }
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 7) "the flag-once integration test ($($sum.Value))" }
 
-  if (-not $Red) {
+  if (-not $Red -and -not $Mutant) {
     Write-Host '[5b] the migration round trip (forward x2, revert, forward; the schema dump compares)'
     $dump = 'pg_dump -U postgres -d openbrain --schema-only --no-owner --no-privileges -n public'
     $null = Dk cp (Join-Path $dockerDir 'init-flags.sql') "${db}:/tmp/init-flags.sql"
@@ -343,7 +370,7 @@ try {
     Check (($revObjs -notmatch '(?i)DROP (TABLE|FUNCTION|TRIGGER)[^;]*(sources|claims|reference)') ) 'the revert drops nothing of the shared knowledge'
     Save 'schema-roundtrip.log' "forward-twice identical: $($d1 -eq $d1b); revert-removes: $($d0 -notmatch 'user_flags'); forward-after-revert identical: $($d2 -eq $d1)"
   }
-  if (-not $Red) {
+  if (-not $Red -and -not $Mutant) {
     Write-Host '[5d] slot 823 on doubled open flags; the new server before, just after and well after the slot'
     $psqlF2 = { param($f) $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f $f }
     $null = Dk cp (Join-Path $dockerDir 'revert-flag-once.sql') "${db}:/tmp/revert-823.sql"
@@ -376,7 +403,7 @@ try {
     $textBefore = (Dk exec $db psql -U postgres -d openbrain -tAc $textSql).Trim()
     $o = Dk exec $db sh -c 'psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql 2>&1'
     Save 'slot-823-doubled.log' $o
-    Check (($script:rc -eq 0) -and ($o -match '1 person/item group\(s\) held more than one open flag; 2 extra open flag\(s\) withdrawn \(none deleted\); open flags before 4 after 2')) "the numbers are printed: $((($o -split "`n") | Where-Object { $_ -match 'flag-once' }) -join ' ')"
+    Check (($script:rc -eq 0) -and ($o -match '1 person/item group\(s\) held more than one open flag; 2 extra open flag\(s\) withdrawn \(none deleted\); open flags before 5 after 3')) "the numbers are printed: $((($o -split "`n") | Where-Object { $_ -match 'flag-once' }) -join ' ')"
     $st = (Dk exec $db psql -U postgres -d openbrain -tAc $stateSql).Trim()
     $want = 'd0000000-0000-4000-8000-000000000001:withdrawn:older withdrawn,d0000000-0000-4000-8000-000000000002:open:OLDEST open,d0000000-0000-4000-8000-000000000003:withdrawn:middle,d0000000-0000-4000-8000-000000000004:withdrawn:newest,d0000000-0000-4000-8000-000000000005:open:other person,d0000000-0000-4000-8000-000000000006:open:other item'
     Check ($st -eq $want) "the oldest open stays open, the others are withdrawn, the rest is untouched ($st)"
@@ -405,7 +432,7 @@ try {
     Check (($script:rc -eq 0) -and ($o -match 'ok \| 1 passed \| 0 failed')) 'after the retry window: the same through the normal path'
     Check ((& $chk823) -match 'check: OK') 'the 823 check passes at the end'
   }
-  if (-not $Red) {
+  if (-not $Red -and -not $Mutant) {
     Write-Host '[5c] Dredd over the flag routes (generated/openapi.json against the lab workbench; hooks as the contract run)'
     $dreddTag = "rw-dredd:wt-$short"
     $null = Dk image inspect $dreddTag

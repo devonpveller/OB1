@@ -239,7 +239,7 @@ t("F15: the database holds the rule: the index exists, is unique, partial and va
   assert(/\(owner_sub, item_kind, item_id\) WHERE \(state = 'open'::text\)/.test(ix[0].def), ix[0].def);
   const P = `once-db-${rnd()}`;
   const ins = (state: string) =>
-    sql(`INSERT INTO public.user_flags (owner_sub, actor_sub, item_kind, item_id, reason, from_kind, from_ref, state) VALUES ($1, $1, 'source', $2, 'other', 'source', $2, $3)`, [P, SRC, state]);
+    sql(`INSERT INTO public.user_flags (owner_sub, actor_sub, item_kind, item_id, reason, from_kind, from_ref, state) VALUES ($1, $1, 'source', $2::uuid, 'other', 'source', $2::text, $3)`, [P, SRC, state]);
   await ins("open");
   let refused = "";
   try {
@@ -251,7 +251,7 @@ t("F15: the database holds the rule: the index exists, is unique, partial and va
   await ins("withdrawn");
   await ins("withdrawn");
   // another owner, another kind, another item: not the same key
-  await sql(`INSERT INTO public.user_flags (owner_sub, actor_sub, item_kind, item_id, reason, from_kind, from_ref) VALUES ($1, $1, 'source', $2, 'other', 'source', $2)`, [`${P}-2`, SRC]);
+  await sql(`INSERT INTO public.user_flags (owner_sub, actor_sub, item_kind, item_id, reason, from_kind, from_ref) VALUES ($1, $1, 'source', $2::uuid, 'other', 'source', $2::text)`, [`${P}-2`, SRC]);
   await sql(`INSERT INTO public.user_flags (owner_sub, actor_sub, item_kind, item_id, reason, from_kind, from_ref) VALUES ($1, $1, 'claim', $2, 'other', 'source', $3)`, [P, SRC, SRC]);
 });
 
