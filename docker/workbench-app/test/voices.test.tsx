@@ -301,13 +301,14 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Sam"));
     expect(fake.t.presenters.get(ids.morgan).name).toBe("Morgan");
   });
-  it("with an own prompt the other profile fields are not offered, and the screen says only the prompt is used", async () => {
+  it("with an own prompt the other profile rows stay on screen as the canvas draws them (kept, not used), and the screen says only the prompt is used", async () => {
     await open();
     await pick("Morgan");
     expect(screen.getByTestId("prompt-source").textContent).toBe("Built from the fields above; it updates as you change them.");
     fireEvent.click(screen.getByTestId("prompt-toggle")); // "Edit it directly"
     await waitFor(() => expect(screen.getByLabelText("System prompt, your own")).toBeTruthy());
-    expect(screen.queryByLabelText("Backstory")).toBeNull();
+    expect(screen.getByLabelText("Backstory")).toBeTruthy(); // the canvas keeps the profile rows on screen with an own prompt
+    expect(screen.getByTestId("pick-tone")).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("own-note").textContent).toMatch(/only this text/));
     fireEvent.change(screen.getByLabelText("System prompt, your own"), { target: { value: "You are Morgan. Be brief." } });
     fireEvent.click(screen.getByTestId("save"));

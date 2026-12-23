@@ -33,7 +33,7 @@
 .voices .vprompt { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
 .voices .vprompt-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .voices .vprompt-top .btn { margin-left: auto; }
-.voices .vprompt textarea { font: inherit; font-size: 13px; line-height: 18.85px; color: light-dark(#000, var(--fg)); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 8px 10px; width: 100%; min-height: 104px; box-sizing: border-box; resize: vertical; }
+.voices .f .vprompt textarea { font: inherit; font-size: 13px; line-height: 18.85px; color: light-dark(#000, var(--fg)); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 8px 10px; width: 100%; min-height: 104px; box-sizing: border-box; resize: vertical; }
 .voices .gr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 0; font-size: 13px; min-width: 0; }
 .voices .gr .gr-t { overflow-wrap: anywhere; min-width: 0; }
 .voices .tag { font-family: var(--font-mono); font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
@@ -110,7 +110,6 @@
 .voices input.cb { font-size: 12px; font-weight: 700; color: #fff; }
 .voices .gr .tag { margin: 0; }
 .voices .f-ctl > .btn.sm { align-self: flex-start; }
-.voices .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 8px; padding: 6px 10px; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 
 /* between phone and desktop width the list sits above the form, so the form has the whole width and nothing in it is wider than the screen */
 @media (max-width: 1100px) {
@@ -119,3 +118,14 @@
 @media (min-width: 761px) and (max-width: 1100px) {
   .voices .f { grid-template-columns: minmax(0, 160px) minmax(0, 1fr); } /* the label column is narrower, so a 240 px menu button fits beside it */
 }
+/* just above the two breakpoints the form column is a few pixels short of a 240 px menu button: the label column gives them back */
+@media (min-width: 761px) and (max-width: 830px) {
+  .voices .f { grid-template-columns: minmax(0, 130px) minmax(0, 1fr); }
+}
+@media (min-width: 1101px) and (max-width: 1180px) {
+  .voices .f { grid-template-columns: minmax(0, 190px) minmax(0, 1fr); }
+}
+/* the canvas's footer buttons keep the browser's own line height (the box is 36 px high either way) */
+.voices .vfoot .btn { line-height: normal; }
+/* the canvas's text area sits on a text line (an inline box), so its row is 5 px taller than the box: the same 5 px under the box here */
+.voices .f-ctl > textarea { margin-bottom: 5px; }

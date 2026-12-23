@@ -24,6 +24,23 @@ const sent: { method: string; url: string; body: Record<string, unknown> }[] = [
 let holdGets = false; const heldGets: (() => void)[] = [];
 let fetchHold = false; const held: (() => void)[] = []; const releaseHeld = () => held.splice(0).forEach((f) => f());
 const LONG = "A very long role that goes on and on ".repeat(12).slice(0, 480); // within the server's 500
+// a fetcher whose first presenter PATCH lands at once but is answered late (or never answers), and holds for the reads the test chooses to hold
+const slowPatch = (landed: boolean, ms = 600) => {
+  let first = true;
+  setFetcher(async (u, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
+    if (method === "GET") { const a = fake.handle(method, u, body, who); if (holdGets) await new Promise<void>((r) => heldGets.push(r)); return new Response(JSON.stringify(a.body), { status: a.status }); }
+    if (method !== "GET") { sent.push({ method, url: u, body }); requestLog(); }
+    const isIt = method === "PATCH" && /\/presenters\//.test(u) && first;
+    if (isIt) { first = false; if (!landed) return new Promise<Response>(() => {}); const a = fake.handle(method, u, body, who); return new Promise<Response>((r) => setTimeout(() => r(new Response(JSON.stringify(a.body), { status: a.status })), ms)); }
+    const a = fake.handle(method, u, body, who);
+    return new Response(JSON.stringify(a.body), { status: a.status });
+  });
+};
+const holdReads = () => { holdGets = true; };
+const releaseReads = () => { holdGets = false; heldGets.splice(0).forEach((f) => f()); };
 
 function seed(extra?: (A: string) => void) {
   fake = createFake();
@@ -48,7 +65,7 @@ function stub() {
       if (w === "out") return new Response("{}", { status: 401 });
       return new Response(JSON.stringify(fake.handle("GET", u, undefined, w ?? who).body), { status: 200 });
     }
-    if (method === "GET" && holdGets) await new Promise<void>((r) => heldGets.push(r));
+    if (method === "GET") { const a = fake.handle(method, u, body, who); if (holdGets) await new Promise<void>((r) => heldGets.push(r)); return new Response(JSON.stringify(a.body), { status: a.status }); }
     if (method !== "GET") { sent.push({ method, url: u, body }); hooks.before?.(method, u); }
     if (method !== "GET" && fetchHold) await new Promise<void>((r) => held.push(r));
     const a = fake.handle(method, u, body, who);
@@ -886,19 +903,6 @@ describe("round 4: the shared styles reach their elements, the search finds what
     fireEvent.click(within(screen.getByTestId("choice-panel")).getByText("Costs")); // the person chose the row
     expect(screen.getAllByTestId("focus-chip").map((c) => c.querySelector(".chip-t")!.textContent)).toEqual(["Cost", "Costs"]);
   });
-  const slowPatch = (landed: boolean, ms = 600) => {
-    let first = true;
-    setFetcher(async (u, init) => {
-      const method = (init?.method ?? "GET").toUpperCase();
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-      if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
-      if (method !== "GET") { sent.push({ method, url: u, body }); requestLog(); }
-      const isIt = method === "PATCH" && /\/presenters\//.test(u) && first;
-      if (isIt) { first = false; if (!landed) return new Promise<Response>(() => {}); const a = fake.handle(method, u, body, who); return new Promise<Response>((r) => setTimeout(() => r(new Response(JSON.stringify(a.body), { status: a.status })), ms)); }
-      const a = fake.handle(method, u, body, who);
-      return new Response(JSON.stringify(a.body), { status: a.status });
-    });
-  };
   it("a timed-out save of a presenter with a SHARED voice link does not delete the link the write names; a retry reuses it; nothing is lost", async () => {
     const was = { ...GUARD_MS }; GUARD_MS.write = 150;
     try {
@@ -926,10 +930,15 @@ describe("round 4: the shared styles reach their elements, the search finds what
       await pick("Solo");
       segPick("Tone", "Sharp"); choose("Voice", "Emma");
       slowPatch(true);
+      // The lists are read again the moment the save is given up on. That read used to finish before this test looked at the sentence, so the sentence it
+      // checked was sometimes already the next one (a race on time, which only showed under load). Now the read is held until the test has seen the sentence
+      // of THIS moment, and the test then waits for the next sentence by its own event (the read arriving), never for a number of milliseconds.
+      holdReads();
       fireEvent.click(screen.getByTestId("save"));
       await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
       expect(screen.getByTestId("draft-note").textContent).toMatch(/the voice may or may not have been saved/);
-      await new Promise((r) => setTimeout(r, 800)); // the late answer lands and the lists are read again
+      releaseReads();
+      await waitFor(() => expect(screen.getByTestId("draft-note").textContent).toMatch(/One change not saved yet \(the voice\)/)); // a read that started after the timeout: the tone landed, the voice is still to be written
       expect(menuBtn("Voice").textContent).toContain("Emma"); // not back to the old voice
       expect(segOn("Tone")).toEqual(["Sharp"]);
       await waitFor(() => expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false)); // the voice is still to be written
@@ -967,9 +976,10 @@ describe("round 4: the shared styles reach their elements, the search finds what
       fireEvent.change(screen.getByLabelText(field, { selector: "textarea" }), { target: { value: "typed during the save" } });
       await waitFor(() => expect(held.length).toBe(1));
       fetchHold = false; releaseHeld();
-      await screen.findByTestId("saved");
+      await waitFor(() => expect(screen.getByTestId("save").textContent).toBe("Save")); // the answer came
       await waitFor(() => expect((screen.getByLabelText(field, { selector: "textarea" }) as HTMLTextAreaElement).value).toBe("typed during the save"));
       expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false); // it is an unsaved edit
+      expect(screen.queryByTestId("saved")).toBeNull(); // so "Saved" is not said
     }
   });
   it("a retry of a new presenter after the voice was CHANGED makes a link with the new voice (never reuses the old one)", async () => {
@@ -1016,21 +1026,6 @@ describe("round 4: the shared styles reach their elements, the search finds what
 
 
 describe("round 5: the per-field draft on the screen", () => {
-  const slowPatch = (landed: boolean, ms = 600) => {
-    let first = true;
-    setFetcher(async (u, init) => {
-      const method = (init?.method ?? "GET").toUpperCase();
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-      if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
-      if (method !== "GET") { sent.push({ method, url: u, body }); requestLog(); }
-      const isIt = method === "PATCH" && /\/presenters\//.test(u) && first;
-      if (isIt) { first = false; if (!landed) return new Promise<Response>(() => {}); const a = fake.handle(method, u, body, who); return new Promise<Response>((r) => setTimeout(() => r(new Response(JSON.stringify(a.body), { status: a.status })), ms)); }
-      const a = fake.handle(method, u, body, who);
-      return new Response(JSON.stringify(a.body), { status: a.status });
-    });
-  };
-  const holdReads = () => { holdGets = true; };
-  const releaseReads = () => { holdGets = false; heldGets.splice(0).forEach((f) => f()); };
   const tone = () => (screen.getByTestId("save") as HTMLButtonElement);
   it("E1: a saved Tone is not turned back when the person types before the lists are read again", async () => {
     seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, {}) }); }); stub();
@@ -1060,35 +1055,6 @@ describe("round 5: the per-field draft on the screen", () => {
     await screen.findByTestId("saved");
     expect(bodies()).toEqual([{ tone: "Sharp" }]);
   });
-  it("a field changed here and elsewhere is flagged beside the field and held back until the person chooses; both choices work", async () => {
-    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", backstory: "old story", voice_id: fake.seed.voice(A, {}), last_episode_notes: "a note", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }); }); stub();
-    await open(); await pick("Solo");
-    fireEvent.change(screen.getByLabelText("Backstory"), { target: { value: "my story" } });
-    fake.t.presenters.get(ids.p).backstory = "their story";
-    fireEvent.click(screen.getByTestId("last-episode-clear"));
-    const note = await screen.findByTestId("conflict-backstory");
-    expect(note.textContent).toMatch(/Changed on another device to .their story./);
-    expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("my story");
-    await waitFor(() => expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true)); // nothing else to save: the conflicted field is held back
-    clearRequestLog(); sent.length = 0;
-    fireEvent.click(screen.getByTestId("keep-mine-backstory"));
-    expect(screen.queryByTestId("conflict-backstory")).toBeNull();
-    fireEvent.click(screen.getByTestId("save"));
-    await screen.findByTestId("saved");
-    expect(bodies()).toEqual([{ backstory: "my story" }]);
-  });
-  it("Use theirs puts the other device's text in and sends nothing", async () => {
-    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", backstory: "old story", voice_id: fake.seed.voice(A, {}), last_episode_notes: "a note", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }); }); stub();
-    await open(); await pick("Solo");
-    fireEvent.change(screen.getByLabelText("Backstory"), { target: { value: "my story" } });
-    fake.t.presenters.get(ids.p).backstory = "their story";
-    fireEvent.click(screen.getByTestId("last-episode-clear"));
-    await screen.findByTestId("conflict-backstory");
-    fireEvent.click(screen.getByTestId("use-theirs-backstory"));
-    expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("their story");
-    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
-    expect(sent.filter((x) => x.method === "PATCH" && Object.keys(x.body).includes("backstory"))).toEqual([]);
-  });
   it("E6: text typed while a NEW presenter is being created is still there in its own editor, and only it is saved next", async () => {
     seed(); stub();
     await open(0);
@@ -1099,7 +1065,6 @@ describe("round 5: the per-field draft on the screen", () => {
     await waitFor(() => expect(held.length).toBe(1)); // the create is out
     fireEvent.change(screen.getByLabelText("Personality"), { target: { value: "typed during the create" } });
     fetchHold = false; releaseHeld();
-    await screen.findByTestId("saved");
     await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Brand new"));
     await waitFor(() => expect((screen.getByLabelText("Personality") as HTMLTextAreaElement).value).toBe("typed during the create"));
     clearRequestLog(); sent.length = 0;
@@ -1229,6 +1194,258 @@ describe("round 5: the per-field draft on the screen", () => {
     expect((screen.getByTestId("choice-filter") as HTMLInputElement).value).toBe("にほ");
     fireEvent.keyDown(screen.getByTestId("choice-panel"), { key: "Escape" });
     expect(screen.queryByTestId("choice-panel")).toBeNull();
+  });
+});
+
+describe("round 6: one model, no conflict handling (an act of the person is an edit; their Save wins)", () => {
+  const savedWord = () => screen.queryByTestId("saved");
+  const answered = () => waitFor(() => expect(screen.getByTestId("save").textContent).toBe("Save")); // the save that was out has been answered
+  const noConflictUi = () => { expect(document.body.textContent).not.toMatch(/Keep mine|Use theirs|another device/); };
+  const holdSave = async () => { fetchHold = true; fireEvent.click(screen.getByTestId("save")); await waitFor(() => expect(held.length).toBe(1)); };
+  const releaseSave = () => { fetchHold = false; releaseHeld(); };
+  const note = () => screen.queryByTestId("draft-note")?.textContent ?? "";
+  const NOTE = { last_episode_notes: "a note", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }; // a presenter with this has a button that makes the lists be read again
+
+  it("F1 presenter, a choice: Calm, Sharp saved, Calm put back while the save is out: the screen keeps Calm, says it is not saved, and Save sends Calm", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", tone: "Calm", voice_id: fake.seed.voice(A, {}) }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Tone", "Sharp");
+    await holdSave();
+    segPick("Tone", "Calm"); // back to what the server row still holds
+    releaseSave(); await answered();
+    expect(segOn("Tone")).toEqual(["Calm"]);
+    expect(savedWord()).toBeNull();
+    expect(note()).toMatch(/One change not saved yet \(the tone\)/);
+    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false);
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies()).toEqual([{ tone: "Calm" }]));
+    await waitFor(() => expect(fake.t.presenters.get(ids.p).tone).toBe("Calm"));
+    await screen.findByTestId("saved");
+  });
+  it("F1 presenter, words: added to the backstory, saved, and taken out again while the save is out", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", backstory: "one", voice_id: fake.seed.voice(A, {}) }); }); stub();
+    await open(); await pick("Solo");
+    type("Backstory", "one two");
+    await holdSave();
+    type("Backstory", "one");
+    releaseSave(); await answered();
+    expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("one");
+    expect(savedWord()).toBeNull();
+    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false);
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies()).toEqual([{ backstory: "one" }]));
+    await waitFor(() => expect(fake.t.presenters.get(ids.p).backstory).toBe("one"));
+  });
+  it("F1 team description and format segments: the same", async () => {
+    seed((A) => { const p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, {}) }); ids.t = fake.seed.team(A, { name: "Crew", description: "d0", members: [p], user_seat: 0 }); ids.f = fake.seed.format(A, { name: "Fmt", team_id: ids.t, segments: 3 }); }); stub();
+    await open();
+    await tab("teams"); await pick("Crew");
+    type("Description", "d1");
+    await holdSave();
+    type("Description", "d0");
+    releaseSave(); await answered();
+    expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("d0");
+    expect(savedWord()).toBeNull();
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies()).toEqual([{ description: "d0" }]));
+    await screen.findByTestId("saved");
+    await tab("formats"); await pick("Fmt");
+    choose("Segments", segmentsWord("5"));
+    await holdSave();
+    choose("Segments", segmentsWord("3"));
+    releaseSave(); await answered();
+    expect(menuBtn("Segments").textContent).toContain(segmentsWord("3"));
+    expect(savedWord()).toBeNull();
+    sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies()).toEqual([{ segments: 3 }]));
+    expect(fake.t.formats.get(ids.f).segments).toBe(3);
+  });
+  it("F2: another device puts a saved value back: every later read shows it, Save is off, nothing is written back, and nothing is said about another device", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", tone: "Calm", voice_id: fake.seed.voice(A, {}), ...NOTE }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Tone", "Sharp");
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    fake.t.presenters.get(ids.p).tone = "Calm"; // the other device puts it back
+    fireEvent.click(screen.getByTestId("last-episode-clear")); // a read
+    await waitFor(() => expect(segOn("Tone")).toEqual(["Calm"]));
+    type("Name", "Solo too"); // and another one later: a save reads the lists again
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies().slice(-1)).toEqual([{ name: "Solo too" }]); // not the tone
+    expect(segOn("Tone")).toEqual(["Calm"]);
+    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
+    noConflictUi();
+    segPick("Tone", "Lively");
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies()).toEqual([{ tone: "Lively" }]));
+  });
+  it("a field the person has edited is the person's: another device's change to it is not shown over it, not announced, and Save writes the person's value", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", backstory: "old story", voice_id: fake.seed.voice(A, {}), ...NOTE }); }); stub();
+    await open(); await pick("Solo");
+    type("Backstory", "my story");
+    fake.t.presenters.get(ids.p).backstory = "their story";
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await waitFor(() => expect(screen.getByTestId("last-episode-empty")).toBeTruthy()); // the lists were read again
+    expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("my story");
+    noConflictUi();
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ backstory: "my story" }]);
+  });
+  it("F3: changing only the voice sends only the voice: a speed changed on another device is not put back", async () => {
+    seed((A) => { ids.v = fake.seed.voice(A, { voice: "bm_george", speed: 1 }); ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: ids.v, ...NOTE }); }); stub();
+    await open(); await pick("Solo");
+    choose("Voice", "Emma");
+    fake.t.voices.get(ids.v).speed = 0.8; // the other device
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await waitFor(() => expect(screen.getByTestId("last-episode-empty")).toBeTruthy());
+    await waitFor(() => expect(segOn("Speed")).toEqual(["0.8×"]));
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    const voiceWrite = sent.find((x) => x.method === "PATCH" && /\/voices\//.test(x.url));
+    expect(voiceWrite!.body).toEqual({ voice: "bf_emma" });
+    expect(fake.t.voices.get(ids.v)).toMatchObject({ voice: "bf_emma", speed: 0.8 });
+  });
+  it("F4: an own system prompt changed here and elsewhere is saved: Save is on and writes the person's text; the profile rows stay on screen", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, {}), ...NOTE }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Tone", "Sharp");
+    fireEvent.click(screen.getByTestId("prompt-toggle"));
+    fireEvent.change(screen.getByLabelText("System prompt, your own"), { target: { value: "my prompt" } });
+    fake.t.presenters.get(ids.p).system_prompt = "their prompt";
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await waitFor(() => expect(screen.getByTestId("last-episode-empty")).toBeTruthy());
+    expect(screen.getByTestId("pick-tone")).toBeTruthy(); // the rows are not hidden
+    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false);
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ tone: "Sharp", system_prompt_mode: "own", system_prompt: "my prompt" }]); // everything the person did, nothing left out of a "Saved"
+  });
+  it("F5: a read that shows what was just saved, arriving before the save's answer, is not 'another device': the newer choice is kept and sent", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", tone: "Calm", voice_id: fake.seed.voice(A, {}), ...NOTE }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Tone", "Sharp");
+    slowPatch(true, 700); // lands at once, answered 700 ms later
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(fake.t.presenters.get(ids.p).tone).toBe("Sharp"));
+    segPick("Tone", "Lively"); // before the answer
+    fireEvent.click(screen.getByTestId("last-episode-clear")); // a read that started after the write landed: it shows Sharp
+    await waitFor(() => expect(screen.getByTestId("last-episode-empty")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("save").textContent).toBe("Save")); // the answer
+    expect(segOn("Tone")).toEqual(["Lively"]);
+    noConflictUi();
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies()).toEqual([{ tone: "Lively" }]));
+  });
+  it("a read that started BEFORE the answer was confirmed is dropped when it arrives (a request counter, not a comparison of values)", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", tone: "Calm", voice_id: fake.seed.voice(A, {}), ...NOTE }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Tone", "Sharp");
+    holdReads();
+    fireEvent.click(screen.getByTestId("last-episode-clear")); // a read starts now: it holds what the server holds now (Calm)
+    await waitFor(() => expect(heldGets.length).toBeGreaterThan(0));
+    const first = heldGets.splice(0);
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(fake.t.presenters.get(ids.p).tone).toBe("Sharp"));
+    await waitFor(() => expect(screen.getByTestId("saved")).toBeTruthy());
+    first.forEach((f) => f()); // the old read arrives after the confirmation
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(segOn("Tone")).toEqual(["Sharp"]);
+    expect(note()).toBe("");
+    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
+    releaseReads();
+  });
+  it("F8: on the format that is your default the button says what it does: the sentence under Save, and pressing it is an unsaved change", async () => {
+    seed((A) => { const p = fake.seed.presenter(A, { name: "P", voice_id: fake.seed.voice(A, {}) }); const t = fake.seed.team(A, { name: "Crew", members: [p], user_seat: 0 }); ids.f1 = fake.seed.format(A, { name: "First", team_id: t, is_default: true }); ids.f2 = fake.seed.format(A, { name: "Second", team_id: t }); }); stub();
+    await open(); await tab("formats");
+    await pick("First");
+    expect(screen.getByTestId("make-default").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("save-hint").textContent).toBe("This is your default format. The button turns that off.");
+    fireEvent.click(screen.getByTestId("make-default"));
+    expect(screen.queryByTestId("save-hint")).toBeNull();
+    expect(note()).toMatch(/One change not saved yet \(the default\)/);
+    await pick("Second");
+    expect(screen.queryByTestId("save-hint")).toBeNull();
+  });
+  it("survivors: text typed while a NEW team or a NEW format is created follows it to its own editor, and only it is saved next", async () => {
+    seed((A) => { fake.seed.presenter(A, { name: "Alex", voice_id: fake.seed.voice(A, {}) }); }); stub();
+    await open();
+    await tab("teams");
+    fireEvent.click(screen.getByTestId("new"));
+    type("Name", "Brand team");
+    fireEvent.click(screen.getByRole("button", { name: "Add Alex" }));
+    await holdSave();
+    type("Description", "typed during the team create");
+    releaseSave();
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Brand team"));
+    await waitFor(() => expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("typed during the team create"));
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies()).toEqual([{ description: "typed during the team create" }]));
+    await tab("formats");
+    fireEvent.click(screen.getByTestId("new"));
+    type("Name", "Brand format");
+    choose("Team", "Brand team");
+    await holdSave();
+    fireEvent.change(screen.getByLabelText("Briefing", { selector: "textarea" }), { target: { value: "typed during the format create" } });
+    releaseSave();
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Brand format"));
+    await waitFor(() => expect((screen.getByLabelText("Briefing", { selector: "textarea" }) as HTMLTextAreaElement).value).toBe("typed during the format create"));
+    sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies()).toEqual([{ briefing: "typed during the format create" }]));
+  });
+  it("survivors: the origin line says 'Made by you' only for a row made here; an Open Notebook capture says so; any other origin says nothing", async () => {
+    seed((A) => {
+      const v = fake.seed.voice(A, {});
+      ids.mine = fake.seed.presenter(A, { name: "Mine", voice_id: v, origin: "operator" });
+      ids.cap = fake.seed.presenter(A, { name: "Captured", voice_id: v, origin: "on-capture" });
+      ids.copy = fake.seed.presenter(A, { name: "Copied", voice_id: v, origin: "copy" });
+      ids.t = fake.seed.team(A, { name: "Crew", members: [ids.mine], user_seat: 0 });
+      ids.tc = fake.seed.team(A, { name: "CapCrew", members: [ids.mine], user_seat: 0, origin: "on-capture" });
+      fake.seed.format(A, { name: "Fmt", team_id: ids.t });
+      fake.seed.format(A, { name: "CopyFmt", team_id: ids.t, origin: "copy" });
+    }); stub();
+    await open(3);
+    await pick("Mine"); expect(screen.getByTestId("origin").textContent).toBe("Made by you");
+    await pick("Captured"); expect(screen.getByTestId("origin").textContent).toBe("From an Open Notebook capture");
+    await pick("Copied"); expect(screen.queryByTestId("origin")).toBeNull();
+    await tab("teams");
+    await pick("Crew"); expect(screen.getByTestId("origin").textContent).toBe("Made by you");
+    await pick("CapCrew"); expect(screen.getByTestId("origin").textContent).toBe("From an Open Notebook capture");
+    await tab("formats");
+    await pick("Fmt"); expect(screen.getByTestId("origin").textContent).toBe("Made by you");
+    await pick("CopyFmt"); expect(screen.queryByTestId("origin")).toBeNull();
+  });
+  it("survivors: an open menu is placed again when the window is resized (it moves left by the overflow, and back when there is room)", () => {
+    let vw = 600;
+    Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => vw });
+    const cs = vi.spyOn(window, "getComputedStyle").mockImplementation(() => ({ position: "absolute" }) as unknown as CSSStyleDeclaration);
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const left = 400;
+      const w = this.getAttribute("data-testid") === "choice-panel" ? 300 : 40;
+      return { left, right: left + w, top: 0, bottom: 10, width: w, height: 10, x: left, y: 0, toJSON() {} } as DOMRect;
+    });
+    try {
+      render(<ChoiceMenu label="Pick" value="" choices={[{ v: "a", text: "A" }]} onPick={() => {}} testId="m" />);
+      fireEvent.click(screen.getByTestId("m"));
+      const panel = screen.getByTestId("choice-panel");
+      expect(panel.style.marginLeft).toBe("-108px"); // right edge 700, the window ends at 600 - 8 = 592
+      vw = 900; window.dispatchEvent(new Event("resize"));
+      expect(panel.style.marginLeft).toBe(""); // room again
+      vw = 650; window.dispatchEvent(new Event("resize"));
+      expect(panel.style.marginLeft).toBe("-58px");
+    } finally { cs.mockRestore(); rect.mockRestore(); delete (document.documentElement as unknown as Record<string, unknown>).clientWidth; }
   });
 });
 

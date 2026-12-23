@@ -21,7 +21,7 @@
 .cc .menu-q { width: 100%; box-sizing: border-box; margin: 0 0 4px; font: inherit; font-size: 13px; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 8px; }
 .cc .menu-none { padding: 6px 8px; margin: 0; }
 .cc .mh { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); padding: 8px 8px 4px; }
-.cc .mi { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; text-align: left; padding: 7px 8px; border-radius: 5px; cursor: pointer; box-sizing: border-box; min-width: 0; }
+.cc .mi { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: light-dark(#000, var(--fg)); font: inherit; font-size: 13px; text-align: left; padding: 7px 8px; border-radius: 5px; cursor: pointer; box-sizing: border-box; min-width: 0; }
 .cc .mi:hover { background: var(--sunken); }
 .cc .mi.mion { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
 .cc .mi .mi-t { min-width: 0; overflow-wrap: anywhere; }

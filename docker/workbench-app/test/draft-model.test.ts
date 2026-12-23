@@ -1,190 +1,311 @@
-// The edit model (src/screens/voices/draft-model.ts) against a simulated server: random sequences of edit, revert, save (confirmed, refused, timed out
-// and landed, timed out and not landed, landing late), the answer arriving after other steps, re-reads (the newest row or an older one that was
-// read earlier), a change made on another device, and switching to another item / another person. After EVERY step:
-//   1. no value the person did not choose is ever sent, and what is sent for a field is the person's latest choice for it;
-//   2. no confirmed value goes back (an older row arriving later does not undo it; the form's base never shows the value before a confirmed write);
-//   3. no edit disappears without a reason in the log (landed, theirs, or the person's own revert / switch);
-//   4. shown = what the person chose for every field in mine, the newest server row for every other field;
-//   5. Save's state and the sentence about what is open are one function of the state and agree with each other and with it.
-import { describe, it, expect } from "vitest";
-import { begin, confirm, edit, failed, make, note, reread, resolve, same, sendable, shown, status, unknownOutcome, type Form, type Vals } from "../src/screens/voices/draft-model";
+// The edit model of the Cast and voices forms (src/screens/voices/draft-model.ts), tested against an ORACLE that shares none of its code: what the
+// person last did to each field, what the server holds, and the order things reached the form. A generated walk throws the acts of one person, a
+// second device, late and out-of-order reads, lost answers, refusals and answers that come before a read, at the model, and checks after EVERY step:
+//   P1  no act of the person is lost: a field the person acted on and has not yet seen answered shows their last act
+//   P2  a field the person has not acted on shows the newest row that reached the form (newest by the stamp it was taken with)
+//   P3  an untouched field is never sent, and what is sent is the person's last act
+//   P4  Save is on exactly when no save is out and a field of the person's differs from the row the form knows
+//   P5  "nothing left unsaved" is said only when it is true: the server holds the person's act (unless something unseen can explain it)
+// and at the end, after everything is delivered and one more fresh read, the form shows what the server holds, and a field still touched holds the
+// person's last act on the server.
+import { describe, expect, it } from "vitest";
+import { begin, confirm, edit, editsOf, failed, make, note, read, sendable, shown, status, unknownOutcome, type Form, type Vals } from "../src/screens/voices/draft-model";
 
-const FIELDS = ["a", "b", "c", "d"];
-function rng(seed: number) { let t = seed >>> 0; return () => { t += 0x6d2b79f5; let x = Math.imul(t ^ (t >>> 15), 1 | t); x ^= x + Math.imul(x ^ (x >>> 7), 61 | x); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; }
+const FIELDS = ["x", "y", "z"];
+const VALUES = ["A", "B", "C", "D"];
 
-type Answer = { mode: "confirm" | "fail" | "timeout"; fields: string[]; row: Vals; idx: number };
+// the walk checks millions of facts: a plain comparison that builds its message only when it fails (expect() with an eager message is far too slow)
+const eq = (got: unknown, want: unknown, msg: () => string) => { if (got !== want) throw new Error(`${msg()}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`); };
 
-function run(seed: number, steps: number) {
-  const R = rng(seed);
-  const pick = <T,>(xs: T[]) => xs[Math.floor(R() * xs.length)];
-  let n = 0;
-  let server: Vals = Object.fromEntries(FIELDS.map((k) => [k, "s0"]));
-  const history: Vals[] = [{ ...server }];
-  const setServer = (patch: Vals) => { server = { ...server, ...patch }; history.push({ ...server }); };
-  let f: Form = make(server);
-  let lastChoice: Record<string, string> = {};
-  let unresolved = new Set<string>();
-  let answer: Answer | null = null;
-  let late: Vals | null = null;
-  let delivered = 0;
-  const reads: number[] = [];
-  const after: Record<string, { old: unknown; neu: unknown }> = {}; // confirmed writes whose old value must never come back while the server still holds the new one
-  let logSeen = 0;
-  const trace: string[] = [];
-  const fail = (m: string) => { throw new Error(`seed ${seed}: ${m}\n  trace: ${trace.slice(-12).join(" > ")}\n  echo ${JSON.stringify(f.echo)} base ${JSON.stringify(f.base)} server ${JSON.stringify(server)} after ${JSON.stringify(after)}`); };
+// a small deterministic random source
+function rng(seed: number) { let s = seed >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
 
-  const check = () => {
-    // 3: what the log says happened to the person's edits
-    for (const e of f.log.slice(logSeen)) {
-      if (e.kind === "landed") { if (!history.some((h) => same(h[e.k], e.value))) fail(`landed ${e.k}=${String(e.value)} but the server never held it`); if (e.value === lastChoice[e.k]) unresolved.delete(e.k); }
-      if (e.kind === "theirs") unresolved.delete(e.k);
+type W = { id: number; body: Vals; applyAt: number; applied: boolean; ansSnap: Vals | null; state: "out" | "answered" | "timedout" | "refused"; acts: Record<string, number> };
+type Rd = { stamp: number; row: Vals | null; copyAt: number; arrived: boolean };
+
+class World {
+  truth: Vals = { x: "A", y: "A", z: "A" };
+  form: Form;
+  clock = 0;        // one clock for the harness: every event takes the next tick
+  stampN = 0;       // the counter the screen shares (reads take theirs when they start, a confirmed write when it is confirmed)
+  writes: W[] = [];
+  reads: Rd[] = [];
+  // the oracle
+  act: Record<string, { value: string; n: number; at: number }> = {};
+  touched: Record<string, boolean> = {};
+  actN = 0;
+  best = { stamp: 0, row: { x: "A", y: "A", z: "A" } as Vals, copyAt: 0 };
+  lastOther: Record<string, number> = {};
+  reordered: Record<string, boolean> = {};
+  lastApplyAct: Record<string, number> = {};
+  trail: string[] = [];
+  constructor() { this.form = make({ ...this.truth }, 0); }
+
+  tick() { return ++this.clock; }
+  log(s: string) { this.trail.push(s); }
+  deliver(stamp: number, row: Vals, copyAt: number) { if (stamp >= this.best.stamp) this.best = { stamp, row: { ...row }, copyAt }; }
+
+  // --- events -----------------------------------------------------------------------------------------------------------
+  person(k: string, v: string) {
+    this.log(`person sets ${k}=${v}`);
+    this.form = edit(this.form, { [k]: v });
+    this.act[k] = { value: v, n: ++this.actN, at: this.tick() };
+    this.touched[k] = true;
+  }
+  save() {
+    const r = begin(this.form);
+    const outstanding = this.writes.some((w) => w.state === "out");
+    if (outstanding) { expect(r, "Save while a save is out").toBeNull(); return; }
+    if (!r) { expect(this.expectedCanSave(), "begin refused but Save was on").toBe(false); return; }
+    expect(this.expectedCanSave(), "begin sent but Save was off").toBe(true);
+    // P3: only acts are sent, and the last act
+    for (const k of Object.keys(r.send)) {
+      expect(this.touched[k], `P3 ${k} was sent but the person had not acted on it (or it was settled)`).toBe(true);
+      expect(r.send[k], `P3 ${k} sent a value that is not the person's last act`).toBe(this.act[k].value);
     }
-    logSeen = f.log.length;
-    for (const k of unresolved) if (!(k in f.mine)) fail(`the edit of ${k} (${lastChoice[k]}) disappeared without a reason`);
-    // 4
-    const sh = shown(f);
+    this.form = r.form;
+    const acts: Record<string, number> = {};
+    for (const k of Object.keys(r.send)) acts[k] = this.act[k].n;
+    this.writes.push({ id: this.writes.length, body: { ...r.send }, applyAt: 0, applied: false, ansSnap: null, state: "out", acts });
+    this.log(`Save sends ${JSON.stringify(r.send)}`);
+  }
+  apply(w: W) {
+    if (w.applied) return;
+    w.applied = true;
+    for (const k of Object.keys(w.body)) {
+      if ((this.lastApplyAct[k] ?? 0) > w.acts[k]) this.reordered[k] = true; // an older write lands after a newer one: no form can see that
+      this.lastApplyAct[k] = Math.max(this.lastApplyAct[k] ?? 0, w.acts[k]);
+      this.truth[k] = w.body[k];
+    }
+    w.ansSnap = { ...this.truth };
+    w.applyAt = this.tick();
+    for (const k of Object.keys(w.body)) this.lastOther[k] = w.applyAt; // a write that lands is a server change the form may not have seen (a late one most of all)
+    this.log(`write ${w.id} lands on the server`);
+  }
+  answer(w: W) {
+    if (!w.applied || w.state !== "out") return; // a late answer of a write the screen gave up on is dropped
+    w.state = "answered";
+    const stamp = ++this.stampN;
+    this.form = confirm(this.form, Object.keys(w.body), w.ansSnap!, stamp);
+    this.deliver(stamp, w.ansSnap!, w.applyAt);
+    for (const k of Object.keys(w.body)) if (this.act[k].n === w.acts[k]) this.touched[k] = false;
+    this.tick();
+    this.log(`answer of write ${w.id}`);
+  }
+  refuse(w: W) {
+    if (w.applied || w.state !== "out") return;
+    w.state = "refused";
+    this.form = failed(this.form);
+    this.tick();
+    this.log(`write ${w.id} refused`);
+  }
+  timeout(w: W) {
+    if (w.state !== "out") return;
+    w.state = "timedout";
+    this.form = unknownOutcome(this.form, ++this.stampN);
+    this.tick();
+    this.log(`write ${w.id} gets no answer in time`);
+  }
+  startRead() { const r: Rd = { stamp: ++this.stampN, row: null, copyAt: 0, arrived: false }; this.reads.push(r); this.tick(); this.log(`read ${r.stamp} starts`); }
+  copyRead(r: Rd) { if (r.row) return; r.row = { ...this.truth }; r.copyAt = this.tick(); this.log(`read ${r.stamp} copies ${JSON.stringify(r.row)}`); }
+  arriveRead(r: Rd) {
+    if (!r.row || r.arrived) return;
+    r.arrived = true;
+    this.form = read(this.form, r.row, r.stamp);
+    this.deliver(r.stamp, r.row, r.copyAt);
+    this.tick();
+    this.log(`read ${r.stamp} arrives`);
+  }
+  other(k: string, v: string) { this.truth[k] = v; this.lastOther[k] = this.tick(); this.log(`OTHER DEVICE sets ${k}=${v}`); }
+
+  // --- the oracle's expectations ----------------------------------------------------------------------------------------
+  expectedCanSave(): boolean {
+    if (this.writes.some((w) => w.state === "out")) return false;
+    return FIELDS.some((k) => this.touched[k] && this.act[k].value !== this.best.row[k]);
+  }
+  check(where: string) {
+    const s = shown(this.form);
+    const why = () => `${where}\n  ${this.trail.slice(-14).join("\n  ")}\n  truth ${JSON.stringify(this.truth)} best ${JSON.stringify(this.best.row)} shown ${JSON.stringify(s)} acts ${JSON.stringify(this.act)} touched ${JSON.stringify(this.touched)}`;
     for (const k of FIELDS) {
-      if (k in f.mine) { if (sh[k] !== lastChoice[k]) fail(`shown ${k}=${String(sh[k])} is not the person's choice ${lastChoice[k]}`); if (same(f.mine[k], f.base[k])) fail(`${k} is in mine with the server's own value`); }
-      else if (!same(sh[k], f.base[k])) fail(`${k} is not mine and not the base`);
+      if (this.touched[k]) eq(s[k], this.act[k].value, () => "P1 an act of the person is lost: " + why());
+      else eq(s[k], this.best.row[k], () => "P2 an untouched field does not follow the newest row: " + why());
     }
-    // 2
-    for (const [k, e] of Object.entries(f.echo)) if (!same(f.base[k], e.neu)) fail(`the confirmed value of ${k} went back: base ${String(f.base[k])}, confirmed ${String(e.neu)}`);
-    for (const [k, e] of Object.entries(after)) if (!same(e.old, e.neu) && same(f.base[k], e.old) && same(server[k], e.neu)) fail(`the value before a confirmed write came back for ${k}: base ${String(f.base[k])} while the server holds ${String(e.neu)}`);
-    // 5
-    const s = status(f), nt = note(f);
-    if (s.canSave !== (Object.keys(sendable(f)).length > 0 && f.sent === null)) fail("Save's state is not a function of the state");
-    if (s.saving !== (f.sent !== null)) fail("saving disagrees with sent");
-    if ((nt.includes("may or may not")) !== (s.unknown.length > 0)) fail(`the unknown sentence and the unknown set disagree: "${nt}"`);
-    if ((nt.includes("not saved yet")) !== (s.unsaved.length > 0 && !s.saving && s.unknown.length === 0)) fail(`the unsaved sentence and the unsaved set disagree: "${nt}" / ${JSON.stringify(s)}`);
-    if (nt === "" && (s.unknown.length || (s.unsaved.length && !s.saving))) fail("an open edit with nothing said");
-    for (const k of s.unknown) if (!(k in f.mine) && !(f.sent && k in f.sent)) fail(`${k} is unknown but not mine`);
-  };
-
-  for (let i = 0; i < steps; i++) {
-    const op = R();
-    if (op < 0.24) { // edit
-      const k = pick(FIELDS); const v = `p${n++}`;
-      f = edit(f, { [k]: v }); lastChoice[k] = v; unresolved.add(k); trace.push(`edit ${k}=${v}`);
-    } else if (op < 0.29) { // the person types the server's own value back
-      const k = pick(FIELDS); f = edit(f, { [k]: f.base[k] }); unresolved.delete(k); delete lastChoice[k]; trace.push(`revert ${k}`);
-    } else if (op < 0.47) { // save
-      const r = begin(f); if (!r) { trace.push("save (nothing)"); check(); continue; }
-      for (const [k, v] of Object.entries(r.send)) {
-        if (typeof v !== "string" || !/^p\d+$/.test(v)) fail(`sent ${k}=${String(v)}, which the person never chose`);
-        if (v !== lastChoice[k]) fail(`sent ${k}=${v} but the person's latest choice is ${lastChoice[k]}`);
-        if (k in f.conflicts) fail(`sent ${k} while it is in conflict`);
+    const st = status(this.form);
+    eq(st.canSave, this.expectedCanSave(), () => "P4 Save: " + why());
+    eq(st.saving, this.writes.some((w) => w.state === "out"), () => "saving: " + why());
+    // the sentence and Save come from one state
+    if (st.canSave) eq(note(this.form) !== "", true, () => "Save is on but nothing is said: " + why());
+    // P5: nothing is said to be unsaved and nothing is out: the server must hold what the person did, unless something unseen explains it
+    if (st.unsaved.length === 0 && !st.saving && st.unknown.length === 0 && !this.writes.some((w) => !w.applied && w.state !== "refused")) {
+      for (const k of FIELDS) {
+        if (!this.touched[k] || this.reordered[k]) continue;
+        if ((this.lastOther[k] ?? 0) > this.best.copyAt) continue; // another device wrote after the row the form knows was taken
+        eq(this.truth[k], this.act[k].value, () => "P5 nothing is left unsaved but the server does not hold the act: " + why());
       }
-      f = r.form;
-      const mode = pick(["confirm", "confirm", "fail", "landed", "notlanded", "late"]);
-      const fields = Object.keys(r.send);
-      if (mode === "confirm" || mode === "landed") setServer(r.send);
-      for (const k of Object.keys(r.send)) delete after[k];
-      if (mode === "late") late = r.send;
-      answer = { mode: mode === "confirm" ? "confirm" : mode === "fail" ? "fail" : "timeout", fields, row: { ...server }, idx: history.length - 1 };
-      trace.push(`save ${fields.join("")} ${mode}`);
-    } else if (op < 0.62) { // the answer arrives
-      if (answer) {
-        if (answer.mode === "confirm") { const before = f.base; f = confirm(f, answer.fields, answer.row); delivered = Math.max(delivered, answer.idx); for (const k of answer.fields) after[k] = { old: before[k], neu: answer.row[k] }; }
-        else if (answer.mode === "fail") f = failed(f);
-        else f = unknownOutcome(f);
-        trace.push(`answer ${answer.mode}`); answer = null;
-      }
-    } else if (op < 0.68) { // a late write lands
-      if (late) { setServer(late); late = null; trace.push("late lands"); }
-    } else if (op < 0.84) { // reads: one starts now and arrives later (in order, but it may arrive AFTER a confirmed write that came later), or the newest row is read at once
-      const r = R();
-      if (r < 0.45) { reads.push(history.length - 1); trace.push("read starts"); }
-      else if (r < 0.8 && reads.length) { const idx = reads.shift()!; f = reread(f, history[idx]); delivered = Math.max(delivered, idx); trace.push(`read arrives (${idx === history.length - 1 ? "new" : "older"})`); }
-      else { while (reads.length) { const idx = reads.shift()!; f = reread(f, history[idx]); } f = reread(f, history[history.length - 1]); delivered = history.length - 1; trace.push("reread new"); }
-    } else if (op < 0.93) { // changed on another device
-      const k = pick(FIELDS); setServer({ [k]: `x${n++}` }); delete after[k]; trace.push(`elsewhere ${k}`);
-    } else if (op < 0.96) { // the person resolves a conflict
-      const ks = Object.keys(f.conflicts);
-      if (ks.length) { const k = pick(ks); const c = pick(["mine", "theirs"] as const); f = resolve(f, k, c); if (c === "theirs") unresolved.delete(k); trace.push(`resolve ${k} ${c}`); }
-    } else { // another item or another person: the form starts again from the server
-      f = make(server); for (const k of Object.keys(after)) delete after[k]; reads.length = 0; unresolved = new Set(); lastChoice = {}; logSeen = 0; answer = answer && answer.mode === "confirm" ? null : null; trace.push("switch");
     }
-    check();
   }
-  // settle: every answer, the late write, then a read of the newest row, then Save what is left until nothing is: nothing the person chose is missing
-  if (answer) { f = answer.mode === "confirm" ? confirm(f, answer.fields, answer.row) : answer.mode === "fail" ? failed(f) : unknownOutcome(f); answer = null; }
-  if (late) { setServer(late); late = null; }
-  f = reread(f, server); check();
-  for (const k of Object.keys(f.conflicts)) f = resolve(f, k, "mine");
-  for (let guard = 0; guard < 6 && Object.keys(sendable(f)).length; guard++) {
-    const r = begin(f)!; f = r.form; setServer(r.send); f = confirm(f, Object.keys(r.send), { ...server }); f = reread(f, server); check();
-  }
-  for (const k of unresolved) if (server[k] !== lastChoice[k] && k in f.mine) fail(`${k}: the person's choice never reached the server`);
-  return { sent: 0 };
 }
 
-describe("the per-field edit model", () => {
-  it("holds its rules over random sequences (400 runs of 90 steps)", () => { for (let seed = 1; seed <= 400; seed++) run(seed, 90); });
-  it("holds them over long runs too (40 runs of 600 steps)", () => { for (let seed = 1001; seed <= 1040; seed++) run(seed, 600); });
+function step(w: World, r: () => number) {
+  const pick = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
+  const roll = r();
+  const cur = w.writes.find((x) => x.state === "out");
+  if (roll < 0.28) w.person(pick(FIELDS), pick(VALUES));
+  else if (roll < 0.40) w.save();
+  else if (roll < 0.48) { const u = w.writes.filter((x) => !x.applied && x.state !== "refused"); if (u.length) w.apply(pick(u)); }
+  else if (roll < 0.58) { if (cur) w.answer(cur); }
+  else if (roll < 0.62) { if (cur) w.timeout(cur); }
+  else if (roll < 0.64) { if (cur) w.refuse(cur); }
+  else if (roll < 0.72) w.startRead();
+  else if (roll < 0.80) { const u = w.reads.filter((x) => !x.row); if (u.length) w.copyRead(pick(u)); }
+  else if (roll < 0.90) { const u = w.reads.filter((x) => x.row && !x.arrived); if (u.length) w.arriveRead(pick(u)); }
+  else w.other(pick(FIELDS), pick(VALUES));
+}
 
-  const base = { tone: "", story: "old", seg: 3 };
-  it("E1: a saved Tone is not sent back as '' when the person types before the re-read lands", () => {
-    let f = make(base);
+function settle(w: World) {
+  // everything still in flight lands and is delivered, in the order the harness chose
+  for (const x of w.writes) if (!x.applied && x.state !== "refused") w.apply(x);
+  for (const x of w.writes) if (x.state === "out") w.answer(x);
+  for (const rd of w.reads) { w.copyRead(rd); }
+  for (const rd of w.reads) w.arriveRead(rd);
+  for (let i = 0; i < 6; i++) {
+    w.startRead(); const rd = w.reads[w.reads.length - 1]; w.copyRead(rd); w.arriveRead(rd);
+    w.check("settle read");
+    if (!status(w.form).canSave) break;
+    w.save(); const cur = w.writes[w.writes.length - 1];
+    w.apply(cur); w.answer(cur);
+    w.check("settle save");
+  }
+  w.startRead(); const last = w.reads[w.reads.length - 1]; w.copyRead(last); w.arriveRead(last);
+  w.check("after the last read");
+}
+
+describe("the edit model against an independent oracle (generated walks)", () => {
+  for (const [name, runs, steps, seed] of [["short walks", 1500, 40, 11], ["long walks", 120, 600, 29], ["medium walks", 800, 120, 53]] as const) {
+    it(`${name}: ${runs} runs x ${steps} steps, every property after every step, and the end state equals the oracle`, () => {
+      for (let run = 0; run < runs; run++) {
+        const r = rng(seed * 100003 + run);
+        const w = new World();
+        for (let i = 0; i < steps; i++) { step(w, r); w.check(`run ${run} step ${i}`); }
+        settle(w);
+        // the end state
+        const s = shown(w.form);
+        for (const k of FIELDS) {
+          expect(s[k], `end: the form shows what the server holds (${k}) run ${run}\n  ${w.trail.slice(-12).join("\n  ")}`).toBe(w.truth[k]);
+          if (w.touched[k] && !w.reordered[k]) expect(w.truth[k], `end: a field still touched holds the person's act (${k})`).toBe(w.act[k].value);
+        }
+        expect(status(w.form).unsaved, "end: nothing is left unsaved").toEqual([]);
+      }
+    });
+  }
+});
+
+// The tester's shortest failing sequences (test 3, walk.log), each as its own case
+describe("the sequences that failed in test 3", () => {
+  const base = { tone: "Calm", text: "story" };
+  it("F1: a choice put back while a save is out is not lost", () => {
+    let f = make(base, 1);
+    f = edit(f, { tone: "Sharp" });
+    const r = begin(f)!; f = r.form;
+    expect(r.send).toEqual({ tone: "Sharp" });
+    f = edit(f, { tone: "Calm" }); // put back to what the server row still holds, while the save is out
+    expect(shown(f).tone).toBe("Calm");
+    expect(status(f).unsaved).toEqual(["tone"]);
+    f = confirm(f, ["tone"], { tone: "Sharp", text: "story" }, 5);
+    expect(shown(f).tone).toBe("Calm"); // the person's later act is still the person's
+    expect(status(f).canSave).toBe(true);
+    expect(note(f)).toMatch(/One change not saved yet/);
+    expect(sendable(f)).toEqual({ tone: "Calm" });
+  });
+  it("F1 (words): added and taken out again while the save is out", () => {
+    let f = make({ b: "one" }, 1);
+    f = edit(f, { b: "one two" });
+    f = begin(f)!.form;
+    f = edit(f, { b: "one" });
+    f = confirm(f, ["b"], { b: "one two" }, 5);
+    expect(shown(f).b).toBe("one");
+    expect(status(f).canSave).toBe(true);
+  });
+  it("F2: another device changes it back after the save; every later read shows it, and it is never silently written back", () => {
+    let f = make(base, 1);
+    f = edit(f, { tone: "Sharp" });
+    f = begin(f)!.form;
+    f = confirm(f, ["tone"], { tone: "Sharp", text: "story" }, 5);
+    expect(shown(f).tone).toBe("Sharp");
+    f = read(f, { tone: "Calm", text: "story" }, 9); // a read that started after the confirmation: the other device put it back
+    expect(shown(f).tone).toBe("Calm");
+    expect(status(f).canSave).toBe(false);
+    expect(sendable(f)).toEqual({});
+    f = edit(f, { text: "new" });
+    expect(sendable(f)).toEqual({ text: "new" }); // an untouched field is never sent
+  });
+  it("F3: changing only the voice sends only the voice; the speed follows the server", () => {
+    let f = make({ voice: "af_heart", speed: "1" }, 1);
+    f = edit(f, { voice: "bf_emma" });
+    f = read(f, { voice: "af_heart", speed: "0.8" }, 3); // the speed was changed on another device
+    expect(sendable(f)).toEqual({ voice: "bf_emma" });
+    expect(shown(f).speed).toBe("0.8");
+  });
+  it("F5: a read that shows what was just saved is not 'another device': the newer choice is sent", () => {
+    let f = make(base, 1);
+    f = edit(f, { tone: "Sharp" });
+    f = begin(f)!.form;
+    f = edit(f, { tone: "Lively" });
+    f = read(f, { tone: "Sharp", text: "story" }, 4); // started while the save was out; arrives before its answer
+    expect(shown(f).tone).toBe("Lively");
+    f = confirm(f, ["tone"], { tone: "Sharp", text: "story" }, 6);
+    expect(shown(f).tone).toBe("Lively");
+    expect(sendable(f)).toEqual({ tone: "Lively" });
+  });
+  it("a read that started before the answer was confirmed is dropped, one that started after is taken", () => {
+    let f = make(base, 1);
+    f = edit(f, { tone: "Sharp" });
+    f = begin(f)!.form;
+    f = confirm(f, ["tone"], { tone: "Sharp", text: "story" }, 10);
+    f = read(f, { tone: "Calm", text: "old" }, 7);
+    expect(f.server).toEqual({ tone: "Sharp", text: "story" });
+    f = read(f, { tone: "Calm", text: "newer" }, 11);
+    expect(f.server).toEqual({ tone: "Calm", text: "newer" });
+  });
+  it("without an answered row the sent value is shown until a read that started after says otherwise", () => {
+    let f = make(base, 1);
+    f = edit(f, { tone: "Sharp" });
+    f = begin(f)!.form;
+    f = confirm(f, ["tone"], null, 10);
+    expect(shown(f).tone).toBe("Sharp");
+    f = read(f, { tone: "Calm", text: "story" }, 8);
+    expect(shown(f).tone).toBe("Sharp");
+  });
+  it("a refused save keeps every edit; no answer in time keeps them and says so until a read that started after shows what landed", () => {
+    let f = make(base, 1);
+    f = edit(f, { tone: "Sharp", text: "t" });
+    f = failed(begin(f)!.form);
+    expect(status(f).canSave).toBe(true);
+    f = begin(f)!.form;
+    f = unknownOutcome(f, 6);
+    expect(note(f)).toMatch(/may or may not have been saved/);
+    f = read(f, { tone: "Sharp", text: "story" }, 5); // started before the timeout: says nothing yet
+    expect(note(f)).toMatch(/may or may not/);
+    f = read(f, { tone: "Sharp", text: "story" }, 7);
+    expect(note(f)).toMatch(/One change not saved yet \(text\)/);
+  });
+  it("an edit equal to the server row, with no write out, needs no save; it stays the person's act (the server's later change does not replace it)", () => {
+    let f = make(base, 1);
     f = edit(f, { tone: "Calm" });
-    const s1 = begin(f)!; expect(s1.send).toEqual({ tone: "Calm" });
-    f = confirm(s1.form, ["tone"], { tone: "Calm", story: "old", seg: 3 }); // the answer moves base at once
-    f = edit(f, { story: "new story" }); // typed before any read
+    expect(status(f).canSave).toBe(false);
+    expect(status(f).unsaved).toEqual([]);
+    f = read(f, { tone: "Lively", text: "story" }, 3);
     expect(shown(f).tone).toBe("Calm");
-    expect(begin(f)!.send).toEqual({ story: "new story" }); // only what was changed: never tone ""
-    f = reread(f, { tone: "", story: "old", seg: 3 }); // an OLDER row arrives late: it does not put the old Tone back
-    expect(shown(f).tone).toBe("Calm");
-    expect(sendable(f)).toEqual({ story: "new story" });
+    expect(status(f).canSave).toBe(true);
   });
-  it("E2: a change made on another device is not written back; the field the person changed stays theirs", () => {
-    let f = edit(make(base), { tone: "Sharp" });
-    f = reread(f, { tone: "", story: "story from the other device", seg: 3 });
-    expect(shown(f).story).toBe("story from the other device"); // untouched fields follow the read
-    expect(begin(f)!.send).toEqual({ tone: "Sharp" });
-  });
-  it("a field the person changed AND another device changed is flagged, never sent until the person chooses", () => {
-    let f = edit(make(base), { story: "mine" });
-    f = reread(f, { tone: "", story: "theirs", seg: 3 });
-    expect(status(f).conflicts).toEqual(["story"]);
-    expect(shown(f).story).toBe("mine");
-    expect(begin(f)).toBeNull(); // nothing else to send, and the conflicted field is held back
-    const keep = resolve(f, "story", "mine"); expect(begin(keep)!.send).toEqual({ story: "mine" });
-    const take = resolve(f, "story", "theirs"); expect(shown(take).story).toBe("theirs"); expect(status(take).canSave).toBe(false);
-    expect(take.log.at(-1)).toEqual({ k: "story", kind: "theirs" });
-  });
-  it("an unknown outcome keeps the fields until a read shows what landed; the sentence and Save follow from the same data", () => {
-    let f = edit(make(base), { tone: "Sharp", seg: 5 });
-    const r = begin(f)!; f = unknownOutcome(r.form);
-    expect(note(f)).toMatch(/may or may not/); expect(status(f).canSave).toBe(true);
-    f = reread(f, { tone: "Sharp", story: "old", seg: 3 }); // tone landed, seg did not
-    expect(status(f).unsaved).toEqual(["seg"]); expect(status(f).unknown).toEqual([]);
-    expect(note(f)).toMatch(/not saved yet \(seg\)/); expect(note(f)).not.toMatch(/may or may not/);
-    expect(begin(f)!.send).toEqual({ seg: 5 });
-  });
-  it("a refused write keeps every field; a second field of a save (the voice link's write) is one more field of the same model", () => {
-    let f = edit(make({ tone: "", voice: "bm_george", speed: 1 }), { tone: "Sharp", voice: "bf_emma", speed: 1.25 });
-    const r = begin(f)!; expect(Object.keys(r.send).sort()).toEqual(["speed", "tone", "voice"]);
-    f = confirm(r.form, ["tone"], { tone: "Sharp", voice: "bm_george", speed: 1 }); // the presenter write landed; the voice write is still out
-    expect(status(f).saving).toBe(true); expect(shown(f)).toMatchObject({ tone: "Sharp", voice: "bf_emma", speed: 1.25 });
-    f = failed(f); // the voice write was refused
-    expect(status(f).unsaved.sort()).toEqual(["speed", "voice"]); expect(status(f).canSave).toBe(true);
-    const again = begin(f)!; expect(again.send).toEqual({ voice: "bf_emma", speed: 1.25 });
-  });
-  it("text typed while a save is out stays, and is not sent as part of it", () => {
-    let f = edit(make(base), { tone: "Calm" });
-    const r = begin(f)!; f = edit(r.form, { story: "typed during the save", tone: "Sharp" });
-    f = confirm(f, ["tone"], { tone: "Calm", story: "old", seg: 3 });
-    expect(shown(f)).toMatchObject({ tone: "Sharp", story: "typed during the save" }); // tone was changed again after it was sent: still mine
-    expect(sendable(f)).toEqual({ tone: "Sharp", story: "typed during the save" });
-  });
-  it("a re-read replaces every untouched field, also on an untouched form", () => {
-    const f = reread(make(base), { tone: "Lively", story: "newer", seg: 9 });
-    expect(shown(f)).toEqual({ tone: "Lively", story: "newer", seg: 9 });
-    expect(status(f)).toMatchObject({ canSave: false, unsaved: [] });
-  });
-  it("a value typed back to the server's own is no change, and a landed value leaves mine when a read shows it", () => {
-    let f = edit(make(base), { tone: "Calm" });
-    expect(edit(f, { tone: "" }).mine).toEqual({});
-    f = reread(f, { tone: "Calm", story: "old", seg: 3 });
-    expect(f.mine).toEqual({});
+  it("text typed while a new row is made follows it: editsOf carries the acts, and make starts a form with them", () => {
+    let f = make({ name: "", text: "" }, 1);
+    f = edit(f, { name: "N" });
+    f = begin(f)!.form;
+    f = edit(f, { text: "typed during" });
+    f = confirm(f, ["name"], { name: "N", text: "" }, 5);
+    expect(editsOf(f)).toEqual({ text: "typed during" });
+    const g = make({ name: "N", text: "" }, 6, editsOf(f));
+    expect(sendable(g)).toEqual({ text: "typed during" });
   });
 });

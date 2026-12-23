@@ -8,7 +8,7 @@
 // Stored or not shown: every field here is one the server stores (schemas/cast.ts). There is no model route (phase J) and no
 // pitch control (the voice engine has none: a plain note says so). Not shown because not built: sharing (rwr-cast-share),
 // generating a presenter (rwr-cast-generate) and the audition that clears Untested (rwr-cast-audition).
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { TypedConfirm } from "../../shell/TypedConfirm";
 import { Link } from "../../shell/Link";
 import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
@@ -23,14 +23,19 @@ import {
   segmentsWord, SPEAKING_STYLES, SPEEDS, speedKey, speedWord, SPEED_MAX, SPEED_MIN, STANCES, TONES, updateFormat, updatePresenter, updateTeam, updateVoice, voiceChoices, voiceWords,
   type Format, type Listed, type Presenter, type PresenterFields, type Result, type Team, type Voice,
 } from "./voices-data";
-import { begin, confirm, edit as editForm, failed, make, makeWith, note as formNote, reread, resolve as resolveField, shown, status as formStatus, unknownOutcome, type Form, type Vals } from "./draft-model";
+import { begin, confirm, edit as editForm, editsOf, failed, make, note as formNote, read as readForm, shown, status as formStatus, unknownOutcome, type Form, type Vals } from "./draft-model";
 import "./voices.css";
 
 type Tab = "presenters" | "teams" | "formats";
 const TABS: { key: Tab; label: string; one: string }[] = [
   { key: "presenters", label: "Presenters", one: "presenter" }, { key: "teams", label: "Teams", one: "team" }, { key: "formats", label: "Formats", one: "format" },
 ];
-type Load<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: Listed<T> };
+type Load<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: Listed<T>; at: number };
+// One counter for the whole screen. A read takes its stamp when it STARTS, a confirmed write when it is CONFIRMED: a row whose stamp is lower than
+// what a form already knows is older than that and is dropped (draft-model.ts).
+let stampN = 0;
+const stamp = () => ++stampN;
+let lateAt = 0; // the stamp of the newest write that was given up on, taken BEFORE the lists are read again: a read that started after it shows what landed
 
 export function Voices({ subject, whoAnswered, onRetry = () => window.location.reload() }: { subject: string | null; whoAnswered: boolean; onRetry?: () => void }) {
   const last = useRef<string | null>(null);
@@ -53,9 +58,11 @@ export function Voices({ subject, whoAnswered, onRetry = () => window.location.r
 function useList<T>(read: () => Promise<Listed<T>>): [Load<T>, () => void] {
   const [s, setS] = useState<Load<T>>({ state: "loading" });
   const live = useRef(true);
+  const newest = useRef(0); // the stamp of the newest read taken in: an older one that arrives later is dropped
   const go = useCallback(() => {
+    const at = stamp();
     read().then(
-      (data) => { if (live.current) setS({ state: "ok", data }); },
+      (data) => { if (live.current && at > newest.current) { newest.current = at; setS({ state: "ok", data, at }); } },
       () => { if (live.current) setS((x) => (x.state === "ok" ? x : { state: "failed" })); },
     );
   }, [read]);
@@ -63,7 +70,7 @@ function useList<T>(read: () => Promise<Listed<T>>): [Load<T>, () => void] {
   return [s, go];
 }
 
-type Ctx = { voices: Voice[]; presenters: Presenter[]; teams: Team[]; formats: Format[]; reload: () => void; subject: string; guard: <T>(run: () => Promise<Result<T>>) => Promise<Result<T>> };
+type Ctx = { voices: Voice[]; presenters: Presenter[]; teams: Team[]; formats: Format[]; at: { presenters: number; teams: number; formats: number }; reload: () => void; subject: string; guard: <T>(run: () => Promise<Result<T>>) => Promise<Result<T>> };
 
 // THE person guard of every awaited write on this screen (rwr-voices-pickers-r2). BEFORE each write: the server's own answer to "who is
 // signed in" must be the person this screen is for ("same") AND the page's state epoch must not have moved; otherwise nothing is sent, and
@@ -142,7 +149,8 @@ function VoicesScreen({ subject }: { subject: string }) {
   const loading = ps.state === "loading" && !all.some((x) => x.state === "failed");
   const failed = all.some((x) => x.state === "failed");
   const ok = (l: Load<any>) => (l.state === "ok" ? l.data.rows : []);
-  const ctx: Ctx = { voices: ok(vs), presenters: ok(ps), teams: ok(ts), formats: ok(fs), reload, subject, guard: (run) => guarded(subject, run, reload) };
+  const at = (l: Load<any>) => (l.state === "ok" ? l.at : 0);
+  const ctx: Ctx = { voices: ok(vs), presenters: ok(ps), teams: ok(ts), formats: ok(fs), at: { presenters: at(ps), teams: at(ts), formats: at(fs) }, reload, subject, guard: (run) => guarded(subject, run, () => { lateAt = stamp(); reload(); }) };
   const cur = tab === "presenters" ? ps : tab === "teams" ? ts : fs;
   const rows: { id: string; name: string; meta: string[] }[] = tab === "presenters"
     ? ctx.presenters.map((p) => ({ id: p.id, name: p.name, meta: [p.role || "no role", "Untested", p.teams.length ? `in ${p.teams.length} team${p.teams.length === 1 ? "" : "s"}` : "in no team"] }))
@@ -268,39 +276,25 @@ function Footer({ target, canSave, saving, saved, error, onSave, onDelete, isNew
   );
 }
 
-// The form of one editor: the per-field model of draft-model.ts held in a ref (so a save that is awaiting always sees the newest state), re-read
-// whenever the row it is for changes. What the screen shows is shown(form); what it sends is only what the person changed.
-function useForm(baseVals: Vals, initialMine?: Vals) {
-  const ref = useRef<Form>(initialMine && Object.keys(initialMine).length ? makeWith(baseVals, initialMine) : make(baseVals));
+// The form of one editor: the model of draft-model.ts held in a ref (so a save that is awaiting always sees the newest state). What the screen shows is
+// shown(form); what it sends is only what the person edited. The list's row comes in with the stamp of the read it came from.
+function useForm(serverVals: Vals, at: number, acts?: Vals) {
+  const ref = useRef<Form>(make(serverVals, at, acts));
   const [, bump] = useState(0);
   const set = (f: Form) => { ref.current = f; bump((n) => n + 1); };
-  const baseKey = JSON.stringify(baseVals);
+  const rowKey = JSON.stringify(serverVals) + "@" + at;
   const first = useRef(true);
-  useEffect(() => { if (first.current) { first.current = false; return; } set(reread(ref.current, baseVals)); }, [baseKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (first.current) { first.current = false; return; } set(readForm(ref.current, serverVals, at)); }, [rowKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const form = ref.current;
   return { form, ref, set, apply: (fn: (f: Form) => Form) => set(fn(ref.current)), edit: (p: Vals) => set(editForm(ref.current, p)), d: shown(form), st: formStatus(form) };
-}
-// a field the person changed that was also changed on another device: said beside the field, the person chooses (never overwritten silently)
-const DraftCtx = createContext<{ form: Form; resolve: (k: string, c: "mine" | "theirs") => void } | null>(null);
-const theirsWords = (v: unknown): string => { const t = Array.isArray(v) ? v.join(", ") : String(v); return t === "" ? "(empty)" : t.length > 80 ? t.slice(0, 80) + "..." : t; };
-function ConflictNote({ fk }: { fk?: string }) {
-  const c = useContext(DraftCtx);
-  if (!fk || !c || !(fk in c.form.conflicts)) return null;
-  return (
-    <span className="conflict" role="status" data-testid={"conflict-" + fk}>
-      Changed on another device to &ldquo;{theirsWords(c.form.conflicts[fk])}&rdquo;. Yours is kept here and is not saved until you choose.
-      <button type="button" className="btn sm" data-testid={"keep-mine-" + fk} onClick={() => c.resolve(fk, "mine")}>Keep mine</button>
-      <button type="button" className="btn sm" data-testid={"use-theirs-" + fk} onClick={() => c.resolve(fk, "theirs")}>Use theirs</button>
-    </span>
-  );
 }
 const KEY_WORDS: Record<string, string> = { name: "the name", role: "the role", personality: "the personality", backstory: "the backstory", language: "the language", focus: "the focus", stance: "the stance", tone: "the tone",
   speakingStyle: "the speaking style", notes: "the notes", promptMode: "the system prompt choice", systemPrompt: "the system prompt", voice: "the voice", speed: "the speed", description: "the description", order: "the speaking order",
   teamId: "the team", briefing: "the briefing", segments: "the segments", scriptRoute: "the script model", kind: "the kind", useFor: "what it is used for", isDefault: "the default" };
 const wordsOf = (k: string) => KEY_WORDS[k] ?? k;
 
-function Field({ label, value, onChange, area, rows = 1, max, type = "text", hint, step, min, mx, minH, fk, children }:
-  { children?: ReactNode; fk?: string; minH?: number; label: string; value: string; onChange: (v: string) => void; area?: boolean; rows?: number; max?: number; type?: string; hint?: string; step?: string; min?: number; mx?: number }) {
+function Field({ label, value, onChange, area, rows = 1, max, type = "text", hint, step, min, mx, minH, children }:
+  { children?: ReactNode; minH?: number; label: string; value: string; onChange: (v: string) => void; area?: boolean; rows?: number; max?: number; type?: string; hint?: string; step?: string; min?: number; mx?: number }) {
   const hid = useId();
   const cid = useId();
   return (
@@ -311,7 +305,6 @@ function Field({ label, value, onChange, area, rows = 1, max, type = "text", hin
           ? <textarea id={cid} value={value} rows={rows} style={minH ? { minHeight: minH } : undefined} maxLength={max} onChange={(e) => onChange(e.target.value)} aria-describedby={hint ? hid : undefined} />
           : <input id={cid} type={type} value={value} maxLength={max} step={step} min={min} max={mx} onChange={(e) => onChange(e.target.value)} aria-describedby={hint ? hid : undefined} />}
         {children}
-        <ConflictNote fk={fk} />
       </div>
     </div>
   );
@@ -339,11 +332,12 @@ const dayOf = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.
 function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGone, carry }: EditorProps<Presenter>) {
   const isNew = row === null;
   const base = pdOf(row);
-  const fm = useForm(base as unknown as Vals, carry);
+  const fm = useForm(base as unknown as Vals, ctx.at.presenters, carry);
   const d = fm.d as unknown as PD;
   const dirty = fm.st.unsaved.length > 0;
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(flash);
+  const [savedOnce, setSaved] = useState(flash);
+  const saved = savedOnce && fm.st.unsaved.length === 0; // "Saved" is said only while nothing is left unsaved
   const [error, setError] = useState("");
   const [lastGone, setLastGone] = useState(false); // the notes from last episode were cleared here (the list is read again meanwhile)
   const [lastBusy, setLastBusy] = useState(false);
@@ -366,7 +360,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
 
   const own = d.promptMode === "own";
   const speedOk = speedValid(d.speed);
-  const voiceChanged = isNew || "voice" in fm.form.mine || "speed" in fm.form.mine;
+  const voiceChanged = isNew || fm.st.unsaved.includes("voice") || fm.st.unsaved.includes("speed");
   const canSave = fm.st.canSave && d.name.trim() !== "" && speedOk;
   const link = row ? ctx.voices.find((v) => v.id === row.voice.id) : undefined;
   const sharedLink = !!row && !!link && link.usedBy.some((u) => u.id !== row.id);
@@ -381,7 +375,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   }
   // the outcome of one write goes into the model: confirmed (base moves at once), refused (the fields stay mine), or no answer in time (they stay
   // mine and are marked unknown until a read shows what landed)
-  const outcome = (r: Result<unknown>) => fm.apply(r.message === WHO_WORDS.late ? unknownOutcome : failed);
+  const outcome = (r: Result<unknown>) => fm.apply((f) => (r.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f)));
   async function saveNow() {
     const r = begin(fm.ref.current);
     if (!r) return;
@@ -393,6 +387,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
     const voiceKeys = (["voice", "speed"] as const).filter((k) => k in send);
     const route = row?.voice.route ?? ctx.voices[0]?.route ?? DEFAULT_ROUTE;
     let res: Result<Presenter>;
+    let wrote = true; // false when nothing but the voice on a link of its own was edited: there is no presenter write then
     let note = "";
     const bodyFor = (): PresenterFields => {
       const b: Record<string, string> = {};
@@ -428,24 +423,27 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
         }
       }
       const body: PresenterFields = { ...bodyFor(), ...(voiceId ? { voice_id: voiceId } : {}) };
-      res = Object.keys(body).length ? await ctx.guard(() => updatePresenter(row!.id, body)) : { ok: true, message: "Saved.", row: row! };
+      wrote = Object.keys(body).length > 0;
+      res = wrote ? await ctx.guard(() => updatePresenter(row!.id, body)) : { ok: true, message: "Saved.", row: row! };
       if (res.ok) madeVoice.current = null;
       else if (newLink && res.message !== WHO_WORDS.late) { madeVoice.current = null; await ctx.guard(() => deleteVoice(newLink!)); }
     }
     if (!res.ok) { outcome(res); done(res.message); return; }
-    // the presenter write is confirmed: its fields (and the voice, when the write named a new link) leave mine, and base moves to the answered row
-    const rowVals = pdOf(res.row as Presenter) as unknown as Vals;
-    const confirmedKeys = Object.keys(send).filter((k) => isNew || sharedLink || !voiceKeys.includes(k as "voice" | "speed"));
-    fm.apply((f) => confirm(f, confirmedKeys, rowVals));
+    // the presenter write is confirmed: its answered row is the server row, and only the edits it sent go away (the voice ones too when the write
+    // named a new link). A voice change on a link of its own is a second write: it names only what was edited, and confirms only that.
+    if (wrote) {
+      const confirmedKeys = Object.keys(send).filter((k) => isNew || sharedLink || !voiceKeys.includes(k as "voice" | "speed"));
+      fm.apply((f) => confirm(f, confirmedKeys, pdOf(res.row as Presenter) as unknown as Vals, stamp()));
+    }
     if (!isNew && !sharedLink && voiceKeys.length && link) {
-      const u = await ctx.guard(() => updateVoice(link.id, { voice: cur.voice, speed }));
-      if (u.ok && u.row) fm.apply((f) => confirm(f, [...voiceKeys], { voice: u.row!.voice, speed: String(u.row!.speed) }));
+      const u = await ctx.guard(() => updateVoice(link.id, { ...("voice" in send ? { voice: cur.voice } : {}), ...("speed" in send ? { speed } : {}) }));
+      if (u.ok && u.row) fm.apply((f) => confirm(f, [...voiceKeys], { voice: u.row!.voice, speed: String(u.row!.speed) }, stamp()));
       else { outcome(u); note = u.message === WHO_WORDS.late ? u.message : "The other changes are saved, but the voice was not changed: " + u.message; }
     }
     if (!live.current) return;
     setSaving(false);
     if (note) setError(note); else setSaved(true);
-    onSaved(res.row!.id, isNew ? fm.ref.current.mine : undefined);
+    onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);
   }
   function done(message: string) { if (live.current) { setSaving(false); setError(message); } }
 
@@ -461,7 +459,6 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   }
 
   return (
-    <DraftCtx.Provider value={{ form: fm.form, resolve: (k, c) => fm.apply((f) => resolveField(f, k, c)) }}>
     <section className="card vform" data-testid="editor" aria-label={isNew ? "New presenter" : "Presenter"}>
       <div className="vform-top">
         <h2 data-testid="editor-name">{isNew ? "New presenter" : row!.name}</h2>
@@ -471,13 +468,13 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       </div>
       {!isNew && <p className="meta vin" data-testid="used-in">In: {row!.teams.length > 0 ? row!.teams.map((t) => t.name).join(", ") : "no team yet"}</p>}
       {!isNew && <p className="meta">Untested: no practice run has been done with this presenter yet. The audition arrives in a later step.</p>}
-      <Field fk="name" label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
+      <Field label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
 
-      {!own && (
+      {(
         <>
-          <Pick fk="role" label="Role in a discussion" hint="What they do when the team talks.">{(lid) => <Segmented labelledBy={lid} value={d.role} choices={ROLES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ role: v })} testId="pick-role" />}</Pick>
-          <Field fk="personality" label="Personality" hint="How they come across." value={d.personality} onChange={(v) => edit({ personality: v })} area max={4000} />
-          <Field fk="backstory" label="Backstory" hint="Where their knowledge comes from." value={d.backstory} onChange={(v) => edit({ backstory: v })} area max={8000} />
+          <Pick label="Role in a discussion" hint="What they do when the team talks.">{(lid) => <Segmented labelledBy={lid} value={d.role} choices={ROLES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ role: v })} testId="pick-role" />}</Pick>
+          <Field label="Personality" hint="How they come across." value={d.personality} onChange={(v) => edit({ personality: v })} area max={4000} />
+          <Field label="Backstory" hint="Where their knowledge comes from." value={d.backstory} onChange={(v) => edit({ backstory: v })} area max={8000} />
         </>
       )}
 
@@ -495,20 +492,20 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
           </div>
         </div>
       )}
-      {!own && (
+      {(
         <>
-          <Pick fk="focus" label="Focus and field" hint="What they pay attention to.">{() => <FocusPick value={d.focus} used={usedFocuses(ctx.presenters)} onChange={(v) => edit({ focus: v })} />}</Pick>
-          <Pick fk="stance" label="Stance">{(lid) => <Segmented labelledBy={lid} value={d.stance} choices={STANCES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ stance: v })} testId="pick-stance" />}</Pick>
-          <Pick fk="tone" label="Tone">{(lid) => <Segmented labelledBy={lid} value={d.tone} choices={TONES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ tone: v })} testId="pick-tone" />}</Pick>
-          <Pick fk="speakingStyle" label="Speaking style">{() => (
+          <Pick label="Focus and field" hint="What they pay attention to.">{() => <FocusPick value={d.focus} used={usedFocuses(ctx.presenters)} onChange={(v) => edit({ focus: v })} />}</Pick>
+          <Pick label="Stance">{(lid) => <Segmented labelledBy={lid} value={d.stance} choices={STANCES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ stance: v })} testId="pick-stance" />}</Pick>
+          <Pick label="Tone">{(lid) => <Segmented labelledBy={lid} value={d.tone} choices={TONES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ tone: v })} testId="pick-tone" />}</Pick>
+          <Pick label="Speaking style">{() => (
             <ChoiceMenu label="Speaking style" value={d.speakingStyle} testId="pick-style" choices={SPEAKING_STYLES.map((o) => ({ v: o.v, text: o.v, note: o.note }))}
               onPick={(v) => edit({ speakingStyle: v })} />
           )}</Pick>
         </>
       )}
-      <Pick fk="language" label="Language">{() => <ChoiceMenu label="Language" value={d.language} testId="pick-language" choices={LANGUAGES.map((l) => ({ v: l, text: l }))} onPick={(v) => edit({ language: v })} />}</Pick>
+      <Pick label="Language">{() => <ChoiceMenu label="Language" value={d.language} testId="pick-language" choices={LANGUAGES.map((l) => ({ v: l, text: l }))} onPick={(v) => edit({ language: v })} />}</Pick>
       <VoiceSection d={d} edit={edit} saved={base} voiceId={row?.voice.id ?? null} unsaved={voiceChanged} speedOk={speedOk} />
-      <Pick fk="promptMode" label="System prompt" hint="What the model is told before writing their lines.">{() => (
+      <Pick label="System prompt" hint="What the model is told before writing their lines.">{() => (
         <div className="vprompt">
           <div className="vprompt-top">
             <span className="meta" data-testid="prompt-source">{own ? "Your own prompt. Changes above no longer change it." : "Built from the fields above; it updates as you change them."}</span>
@@ -523,12 +520,10 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
         </div>
       )}</Pick>
 
-      <Field fk="notes" label="Notes (only you see these)" value={d.notes} onChange={(v) => edit({ notes: v })} area max={4000}
+      <Field label="Notes (only you see these)" value={d.notes} onChange={(v) => edit({ notes: v })} area max={4000}
         hint="Your own notes, for example what to change after the last episode. The show does not read them.">
-        {!own && (
-          <button type="button" className="btn sm" data-testid="notes-to-profile" disabled={d.notes.trim() === ""}
-            onClick={() => edit({ backstory: (d.backstory.trim() ? d.backstory.trimEnd() + "\n\n" : "") + d.notes.trim(), notes: "" })}>Add notes to the profile</button>
-        )}
+        <button type="button" className="btn sm" data-testid="notes-to-profile" disabled={d.notes.trim() === ""}
+          onClick={() => edit({ backstory: (d.backstory.trim() ? d.backstory.trimEnd() + "\n\n" : "") + d.notes.trim(), notes: "" })}>Add notes to the profile</button>
       </Field>
 
       {!isNew && (
@@ -569,17 +564,16 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
         confirming={confirming} setConfirming={setConfirming} word="delete" what="presenter"
         hint={!speedOk ? undefined : d.name.trim() === "" && dirty ? "A presenter needs a name." : undefined} />
     </section>
-    </DraftCtx.Provider>
   );
 }
 
 // One row of the form for a picker: the label (its id names the control for a screen reader), the control, and a line under it.
-function Pick({ label, hint, children, fk }: { label: string; hint?: string; fk?: string; children: (labelId: string) => ReactNode }) {
+function Pick({ label, hint, children }: { label: string; hint?: string; children: (labelId: string) => ReactNode }) {
   const id = useId();
   return (
     <div className="f">
       <div className="fl"><span className="f-label" id={id}>{label}</span>{hint && <span className="fh" id={id + "-h"}>{hint}</span>}</div>
-      <div className="f-ctl">{children(id)}<ConflictNote fk={fk} /></div>
+      <div className="f-ctl">{children(id)}</div>
     </div>
   );
 }
@@ -616,13 +610,13 @@ function FocusPick({ value, used, onChange }: { value: string; used: string[]; o
 function VoiceSection({ d, edit, voiceId, unsaved, speedOk }: { d: PD; edit: (p: Partial<PD>) => void; saved: PD; voiceId: string | null; unsaved: boolean; speedOk: boolean }) {
   return (
     <div data-testid="voice-picker" className="vsec">
-      <Pick fk="voice" label="Voice" hint="Made on this server (Kokoro).">{() => (
+      <Pick label="Voice" hint="Made on this server (Kokoro).">{() => (
         <div className="vvoice">
           <ChoiceMenu label="Voice" value={d.voice} testId="pick-voice" choices={voiceChoices()} oddText={voiceWords} groupOdd="Saved voice" onPick={(v) => edit({ voice: v })} />
           <Sample voiceId={voiceId} blocked={unsaved || voiceId === null || !speedOk} />
         </div>
       )}</Pick>
-      <Pick fk="speed" label="Speed">{(lid) => (
+      <Pick label="Speed">{(lid) => (
         <>
           <Segmented labelledBy={lid} value={speedKey(d.speed)} choices={SPEEDS.map((o) => ({ v: String(o.v), text: o.text }))} onPick={(v) => edit({ speed: v })} testId="pick-speed"
             oddText={speedWord} oddNote="The saved speed is not one of these. It stays as it is until you pick another." />
@@ -685,12 +679,13 @@ const tdOf = (t: Team | null): TD => {
 
 function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGone, carry }: EditorProps<Team>) {
   const isNew = row === null;
-  const fm = useForm(tdOf(row) as unknown as Vals, carry);
+  const fm = useForm(tdOf(row) as unknown as Vals, ctx.at.teams, carry);
   const d = fm.d as unknown as TD;
   const dirty = fm.st.unsaved.length > 0;
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(flash);
+  const [savedOnce, setSaved] = useState(flash);
+  const saved = savedOnce && fm.st.unsaved.length === 0; // "Saved" is said only while nothing is left unsaved
   const [error, setError] = useState("");
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -730,10 +725,10 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
       : await ctx.guard(() => updateTeam(row!.id, { ...("name" in send ? { name: cur.name } : {}), ...("description" in send ? { description: cur.description } : {}), ...("order" in send ? { members: membersNow, user_seat: seat } : {}) }));
     if (!live.current) return;
     setSaving(false);
-    if (!res.ok) { fm.apply(res.message === WHO_WORDS.late ? unknownOutcome : failed); setError(res.message); return; }
-    fm.apply((f) => confirm(f, Object.keys(send), tdOf(res.row as Team) as unknown as Vals));
+    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); setError(res.message); return; }
+    fm.apply((f) => confirm(f, Object.keys(send), tdOf(res.row as Team) as unknown as Vals, stamp()));
     setSaved(true);
-    onSaved(res.row!.id, isNew ? fm.ref.current.mine : undefined);
+    onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);
   }
   async function remove() {
     setConfirming(null); setSaving(true); setError("");
@@ -745,12 +740,11 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
   }
 
   return (
-    <DraftCtx.Provider value={{ form: fm.form, resolve: (k, c) => fm.apply((f) => resolveField(f, k, c)) }}>
     <section className="card vform" data-testid="editor" aria-label={isNew ? "New team" : "Team"}>
       <div className="vform-top"><h2 data-testid="editor-name">{isNew ? "New team" : row!.name}</h2>{!isNew && originWords(row!.origin) !== "" && <span className="meta" data-testid="origin">{originWords(row!.origin)}</span>}</div>
       {!isNew && <p className="meta vin" data-testid="used-by">Used by: {row!.formats.length > 0 ? row!.formats.map((f) => f.name).join(", ") : "no format yet"}</p>}
-      <Field fk="name" label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
-      <Field fk="description" label="Description" value={d.description} onChange={(v) => edit({ description: v })} area max={2000} />
+      <Field label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
+      <Field label="Description" value={d.description} onChange={(v) => edit({ description: v })} area max={2000} />
       <div className="f">
         <div className="fl"><span className="f-label" id="order-label">Who&apos;s in it, in speaking order</span><span className="fh">Up to 25 presenters, and a seat for you (26 seats in all).</span></div>
         <div className="f-ctl">
@@ -777,7 +771,6 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
           </ol>
           <span className="meta" data-testid="seat-count">{d.order.length} of {MAX_SEATS} seats, yours included.</span>
           {full && <span className="meta" data-testid="seat-full">A team has at most {MAX_SEATS} seats, yours included.</span>}
-          <ConflictNote fk="order" />
         </div>
       </div>
       <div className="f">
@@ -793,7 +786,6 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
       <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={error} onSave={save} onDelete={remove} isNew={isNew}
         confirming={confirming} setConfirming={setConfirming} word="delete" what="team" hint={dirty && members.length < 1 ? "A team needs at least one presenter." : undefined} />
     </section>
-    </DraftCtx.Provider>
   );
 }
 
@@ -807,12 +799,13 @@ const fdOf = (f: Format | null): FD => ({
 function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGone, carry }: EditorProps<Format>) {
   const isNew = row === null;
   const base = fdOf(row);
-  const fm = useForm(base as unknown as Vals, carry);
+  const fm = useForm(base as unknown as Vals, ctx.at.formats, carry);
   const d = fm.d as unknown as FD;
   const dirty = fm.st.unsaved.length > 0;
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(flash);
+  const [savedOnce, setSaved] = useState(flash);
+  const saved = savedOnce && fm.st.unsaved.length === 0; // "Saved" is said only while nothing is left unsaved
   const [error, setError] = useState("");
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -845,10 +838,10 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
     const res = isNew ? await ctx.guard(() => createFormat(b as any)) : await ctx.guard(() => updateFormat(row!.id, b as any));
     if (!live.current) return;
     setSaving(false);
-    if (!res.ok) { fm.apply(res.message === WHO_WORDS.late ? unknownOutcome : failed); setError(res.message); return; }
-    fm.apply((f) => confirm(f, Object.keys(send), fdOf(res.row as Format) as unknown as Vals));
+    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); setError(res.message); return; }
+    fm.apply((f) => confirm(f, Object.keys(send), fdOf(res.row as Format) as unknown as Vals, stamp()));
     setSaved(true);
-    onSaved(res.row!.id, isNew ? fm.ref.current.mine : undefined);
+    onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);
   }
   async function remove() {
     setConfirming(null); setSaving(true); setError("");
@@ -860,31 +853,30 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   }
 
   return (
-    <DraftCtx.Provider value={{ form: fm.form, resolve: (k, c) => fm.apply((f) => resolveField(f, k, c)) }}>
     <section className="card vform" data-testid="editor" aria-label={isNew ? "New format" : "Format"}>
       <div className="vform-top"><h2 data-testid="editor-name">{isNew ? "New format" : row!.name}</h2>{!isNew && originWords(row!.origin) !== "" && <span className="meta" data-testid="origin">{originWords(row!.origin)}</span>}{!isNew && row!.isDefault && <span className="tag t-on" data-testid="your-default">your default</span>}</div>
-      <Field fk="name" label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
-      <Field fk="description" label="Description" value={d.description} onChange={(v) => edit({ description: v })} area max={2000} />
-      <Pick fk="kind" label="Kind">{(lid) => (
+      <Field label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
+      <Field label="Description" value={d.description} onChange={(v) => edit({ description: v })} area max={2000} />
+      <Pick label="Kind">{(lid) => (
         <Segmented labelledBy={lid} value={d.kind} choices={[...FORMAT_KINDS].sort((x, y) => KINDS_SHOWN.indexOf(x.key) - KINDS_SHOWN.indexOf(y.key)).map((k) => ({ v: k.key, text: k.label, title: k.meaning }))} onPick={(v) => edit({ kind: v })} testId="pick-kind"
           oddNote="The saved kind is not one of these. It stays as it is until you pick another." />
       )}</Pick>
-      <Pick fk="teamId" label="Team" hint={ctx.teams.length === 0 ? "You have no teams yet: make a team first." : undefined}>{() => (
+      <Pick label="Team" hint={ctx.teams.length === 0 ? "You have no teams yet: make a team first." : undefined}>{() => (
         <ChoiceMenu label="Team" value={d.teamId} testId="pick-team" disabled={ctx.teams.length === 0} placeholder="Choose a team" oddText={() => "A team that is not in your list"}
           choices={ctx.teams.map((t) => ({ v: t.id, text: t.name, note: `${t.members.length} ${t.members.length === 1 ? "voice" : "voices"}` }))} onPick={(v) => edit({ teamId: v })} />
       )}</Pick>
-      <Field fk="briefing" label="Briefing" hint="The instructions every episode in this format starts from." value={d.briefing} onChange={(v) => edit({ briefing: v })} area minH={90} max={8000} />
-      <Pick fk="segments" label="Segments" hint={SEGMENTS_HINT}>{() => (
+      <Field label="Briefing" hint="The instructions every episode in this format starts from." value={d.briefing} onChange={(v) => edit({ briefing: v })} area minH={90} max={8000} />
+      <Pick label="Segments" hint={SEGMENTS_HINT}>{() => (
         <ChoiceMenu label="Segments" value={d.segments} testId="pick-segments" oddText={segmentsWord}
           choices={SEGMENT_CHOICES.map((o) => ({ v: String(o.v), text: segmentsWord(String(o.v)) }))} onPick={(v) => edit({ segments: v })} />
       )}</Pick>
-      <Pick fk="language" label="Language">{() => <ChoiceMenu label="Language" value={d.language} testId="pick-flanguage" choices={LANGUAGES.map((l) => ({ v: l, text: l }))} onPick={(v) => edit({ language: v })} />}</Pick>
-      <Pick fk="scriptRoute" label="Model that writes the script" hint={models.length === 0 && !isNew ? "No models are known to this screen." : undefined}>{() => (
+      <Pick label="Language">{() => <ChoiceMenu label="Language" value={d.language} testId="pick-flanguage" choices={LANGUAGES.map((l) => ({ v: l, text: l }))} onPick={(v) => edit({ language: v })} />}</Pick>
+      <Pick label="Model that writes the script" hint={models.length === 0 && !isNew ? "No models are known to this screen." : undefined}>{() => (
         <ChoiceMenu label="Model that writes the script" value={d.scriptRoute} testId="pick-model" placeholder="The server's default" groupOdd="Saved model"
           choices={[...(isNew ? [{ v: "", text: "The server's default", note: "used when you choose nothing", group: "Server" }] : []), ...models.map((m) => ({ v: m, text: m, group: "Gateway models you use" }))]}
           onPick={(v) => edit({ scriptRoute: v })} />
       )}</Pick>
-      <Pick fk="useFor" label="Use it for">{(lid) => (
+      <Pick label="Use it for">{(lid) => (
         <div className="uses" role="group" aria-labelledby={lid} title="Leave all off to use it for anything.">
           {FORMAT_USES.map((u) => (
             <label key={u.key} className="use"><input type="checkbox" className="cb" checked={d.useFor.includes(u.key)}
@@ -893,9 +885,8 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
         </div>
       )}</Pick>
       <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={error} onSave={save} onDelete={remove} isNew={isNew}
-        confirming={confirming} setConfirming={setConfirming} word="delete" what="format" hint={dirty && d.teamId === "" ? "Choose the team this format uses." : undefined}
+        confirming={confirming} setConfirming={setConfirming} word="delete" what="format" hint={dirty && d.teamId === "" ? "Choose the team this format uses." : d.isDefault && fm.form.server.isDefault === true ? "This is your default format. The button turns that off." : undefined}
         extra={<button type="button" className="btn" data-testid="make-default" aria-pressed={d.isDefault} disabled={saving} onClick={() => edit({ isDefault: !d.isDefault })}>Make it my default</button>} />
     </section>
-    </DraftCtx.Provider>
   );
 }

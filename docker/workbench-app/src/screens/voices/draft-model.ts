@@ -1,151 +1,105 @@
-// The edit model of every form on the Cast and voices screen (presenter, team, format), one PURE module (rwr-voices-pickers-r2, round 5).
+// The edit model of every form on the Cast and voices screen (presenter, team, format): one PURE module (rwr-voices-pickers-r2, round 6).
 //
-// Why per field: a draft that is a whole copy of a row writes values nobody chose (the old row's values put back when the person types before a
-// re-read lands) and overwrites other devices' changes (a re-read that keeps the whole draft). Here:
-//   base      the newest server row this form knows (a confirmed write moves it at once, without waiting for a read)
-//   mine      ONLY the fields the person changed, with their value. What is shown is base with mine on top.
-//   seen      for each field in mine, the value of base when the person began changing it (what they changed it FROM)
-//   sent      the fields a save has out right now (nothing else is sent; Save is off while it is out)
-//   unknown   fields of a save that got no answer in time: they stay in mine until a read shows what landed
-//   conflicts a field in mine whose server value changed (elsewhere) since the person began: never overwritten silently, the person chooses
-//   echo      a confirmed write: a row older than it that arrives later (a read started before it, a slow answer) does not put any older value back. It ends at the
-//           next confirmed write of the field, at a value that is none of the older ones (someone else changed it), or when the form is left
-// Rules: a save sends only mine (minus conflicts); a confirmed field leaves mine unless it was changed again meanwhile; a re-read replaces every
-// field the person has not touched; a field is never dropped from mine without a log entry saying why (landed, theirs, discarded).
-// The message and Save's state are functions of this one state (status/note), so they cannot disagree.
+// A form is the newest server row it knows plus a map of the person's acts. Nothing is ever compared with an older value to decide what the
+// person did: an act on a field is an edit, also when its value equals what the server row holds.
+//   server   the newest server row this form knows
+//   at       the stamp of that row. Every read and every write answer takes a stamp from one counter when it STARTS (a read) or is CONFIRMED (a
+//            write); a row whose stamp is lower than `at` is older than what the form already knows and is dropped (a request counter, never a
+//            comparison of values)
+//   edits    field -> { value, rev }: the person's latest act on it. rev counts the acts, so a later act on the field has a higher rev
+//   out      the fields of the save that is out now -> the rev and the value that were sent
+//   unknown  field -> the stamp of its write that got no answer in time; a read that STARTED after that stamp shows what landed and clears it
+// Rules: what is shown is the edit if there is one, otherwise the server row (so a field the person has not touched always follows the server).
+// A save sends exactly the edited fields that differ from the shown server row. An answered write removes only the edits whose rev is the one sent
+// (an act made while the save was out stays, and Save stays on); a failed write removes nothing. For a field the person has edited, their Save wins:
+// there is no message about another device changing it, and no choice to make.
+// The sentence about what is still open and Save's state are functions of this one state (status/note), so they cannot disagree.
 export type Vals = Record<string, unknown>;
-export type LogKind = "landed" | "theirs" | "notlanded";
 export type Form = {
-  base: Vals;
-  mine: Vals;
-  seen: Vals;
-  sent: Vals | null;
-  unknown: Vals;
-  conflicts: Vals;
-  echo: Record<string, { old: unknown[]; neu: unknown }>;
-  log: { k: string; kind: LogKind; value?: unknown }[];
+  server: Vals;
+  at: number;
+  rev: number;
+  edits: Record<string, { value: unknown; rev: number }>;
+  out: Record<string, { rev: number; value: unknown }> | null;
+  unknown: Record<string, number>;
 };
 
 export const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-const keys = (o: Vals) => Object.keys(o);
-const clone = (f: Form): Form => ({ base: { ...f.base }, mine: { ...f.mine }, seen: { ...f.seen }, sent: f.sent ? { ...f.sent } : null, unknown: { ...f.unknown }, conflicts: { ...f.conflicts }, echo: { ...f.echo }, log: f.log.slice() });
+const keys = (o: object) => Object.keys(o);
+const clone = (f: Form): Form => ({ server: { ...f.server }, at: f.at, rev: f.rev, edits: { ...f.edits }, out: f.out ? { ...f.out } : null, unknown: { ...f.unknown } });
 
-export const make = (base: Vals): Form => ({ base: { ...base }, mine: {}, seen: {}, sent: null, unknown: {}, conflicts: {}, echo: {}, log: [] });
-/** a form that starts with edits already made (text typed while a new presenter was being created follows it to its own editor) */
-export const makeWith = (base: Vals, mine: Vals): Form => { let f = make(base); f = edit(f, mine); return f; };
-export const shown = (f: Form): Vals => ({ ...f.base, ...f.mine });
+/** a form on `server` (read at stamp `at`); `acts` are edits it starts with (text typed while a new presenter was being made follows it to its own editor) */
+export const make = (server: Vals, at = 0, acts: Vals = {}): Form => edit({ server: { ...server }, at, rev: 0, edits: {}, out: null, unknown: {} }, acts);
+export const shown = (f: Form): Vals => { const o: Vals = { ...f.server }; for (const k of keys(f.edits)) o[k] = f.edits[k].value; return o; };
+/** the person's edits and their values (what is carried to the editor of a row that has just been made) */
+export const editsOf = (f: Form): Vals => { const o: Vals = {}; for (const k of keys(f.edits)) o[k] = f.edits[k].value; return o; };
 
-/** the person sets fields: a value equal to the server's is no change at all; otherwise it goes in mine, remembering what it was changed from */
+/** the person acts on fields */
 export function edit(f: Form, patch: Vals): Form {
   const o = clone(f);
-  for (const [k, v] of Object.entries(patch)) {
-    if (same(v, o.base[k])) {
-      const wasConflict = k in o.conflicts;
-      delete o.mine[k]; delete o.seen[k]; delete o.conflicts[k]; delete o.unknown[k];
-      if (wasConflict) o.log.push({ k, kind: "theirs" });
-    } else {
-      if (!(k in o.mine)) o.seen[k] = o.base[k];
-      o.mine[k] = v;
-    }
-  }
+  for (const [k, value] of Object.entries(patch)) o.edits[k] = { value, rev: ++o.rev };
   return o;
 }
 
-/** what a save would send: mine, without a field whose server value changed elsewhere (until the person chooses) and without what is out already */
+const differs = (f: Form, k: string): boolean => k in f.edits && !same(f.edits[k].value, f.server[k]);
+/** what a save would send: the edited fields that differ from the server row */
 export function sendable(f: Form): Vals {
   const out: Vals = {};
-  for (const k of keys(f.mine)) if (!(k in f.conflicts) && !(f.sent && k in f.sent)) out[k] = f.mine[k];
+  for (const k of keys(f.edits)) if (differs(f, k)) out[k] = f.edits[k].value;
   return out;
 }
-/** Save was pressed: the fields go out (null = nothing to send, or a save is already out) */
+/** Save was pressed: those fields go out (null = nothing to send, or a save is already out) */
 export function begin(f: Form): { form: Form; send: Vals } | null {
-  if (f.sent) return null;
+  if (f.out) return null;
   const send = sendable(f);
   if (keys(send).length === 0) return null;
-  const o = clone(f); o.sent = { ...send };
+  const o = clone(f);
+  o.out = {};
+  for (const k of keys(send)) o.out[k] = { rev: f.edits[k].rev, value: send[k] };
   return { form: o, send };
 }
-const dropSame = (o: Form) => { for (const k of keys(o.mine)) if (same(o.mine[k], o.base[k])) { o.log.push({ k, kind: "landed", value: o.base[k] }); delete o.mine[k]; delete o.seen[k]; delete o.conflicts[k]; } };
 
-/** the server confirmed the write of `fields` (a subset of what is out) and answered with its row: base moves at once */
-export function confirm(f: Form, fields: string[], row: Vals): Form {
-  let o = clone(f);
-  const confirmed: string[] = [];
+/** the server confirmed the write of `fields` and answered with (part of) its row, taken at `stamp`. Without a row the sent values are the
+ *  server's until a read that started after `stamp` says otherwise. Only an edit whose rev is the one sent goes away. */
+export function confirm(f: Form, fields: string[], row: Vals | null, stamp: number): Form {
+  const o = clone(f);
   for (const k of fields) {
-    if (!f.sent || !(k in f.sent)) continue;
-    const v = f.sent[k];
-    confirmed.push(k);
-    const prev = o.echo[k], olds: unknown[] = prev ? [...prev.old, prev.neu] : [];
-    if (!olds.some((x) => same(x, o.base[k]))) olds.push(o.base[k]);
-    o.echo[k] = { old: olds.filter((x) => !same(x, v)), neu: v };
-    o.base[k] = v; // the write is confirmed: this is the server's value, whatever the row says for it
-    if (same(o.mine[k], v)) { delete o.mine[k]; delete o.seen[k]; o.log.push({ k, kind: "landed", value: v }); }
-    delete o.unknown[k]; delete o.conflicts[k];
-    delete (o.sent as Vals)[k];
+    const sent = o.out?.[k];
+    if (!sent) continue;
+    if (!row) o.server[k] = sent.value;
+    if (o.edits[k]?.rev === sent.rev) delete o.edits[k];
+    delete o.out![k];
+    delete o.unknown[k];
   }
-  if (o.sent && keys(o.sent).length === 0) o.sent = null;
-  const rest: Vals = {};
-  for (const k of keys(row)) if (!confirmed.includes(k)) rest[k] = row[k];
-  o = reread(o, rest); // the rest of the answered row is the newest server state for everything else
-  dropSame(o);
+  if (o.out && keys(o.out).length === 0) o.out = null;
+  if (row) o.server = { ...o.server, ...row };
+  o.at = Math.max(o.at, stamp);
   return o;
 }
-/** the save is over without having landed anything more (a refusal): the rest of what was out is still mine */
-export function failed(f: Form): Form { const o = clone(f); o.sent = null; return o; }
-/** no answer in time: what was out may have landed. It stays in mine until a read shows what did */
-export function unknownOutcome(f: Form): Form {
+/** the save is over without having landed what was still out (a refusal): every edit stays */
+export function failed(f: Form): Form { const o = clone(f); o.out = null; return o; }
+/** no answer in time at `stamp`: what was still out may have landed. The edits stay; a read that started after `stamp` shows what did */
+export function unknownOutcome(f: Form, stamp: number): Form {
   const o = clone(f);
-  if (o.sent) { for (const k of keys(o.sent)) if (k in o.mine && same(o.mine[k], o.sent[k])) o.unknown[k] = o.sent[k]; } // only what is still the person's open edit
-  o.sent = null;
+  if (o.out) for (const k of keys(o.out)) if (k in o.edits) o.unknown[k] = stamp;
+  o.out = null;
   return o;
 }
 
-/** a read of the row: everything the person has not touched follows it; a field in mine is compared with what the person saw */
-export function reread(f: Form, row: Vals): Form {
+/** a read of the row that STARTED at `readAt`: older than what the form knows, it is dropped; otherwise it is the server row */
+export function read(f: Form, row: Vals, readAt: number): Form {
+  if (readAt < f.at) return f;
   const o = clone(f);
-  for (const k of keys(row)) {
-    const v = row[k];
-    const e = o.echo[k];
-    if (e) {
-      if (same(v, e.neu)) { /* the read-back showed it; the echo stays, because an older read may still arrive after this one */ }
-      else if (e.old.some((x) => same(x, v))) continue; // an older row arriving after a confirmed write: it does not put an old value back
-      else delete o.echo[k]; // a third value: someone else changed it since
-    }
-    if (k in o.unknown) {
-      if (same(v, o.unknown[k])) { // it landed
-        if (same(o.mine[k], v)) { delete o.mine[k]; delete o.seen[k]; o.log.push({ k, kind: "landed", value: v }); }
-        else if (k in o.mine) o.seen[k] = v; // the person's own earlier write landed, and they have changed the field again since: that is not someone else's change
-        delete o.unknown[k];
-      } else if (same(v, o.seen[k] ?? o.base[k])) { // it did not land (yet): still mine
-        delete o.unknown[k]; o.log.push({ k, kind: "notlanded" });
-      } else delete o.unknown[k];
-    }
-    if (o.sent && k in o.sent && same(v, o.sent[k])) { // a read shows this field of the save that is out already holds the value: nothing of it is waiting any more
-      if (!same(o.base[k], v)) o.echo[k] = { old: [o.base[k]], neu: v };
-      delete o.sent[k];
-    }
-    o.base[k] = v;
-    if (k in o.mine) {
-      if (same(o.mine[k], v)) { delete o.mine[k]; delete o.seen[k]; delete o.conflicts[k]; o.log.push({ k, kind: "landed", value: v }); } // the server already holds the person's value
-      else if (same(v, o.seen[k])) delete o.conflicts[k];
-      else o.conflicts[k] = v;
-    }
-  }
-  if (o.sent && keys(o.sent).length === 0) o.sent = null;
-  return o;
-}
-/** the person's choice for a field that was changed elsewhere meanwhile */
-export function resolve(f: Form, k: string, choice: "mine" | "theirs"): Form {
-  const o = clone(f);
-  if (!(k in o.conflicts)) return o;
-  if (choice === "mine") { o.seen[k] = o.base[k]; delete o.conflicts[k]; }
-  else { delete o.mine[k]; delete o.seen[k]; delete o.conflicts[k]; delete o.unknown[k]; o.log.push({ k, kind: "theirs" }); }
+  o.server = { ...o.server, ...row };
+  o.at = readAt;
+  for (const k of keys(o.unknown)) if (readAt > o.unknown[k]) delete o.unknown[k];
   return o;
 }
 
-export type Status = { canSave: boolean; saving: boolean; unsaved: string[]; unknown: string[]; conflicts: string[] };
+export type Status = { canSave: boolean; saving: boolean; unsaved: string[]; unknown: string[] };
 export function status(f: Form): Status {
-  return { canSave: keys(sendable(f)).length > 0 && f.sent === null, saving: f.sent !== null, unsaved: keys(f.mine), unknown: keys(f.unknown), conflicts: keys(f.conflicts) };
+  const unsaved = keys(f.edits).filter((k) => differs(f, k) || (f.out !== null && k in f.out));
+  return { canSave: f.out === null && keys(sendable(f)).length > 0, saving: f.out !== null, unsaved, unknown: keys(f.unknown).filter((k) => k in f.edits) };
 }
 /** the sentence about what is still open, from the same state Save uses (empty = nothing to say) */
 export function note(f: Form, name: (k: string) => string = (k) => k): string {
