@@ -228,9 +228,16 @@ const LINE: Record<string, readonly string[]> = {
   url: ["https://docs.google.com/document/d/1aBcD3fGh/edit", "linkedin.com/in/maren-halvorsen"],
 };
 const LABEL: Record<string, readonly string[]> = { name: ["Name: "], address: ["Address: ", "Addr. "], postcode: ["Postcode: "], phone: ["Tel: ", "tel ", "phone ", "Mobile: "], email: ["E-mail: ", "mail "], id: [""], birthdate: [""], url: ["Web: "] };
-// the private part of a detail: the word that says what it is may stay
-const bare = (kind: string, d: string) => (kind === "id" || kind === "birthdate" ? d.replace(/^[^\d]*?(?=(?:DE|HX)?-?\d)/, "") : d);
-Deno.test("contact lines: two to five details in every order, with commas, line breaks, blanks and labels, each whole", () => {
+// titles before the name and "St" in it, and streets that end in a word that is a title or a name too: Dr, St, Ct, Hill
+const TITLED_LINE: Record<string, readonly string[]> = {
+  ...LINE,
+  name: ["Dr. Maren Halvorsen", "Dr Maren Halvorsen", "Dr. Adeyemi", "Dr Halvorsen", "Prof. Tomasz Zieliński", "Prof Halvorsen", "Mr Halvorsen", "Mr. Tomasz Zieliński", "Mrs. Adeyemi", "Mrs St. John", "Ms Aoife O'Rourke", "Maren St. John", "Maren St John", "Dr. Maren St John", "Dr. St. John",
+    "Aoife Hill O'Rourke", "Maren Hill-Jones", "Mme Halvorsen", "Herr Dr. Halvorsen"],
+  address: ["14 Elm Street", "14 Elm Dr", "12 Mill Dr.", "12 Mill St.", "9 Harbour Ct", "9 Harbour Ct.", "12 St Mary's Road", "12 St. Mary's Road", "3 Old Mill Way", "221 Station Road", "12 rue des Lilas", "4 avenue Jean Jaurès", "12 bis rue Victor Hugo", "Dr. Mill Str. 12", "Lindenstraße 12a", "14 elm street", "14 elm dr"],
+};
+// the private part of a detail: the word that says what it is may stay, and so may a title
+const bare = (kind: string, d: string) => (kind === "name" ? d.replace(/^(?:(?:Dr|Prof|Mrs?|Ms|Mme|Herr)\.? )+/, "") : kind === "id" || kind === "birthdate" ? d.replace(/^[^\d]*?(?=(?:DE|HX)?-?\d)/, "") : d);
+for (const [what, LINES, more] of [["names as they are", LINE, []], ["titles and street words that are titles too", TITLED_LINE, [". ", ".\n"]]] as [string, Record<string, readonly string[]>, string[]][]) Deno.test(`contact lines, ${what}: two to five details in every order, with commas, line breaks, blanks and labels, each whole`, () => {
   let seed = Number(Deno.env.get("CONTACT_SEED") ?? 11);
   const rnd = (n: number) => { // mulberry32
     seed = (seed + 0x6D2B79F5) | 0;
@@ -239,17 +246,17 @@ Deno.test("contact lines: two to five details in every order, with commas, line 
     return ((t ^ (t >>> 14)) >>> 0) % n;
   };
   const pick = <T>(xs: readonly T[]) => xs[rnd(xs.length)];
-  const kinds = Object.keys(LINE), orders: string[][] = [];
+  const kinds = Object.keys(LINES), orders: string[][] = [];
   for (const a of kinds) for (const b of kinds) if (a !== b) for (let i = 0; i < 40; i++) orders.push([a, b]); // every pair both ways, 40 fillings each
   for (let i = 0; i < 4000; i++) { const left = [...kinds], n = 3 + rnd(3), o: string[] = []; while (o.length < n) o.push(left.splice(rnd(left.length), 1)[0]); orders.push(o); }
   const bad = new Map<string, string>();
   let failed = 0;
   for (const o of orders) {
-    const sep = pick([", ", "\n", " ", " | ", "; ", ",\n", " - ", " / ", "\n\n"]), labels = rnd(3) === 0;
+    const sep = pick([", ", "\n", " ", " | ", "; ", ",\n", " - ", " / ", "\n\n", ...more]), labels = rnd(3) === 0;
     let text = pick(["", "", "Write to ", "Contact: "]);
     const want: [string, number, number][] = [];
     o.forEach((k, i) => {
-      const d = pick(LINE[k]), b = bare(k, d);
+      const d = pick(LINES[k]), b = bare(k, d);
       text += (i ? sep : "") + (labels ? pick(LABEL[k]) : "") + d;
       want.push([k, text.length - b.length, text.length]);
     });
@@ -269,4 +276,16 @@ Deno.test("contact lines: a phone number after a street keeps its kind, and the 
     ["01174 96012 14 Elm Street", ["phone 01174 96012", "address 14 Elm Street"]], ["My neighbour Maren Lindenweg 3 complains", ["name Maren", "address Lindenweg 3"]], ["Lindenstraße 12, 0221 4567890", ["address Lindenstraße 12", "phone 0221 4567890"]]] as const) {
     assertEquals(find(t).map((p) => `${p.kind} ${t.slice(p.start, p.end)}`), [...want], t);
   }
+});
+Deno.test("a street ends where it is complete: a title or a name after it is not a part of it", () => {
+  for (const [t, want] of [
+    ["14 Elm Street\nDr. Maren Halvorsen", ["address 14 Elm Street", "name Dr. Maren Halvorsen"]], ["14 Elm Street. Dr. Maren Halvorsen", ["address 14 Elm Street", "name Dr. Maren Halvorsen"]], ["14 Elm Street Dr Maren Halvorsen", ["address 14 Elm Street", "name Dr Maren Halvorsen"]],
+    ["14 Elm Street\nDr Halvorsen\n0117 496 0123", ["address 14 Elm Street", "name Dr Halvorsen", "phone 0117 496 0123"]], ["14 Elm Street, Dr Halvorsen", ["address 14 Elm Street", "name Dr Halvorsen"]], ["12 Mill St. Dr. Maren Halvorsen", ["address 12 Mill St", "name Dr. Maren Halvorsen"]],
+    ["14 Elm Street\nMaren St. John", ["address 14 Elm Street", "name Maren St. John"]], ["14 Elm Street Maren Hill-Jones", ["address 14 Elm Street", "name Maren Hill-Jones"]], ["12 rue des Lilas\nDr. Maren Halvorsen", ["address 12 rue des Lilas", "name Dr. Maren Halvorsen"]],
+    ["12 rue des Lilas Dr Halvorsen", ["address 12 rue des Lilas", "name Dr Halvorsen"]],
+    // and the streets that have such a word stay whole
+    ["Is 12 Mill Dr damp?", ["address 12 Mill Dr"]], ["Is it at 12 Mill Dr.", ["address 12 Mill Dr"]], ["12 Mill Dr.\nBristol", ["address 12 Mill Dr"]], ["12 Mill Dr, Bristol", ["address 12 Mill Dr"]], ["Dr. Mill Str. 12", ["address Dr. Mill Str. 12"]], ["12 St. Mary's Road", ["address 12 St. Mary's Road"]],
+    ["14 Old St Mary's Court", ["address 14 Old St Mary's Court"]], ["14 Court Road", ["address 14 Court Road"]], ["9 Hill Drive NW", ["address 9 Hill Drive NW"]], ["14 Elm St Apt 4B", ["address 14 Elm St Apt 4B"]], ["14 Park Avenue Gardens", ["address 14 Park Avenue Gardens"]],
+  ] as const) assertEquals(find(t).map((p) => `${p.kind} ${t.slice(p.start, p.end)}`), [...want], t);
+  left(["Dr. Halvorsen et al. studied noise.", "Prof Halvorsen wrote the standard work.", "Drive 14 miles. Dr. Pepper is a drink.", "In 1987 St. John's Wood was quiet.", "St. Louis is hot in July."]);
 });

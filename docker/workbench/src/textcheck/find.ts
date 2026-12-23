@@ -175,7 +175,7 @@ const FLAT = "(?:(?:Flat|Apt|Apartment|Unit|Suite|FLAT|APT|UNIT|flat|apt|unit)\\
 const UNIT = "(?:,?\\s{0,2}(?:Apt|Apartment|Flat|Unit|Suite|Ste|APT|FLAT|UNIT|#)\\.?\\s{0,2}#?\\w{1,5}\\b)?";
 const WAYS = [...V.STREETS, ...V.STREETS_SHORT, ...V.STREETS_WEAK];
 const WEAK = new Set(V.STREETS_WEAK.map((w) => w.toLowerCase()));
-const STREET_EN = R(`${FLAT}(?<![\\d.,$€£#])\\b(${HOUSE}),?\\s{1,2}((?:(?:${T}|\\d{1,3}(?:st|nd|rd|th|ST|ND|RD|TH))\\s{1,2}){1,4}(${both(WAYS)}))\\b(?!\\s(?:19|20)\\d\\d\\b(?!\\s\\d))(?:\\s(?:NW|NE|SW|SE|N|S|E|W)\\b)?${UNIT}`);
+const STREET_EN = R(`${FLAT}(?<![\\d.,$€£#])\\b(${HOUSE}),? {1,2}((?:(?:${T}|\\d{1,3}(?:st|nd|rd|th|ST|ND|RD|TH))\\s{1,2}){1,4}(${both(WAYS)}))\\b(?!-\\p{L})(?!\\s(?:19|20)\\d\\d\\b(?!\\s\\d))(?:\\s(?:NW|NE|SW|SE|N|S|E|W)\\b)?${UNIT}`);
 const STREET_LOWER = R(`${FLAT}(?<![\\d.,$€£#])\\b(${HOUSE})\\s{1,2}((?:[\\p{L}'-]{2,20}\\s{1,2}){1,3})(${alt(WAYS)})(?![\\p{L}\\p{N}-])\\.?`, "giu");
 const STREET_NUMBER = R(`(?<!\\p{L})((?:${T}\\s{1,2}){1,3}(?:${both(V.STREETS)})),?\\s{1,2}(?:(?:no\\.?|nr\\.?|number|#)\\s{0,2})?(${HOUSE})(?![\\p{L}\\d%]|[.,]\\d)`);
 const UNIT_STREET = R(`(?<!\\p{L})(?:Flat|Apt|Apartment|Unit|FLAT|APT|UNIT|flat|apt|unit)\\.?\\s{1,2}\\w{0,3}\\d\\w{0,3},\\s{1,2}(?:${T}\\s{1,2}){1,3}(?:${both(WAYS)})(?![\\p{L}\\p{N}-])`);
@@ -186,21 +186,39 @@ const EU_CAPITAL = R(`(?<![\\p{L}-])${EU_BEFORE.replace(/\(\?:([\p{L}|\\.()?:]+)
 const EU_TWO = R(`(?<!\\p{L})(?:\\p{Lu}[\\p{L}.-]{1,24}\\s{1,2}){1,3}(?:Straße|Strasse|STRASSE|Str\\.|Allee|Platz|Weg|Damm|Straat|STRAAT|Laan)\\s{1,2}(\\d{1,4})\\s?[a-z]?(?![\\p{L}\\d%])`);
 const EU_TWO_LOWER = R(`(?<!\\p{L})\\p{L}{3,24}\\s(?:straße|strasse|straat)\\s{1,2}(\\d{1,4})\\s?[a-z]?(?![\\p{L}\\d%])`, "giu");
 const EU_AT = R("(?<!\\p{L})(?:Am|An der|An den|Im|In der|In den|Zum|Zur|Auf dem|Auf der|Unter den)\\s{1,2}(?:\\p{Lu}[\\p{L}-]{1,24}\\s{1,2}){1,2}\\d{1,3}\\s?[a-z]?(?=,?\\s{1,2}\\d{5}\\b)");
-const RUE = R("\\b\\d{1,4}(?:\\s?(?:bis|ter|quater))?,?\\s{1,2}(?:rue|avenue|av\\.|boulevard|bd|place|chemin|impasse|allée|quai|route|cours|square)\\s{1,2}(?:(?:de la|de l'|du|des|de|d'|la|le|les)\\s{0,2})?\\p{Lu}[\\p{L}'-]{0,24}(?:[\\s-](?:(?:de|du|des|la|et)\\s{1,2})?\\p{Lu}[\\p{L}'-]{0,24}){0,3}", "giu");
 const RUE_LOWER = R("\\b\\d{1,4}(?:\\s?(?:bis|ter|quater))?,?\\s{1,2}(?:rue|impasse|allée|chemin|quai)\\s{1,2}(?:de la|de l'|du|des|de|d')\\s{0,2}[\\p{L}'-]{3,24}", "giu");
 const EU_SMALL = R(`(?<![\\p{L}-])([\\p{Ll}][\\p{Ll}-]{1,30}(?:${alt(V.STREET_ENDS_CAPITAL.filter((w) => w !== "tie" && w !== "katu"))}))\\s{1,2}(\\d{1,4})\\s?[a-z]?(?![\\p{L}\\d%]|[.,]\\d| ?(?:km|m|meter|uhr|euro|jahre|personen|jaar|minuten)(?!\\p{L}))`);
 const RUE_SMALL = R("(?<![\\p{L}\\d.,/-])\\d{1,4}(?:\\s?(?:bis|ter|quater))?,?\\s{1,2}(?:rue|boulevard|impasse|avenue|chemin|allée)\\s{1,2}((?:[\\p{Ll}][\\p{Ll}'-]{2,20}\\s{0,2}){1,2})(?!\\p{L})", "gu");
+const FRENCH_WAY = /^(?:rue|avenue|boulevard|place|chemin|impasse|allée|quai|route|cours|square)$/i;
 const FRENCH_GOES_ON = /^(?:est|sont|était|dans|pour|avec|sans|qui|que|mais|sur|pas|the|and|was|has|had|with|near|for|when|what|which|does|can|will|are|isn't|floods?|please|paris|lyon|names?|numbers?)$/;
 const CALLE = R("(?<!\\p{L})(?:Calle|CALLE|C\\/|Avenida|AVENIDA|Avda\\.?|Av\\.|Plaza|Paseo|Carrer|Camino|Via|VIA|Viale|VIALE|Piazza|PIAZZA|Corso|CORSO|Vicolo|Rua|RUA|Travessa|Alameda|Largo|Praça|ul\\.|Ul\\.|al\\.|os\\.|pl\\.)\\s{0,2}(?:(?:de|del|della|dei|da|das|do|dos|la|las|los|di)\\s{1,2}){0,2}\\p{Lu}[\\p{L}'.-]{0,24}(?:\\s{1,2}(?:(?:de|del|da|das|do|dos|la|e|y)\\s{1,2}){0,2}\\p{Lu}[\\p{L}'.-]{0,24}){0,3},?\\s{0,2}(?:n[º°.]\\s{0,2})?(\\d{1,5})[a-zA-Z]?(?:[/-]\\d{1,4}[a-z]?)?(?:,\\s{0,2}\\d{1,2}\\s?[ºª°o](?:\\s{0,2}[A-Z]\\b)?)?");
 const CALLE_LOWER = R("(?<!\\p{L})(?:calle|c\\/|avda\\.?|rua|viale|vicolo|piazza|ul\\.|via (?=de[il]|di|d'))\\s{0,2}(?:[\\p{L}'-]{2,24}\\s{1,2}){0,3}[\\p{L}'-]{3,24},?\\s{1,2}(\\d{1,4})[a-z]?(?:[/-]\\d{1,4}[a-z]?)?(?![\\p{L}\\d%]|[.,]\\d)", "gu");
+/** Titles that a French street would otherwise take for its next word. */
+const NO_TITLE = "(?!(?:Dr|Prof|Mr|Mrs|Ms|Mme|Mlle|Herr|Frau)(?!\\p{L}))";
+const RUE = R("\\b\\d{1,4}(?:\\s?(?:bis|ter|quater))?,?\\s{1,2}(?:rue|avenue|av\\.|boulevard|bd|place|chemin|impasse|allée|quai|route|cours|square)\\s{1,2}(?:(?:de la|de l'|du|des|de|d'|la|le|les)\\s{0,2})?\\p{Lu}[\\p{L}'-]{0,24}(?:[ -](?:(?:de|du|des|la|et) {1,2})?" + NO_TITLE + "\\p{Lu}[\\p{L}'-]{0,24}){0,3}", "giu");
 const PO_BOX = R("\\b(?:P\\.?\\s?O\\.?\\s{0,2}Box|Postfach|Postbus|Apartado(?: de correos)?|Casella postale|Boîte postale)\\s{0,2}#?\\d[\\d ]{0,9}", "giu");
 const JAPAN = R("(?<![\\d-])\\d{1,2}-\\d{1,2}(?:-\\d{1,3})?\\s{1,3}\\p{Lu}\\p{L}{1,24}(?:-(?:cho|machi|dori|ku|shi))?(?=,?\\s[^.?!]{0,30}-(?:ku|shi|cho|machi)\\b)|(?<![\\d-])\\d{1,2}-\\d{1,2}-\\d{1,3}\\s{1,3}\\p{Lu}\\p{L}{1,24}-(?:cho|machi|dori)");
 const AFTER_HOUSE = R("^(?:-?[A-Z]\\b)?(?:,?\\s{0,2}(?:appartement|appt?\\.?|apto\\.?|apartamento|piso|whg\\.?|wohnung|m\\.|flat|unit|apt\\.?|interno|int\\.)\\s{0,2}\\w{1,5}\\b|,\\s{0,2}\\d{1,2}[A-Z]\\b)?(?:,\\s{0,2}\\d{1,2}\\.?\\s{0,2}(?:th|tv|mf|sal|OG|Stock|etage|piso)\\b\\.?(?:\\s{0,2}(?:th|tv|mf)\\b\\.?)?)?", "iu");
 const PUBLIC_ADDRESS = /^(?:(?:10|11) Downing Street|1600 Pennsylvania Ave(?:nue)?|221B Baker Street|\d{1,2} Wall Street)$/i;
 const YEAR_WORD = /\b(?:in|since|the|of|from|by|until|and|after|before|during|between|to|circa|early|late)\s+$/i;
-const AT_HOME = /(?:^|\b(?:at|near|address(?: is)?:?|lives? (?:at|on|in)|lived (?:at|on|in)|living (?:at|on|in)|moved (?:to|from)|house (?:at|on)|home (?:at|on|is)|flat (?:at|on)|property (?:at|on)|outside|opposite|behind|next to|by|visit|to|from|on|for|of))\s*:?\s*$/i;
+const AT_HOME = /(?:^|\b(?:at|near|address(?: is)?:?|addr\.?|lives? (?:at|on|in)|lived (?:at|on|in)|living (?:at|on|in)|moved (?:to|from)|house (?:at|on)|home (?:at|on|is)|flat (?:at|on)|property (?:at|on)|outside|opposite|behind|next to|by|visit|to|from|on|for|of))\s*:?\s*$/i;
 const HOME_CUE = /\b(?:at|near|address(?: is)?:?|live[sd]? (?:on|in)|living (?:on|in)|moved (?:to|from)|outside|opposite|behind|next to)\s*:?\s*$/i;
-const ENDS_HERE = /^\s*(?:$|[,.;:?!)\n])/;
+const ENDS_HERE = /^\s*(?:$|[,.;:?!)(|/\n-])/;
+const WAY_WORD = K(new RegExp(`(?<=\\s)(?:${both([...WAYS, ...WAYS.map((w) => w.toLowerCase())])})(?![\\p{L}\\p{N}-])`, "gu"));
+/** "Dr", "St", "Hill" end a street and also begin a title or stand in a name. So a street ends at the first word that completes it when
+ *  a line break or a full stop follows there ("14 Elm Street\nDr. ..."; not "St." itself, as in "12 St. Mary's Road"), or when what
+ *  the longer reading takes runs on into a word with a capital ("14 Elm Street Dr Maren", "14 Elm Street Maren St. John"). */
+function streetEnd(v: string, after: string): number {
+  const ends: { word: string; end: number }[] = []; // the words that complete a street: one that has a name before it
+  WAY_WORD.lastIndex = 0;
+  for (let m; (m = WAY_WORD.exec(v));) if (/\p{L}/u.test(v.slice(0, m.index).replace(/^\S*\d\S*,?\s/, ""))) ends.push({ word: m[0].toLowerCase(), end: m.index + m[0].length });
+  for (const w of ends) {
+    const rest = v.slice(w.end);
+    if (/^\.{0,2}\s*\n/.test(rest)) return w.end;
+    if (/^\.\s/.test(rest) && w.word !== "st") return w.word === "dr" ? ends[0].end : w.end;
+  }
+  return ends.length > 1 && /^\.? {1,2}\p{Lu}[\p{Ll}']/u.test(after) ? ends[0].end : v.length;
+}
 const NEXT_WORD = /^\s{1,2}([\p{L}'-]+)/u;
 
 // postcodes
@@ -221,12 +239,13 @@ const PH_WORD = P(/(?<!\p{L})(?:phone|telephone|tel|mobile|mob|cell|móvil|movil
 
 // names
 const W = "(?<![\\p{L}\\p{M}])(?:\\p{Lu}[\\p{Ll}\\p{M}]{1,24}(?:['-]?\\p{Lu}[\\p{Ll}\\p{M}]{1,24}){0,3}|\\p{Lu}'\\p{Lu}\\p{Ll}{1,24})(?![\\p{L}\\p{M}])";
-const PART = "van der|van den|van de|van|von|de la|de|da|dos|del|der|di|al|el|bin|ben|le|ter|ten";
+const PART = "St\\.|van der|van den|van de|van|von|de la|de|da|dos|del|der|di|al|el|bin|ben|le|ter|ten";
 const TITLE = `(?:${alt([...V.TITLES, ...V.TITLES_ELSEWHERE, "Dr", "Prof"].flatMap((t) => [t, t.toLowerCase(), t.toUpperCase()]))})\\.? {1,3}`;
 const TITLE_RX = K(new RegExp(`^${TITLE}`, "u"));
 const MORE = `(?: {1,3}(?:\\p{Lu}\\. {1,3})?(?:(?:${PART}) {1,3})?(?:${W}))`;
-const RUN = `((?:${TITLE})?(?:${W})${MORE}{0,3})`, RUN2 = `((?:${TITLE})?(?:${W})${MORE}{1,3})`;
-const ONE = `(?:${TITLE})?(?:${W})${MORE}{0,3}`;
+const ST = `(?:${TITLE}(?:St\\.? {1,2})?)?`; // "Dr. St. John"; without a title "St. Louis" is a town
+const RUN = `(${ST}(?:${W})${MORE}{0,3})`, RUN2 = `(${ST}(?:${W})${MORE}{1,3})`;
+const ONE = `${ST}(?:${W})${MORE}{0,3}`;
 const LIST = `(${ONE}(?:(?:, | (?:${alt(V.AND)}) )${ONE}){0,4})`;
 const SPLIT = new RegExp(`, | (?:${alt(V.AND)}) (?=\\p{Lu})`, "u");
 const CAPS = "(?<!\\p{L})\\p{Lu}{2,24}(?: \\p{Lu}{2,24}){1,3}(?!\\p{L})";
@@ -256,9 +275,9 @@ const ASK_NAME = R(`(?:^|[.\\n]\\s{0,3})(?:Ask|Tell|Remind|Invite|Email|Text|Pho
 const MY_NAME_IS = R(`(?<!\\p{L})(?:[Mm]y name is|[Mm]y name's|[Ii]ch heiße|[Mm]ein Name ist|[Ii]k heet|[Mm]ijn naam is|[Jj]e m'appelle|[Mm]e llamo|[Mm]i chiamo|[Mm]e chamo|[Jj]eg hedder|[Jj]ag heter|[Nn]azywam się) {1,3}${RUN}`);
 const I_AM = R(`(?<!\\p{L})(?:[Ii](?: am|'m)|[Ii]ch bin|[Ii]k ben|[Jj]e suis|[Ss]oy|[Ss]ono|[Ss]ou|[Jj]eg er|[Jj]ag är|[Jj]estem) {1,3}${RUN2}`);
 const NAME_IS = R(`\\b[Nn]ame {1,3}(?:is {1,3})?${RUN2}`);
-const TITLED = R(`(?<!\\p{L})(${alt([...V.TITLES, ...V.TITLES.map((t) => t.toLowerCase()), "MR", "MRS", ...V.TITLES_ELSEWHERE])})\\.? {1,2}((?:(?:Dr|Prof)\\.? {1,2}){0,2}(?:\\p{Lu}\\.? {1,2}){0,2}(?:${W})${MORE}{0,2}|\\p{Lu}{3,24}(?!\\p{L}))`);
+const TITLED = R(`(?<!\\p{L})(${alt([...V.TITLES, ...V.TITLES.map((t) => t.toLowerCase()), "MR", "MRS", ...V.TITLES_ELSEWHERE])})\\.? {1,2}((?:(?:Dr|Prof)\\.? {1,2}){0,2}(?:\\p{Lu}\\.? {1,2}){0,2}(?:St\\.? {1,2})?(?:${W})${MORE}{0,2}|\\p{Lu}{3,24}(?!\\p{L}))`);
 const TITLED_LOWER = R(`(?<![\\p{L}\\d]|\\d )(?:mr|mrs|ms|miss|dr)\\.? (\\p{Ll}{3,24})(?![\\p{L}'-])`);
-const DOCTOR = R(`(?<!\\p{L})(?:[Dd]r|DR|[Dd]octor)\\.? {1,2}((?:\\p{Lu}\\.? {1,2}){0,2}(?:${W})${MORE}{0,2}|\\p{Lu}{3,24}(?!\\p{L}))`);
+const DOCTOR = R(`(?<!\\p{L})(?:[Dd]r|DR|[Dd]octor|[Pp]rof)\\.? {1,2}(?!(?:Dr|Prof)(?!\\p{L}))((?:\\p{Lu}\\.? {1,2}){0,2}(?:St\\.? {1,2})?(?:${W})${MORE}{0,2}|\\p{Lu}{3,24}(?!\\p{L}))`);
 const AGAIN = P(/(?<![\p{L}\p{M}])\p{Lu}[\p{L}\p{M}'-]{2,49}/gu);
 const SENTENCE_END = P(/(?<!\b(?:Mr|Mrs|Ms|Dr|Prof))[.?!]\s|\n/g);
 const FIRST = /\b(?:I|[Mm]y|[Mm]e|[Oo]ur|[Uu]s|[Ww]e)\b/;
@@ -356,29 +375,50 @@ export function find(text: string, o: Opts = {}): Part[] {
   const before = (a: number) => s.slice(Math.max(0, a - 24), a);
   const goesOn = (b: number) => { // what follows belongs to the sentence, not to a thing "street" is a part of
     const rest = s.slice(b, b + 40);
-    if (ENDS_HERE.test(rest) || /^ {1,2}[(+]?\d{3}/.test(rest)) return true;
+    // ... or the next detail: a number, a label, something found already ("... policy number HX-20391144")
+    if (ENDS_HERE.test(rest) || /^\.? {1,2}(?:[(+]?\d|\p{L}[\p{L}-]{1,11}:|\p{Lu}{1,2}\d|(?:phone|tel|mobile|mail|web)\b)/u.test(rest) || got.some((p) => p.start >= b && p.start <= b + 16 && !/[?!\n]|\.(?! ?\d)/.test(s.slice(b + 1, p.start) + s[p.start]))) return true;
     const w = NEXT_WORD.exec(rest)?.[1];
     return w !== undefined && (V.SENTENCE_WORDS.has(w.toLowerCase()) || !known(w));
   };
+  // "3 May 1987 Maren St. John", "Lindenweg 12 Aoife Hill O'Rourke": the number belongs to the detail before it
+  const noHouse = (a: number) => got.some((p) => (p.kind === "birthdate" || p.kind === "address") && p.start <= a && p.end > a);
+  // "555-010-4477 Aoife Hill O'Rourke": is the number a house or the end of another one, is "Hill" a street or a name? Nobody can tell,
+  // so the words with a capital that run on go with it: half a name never stays
+  const runsOn = (a: number, b: number) => /[\d-],? ?$/.test(before(a)) ? /^(?:\.? {1,2}\p{Lu}[\p{Ll}'][\p{L}'-]*){0,3}/u.exec(s.slice(b, b + 60))![0].length : 0;
   const houseNo = (h: string) => /^\d+/.exec(h)![0];
+  // the streets with the number behind them come first: their number is not the house number of what follows
+  each(EU_ONE, (m, a) => { if (!isYear(m[2])) putA(a, a + m[0].length); });
+  each(EU_CAPITAL, (m, a) => { if (!isYear(m[2]) && !/^(?:Brigade|Renegade|Upgrade|Necktie|Norweg|Stammplatz|Arbeitsplatz)$/i.test(m[1])) putA(a, a + m[0].length); });
+  each(EU_SMALL, (m, a) => { if (!isYear(m[2]) && !known(m[1]) && !V.NO_STREET.has(m[1].toLowerCase())) putA(a, a + m[0].length); });
+  each(EU_TWO, (m, a) => { // it begins on its own line, and at a title that is a part of it: "Maren Halvorsen Dr. Mill Str. 12"
+    const head = m[0].slice(0, m[0].lastIndexOf(m[1])), title = [...head.matchAll(/(?<=\s)(?:Dr|Prof|St)\.? /g)].at(-1);
+    const from = Math.max(head.lastIndexOf("\n") + 1, title?.index ?? 0);
+    if (!isYear(m[1])) putA(a + from, a + m[0].length);
+  });
+  for (const rx of [EU_TWO_LOWER, CALLE, CALLE_LOWER]) each(rx, (m, a) => { if (!isYear(m[1])) putA(a, a + m[0].length); });
   each(STREET_EN, (m, a) => {
     if (isYear(houseNo(m[1])) && YEAR_WORD.test(before(a)) || PUBLIC_ADDRESS.test(m[0])) return;
-    const b = a + m[0].length;
-    if (WEAK.has(m[3].toLowerCase()) && !/^\p{L}/u.test(m[0]) && !HOME_CUE.test(before(a)) && !goesOn(b) && !/^\s\p{Lu}/u.test(s.slice(b, b + 2))) return;
-    if (m[2].split(/\s+/).slice(0, -1).some((w) => V.NOT_IN_STREET.has(w.toLowerCase()) && w !== "High")) return;
-    putA(a, b);
+    const b = a + streetEnd(m[0], s.slice(a + m[0].length, a + m[0].length + 6)), way = b < a + m[0].length ? /\S+$/.exec(s.slice(a, b))![0] : m[3];
+    if (noHouse(a)) return;
+    if (WEAK.has(way.toLowerCase()) && !/^\p{L}/u.test(m[0]) && !HOME_CUE.test(before(a)) && !goesOn(b) && !/^\s\p{Lu}/u.test(s.slice(b, b + 2)) && !/^(?:Dr|Ct|Sq|Pl)$/.test(way)) return;
+    if (s.slice(a + m[0].indexOf(m[2]), b).split(/\s+/).slice(0, -1).some((w) => V.NOT_IN_STREET.has(w.toLowerCase()) && w !== "High")) return;
+    putA(a, b === a + m[0].length ? b + runsOn(a, b) : b);
   });
   each(STREET_LOWER, (m, a) => {
-    const names = m[2].trim().split(/\s+/), b = a + m[0].length;
+    const b = a + streetEnd(m[0], s.slice(a + m[0].length, a + m[0].length + 6)), way = b < a + m[0].length ? /\S+$/.exec(s.slice(a, b))![0] : m[3];
+    const names = m[2].trim().split(/\s+/);
+    if (noHouse(a) || FRENCH_WAY.test(names[0])) return;
+    if (/\n/.test(s.slice(a, b))) return a + m[0].indexOf("\n"); // small letters give no hint that a line goes on
     if (names.some((w) => V.NOT_IN_STREET.has(w.toLowerCase())) || PUBLIC_ADDRESS.test(m[0]) || isYear(houseNo(m[1])) && YEAR_WORD.test(before(a))) return;
     // "14 elm street": the plain words for a street need no more than that it is not "the 3 ... street food ...". The others are
     // ordinary words too, so what follows has to fit
-    const strong = !WEAK.has(m[3].toLowerCase()), next = /^ {1,2}(\p{Ll}[\p{L}'-]*)(?! {0,2}:)/u.exec(s.slice(b, b + 40))?.[1];
+    const strong = !WEAK.has(way.toLowerCase()), next = /^ {1,2}(\p{Ll}[\p{L}'-]*)(?! {0,2}:)/u.exec(s.slice(b, b + 40))?.[1];
     if (strong && !V.STREET_THINGS.has(next ?? "") && !/\b(?:a|an|the|this|these|those|only|about|all|over|under|top|than|per|x|for|within|every|some)\s+$/i.test(before(a))) { putA(a, b); return; }
-    if (!goesOn(b)) return;
+    const ends = m[0].endsWith(".") && b === a + m[0].length || goesOn(b) || /^ {1,2}\p{Lu}/u.test(s.slice(b, b + 3));
+    if (!ends) return;
     if (!strong && names.some((w) => !known(w) && !/^st$/i.test(w))) { putA(a, b); return; }
     // a cue before it, or the address stands between commas or line ends by itself
-    if (AT_HOME.test(before(a)) || /(?:^|[\n,;:(])\s*$/.test(s.slice(Math.max(0, a - 3), a)) && ENDS_HERE.test(s.slice(b, b + 3))) putA(a, b);
+    if (AT_HOME.test(before(a)) || (/(?:^|[\n.,;:(|/-])\s*$/.test(s.slice(Math.max(0, a - 3), a)) || got.some((p) => p.end <= a && p.end >= a - 2) || /\d[\p{L}\d]{0,3} $/u.test(before(a)) || /^(?:dr|ct|sq|pl)$/i.test(way) && /\p{Lu}\p{L}+ $/u.test(before(a))) && ends) putA(a, b);
   });
   each(STREET_NUMBER, (m, a) => {
     const b = a + m[0].length;
@@ -386,12 +426,14 @@ export function find(text: string, o: Opts = {}): Part[] {
     if (AT_HOME.test(before(a)) || /(?:^|[\n,;:(])\s*$/.test(s.slice(Math.max(0, a - 3), a))) putA(a, b);
   });
   each(UNIT_STREET, (m, a) => putA(a, a + m[0].length));
-  each(EU_ONE, (m, a) => { if (!isYear(m[2])) putA(a, a + m[0].length); });
-  each(EU_CAPITAL, (m, a) => { if (!isYear(m[2]) && !/^(?:Brigade|Renegade|Upgrade|Necktie|Norweg|Stammplatz|Arbeitsplatz)$/i.test(m[1])) putA(a, a + m[0].length); });
-  each(EU_SMALL, (m, a) => { if (!isYear(m[2]) && !known(m[1]) && !V.NO_STREET.has(m[1].toLowerCase())) putA(a, a + m[0].length); });
-  for (const rx of [EU_TWO, EU_TWO_LOWER, CALLE, CALLE_LOWER]) each(rx, (m, a) => { if (!isYear(m[1])) putA(a, a + m[0].length); });
   for (const rx of [EU_AT, RUE_LOWER, PO_BOX]) each(rx, (m, a) => putA(a, a + m[0].length));
-  each(RUE, (m, a) => { if (/\p{Lu}/u.test(m[0])) putA(a, a + m[0].length); });
+  each(RUE, (m, a) => {
+    if (!/\p{Lu}/u.test(m[0])) return;
+    // it takes up to four words; when a name runs on behind them ("12 rue des Lilas Maren St. John"), only the first is the street's
+    const words = m[0].match(/\p{Lu}[\p{L}'-]*/gu)!.length, after = s.slice(a + m[0].length, a + m[0].length + 6);
+    const long = words > 3 && /^ {1,2}\p{Lu}/u.test(after) || /[ -]St$/.test(m[0]) && /^\. \p{Lu}/u.test(after), first = /^.*?\d.*?\p{Lu}[\p{L}'-]*/u.exec(m[0]);
+    putA(a, a + (long && first ? first[0].length : m[0].length));
+  });
   each(RUE_SMALL, (m, a) => {
     const w = m[1].split(/\s+/).filter(Boolean), k = w.findIndex((x) => FRENCH_GOES_ON.test(x)), take = k < 0 ? w : w.slice(0, k);
     if (take.length) putA(a, a + m[0].indexOf(m[1]) + m[1].indexOf(take.at(-1)!) + take.at(-1)!.length);
@@ -437,6 +479,7 @@ export function find(text: string, o: Opts = {}): Part[] {
     if (at) return at.end;
     let v = upTo(a, m[0]);
     while (digits(v).length > 12) v = v.replace(/[^\d]+\d+$/, "");
+    if (digits(v).length < 9 && digits(m[0]).length <= 12) v = m[0]; // its last group was taken for a house number ("06 12 34 56 78 Dr. ...")
     if (digits(v).length >= 9 && notDate(v)) put(a, a + v.length, "phone");
     return a + v.length;
   });
@@ -495,31 +538,35 @@ export function find(text: string, o: Opts = {}): Part[] {
     nameAt(a, m[0], false, true);
   });
   each(TITLED_LOWER, (m, a) => { if (!isPublic(m[1], a) && (!known(m[1]) || V.PUBLIC_SURNAMES.has(m[1][0].toUpperCase() + m[1].slice(1)))) put(a, a + m[0].length, "name"); });
+  // Is [a, b) beside another private detail? In the same sentence, or with one line break or full stop between, as in a contact block
+  // or on an envelope: then the name ends its line and the detail follows, or the name stands alone between two such ends.
+  const near = got.filter((p) => p.kind !== "name");
+  const beside = (a: number, b: number): boolean => {
+    const alone = /(?:^|[\n.;|] {0,3})$/.test(s.slice(Math.max(0, a - 4), a)) && /^ {0,2}(?:$|[\n.;|])/.test(s.slice(b, b + 3));
+    return near.some((p) => {
+      if (p.start > b + 60 || a > p.end + 60) return false;
+      const gap = p.start >= b ? s.slice(b, p.start) : a >= p.end ? s.slice(p.end, a) : null;
+      if (gap === null) return false;
+      const stop = /(?<!\b(?:geb|tel|addr|no|nr|str|st|ph|mob|b))[.?!] (?! {0,2}[|/;-])/i.test(gap);
+      if (!stop && !/\n/.test(gap)) return true;
+      if (p.start >= b && (!stop && /^\W{0,3}\n{1,2}[^\n]{0,20}$/.test(gap) || /^\. {1,3}(?:\p{L}[\p{L}-]{1,11}[:.]? ){0,2}$/u.test(gap))) return true;
+      return alone && /^[^\n.]{0,4}(?:\.{0,2},? {0,3}\n{1,2}|\.{1,2} {1,3})[^\n]{0,20}$/.test(gap);
+    });
+  };
+  /** A name's words up to the next detail: "Maren Halvorsen Flat 3, 9 ...", "Dr Halvorsen Dr. Mill Str. 12". */
+  const nameRun = (a: number, v: string) => s.slice(a, Math.min(a + v.length, ...near.filter((p) => p.start > a).map((p) => p.start))).trimEnd();
   each(DOCTOR, (m, a) => {
     if (isPublic(m[1], a) || /^\p{Lu}+$/u.test(m[1]) && known(m[1])) return;
-    const t = sentence(a);
-    if (FIRST.test(t) || !/ /.test(m[1]) && CARE.test(t)) nameAt(a, m[0], false, true);
+    const t = sentence(a), prof = /^prof/i.test(m[0]);
+    if (!prof && (FIRST.test(t) || !/ /.test(m[1]) && CARE.test(t)) || near.length && beside(a, a + nameRun(a, m[0]).length)) nameAt(a, nameRun(a, m[0]), false, true);
   });
-  // two or more name words beside another private detail: in the same sentence, or over one line break, as in a contact block or on
-  // an envelope. Words that are all in the dictionary are no name (the town after an address: "Newton Abbot")
-  const near = got.filter((p) => p.kind !== "name");
-  const lineOf = (i: number) => s.lastIndexOf("\n", i - 1) + 1;
+  // two or more name words beside a detail. Words that are all in the dictionary are no name (the town after an address: "Newton Abbot")
   if (near.length) each(FULL_NAME, (m, a) => {
     const inside = near.find((p) => p.start <= a && p.end > a);
     if (inside) return inside.end;
-    const cut = near.filter((p) => p.start > a && p.start < a + m[0].length).map((p) => p.start); // "Maren Halvorsen Flat 3, 9 ..."
-    const run = s.slice(a, Math.min(a + m[0].length, ...cut)).trimEnd(), b = a + run.length;
+    const run = nameRun(a, m[0]), b = a + run.length;
     if (!/\s/.test(run)) return b;
-    const lineEnd = s.indexOf("\n", b) < 0 ? s.length : s.indexOf("\n", b);
-    const alone = /^\W{0,3}$/.test(s.slice(lineOf(a), a)) && /^\W{0,3}$/.test(s.slice(b, lineEnd));
-    for (const p of near) {
-      if (p.start > b + 60 || a > p.end + 60) continue;
-      const gap = p.start >= b ? s.slice(b, p.start) : a >= p.end ? s.slice(p.end, a) : null;
-      if (gap === null || /(?<!\b(?:geb|tel|addr|no|nr|str|st|ph|mob|b))[.?!]\s/i.test(gap)) continue;
-      // over a line break: the name ends its line and the detail is on the next one, or the name has the line below the detail to itself
-      if (/\n/.test(gap) && !(p.start >= b ? /^\W{0,3}\n{1,2}[^\n]{0,20}$/.test(gap) : alone && /^[^\n]{0,4}\n{1,2}[^\n]{0,20}$/.test(gap))) continue;
-      nameAt(a, run, true); return;
-    }
+    if (beside(a, b)) nameAt(a, run, true);
   });
   // the signed-in person's own full name, in any letters (plain text, never a pattern)
   const own = (o.ownName ?? "").normalize("NFKC").trim().replace(/\s+/g, " ");
