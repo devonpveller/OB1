@@ -93,7 +93,7 @@ const modes: Mode[] = ["on", "off", "header", "unknown"];
 describe("the stance is only what a test of the behaviour backs", () => {
   it("every sentence has a proof (a sentence that claims nothing is the only exception)", () => {
     const all = allSentences();
-    expect(all.length).toBe(20);
+    expect(all.length).toBe(17);
     for (const s of all) if (!NO_PROOF_NEEDED.has(s.id)) expect(s.proof.length, s.id).toBeGreaterThan(0);
   });
   it.skipIf(!have)("every proof holds: the named test is declared, the named check holds its assertion, each configuration is as the sentence says", () => {
@@ -145,20 +145,41 @@ function walkFiles(dir: string, ok: (name: string) => boolean, skip = /node_modu
   return out;
 }
 const slash = (x: string) => x.split("\\").join("/");
+// every line of a screen's source that writes the text of an address of research, steer or the gap/document research routes: the address itself, in any quoted piece
+// (a constant, a template, one half of an address joined with +), unless that line is a plain GET or a comment. A line that holds `/workbench` and a piece "/research" is
+// the second half of such an address.
+function researchAddressLines(src: string): { line: number; text: string }[] {
+  const full = /["'`][^"'`\n]*(?:\/workbench[^"'`\n]*(?:research|steer)|\/steer\b|\/research-now\b|\/gaps\/research|\/documents\/research)[^"'`\n]*["'`]/i;
+  const piece = /["'`][^"'`\n]*\/research\b(?!\/start|\?)[^"'`\n]*["'`]/i;
+  const out: { line: number; text: string }[] = [];
+  src.split("\n").forEach((text, i) => {
+    if (/^\s*(\/\/|\*|\/\*)/.test(text) || /"GET"/.test(text)) return;
+    if (full.test(text) || (text.includes("/workbench") && piece.test(text))) out.push({ line: i + 1, text });
+  });
+  return out;
+}
 describe("every caller of research is accounted for (a new one fails until the Research row and the list say what happens to its text)", () => {
-  it("the screens: every non-GET call to a research or steer route is in RESEARCH_SCREEN_CALLERS", () => {
+  it("the screens: every place a screen writes an address of research is in RESEARCH_SCREEN_CALLERS (the address text itself is found, wherever it stands)", () => {
     const src = resolve(APP, "src");
     const bad: string[] = [];
-    for (const f of walkFiles(src, (n) => /\.(ts|tsx)$/.test(n))) {
+    for (const f of walkFiles(src, (n) => /\.(ts|tsx)$/.test(n) && !/\.test\./.test(n))) {
       const rel = slash(f.replace(src, "")).replace(/^\//, "");
       if (rel.startsWith("screens/settings/")) continue;
-      read(f).split("\n").forEach((line, i) => {
-        if (!/(research|steer)/i.test(line) || !/"(POST|PUT|PATCH|DELETE)"|\bpost\(/.test(line) || /^\s*\/\//.test(line)) return;
-        if (!RESEARCH_SCREEN_CALLERS.some((c) => c.file === rel && line.includes(c.route))) bad.push(`${rel}:${i + 1}: ${line.trim().slice(0, 110)}`);
-      });
+      for (const x of researchAddressLines(read(f))) if (!RESEARCH_SCREEN_CALLERS.some((c) => c.file === rel && x.text.includes(c.route))) bad.push(`${rel}:${x.line}: ${x.text.trim().slice(0, 110)}`);
     }
     expect(bad).toEqual([]);
-    expect(RESEARCH_SCREEN_CALLERS.filter((c) => c.how !== "no text").map((c) => c.how).sort()).toEqual(["as-is", "as-is", "as-is", "checked", "checked"]);
+    expect(RESEARCH_SCREEN_CALLERS.filter((c) => c.how === "checked" || c.how === "as-is").map((c) => c.how).sort()).toEqual(["as-is", "as-is", "as-is", "checked", "checked"]);
+  });
+  it("the screen scan is not blind: an address held in a constant, joined from pieces, or a call on another line is found (the tester's gap)", () => {
+    const planted = [
+      'const SEND_URL = "/workbench/research/notes";\nawait api("POST", SEND_URL, { text });',                   // a constant, the call on another line
+      'await api("POST", "/workbench/ideas/" + enc(id) + "/research", { q });',                               // joined from pieces
+      'const R = `/workbench/contract/sessions/${id}/steer`;',                                                 // a template
+      'const go = (id) => post(`/workbench/documents/research`, { id });',
+    ];
+    for (const src of planted) expect(researchAddressLines(src).length, src).toBeGreaterThan(0);
+    // reads and links are not calls that send text
+    expect(researchAddressLines('await api("GET", "/workbench/research/options");\nnavigate("/research?run=" + id);\n<Link to="/research/start">Start research</Link>\n// "/workbench/research"')).toEqual([]);
   });
   it.skipIf(!have)("the code that holds the research service's address is exactly RESEARCH_SERVER_CALLERS", () => {
     const dirs = ["OB1/docker/workbench/src", "OB1/integrations", "OB1/recipes", "agent-org/agent-bridge/app", "frontend/owui/tools", "scripts"];

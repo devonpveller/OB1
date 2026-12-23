@@ -413,10 +413,10 @@ describe("Privacy defaults", () => {
   const SEARCH = "Search (embeddings)";
   const ROWS: Record<string, [string, string]> = {
     Chat: ["A model on this server; the chat refuses any other address.", "The text of a chat, private or not, is sent to that model. Finding related items uses the search model below."],
-    Research: ["Models on this server for planning and writing. Web searches and page visits go out through this server's own search service and a VPN, unless whoever runs this server has changed that.", "Start research and ideas: The question is checked first for names, email addresses, phone numbers, addresses and the like. Only a question that passes is used. Its topic words can stay.\nEverything else you send: Anything else you send to research, such as selected text, ticked gaps or words you steer a run with, becomes the question as it is.\nThen: A model turns the question into web searches. If that fails, its first words are searched as they are.\nAn idea that cannot pass: An idea that cannot pass the check is researched privately, without the web. Public links in an idea are opened before the check.\nWho sees the report: Everyone who uses this workbench, except for a private run of an idea and research on a document tied to an idea. Those stay yours alone.\nFive or more words in a row copied from your question are held back from what is shared."],
+    Research: ["Models on this server for planning and writing. Web searches and page visits go out through this server's own search service and a VPN, unless whoever runs this server has changed that.", "Treat what you send as public. It can become searches on the internet, and links in it can be opened.\nStart research and Ideas first check the question for names, email addresses, phone numbers and the like. Other text you send to research is not checked.\nExpect everyone who uses this workbench to be able to read the report. A private run of an idea is the exception."],
     Podcasts: ["Scripts are written by a model on this server.", "Not covered on this page yet."],
     [SEARCH]: ["To find related items, text is turned into numbers by a model on this server.", ""],
-    Insights: ["Computed by queries on this server: how often you worked on a topic and for how long, and counts of your documents, ideas, saved items, research runs and inlets.", "No code that calls a model reads any of it."],
+    Insights: ["Worked out on this server from what you do and keep in the workbench, and from the shared library.", "No model is used for it."],
   };
   const WIRED = "The models this workbench uses are reached through the model gateway on this server, which has no route to the internet.\nThis is how the stack is wired, not a setting you can change.";
   const YOUR_DATA = "Your data lists the kinds of thing an export holds and your past exports, and lets you make a copy. It does not list each item, and not all of your data is included yet.";
@@ -447,7 +447,7 @@ describe("Privacy defaults", () => {
     expect(screen.getByTestId("see-your-data").textContent).toBe("Open Your data");
     // the pane holds nothing else: its whole text is the title, the three cards' tags and texts, the table, and the two rows
     expect(screen.getByTestId("privacy").querySelectorAll("p").length).toBe(1); // only the Your data line is a paragraph; every other cell is a list of short lines
-    expect(screen.getByTestId("stance-row-Research").querySelectorAll("ul.lines > li").length).toBe(6);
+    expect(screen.getByTestId("stance-row-Research").querySelectorAll("ul.lines > li").length).toBe(3);
     expect(screen.getByTestId("stance-card-cloud").querySelectorAll("ul.lines > li").length).toBe(4);
   });
   it("sign-in OFF: the sentences that need sign-in change, as the Account pane does (no 'only you', no act-as, no 'scoped to you')", async () => {
@@ -504,11 +504,21 @@ describe("Privacy defaults", () => {
     await settle();
     expect(screen.getByTestId("privacy").getAttribute("data-signin")).toBe("off");
   });
-  it("is the stance of THIS screen only: no lead, no absolute, nothing about 'everything runs here' or counts", async () => {
+  it("is the stance of THIS screen only: no absolute, nothing about 'everything runs here' or counts", async () => {
     await goPrivacy();
     await signIn("on");
     const text = screen.getByTestId("privacy").textContent!;
     expect(text).not.toMatch(/Everything runs|never leave|only you|always|not even|\d+ claims|New personal items|Keep my private notes/i);
+  });
+  it("no other sentence of the pane makes a promise about a private report: the three that mention one are exactly these (the one case that holds is a private run of an idea)", () => {
+    const modes = ["on", "off", "header", "unknown"] as const;
+    const hits = new Set<string>();
+    for (const x of allSentences()) for (const m of modes) for (const line of textOf(x, m).split(String.fromCharCode(10))) if (/report|ran privately|private run|runs? privately|researched privately/i.test(line)) hits.add(line);
+    expect([...hits].sort()).toEqual([
+      "Expect everyone who uses this workbench to be able to read the report. A private run of an idea is the exception.",
+      "Items that are yours: your documents, what you bring in from your own accounts, and research from an idea that ran privately.",
+      "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research from an idea that ran privately is not part of it.",
+    ].sort());
   });
   it("'Private knowledge' is a statement, not a control: no input, button or switch; the chip says it is not a setting; clicking sends nothing", async () => {
     await goPrivacy();
@@ -538,7 +548,8 @@ describe("Privacy defaults", () => {
 // header, unknown, loading). A string that is not on the list fails; the list is the one the coordinator reads. Regenerate it only on purpose:
 //   GEN_STRINGS=1 npx vitest run test/settings-account-privacy.test.tsx -t "EVERY STRING"
 describe("EVERY STRING the item shows is an approved one (tooltips and spoken text included)", () => {
-  const ATTRS = ["title", "aria-label", "alt", "placeholder", "aria-description", "aria-roledescription"];
+  // data-label: the column name a narrow screen draws beside each cell of the table (the stylesheet shows it with content: attr(data-label)); the CSS test below allows no other generated text
+  const ATTRS = ["title", "aria-label", "alt", "placeholder", "aria-description", "aria-roledescription", "data-label"];
   function collect(root: Element | null, into: Set<string>) {
     if (!root) return;
     const walk = (el: Element) => {
@@ -552,9 +563,9 @@ describe("EVERY STRING the item shows is an approved one (tooltips and spoken te
   const frame = (into: Set<string>) => {
     for (const sel of [".set-title", "[data-testid=stance]", "[data-testid=snav]", ".pane-head", "[data-testid=pane-blurb]"]) collect(document.querySelector(sel), into);
   };
-  const body = (into: Set<string>) => {
-    for (const sel of ["[data-testid=account]", "[data-testid=account-loading]", "[data-testid=account-failed]", "[data-testid=account-moved]", "[data-testid=account-unknown]", "[data-testid=privacy]"]) collect(document.querySelector(sel), into);
-  };
+  // the WHOLE of what is drawn: the title row, the strip, the section list, and everything to the right of it (pane head, blurb, the pane, and anything a change adds
+  // beside the pane inside the panel). Not a list of named elements: a line added anywhere on the page is found.
+  const body = (into: Set<string>) => collect(document.querySelector("[data-testid=settings]"), into);
 
   it("collects from every state and finds nothing that is not approved", async () => {
     const seen = new Set<string>();
@@ -605,11 +616,22 @@ describe("EVERY STRING the item shows is an approved one (tooltips and spoken te
     expect(all.length).toBeGreaterThan(60); // the walk found the screen, not an empty page
   }, 120000);
 
+  it("the stylesheet adds no text of its own on this screen: the only generated content is the column name from data-label (which the collector reads), at 400 px", () => {
+    const css = readFileSync("src/screens/settings/settings.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const decls = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap((m) => [...m[2].matchAll(/(?:^|;)\s*content\s*:\s*([^;]+)/g)].map((d) => ({ sel: m[1].trim(), value: d[1].trim() })));
+    expect(decls.filter((d) => d.value !== "attr(data-label)" && d.value !== "none" && d.value !== '""')).toEqual([]);
+    // and no other stylesheet draws generated text on the Settings screen
+    const other = readdirSync("src", { recursive: true } as { recursive: true }).map(String).filter((f) => /\.css$/.test(f) && !f.replace(/\\/g, "/").endsWith("screens/settings/settings.css"));
+    for (const f of other) {
+      const t = readFileSync("src/" + f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      for (const m of t.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (/\.settings\b|\.set-col|\.spanel|\.pane-|\.pbox|\.tbl\b|\.acct/.test(m[1]) && /\bcontent\s*:\s*(?!none|""|'')/.test(m[2])) throw new Error(f + ": " + m[1].trim() + " adds text on the Settings screen");
+    }
+  });
   it("the approved list holds nothing a state no longer draws is hiding behind (every approved string is still found)", () => {
     // a string kept on the list after its sentence is gone would let it come back unseen: the list and the data must agree
     const fromData: string[] = [];
     const modes = ["on", "off", "header", "unknown"] as const;
-    for (const s of allSentences()) { for (const m of modes) fromData.push(...textOf(s, m).split(String.fromCharCode(10))); if (s.lead) fromData.push(s.lead); }
+    for (const s of allSentences()) { for (const m of modes) fromData.push(...textOf(s, m).split(String.fromCharCode(10))); }
     for (const c of CARDS) fromData.push(c.title);
     for (const l of LEGEND) fromData.push(l.label, l.short, "[title] " + l.means);
     for (const t of fromData) expect(APPROVED, t).toContain(t.startsWith("[title]") ? t : t);

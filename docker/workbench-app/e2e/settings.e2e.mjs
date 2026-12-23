@@ -304,7 +304,9 @@ ok(!(await A.ev(`document.documentElement.scrollWidth > document.documentElement
 // 400 px: nothing inside main overflows its own box, for a person (defaults) and for the admin (presets and the log)
 await A.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
 const overflow = `JSON.stringify([...document.querySelectorAll('main *')].filter(e=>e.scrollWidth>e.clientWidth+1&&getComputedStyle(e).overflowX!=='visible'&&e.clientWidth>0).map(e=>e.tagName+'.'+e.className).slice(0,5))`;
-for (const sec of ["user-research", "user-library", "user-digest"]) { await A.go("/settings"); await section(A, sec); if (sec === "user-digest") await A.waitFor(`!!document.querySelector('[data-testid=format-picker]')`); ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), `400 px: no overflow inside main (${sec})`); await shot(A, `settings-${sec}-400`); }
+// no element inside main scrolls inside itself, main does not scroll sideways, and the PAGE is not wider than the window (a line that cannot wrap in a card widens the page and leaves the first two empty)
+const noOverflow = async (c) => (await c.ev(overflow)) === "[]" && !(await c.ev(`(()=>{const m=document.querySelector('main');return m.scrollWidth > m.clientWidth + 1 || document.documentElement.scrollWidth > window.innerWidth + 1})()`));
+for (const sec of ["user-research", "user-library", "user-digest"]) { await A.go("/settings"); await section(A, sec); if (sec === "user-digest") await A.waitFor(`!!document.querySelector('[data-testid=format-picker]')`); ok(await noOverflow(A), `400 px: no overflow inside main (${sec})`); await shot(A, `settings-${sec}-400`); }
 await setMode("admin");
 await D.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
 await D.go("/settings"); await section(D, "admin-research"); await D.ev(`document.querySelector('[data-testid=log-show]')?.click()`); await sleep(200);
@@ -457,11 +459,11 @@ await A.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, de
 for (const sec of ["user-account", "user-privacy"]) {
   await A.go("/settings"); await section(A, sec);
   await A.waitFor(`!!document.querySelector('[data-testid=acct-who-value], [data-testid=privacy]')`);
-  ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), `7: 400 px: nothing inside main overflows on ${sec}`);
+  ok(await noOverflow(A), `7: 400 px: nothing inside main overflows on ${sec}`);
   await shot(A, `acctpriv-${sec}-400`);
 }
 await A.go("/settings"); await section(A, "user-research");
-ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), "7: 400 px: the 60-row pane still does not overflow under the new frame");
+ok(await noOverflow(A), "7: 400 px: the 60-row pane still does not overflow under the new frame");
 await A.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 // the admin's list: the heading, its one-line note, Research limits first
 await setMode("admin");
@@ -482,7 +484,7 @@ for (const sch of ["light", "dark"]) for (const w of [1440, 400]) {
     await A.go("/settings");
     await A.waitFor(`!!document.querySelector(${JSON.stringify(sel)})`, 6000);
     await axe(A, `${sch} ${w}px Account: ${label}`);
-    ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), `${sch} ${w}px Account ${label}: nothing inside main overflows`);
+    ok(await noOverflow(A), `${sch} ${w}px Account ${label}: nothing inside main overflows`);
   }
 }
 await stub("/__acct/ok", "POST");
@@ -500,7 +502,11 @@ for (const sch of ["light", "dark"]) for (const w of [1440, 400]) {
   await A.go("/settings");
   ok(await A.ev(`!!document.querySelector('[data-testid=account-loading]')`), `${sch} ${w}px: the loading line is on the page`);
   await axe(A, `${sch} ${w}px Account: loading line`);
-  ok((await A.ev(overflow)) === "[]", `${sch} ${w}px Account loading line: nothing inside main overflows`);
+  ok(await noOverflow(A), `${sch} ${w}px Account loading line: nothing inside main overflows, and the page is not wider than the window (a line that cannot wrap)`);
+  if (w === 400 && sch === "light") { // the check is not blind: a planted line that cannot wrap makes it fail
+    await A.ev(`(()=>{const s=document.createElement('span');s.style.whiteSpace='nowrap';s.textContent='x'.repeat(400);document.querySelector('[data-testid=account-loading]').appendChild(s)})()`);
+    ok(!(await noOverflow(A)), "the overflow check notices a planted line that cannot wrap (and the page grows wider than the window)");
+  }
 }
 await A.scheme("light");
 await A.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });

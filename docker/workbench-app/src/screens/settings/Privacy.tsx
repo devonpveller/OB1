@@ -7,12 +7,12 @@ import { useSignIn } from "./use-sign-in";
 
 export const CHECKING = "Checking whether sign-in is on...";
 
-// A cell is short lines, each standing alone, as a list for a screen reader (no cell is one long paragraph). A line may carry a bold lead.
-function Lines({ items }: { items: { id?: string; lead?: string; text: string }[] }) {
-  if (items.length === 1 && !items[0].lead) return <>{items[0].text}</>;
+// A cell is short lines, each standing alone, as a list for a screen reader (no cell is one long paragraph).
+function Lines({ items }: { items: { id?: string; text: string }[] }) {
+  if (items.length === 1) return <>{items[0].text}</>;
   return (
     <ul className="lines" role="list">
-      {items.map((x, i) => <li key={x.id ?? i} data-testid={x.id}>{x.lead && <strong>{x.lead}</strong>}{x.lead ? " " : ""}{x.text}</li>)}
+      {items.map((x, i) => <li key={x.id ?? i} data-testid={x.id}>{x.text}</li>)}
     </ul>
   );
 }
@@ -22,7 +22,7 @@ export function Privacy({ subject, epoch }: { subject: string | null; epoch: () 
   const m: Mode | null = sign === "loading" ? null : sign;
   // while the sign-in read is out, a sentence that depends on it says so instead of guessing
   const say = (s: Sentence) => (typeof s.text !== "string" && m === null ? CHECKING : textOf(s, m ?? "unknown"));
-  const cell = (x: Sentence | Sentence[]) => <Lines items={Array.isArray(x) ? x.map((y) => ({ id: y.id, lead: y.lead, text: say(y) })) : linesOf(say(x))} />;
+  const cell = (x: Sentence | Sentence[]) => <Lines items={Array.isArray(x) ? x.map((y) => ({ id: y.id, text: say(y) })) : linesOf(say(x))} />;
   return (
     <div data-testid="privacy" data-signin={sign}>
       <div className="pbox" data-testid="stance-box" role="region" aria-labelledby="stance-h">
