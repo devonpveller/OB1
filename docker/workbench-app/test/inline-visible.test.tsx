@@ -126,11 +126,12 @@ describe("a changed line ending is drawn: a pair hides breaks only when they are
     expect(v.what, "the true caption").toBe("changes spacing or line breaks only");
     check(container, "crlf to lf");
   });
-  it("a carriage return has a mark of its own, named on hovering, that a line break does not have", () => {
+  it("a carriage return has a mark of its own (not the break mark), named on hovering; like a break mark its control character takes no line", () => {
     const { container } = drawn("a\r\n", "a\n");
     const cr = [...container.querySelectorAll(".rev-vis")].find((m) => m.getAttribute("data-show") === CR)!;
     expect(cr.getAttribute("title")).toBe("carriage return");
-    expect(cr.classList.contains("rev-br"), "it is not a break mark").toBe(false);
+    expect(cr.getAttribute("data-show")).not.toBe(BR);
+    expect(cr.classList.contains("rev-br"), "its own control character must not start a line in a pre-wrap block").toBe(true);
   });
   it("a word changed and its carriage return lost: the lost return is drawn", () => {
     const { container } = drawn("Old words.\r\n", "New text\n");

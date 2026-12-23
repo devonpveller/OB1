@@ -13,7 +13,7 @@ import { isBlank, pieces } from "./inline-diff";
 function Text({ t, spaces, lead = false }: { t: string; spaces: boolean; lead?: boolean }) {
   if (lead && !spaces && /^ (?=\S)/.test(t)) return <><span className="rev-lead"> </span><Text t={t.slice(1)} spaces={spaces} /></>;
   const ps: Piece[] = pieces(t, spaces);
-  return <>{ps.map((x, i) => (x.mark ? <span key={i} className={x.t === "\n" ? "rev-vis rev-br" : "rev-vis"} data-show={x.mark.show} title={x.mark.name} data-vis={x.mark.name}>{x.t}</span> : x.t))}</>;
+  return <>{ps.map((x, i) => (x.mark ? <span key={i} className={x.t === "\n" || x.t === "\r" ? "rev-vis rev-br" : "rev-vis"} data-show={x.mark.show} title={x.mark.name} data-vis={x.mark.name}>{x.t}</span> : x.t))}</>;
 }
 
 // Line breaks. Every inserted or removed character is drawn, as text or as a mark. The line breaks that END (or START) a wholly added or wholly removed block are
