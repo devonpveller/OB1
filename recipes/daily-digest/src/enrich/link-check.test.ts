@@ -1,7 +1,7 @@
 // rw-link-lookup-repair: the nightly link check - the count, the DEGRADED mark, the words, and what link-enrich.ts and
 // the renderers do with them.   Run: deno test --allow-read src/enrich/link-check.test.ts
 import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
-import { DEGRADED_MIN_TRIED, linkCheckLine, LinkCheckTally, LOOKUP_REFUSAL } from "./link-check.ts";
+import { DEGRADED_MIN_TRIED, linkCheckLine, LinkCheckTally, LOOKUP_REFUSAL, noteBoundaryAnswer, resultWith } from "./link-check.ts";
 import { HtmlRenderer } from "../renderers/html.ts";
 import { MarkdownRenderer } from "../renderers/markdown.ts";
 import type { EmailEnrichment } from "../podcast/enrichment.ts";
@@ -69,14 +69,23 @@ Deno.test("mail: no link check, no line (no visible change on a normal night)", 
   assertFalse(/could not be checked|DEGRADED/.test(new MarkdownRenderer().render(data(b), { subject: "s" })));
 });
 
-Deno.test("link-enrich.ts: every boundary answer is tallied, a lookup refusal marks the entry and the item, the result and the brief carry the count", async () => {
+Deno.test("link-enrich wiring, run not read: each boundary answer is counted and a lookup refusal is told apart from the others", () => {
+  const t = new LinkCheckTally();
+  assertEquals(noteBoundaryAnswer(t, { jobId: "j1" }), { refused: false });
+  assertEquals(noteBoundaryAnswer(t, { refused: "link_lookup_failed" }), { refused: true, note: "boundary: link_lookup_failed", lookupFailed: true });
+  assertEquals(noteBoundaryAnswer(t, { refused: "link_not_public" }), { refused: true, note: "boundary: link_not_public", lookupFailed: false });
+  assertEquals(t.value, { tried: 3, couldNotCheck: 1, degraded: false });
+  noteBoundaryAnswer(t, { refused: "link_lookup_failed" });
+  assertEquals(noteBoundaryAnswer(new LinkCheckTally(), { refused: "x" }).refused, true);
+  const d = new LinkCheckTally();
+  for (let i = 0; i < 3; i++) noteBoundaryAnswer(d, { refused: "link_lookup_failed" });
+  assertEquals(d.value.degraded, true);
+});
+
+Deno.test("the result file carries the night's check; link-enrich.ts calls both helpers", async () => {
+  const t = new LinkCheckTally();
+  for (let i = 0; i < 4; i++) noteBoundaryAnswer(t, { refused: "link_lookup_failed" });
+  assertEquals(resultWith({ date: "2026-12-23", at: "x", outcome: "produced" }, t).links, { tried: 4, couldNotCheck: 4, degraded: true });
   const src = await Deno.readTextFile(new URL("../../link-enrich.ts", import.meta.url));
-  assert(src.includes('linkTally.answered("refused" in a ? a.refused : null);'), "each submitDerived answer is counted");
-  assert(src.includes("fallback(`boundary: ${a.refused}`, a.refused === LOOKUP_REFUSAL)"), "a lookup refusal is told apart from the others");
-  assert(src.includes("links: linkTally.value"), "the routine result carries the check");
-  assert(src.includes("linkCheck: linkTally.value"), "the brief carries the check");
-  assert(src.includes("report.degraded = true"), "the link report carries the mark");
-  assert(/lookupFailed: true/.test(src));
-  // the answer is counted BEFORE the refusal returns: an accepted link counts as looked up
-  assert(src.indexOf("linkTally.answered(") < src.indexOf("fallback(`boundary: ${a.refused}`"));
+  for (const needle of ["noteBoundaryAnswer(linkTally, a)", "resultWith({", "linkCheck: linkTally.value", "report.degraded = true"]) assert(src.includes(needle), needle);
 });

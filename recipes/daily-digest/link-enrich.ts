@@ -64,10 +64,10 @@ import { type Delivery, isModelDown, JobRecord, ResearchClient, ResearchDeadline
 import { digestOwner } from "./src/enrich/owner-sub.ts";
 import { realClock } from "./src/routine/clock.ts";
 import { probeModel, waitForModel } from "./src/routine/model-gate.ts";
-import { RoutineStore } from "./src/routine/store.ts";
+import { type PodcastResult, RoutineStore } from "./src/routine/store.ts";
 import { filterCandidates, isPromoBody, loadBlocklist, saveBlocklist } from "./src/enrich/promo-filter.ts";
 import { DayReport, DayReportEntry, LinkCandidate } from "./src/enrich/types.ts";
-import { LinkCheckTally, linkCheckLine, LOOKUP_REFUSAL } from "./src/enrich/link-check.ts";
+import { LinkCheckTally, linkCheckLine, noteBoundaryAnswer, resultWith } from "./src/enrich/link-check.ts";
 import {
   Episode,
   EpisodeInput,
@@ -288,7 +288,7 @@ async function writeResult(outcome: "produced" | "nothing-to-do" | "model-down" 
   if (!ROUTINE_DATE) return;
   try {
     // rw-link-lookup-repair: the night's link check rides on the result (the routine's row and the digest read it)
-    await new RoutineStore(ROUTINE_STATE_DIR).saveResult({ date: ROUTINE_DATE, at: new Date().toISOString(), outcome, detail, links: linkTally.value });
+    await new RoutineStore(ROUTINE_STATE_DIR).saveResult(resultWith({ date: ROUTINE_DATE, at: new Date().toISOString(), outcome, detail }, linkTally) as PodcastResult);
   } catch (err) {
     console.warn(`[link-enrich] routine result write failed (non-fatal): ${err}`);
   }
@@ -658,9 +658,9 @@ async function processLink(item: WorkItem) {
         // The engine never starts this job after we stop waiting for it.
         deadlineAt: Date.now() + RESEARCH_WAIT_MS,
       });
-      linkTally.answered("refused" in a ? a.refused : null);
-      if ("refused" in a) return fallback(`boundary: ${a.refused}`, a.refused === LOOKUP_REFUSAL);
-      jobId = a.jobId;
+      const noted = noteBoundaryAnswer(linkTally, a);
+      if (noted.refused) return fallback(noted.note, noted.lookupFailed);
+      jobId = "jobId" in a ? a.jobId : "";
     } catch (err) { return fallback(`research-submit: ${err}`); }
     console.log(`      → ${link.domain} researching (job ${jobId.slice(0, 8)})${attempt > 1 ? ` [attempt ${attempt}]` : ""}…`);
 

@@ -44,3 +44,22 @@ export function linkCheckLine(c: LinkCheck | undefined | null): string {
     ? `DEGRADED: ${head} - none of the links was looked up, so no article was researched. They are tried again tomorrow night.`
     : `${head}; they are tried again tomorrow night.`;
 }
+
+/** What link-enrich does with one boundary answer (a job id, or a refusal): count it, and say whether it is a refusal and
+ *  whether that refusal is "the address could not be looked up". Pure, so the wiring is tested by running it. */
+export function noteBoundaryAnswer(
+  t: LinkCheckTally,
+  a: { jobId: string } | { refused: string },
+): { refused: false } | { refused: true; note: string; lookupFailed: boolean } {
+  const refused = "refused" in a ? a.refused : null;
+  t.answered(refused);
+  return refused === null ? { refused: false } : { refused: true, note: `boundary: ${refused}`, lookupFailed: refused === LOOKUP_REFUSAL };
+}
+
+/** The podcast result file's content: the outcome and detail as before, plus the night's link check. */
+export function resultWith(
+  base: { date: string; at: string; outcome: string; detail?: string },
+  t: LinkCheckTally,
+): { date: string; at: string; outcome: string; detail?: string; links: LinkCheck } {
+  return { ...base, links: t.value };
+}
