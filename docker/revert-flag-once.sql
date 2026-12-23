@@ -2,6 +2,11 @@
 --
 --   psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -f revert-flag-once.sql
 --
+-- WAY BACK, in this order: 1. this file (drop the index), 2. only then roll the workbench image back to the one before
+-- rw-flag-once. The other way round (old server, index still there) turns a doubled press into a 500: the old insert has no
+-- ON CONFLICT and the index refuses the second open flag. The new server needs nothing done when the index goes: it notices
+-- within about 30 seconds and flags without the rule.
+--
 -- Drops the unique partial index and nothing else. Flags that slot 823 withdrew while folding doubled open flags stay
 -- withdrawn (a revert does not guess which ones to reopen). The running workbench server notices the missing index by
 -- itself (within about 30 seconds) and flags as it did before slot 823.

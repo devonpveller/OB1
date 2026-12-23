@@ -202,7 +202,9 @@ t("F14: the list: item_ids with a limit, a next page; without them the old answe
   // pages: limit 1 walks all three, newest first, no repeat, ends with next null; the total is the whole
   const seen: string[] = [];
   let after = "";
+  let pages = 0;
   for (let i = 0; i < 6; i++) {
+    pages++;
     const r = await call(P, "GET", `${FL}?limit=1&after=${encodeURIComponent(after)}`);
     assertEquals(r.status, 200, r.text);
     assertEquals(r.json.total, 3);
@@ -212,6 +214,7 @@ t("F14: the list: item_ids with a limit, a next page; without them the old answe
     after = r.json.next;
   }
   assertEquals(seen, plain.json.flags.map((f: any) => f.id), "the pages add up to the plain list, in its order");
+  assertEquals(pages, 3, "three flags, limit 1: three pages, the last one with next null (no empty fourth page)");
   // many ids at once: each of 40 planted flags is found, 25 per page
   const ids = Array.from({ length: 40 }, (_, i) => crypto.randomUUID());
   await sql(

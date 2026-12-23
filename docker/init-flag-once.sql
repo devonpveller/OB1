@@ -16,11 +16,18 @@
 --   4. creates uq_user_flags_one_open ON user_flags (owner_sub, item_kind, item_id) WHERE state = 'open'.
 -- A flag changes nothing about the flagged item; no table of the shared knowledge is touched.
 --
+-- DEPLOY ORDER (found by the test of rw-flag-once, attempt 1): the NEW workbench image (the one that inserts with ON CONFLICT)
+-- must be LIVE BEFORE this slot is applied. With this slot applied and the OLD workbench still running, the second equal
+-- flag of a person hits the new index and the old insert answers 500 (a doubled press: one 201, the rest 500). The new server
+-- works before the slot (it flags as it did, without the rule, and picks the index up within about 30 seconds, no restart).
+-- So: 1. deploy the new workbench image, 2. apply this slot. The way back is the other way round: revert-flag-once.sql
+-- (drop the index) FIRST, then roll the workbench image back.
+--
 -- Idempotent: a second run finds no doubled group, prints 0 / 0, and the CREATE INDEX IF NOT EXISTS changes nothing.
 -- Works on an empty table (prints 0 / 0) and on one with doubled open flags. Fresh-volume and live end the same.
--- The live DB gets it by hand (psql -f, a fresh backup first); the new workbench server works before this is applied
--- (it finds out the index is missing from Postgres' own refusal and flags as it did before, without the rule) and picks
--- the rule up within about 30 seconds of the index being there, with no restart.
+-- The live DB gets it by hand (docker cp the file, psql -f in the container, a fresh backup first; the new workbench image
+-- FIRST, see DEPLOY ORDER above). The new workbench server finds out the index is missing from Postgres' own refusal and flags
+-- as it did before, without the rule, and picks the rule up within about 30 seconds of the index being there, with no restart.
 -- Revert: revert-flag-once.sql. Check: check-flag-once.sql.
 -- ============================================================
 \set ON_ERROR_STOP on

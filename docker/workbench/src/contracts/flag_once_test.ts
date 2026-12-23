@@ -262,6 +262,24 @@ Deno.test("FL3: after='' starts a paged read of the whole list (next is present,
   assertEquals((r as { next: unknown }).next, null);
 });
 
+Deno.test("FL4: a last page that holds exactly `limit` rows has no next; one row more has one (the look-ahead row is not shown)", async () => {
+  // limit 2 asks for 3 rows. Two come back: the page is the last one, exactly `limit` rows, next is null.
+  const two = listDb([RAW(1), RAW(2)]);
+  const last = await listFlags(two.db, WHO, { limit: 2, all: false, itemKind: "source", itemIds: [SRC] });
+  assertEquals(last.flags.length, 2);
+  assertEquals((last as { next: unknown }).next, null, "exactly limit rows: no next page");
+  assertEquals(two.log.find((l) => /ORDER BY/.test(l.sql))!.args.at(-1), 3, "the page asks for limit + 1");
+  // three come back (the third is the look-ahead): two are shown and next points after the second
+  const three = listDb([RAW(1), RAW(2), RAW(3)]);
+  const more = await listFlags(three.db, WHO, { limit: 2, all: false, after: "" });
+  assertEquals(more.flags.map((f) => f.id), [RAW(1).id, RAW(2).id]);
+  const next = (more as { next: string }).next;
+  assert(typeof next === "string" && JSON.parse(atob(next.replace(/-/g, "+").replace(/_/g, "/")))[1] === RAW(2).id, "next is the marker of the last SHOWN row");
+  // one row, limit 1: the last page again
+  const one = listDb([RAW(1)]);
+  assertEquals(((await listFlags(one.db, WHO, { limit: 1, all: false, after: "" })) as { next: unknown }).next, null);
+});
+
 Deno.test("FC1: the contract: 200 and 201 on flagCreate, FlagCreated says already_flagged, the list takes item_ids and after, the patch has 409", () => {
   const noDb: Db = { query: () => Promise.reject(new Error("no db")), tx: () => Promise.reject(new Error("no db")) };
   const app = createContractApp({
