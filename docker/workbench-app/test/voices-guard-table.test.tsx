@@ -18,6 +18,7 @@ let who: "alice" | "bob" = "alice";
 let whoamiN = 0;
 let blockFrom = Infinity;
 let blockKind: "person" | "epoch" = "person";
+let beforeWrite: Scenario["before"] = undefined;
 const A = () => fake.people.alice.sub;
 
 function stub() {
@@ -32,6 +33,7 @@ function stub() {
       }
       return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
     }
+    if (method !== "GET") beforeWrite?.(method, u, body);
     const a = fake.handle(method, u, body, who);
     return new Response(JSON.stringify(a.body), { status: a.status });
   });
@@ -52,18 +54,20 @@ const segPick = (label: string, text: string) => fireEvent.click(within(screen.g
 const del = async () => { fireEvent.click(screen.getByTestId("delete")); fireEvent.change(screen.getByTestId("typed-input"), { target: { value: "delete" } }); fireEvent.click(screen.getByTestId("typed-ok")); };
 const voice = (v: string) => fake.seed.voice(A(), { voice: v, speed: 1 });
 
-type Scenario = { id: string; sites: string[]; seed: () => void; rows: number; run: () => Promise<void> };
+// `before` runs just before a write reaches the fake: a refusal the server really gives (404 no such voice) is made by taking the voice link away at that moment
+type Scenario = { id: string; sites: string[]; seed: () => void; rows: number; run: () => Promise<void>; before?: (method: string, url: string, body: any) => void };
 const SCENARIOS: Scenario[] = [
   { id: "new presenter", sites: ["createVoice (new presenter)", "createPresenter"], rows: 0, seed: () => {}, run: async () => {
     fireEvent.click(screen.getByTestId("new")); type("Name", "Fresh"); fireEvent.click(screen.getByTestId("save")); } },
-  { id: "new presenter refused", sites: ["createVoice (new presenter)", "createPresenter", "deleteVoice (new presenter cleanup)"], rows: 1, seed: () => { fake.seed.presenter(A(), { name: "Taken", voice_id: voice("bm_george") }); }, run: async () => {
-    fireEvent.click(screen.getByTestId("new")); type("Name", "Taken"); fireEvent.click(screen.getByTestId("save")); } },
+  { id: "new presenter refused", sites: ["createVoice (new presenter)", "createPresenter", "deleteVoice (new presenter cleanup)"], rows: 0, seed: () => {}, before: (m, u, b) => { if (m === "POST" && u.endsWith("/presenters")) fake.t.voices.delete(b.voice_id); }, run: async () => {
+    fireEvent.click(screen.getByTestId("new")); type("Name", "Fresh"); fireEvent.click(screen.getByTestId("save")); } },
   { id: "presenter with its own voice link", sites: ["updatePresenter", "updateVoice"], rows: 1, seed: () => { fake.seed.presenter(A(), { name: "Solo", voice_id: voice("bm_george") }); }, run: async () => {
     await pick("Solo"); segPick("Tone", "Sharp"); choose("Voice", "Emma"); fireEvent.click(screen.getByTestId("save")); } },
   { id: "presenter with a shared voice link", sites: ["createVoice (shared link)", "updatePresenter"], rows: 2, seed: () => { const v = voice("af_bella"); fake.seed.presenter(A(), { name: "Sam", voice_id: v }); fake.seed.presenter(A(), { name: "Alex", voice_id: v }); }, run: async () => {
     await pick("Sam"); segPick("Tone", "Sharp"); choose("Voice", "Emma"); fireEvent.click(screen.getByTestId("save")); } },
   { id: "shared link, presenter write refused", sites: ["createVoice (shared link)", "updatePresenter", "deleteVoice (shared link cleanup)"], rows: 2, seed: () => { const v = voice("af_bella"); fake.seed.presenter(A(), { name: "Sam", voice_id: v }); fake.seed.presenter(A(), { name: "Alex", voice_id: v }); }, run: async () => {
-    await pick("Sam"); type("Name", "Alex"); choose("Voice", "Emma"); fireEvent.click(screen.getByTestId("save")); } },
+    await pick("Sam"); choose("Voice", "Emma"); fireEvent.click(screen.getByTestId("save")); },
+    before: (m, u, b) => { if (m === "PATCH" && /\/presenters\//.test(u) && b.voice_id) fake.t.voices.delete(b.voice_id); } },
   { id: "delete a presenter", sites: ["deletePresenter", "deleteVoice (after a presenter delete)"], rows: 1, seed: () => { fake.seed.presenter(A(), { name: "Gone", voice_id: voice("bm_george") }); }, run: async () => { await pick("Gone"); await del(); } },
   { id: "clear the notes from last episode", sites: ["clearLastEpisodeNotes"], rows: 1, seed: () => { fake.seed.presenter(A(), { name: "Noted", voice_id: voice("bm_george"), last_episode_notes: "a note", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }); }, run: async () => {
     await pick("Noted"); fireEvent.click(screen.getByTestId("last-episode-clear")); } },
@@ -82,7 +86,7 @@ const SCENARIOS: Scenario[] = [
 ];
 
 async function runIt(sc: Scenario, kind: "person" | "epoch" | "free", from: number): Promise<string[]> {
-  cleanup(); clearRequestLog(); resetState(); who = "alice"; whoamiN = 0; blockFrom = kind === "free" ? Infinity : from; blockKind = kind === "epoch" ? "epoch" : "person";
+  cleanup(); clearRequestLog(); resetState(); who = "alice"; whoamiN = 0; beforeWrite = sc.before; blockFrom = kind === "free" ? Infinity : from; blockKind = kind === "epoch" ? "epoch" : "person";
   fake = createFake(); fake.seed.voice(fake.people.bob.sub, { voice: "am_adam", speed: 1 }); sc.seed(); stub();
   (URL as any).createObjectURL = vi.fn(() => "blob:x"); (URL as any).revokeObjectURL = vi.fn();
   await open(sc.rows);

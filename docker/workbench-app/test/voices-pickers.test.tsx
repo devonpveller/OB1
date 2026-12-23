@@ -797,6 +797,50 @@ describe("a create that got no answer in time may still have made the row: the l
       expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false);
     } finally { Object.assign(GUARD_MS, was); }
   });
+  it("presenter names are not unique on the server: a second row of that name made elsewhere during the wait means nothing is chosen (the line stays, the person looks at the list)", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seedAll(); stub();
+      await open();
+      await fill("presenters", "Fresh");
+      lateCreate("presenters", "lands");
+      holdReads();
+      fireEvent.click(screen.getByTestId("save"));
+      fake.seed.presenter(fake.people.alice.sub, { name: "Fresh", tone: "Calm", voice_id: fake.seed.voice(fake.people.alice.sub, {}) }); // made from another tab, meanwhile
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+      releaseReads(); await flush();
+      expect(screen.getByTestId("editor-name").textContent).toBe("New presenter"); // two new rows of that name: not chosen
+      expect(line()).toMatch(/may still have been saved/);
+      expect(note()).toMatch(/may or may not/);
+      expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false);
+      expect([...fake.t.presenters.values()].filter((r) => r.name === "Fresh").length).toBe(2);
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("a presenter of that name that was there before is not the new one: the editor becomes the row this create made", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seedAll((A) => { fake.seed.presenter(A, { name: "Fresh", tone: "Calm", voice_id: fake.seed.voice(A, {}) }); }); stub();
+      await open(2);
+      await fill("presenters", "Fresh");
+      lateCreate("presenters", "lands");
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByRole("button", { name: /^Delete / })).toBeTruthy(), { timeout: 3000 });
+      expect(screen.getByTestId("editor-name").textContent).toBe("Fresh");
+      expect(segOn("Tone")).toEqual(["Sharp"]); // ours, not the old Calm one
+      expect(creates("presenters")).toBe(1);
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("Create pressed twice quickly on a new presenter makes one presenter (and one voice link)", async () => {
+    seedAll(); stub();
+    await open();
+    await fill("presenters", "Twice");
+    const save = screen.getByTestId("save") as HTMLButtonElement;
+    act(() => { save.click(); save.click(); }); // both clicks land before React shows the button as busy
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Twice"));
+    expect(creates("presenters")).toBe(1);
+    expect(sent.filter((x) => x.method === "POST" && x.url.endsWith("/voices")).length).toBe(1);
+    expect([...fake.t.presenters.values()].filter((r) => r.name === "Twice").length).toBe(1);
+  });
   it("a list that cannot be read: Create sends nothing, says so, and the line stays", async () => {
     const was = { ...GUARD_MS }; GUARD_MS.write = 150;
     try {

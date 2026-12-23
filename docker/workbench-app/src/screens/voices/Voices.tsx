@@ -289,7 +289,7 @@ function useForm(serverVals: Vals, at: number, acts?: Vals, fresh = false) {
   return { form, ref, set, apply: (fn: (f: Form) => Form) => set(fn(ref.current)), edit: (p: Vals) => set(editForm(ref.current, p)), d: shown(form), st: formStatus(form) };
 }
 // A create that got no answer in time may or may not have made the row. A new row cannot be judged against its empty form, so the LISTS decide: a row
-// with exactly the name that was sent, which was not in the list when Create was pressed, is the one this create made; the editor then becomes that row
+// with exactly the name that was sent, which was not in the list when Create was pressed, is the one this create made (exactly one such row: if a second one was made elsewhere meanwhile, nothing is chosen); the editor then becomes that row
 // (with its server values, and only what the person did after the press of Create). Until then the sentence says it is not known, and Create stays on.
 // Names are unique per person for teams (OB1/docker/init-podcasts.sql:61) and formats (:85), NOT for presenters (:38-50), so for a presenter the list is
 // the only way to tell a second try from the first one.
@@ -298,10 +298,10 @@ function usePending(rows: { id: string; name: string }[], at: number, fm: { ref:
   const ref = useRef<Pending | null>(null);
   const resolve = (list: { id: string; name: string }[]): boolean => {
     const p = ref.current;
-    const hit = p && list.find((r) => r.name === p.name && !p.before.includes(r.id));
-    if (!p || !hit) return false;
+    const found = p ? list.filter((r) => r.name === p.name && !p.before.includes(r.id)) : [];
+    if (!p || found.length !== 1) return false; // none, or more than one (made elsewhere too): it is not chosen for the person, the line stays and they look at the list
     ref.current = null;
-    onFound(hit.id, editsAfter(fm.ref.current, p.rev));
+    onFound(found[0].id, editsAfter(fm.ref.current, p.rev));
     return true;
   };
   useEffect(() => { const p = ref.current; if (p && at > p.lateAt) resolve(rows); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps

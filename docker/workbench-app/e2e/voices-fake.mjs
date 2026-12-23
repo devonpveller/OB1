@@ -4,7 +4,7 @@
 //   lists    GET /workbench/contract/cast/{voices,presenters,teams,formats}   contracts/repo/cast.ts list*: only the caller's own rows
 //            (owner_sub = the subject), with their totals; a shared row of someone else's is not in scope=mine
 //   one row  anything that is not the caller's own (or not an id) is the one 404 "no such <thing>" (NO_SUCH); routes/cast.ts guard()
-//   writes   POST / PATCH / DELETE on the four kinds: names are unique per owner (castError 23505 -> 409), a presenter in a team
+//   writes   POST / PATCH / DELETE on the four kinds: team and format names are unique per owner (UNIQUE (owner_sub, name) at init-podcasts.sql:61 and :85, castError 23505 -> 409; a PRESENTER name is not unique: init-podcasts.sql:38-50), a presenter in a team
 //            and a team with formats cannot be deleted (409, naming them), a voice that voices a presenter cannot be deleted,
 //            a team is at most 26 seats (25 presenters + the user's), the one default format per owner, registry values
 //            (podcast_format_kinds / podcast_format_uses / podcast_prompt_modes) outside their keys are 422, an unknown body
@@ -127,7 +127,7 @@ export function createFake({ now = () => Date.now() } = {}) {
     }
     const cur = id ? t.presenters.get(id) : null;
     const n = b.name ?? cur?.name;
-    if (nameTaken(t.presenters, sub, n, id)) return err(409, NAME_TAKEN);
+    // no 409 for a presenter name: the server has no such rule (OB1/docker/init-podcasts.sql:38-50 has no UNIQUE, repo/cast.ts createPresenter 283-300 and updatePresenter 302-353 do not check), two presenters may have one name
     if (id) {
       for (const k of Object.keys(b)) if (k !== "grounded_in" && k !== "last_episode_notes") cur[k] = b[k];
       // one Clear removes both slots (the topic notes and the daily digest's)
@@ -201,7 +201,8 @@ export function createFake({ now = () => Date.now() } = {}) {
       cur.updated_at = iso();
       return { status: 200, body: formatView(cur) };
     }
-    const fid = seed.format(sub, { ...b, origin: "operator" });
+    // the server's own defaults for what a create leaves out (repo/cast.ts createFormat 621-635: segments 5, script_route local-large)
+    const fid = seed.format(sub, { segments: 5, script_route: "local-large", ...b, origin: "operator" });
     return { status: 201, body: formatView(t.formats.get(fid)) };
   }
 

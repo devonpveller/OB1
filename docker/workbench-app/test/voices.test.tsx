@@ -290,16 +290,28 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     await waitFor(() => expect(segOn("Tone")).toEqual(["Lively"]));
     expect(fake.t.presenters.get(ids.morgan).personality).toBe("Calm and precise");
   });
-  it("Save is off until something changed; a refused name says why and keeps the draft", async () => {
+  it("Save is off until something changed; a presenter may take the name of another presenter (the server has no such rule: two presenters of one name are allowed)", async () => {
     await open();
     await pick("Morgan");
     await waitFor(() => expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true));
     type("Name", "Sam");
     fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(fake.t.presenters.get(ids.morgan).name).toBe("Sam");
+    expect([...fake.t.presenters.values()].filter((p) => p.owner_sub === fake.people.alice.sub && p.name === "Sam").length).toBe(2);
+  });
+  it("a refused team name says why and keeps the draft (team and format names are unique per person on the server)", async () => {
+    fake.seed.team(fake.people.alice.sub, { name: "Evening team", members: [ids.sam], user_seat: 0 });
+    await open();
+    fireEvent.click(screen.getByTestId("tab-teams"));
+    await waitFor(() => expect(screen.getByTestId("tab-teams").getAttribute("aria-selected")).toBe("true"));
+    await pick("Morning team");
+    type("Name", "Evening team");
+    fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("form-error");
     await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/already taken/));
-    await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Sam"));
-    expect(fake.t.presenters.get(ids.morgan).name).toBe("Morgan");
+    await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Evening team"));
+    expect(fake.t.teams.get(ids.team).name).toBe("Morning team");
   });
   it("with an own prompt the other profile rows stay on screen as the canvas draws them (kept, not used), and the screen says only the prompt is used", async () => {
     await open();
@@ -434,13 +446,22 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     const riley = [...fake.t.presenters.values()].find((p) => p.name === "Riley")!;
     expect(fake.t.voices.get(riley.voice_id).voice).toBe("af_heart");
     expect(fake.t.voices.get(riley.voice_id).route).toBe("local-tts");
-    // a name that is taken: nothing is left behind
+    // a presenter the server refuses (404: the voice link it names is gone, as the server answers for a link that is not the caller's): nothing is left behind
     const before = fake.t.voices.size;
+    setFetcher(async (u, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (method === "POST" && u.endsWith("/presenters")) fake.t.voices.delete(body.voice_id);
+      const a = fake.handle(method, u, body, who);
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    });
+    clearRequestLog();
     fireEvent.click(screen.getByTestId("new"));
-    type("Name", "Sam");
+    type("Name", "Sam too");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("form-error");
-    await waitFor(() => expect(fake.t.voices.size).toBe(before));
+    await waitFor(() => expect(writes().map((w) => w.replace(/^(\w+ \/\w+).*/, "$1"))).toEqual(["POST /voices", "POST /presenters", "DELETE /voices"])); // the link is taken back
+    expect(fake.t.voices.size).toBe(before);
   });
 });
 
