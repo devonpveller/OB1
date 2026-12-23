@@ -84,6 +84,9 @@ try {
   [System.IO.File]::WriteAllText((Join-Path $jt 'j.xml'), $xml)
   $pr = ConvertFrom-JunitReport (Join-Path $jt 'j.xml')
   Expect ($pr.ran -eq 3 -and @($pr.failed).Count -eq 1 -and $pr.failed[0] -eq 'bad one' -and $pr.incomplete -eq 1) 'junit: a failure is named, a passing test whose NAME says FAILED is not one, a skipped (never finished) test is incomplete'
+  [System.IO.File]::WriteAllText((Join-Path $jt 'esc.xml'), ('<?xml version="1.0"?><testsuites><testsuite name="a"><testcase name="ok"></testcase><testcase name="M16"><failure message="x">' + [char]27 + '[31mAssertionError' + [char]27 + '[0m</failure></testcase></testsuite></testsuites>'))
+  $er = ConvertFrom-JunitReport (Join-Path $jt 'esc.xml')
+  Expect ($er.ran -eq 2 -and @($er.failed).Count -eq 1 -and $er.failed[0] -eq 'M16') "junit: a failure message with deno's colour codes (a real ESC character) still parses (it did not: the uploads kill read as an error)"
   [System.IO.File]::WriteAllText((Join-Path $jt 'e.xml'), '')
   Expect (($null -eq (ConvertFrom-JunitReport (Join-Path $jt 'e.xml'))) -and ($null -eq (ConvertFrom-JunitReport (Join-Path $jt 'none.xml')))) 'junit: an empty or missing report is $null, not an empty run'
   if (Get-Command deno -ErrorAction SilentlyContinue) {
@@ -119,5 +122,13 @@ try {
   $un = @(Read-MutantList (Join-Path $lt 'unit.json') 'test' -Property 'unit' -NameKey 'id' -ChangeKeys @('find'))
   Expect ($one.Count -eq 1 -and $one[0].name -eq 'a' -and $two.Count -eq 2 -and $two[1].name -eq 'b' -and $un.Count -eq 1 -and $un[0].id -eq 'U1') 'Read-MutantList: one entry stays one, two stay two, a list under a property is read (the refusals are tested per runner in test_mutants_selected.py)'
 } finally { Remove-Item -Recurse -Force $lt -ErrorAction SilentlyContinue }
+# round 7: the uploads runner's stand-in public.import_jobs must carry EVERY column the code under test reads or writes (round 4 had dropped `status`, the
+# baseline went red and the runner refused), and the ob_workbench grant
+$standIn = [regex]::Match($upR, 'CREATE TABLE public\.import_jobs \((.*?)\);').Groups[1].Value
+$sessSrc = Get-Content -Raw (Join-Path $PSScriptRoot '..\src\uploads\sessions.ts')
+$sessTest = Get-Content -Raw (Join-Path $PSScriptRoot '..\src\uploads\sessions_db_test.ts')
+$usedCols = @([regex]::Matches($sessSrc, '\bj\.(\w+)') | ForEach-Object { $_.Groups[1].Value }) + @([regex]::Matches($sessTest, 'import_jobs \((\w+)') | ForEach-Object { $_.Groups[1].Value }) + @([regex]::Matches($sessTest, 'import_jobs SET (\w+) =') | ForEach-Object { $_.Groups[1].Value }) | Sort-Object -Unique
+$missingCols = @($usedCols | Where-Object { $standIn -notmatch "\b$_\b" })
+Expect (($usedCols.Count -ge 2) -and ($missingCols.Count -eq 0) -and $upR.Contains('GRANT SELECT, INSERT, UPDATE ON public.import_jobs TO ob_workbench')) "run-uploads-db-unit.ps1: the stand-in import_jobs has every column sessions.ts and sessions_db_test.ts use ($($usedCols -join ', ')) and the ob_workbench grant$(if ($missingCols.Count) { ' - MISSING: ' + ($missingCols -join ', ') })"
 if ($bad) { Write-Host "$bad check(s) FAILED"; exit 1 }
 Write-Host 'all checks passed'

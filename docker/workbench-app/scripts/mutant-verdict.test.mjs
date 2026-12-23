@@ -27,6 +27,8 @@ try {
     + '<testcase name="hang" classname="./a_test.ts"><skipped/></testcase></testsuite></testsuites>';
   writeFileSync(join(d, "j.xml"), JUNIT);
   expect(JSON.stringify(parseJunit(join(d, "j.xml"))) === JSON.stringify({ ran: 3, failed: ["bad one"], incomplete: 1 }), "junit: a failure is named, a passing test whose NAME says FAILED is not one, a skipped (never finished) test is incomplete");
+  writeFileSync(join(d, "esc.xml"), `<?xml version="1.0"?><testsuites><testsuite name="a"><testcase name="ok"></testcase><testcase name="M16"><failure message="x">\u001b[31mAssertionError\u001b[0m</failure></testcase></testsuite></testsuites>`);
+  expect(JSON.stringify(parseJunit(join(d, "esc.xml"))) === JSON.stringify({ ran: 2, failed: ["M16"], incomplete: 0 }), "junit: a failure message with deno's colour codes (an ESC character) still parses");
   writeFileSync(join(d, "e.xml"), "");
   expect(parseJunit(join(d, "e.xml")) === null && parseJunit(join(d, "none.xml")) === null, "junit: an empty or missing report is null, not an empty run");
   const VITEST = JSON.stringify({ numTotalTests: 3, testResults: [

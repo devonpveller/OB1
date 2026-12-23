@@ -49,7 +49,8 @@ function Get-MutantFilterProblem([string]$Filter, [string]$JsonPath) {
 #            uncaught module error, a test that never finished. -Allow 'hang' / 'uncaught' only for a mutant the RUNNER names.
 function ConvertFrom-JunitReport([string]$Path) {
   if (-not (Test-Path -LiteralPath $Path)) { return $null }
-  try { [xml]$x = Get-Content -Raw -LiteralPath $Path -Encoding UTF8 } catch { return $null }
+  # deno puts the colour codes of a failure message into the report: ESC (0x1B) and the other control characters are not legal in XML
+  try { [xml]$x = ((Get-Content -Raw -LiteralPath $Path -Encoding UTF8) -replace '[\x00-\x08\x0B\x0C\x0E-\x1F]', '') } catch { return $null }
   if ($null -eq $x -or $null -eq $x.testsuites) { return $null }
   $ran = 0; $inc = 0; $failed = @(); $incNames = @()
   foreach ($tc in @($x.SelectNodes('//testcase'))) {

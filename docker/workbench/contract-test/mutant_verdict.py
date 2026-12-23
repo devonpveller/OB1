@@ -76,7 +76,10 @@ def parse_junit(path):
     """deno test --reporter=junit --junit-path=<path>. A <testcase> with <failure> (or <error>) ran and failed; with <skipped/> it never
     finished; otherwise it ran and passed. Missing, empty or unparseable file -> None."""
     try:
-        root = ET.parse(path).getroot()
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        # deno puts the colour codes of a failure message into the report: ESC (0x1B) and the other control characters are not legal in XML
+        root = ET.fromstring(re.sub("[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text))
     except (OSError, ET.ParseError):
         return None
     ran, failed, inc = 0, [], 0

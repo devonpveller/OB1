@@ -36,6 +36,10 @@ JUNIT = ('<?xml version="1.0"?><testsuites name="deno test" tests="4"><testsuite
          '<testcase name="hang" classname="./a_test.ts"><skipped/></testcase></testsuite></testsuites>')
 r = mv.parse_junit(tmp(JUNIT, ".xml"))
 expect(r == {"ran": 3, "failed": ["bad one"], "incomplete": 1}, f"junit: a failure is named, a passing test whose NAME says FAILED is not a failure, a skipped (never finished) test is incomplete: {r}")
+JUNIT_ESC = ("<?xml version=" + chr(34) + "1.0" + chr(34) + "?><testsuites><testsuite name=" + chr(34) + "a" + chr(34) + "><testcase name=" + chr(34) + "ok" + chr(34) + "></testcase>"
+             "<testcase name=" + chr(34) + "M16" + chr(34) + "><failure message=" + chr(34) + "x" + chr(34) + ">" + chr(27) + "[31mAssertionError" + chr(27) + "[0m: boom</failure></testcase></testsuite></testsuites>")
+r = mv.parse_junit(tmp(JUNIT_ESC, ".xml"))
+expect(r == {"ran": 2, "failed": ["M16"], "incomplete": 0}, f"junit: a failure message that carries deno's colour codes (a real ESC character) still parses: {r}")
 expect(mv.parse_junit(tmp("", ".xml")) is None and mv.parse_junit(os.path.join(here, "no-such-report.xml")) is None, "junit: an empty or missing report is None, not an empty run")
 VITEST = json.dumps({"numTotalTests": 3, "testResults": [
     {"name": "a.test.tsx", "status": "failed", "assertionResults": [{"fullName": "case ok", "status": "passed"}, {"fullName": "case bad", "status": "failed"}, {"fullName": "later", "status": "pending"}]},
