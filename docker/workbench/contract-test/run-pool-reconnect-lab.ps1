@@ -210,8 +210,9 @@ try {
     Check (-not $listenedEarly) 'while the database is down nothing listens (no request can see an interrupted job before the sweep)'
     Check ($unh) 'and the container reads unhealthy meanwhile (not healthy: nobody listens)'
     $lg = (Dk logs $wbc) -join "`n"
-    Check ($lg -match 'the database does not answer: waiting for it before the start-up clean-up') 'the log says the workbench is waiting for the database'
-    Check (([regex]::Matches($lg, 'the database does not answer')).Count -eq 1) 'and says it once'
+    Check ($lg -match 'the database cannot be used yet: .+; waiting for it before the start-up clean-up') 'the log says why the database cannot be used yet, and that the workbench is waiting for it'
+    Check (([regex]::Matches($lg, 'the database cannot be used yet')).Count -eq 1) 'and says it once'
+    Check ($lg -notmatch [regex]::Escape($pw)) 'and the log holds no password'
     Check ((Dk inspect --format '{{.RestartCount}} {{.State.Running}}' $wbc).Trim() -eq '0 true') 'the container was not restarted while it waited'
     Say '[S2] the database comes back'
     $null = Dk start $db
@@ -220,7 +221,7 @@ try {
     while ((Secs $t1) -lt 40) { $p = Probe; if ($p.db -eq $true) { $served = $true; break }; Start-Sleep -Seconds 1 }
     Check $served "the workbench listens and answers db:true within 40 s of the database ($(Secs $t1) s)"
     $lg = (Dk logs $wbc) -join "`n"
-    Check ($lg -match 'the database answered after') 'the log says the database answered'
+    Check ($lg -match 'the database can be used after') 'the log says the database can be used'
     Check ($lg -match '\[intake\] 1 job\(s\) interrupted by the restart marked failed') 'the clean-up of interrupted imports ran once'
     Check ($lg -match '\[uploads\] 1 finish\(es\) interrupted by the restart reopened') 'the recovery of interrupted uploads ran once'
     Check ($lg -notmatch 'the start-up sweep failed|the start-up recovery failed') 'neither start-up step failed'
