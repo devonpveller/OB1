@@ -23,8 +23,8 @@ import { CONTROL, flagItem, NOTE_MAX, REASONS, type FlagFrom, type FlagItem, typ
 import "./flag.css";
 
 // What this page has flagged, for the person and document it was flagged from: the drawer (and so the component) is closed and
-// reopened freely, and a second flag of the same thing from the same place is almost always a slip (the server does not
-// dedupe). Memory only - a page load, or a different person (the key holds the state epoch and subject) starts afresh.
+// reopened freely, and a second flag of the same thing from the same place is almost always a slip. The server holds the rule (one open
+// flag per person and item, rw-flag-once): a repeat is answered with the first flag, and the person is told so (ALREADY). Memory only - a page load, or a different person (the key holds the state epoch and subject) starts afresh.
 const flagged = new Set<string>();
 
 export type FlagProps = {
@@ -36,6 +36,9 @@ export type FlagProps = {
 };
 
 export const NOTHING_CHANGES = "Nothing changes until it is decided.";
+// rw-flag-once: the person's own open flag on this item was there before; it stays as it was. Never the success toast.
+export const ALREADY = "You had already flagged this. Your first flag stays as it was; this reason and note were not saved.";
+export const ALREADY_SHORT = "You had already flagged this.";
 const MSG = {
   gone: "That item is not available any more, so nothing was flagged.",
   // the reason and the note are fixed by the dialog (a list, a cap, no control characters), so a refusal is about where it was made from
@@ -62,6 +65,7 @@ function Flagger({ item, from, subject, what, memo, label = "Flag for cleanup" }
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [already, setAlready] = useState<string | null>(null); // the sentence kept in the open form after an "already flagged" answer
   const [done, setDone] = useState(() => flagged.has(memo));
   const live = useRef(true);
   const head = useRef<HTMLHeadingElement>(null);
@@ -76,32 +80,38 @@ function Flagger({ item, from, subject, what, memo, label = "Flag for cleanup" }
   }, [open]);
 
   // closing (Cancel, Escape) discards the draft: the next open starts empty
-  const close = () => { setOpen(false); setProblem(null); setReason(null); setNote(""); };
+  const close = () => { setOpen(false); setProblem(null); setReason(null); setNote(""); setAlready(null); };
   const send = async () => {
     if (!reason || sending) return;
-    if (CONTROL.test(note)) { setProblem(MSG.control); return; }
-    setSending(true); setProblem(null);
+    if (CONTROL.test(note)) { setAlready(null); setProblem(MSG.control); return; }
+    setSending(true); setProblem(null); setAlready(null);
     if (!(await isSamePerson(subject))) { if (live.current) { setSending(false); setProblem(MSG.changed); } return; }
     const out = await flagItem(item, reason, note, from);
     if (!live.current) return; // a different person or item took the page: nothing more happens
     setSending(false);
-    if (out.kind === "flagged") {
+    if (out.kind === "flagged" && out.already) {
+      // the first flag stands. It is flagged for the page now (the button gives way to the done line), and what was typed is never dropped
+      // by itself: with a note the form stays open with the text in it and says so; without one it closes and the sentence is a toast.
+      flagged.add(memo); setDone(true);
+      if (note.trim() !== "") { setAlready(ALREADY); return; }
+      setOpen(false); setNote(""); setReason(null);
+      toast({ message: out.sameReason ? ALREADY_SHORT : ALREADY });
+    } else if (out.kind === "flagged") {
       flagged.add(memo); setOpen(false); setDone(true); setNote(""); setReason(null);
       toast({ message: "Flagged for cleanup. It is under Cleanup, Flagged by you." }); // no title, no note, no id
     } else setProblem(MSG[out.kind]);
   };
 
-  if (done) {
-    return (
-      <p className="flag-done meta" data-testid="flag-done" role="status">
-        You flagged {what} for cleanup. <Link to="/cleanup" data-testid="flag-cleanup-link">See it in Cleanup</Link>
-      </p>
-    );
-  }
+  const doneLine = (
+    <p className="flag-done meta" data-testid="flag-done" role="status">
+      You flagged {what} for cleanup. <Link to="/cleanup" data-testid="flag-cleanup-link">See it in Cleanup</Link>
+    </p>
+  );
+  if (done && !open) return doneLine;
   return (
     <div className="flag" data-testid="flag" data-item-kind={item.kind}>
-      <button type="button" className="btn sm" ref={opener} data-testid="flag-open" aria-haspopup="dialog" aria-expanded={open}
-        onClick={() => setOpen(true)} disabled={open}>{label}</button>
+      {done ? doneLine : <button type="button" className="btn sm" ref={opener} data-testid="flag-open" aria-haspopup="dialog" aria-expanded={open}
+        onClick={() => setOpen(true)} disabled={open}>{label}</button>}
       {open && (
         <div className="flag-dlg" role="dialog" aria-modal="false" aria-labelledby={uid + "t"} aria-describedby={uid + "d"} data-testid="flag-dialog"
           onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!sending) close(); } }}>
@@ -123,6 +133,7 @@ function Flagger({ item, from, subject, what, memo, label = "Flag for cleanup" }
           <label className="flag-note" htmlFor={uid + "n"}>Note (optional)</label>
           <textarea id={uid + "n"} data-testid="flag-note" rows={3} maxLength={NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)}
             autoComplete="off" />
+          {already && <p className="flag-already" role="status" data-testid="flag-already">{already}</p>}
           {problem && <p className="flag-problem" role="alert" data-testid="flag-problem">{problem}</p>}
           <div className="flag-actions">
             <button type="button" className="btn sm" onClick={close} disabled={sending} data-testid="flag-cancel">Cancel</button>

@@ -23,6 +23,18 @@
 -- So: 1. deploy the new workbench image, 2. apply this slot. The way back is the other way round: revert-flag-once.sql
 -- (drop the index) FIRST, then roll the workbench image back.
 --
+-- RUN IT WITH A LOCK TIMEOUT: `docker exec -e PGOPTIONS='-c lock_timeout=5s' openbrain-db psql -X -v ON_ERROR_STOP=1 -U postgres -d openbrain
+-- -f /tmp/init-flag-once.sql` (the file is copied in with docker cp first, never piped). The slot waits for every open write
+-- transaction on user_flags, and while it waits new flags wait behind it; with the timeout it gives up with an error, the whole
+-- transaction is rolled back (nothing changed) and it can simply be run again.
+--
+-- WHICH FLAGS THE SLOT FOLDED (only if rows are doubled; the table was empty on 2026-12-23): they are exactly the extra open flags,
+-- and all of them share the ONE updated_at this run wrote (now() of the run). That tells them apart afterwards only until a row is
+-- edited again, so SAVE THEIR IDS BEFORE THE SLOT RUNS (one line; the ids are the undo list, they carry no text):
+--   docker exec openbrain-db psql -U postgres -d openbrain -X -A -t -c "SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY owner_sub, item_kind, item_id ORDER BY created_at, id) AS rn FROM public.user_flags WHERE state = 'open') x WHERE rn > 1" > folded-flag-ids.txt
+-- To put them back (only AFTER revert-flag-once.sql has dropped the index, else the index refuses it):
+--   UPDATE public.user_flags SET state = 'open' WHERE id IN (<the saved ids>);
+--
 -- Idempotent: a second run finds no doubled group, prints 0 / 0, and the CREATE INDEX IF NOT EXISTS changes nothing.
 -- Works on an empty table (prints 0 / 0) and on one with doubled open flags. Fresh-volume and live end the same.
 -- The live DB gets it by hand (docker cp the file, psql -f in the container, a fresh backup first; the new workbench image

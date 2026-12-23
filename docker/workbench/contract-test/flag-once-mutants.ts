@@ -1,11 +1,11 @@
-// rw-flag-once mutants: each one breaks ONE guard in a copy of the source, runs the NAMED test, and demands that it fails.
-// A mutant counts as killed only when that named test ran and failed (its name is in the output as FAILED); a run that
-// fails for any other reason, or hangs past the timeout, is reported as NOT killed.
-//   deno run --allow-read --allow-write --allow-run contract-test/flag-once-mutants.ts [--only M2] [--lab]
-// Without --lab only the mutants a unit test can kill run (no database). With --lab the database mutants (they need the lab's
-// workbench and database, set FLAGS_TEST_BASE etc. as run-flags-tests.ps1 does) are run too; run-flags-tests.ps1 -Mutants does that.
-// The files are restored byte for byte after every mutant, also when this script is interrupted (try/finally); a hard kill leaves
-// the working tree changed: `git -C <ob1> status` shows it, `git checkout -- <file>` restores it.
+// rw-flag-once mutants (the ones a unit test can kill, no database): each breaks ONE guard in the source, runs the NAMED test,
+// and demands that it fails. A mutant counts as killed only when that named test ran and failed (its name is in the output as
+// FAILED); a run that fails for any other reason, or hangs past the timeout, is reported as NOT killed.
+//   deno run --allow-read --allow-write --allow-run contract-test/flag-once-mutants.ts [--only M2]
+// The database mutants (the index left out, the first note overwritten, the owner out of the index key) need the lab's workbench
+// and database: `run-flags-tests.ps1 -Mutant M1b|M3b|M4c`. The files here are restored byte for byte after every mutant, also when
+// this script is interrupted (try/finally); a hard kill leaves the working tree changed: `git status` shows it, `git checkout -- <file>`
+// restores the tracked one.
 const root = new URL("../", import.meta.url); // docker/workbench/
 const FILES = {
   repo: new URL("src/contracts/repo/flags.ts", root),
@@ -19,17 +19,13 @@ interface Mutant {
   to: string;
   test: string; // the test file
   killer: string; // the name (prefix) of the test that must fail
-  lab?: boolean;
 }
 const M: Mutant[] = [
   { id: "M1", what: "the index left out of slot 823", file: "init", from: /CREATE UNIQUE INDEX IF NOT EXISTS uq_user_flags_one_open\s+ON public\.user_flags \(owner_sub, item_kind, item_id\) WHERE state = 'open';/, to: "SELECT 1;", test: "src/contracts/flag_once_test.ts", killer: "FM1" },
-  { id: "M1b", what: "the index left out (the database answers two open rows)", file: "init", from: /CREATE UNIQUE INDEX IF NOT EXISTS uq_user_flags_one_open\s+ON public\.user_flags \(owner_sub, item_kind, item_id\) WHERE state = 'open';/, to: "SELECT 1;", test: "src/contracts/flag_once_integration_test.ts", killer: "F9", lab: true },
   { id: "M2", what: "the second answer reported as new", file: "repo", from: "return { flag: shape(old[0], false), already: true };", to: "return { flag: shape(old[0], false), already: false };", test: "src/contracts/flag_once_test.ts", killer: "FO2" },
   { id: "M3", what: "the first flag's note overwritten by the second", file: "repo", from: "DO NOTHING RETURNING", to: "DO UPDATE SET note = EXCLUDED.note, reason = EXCLUDED.reason RETURNING", test: "src/contracts/flag_once_test.ts", killer: "FO1" },
-  { id: "M3b", what: "the first flag's note overwritten (the database sees it)", file: "repo", from: "DO NOTHING RETURNING", to: "DO UPDATE SET note = EXCLUDED.note, reason = EXCLUDED.reason RETURNING", test: "src/contracts/flag_once_integration_test.ts", killer: "F10", lab: true },
   { id: "M4", what: "the owner left out of the rule (the conflict key)", file: "repo", from: "ON CONFLICT (owner_sub, item_kind, item_id) WHERE", to: "ON CONFLICT (item_kind, item_id) WHERE", test: "src/contracts/flag_once_test.ts", killer: "FO1" },
   { id: "M4b", what: "the owner left out of the rule (the index key)", file: "init", from: "ON public.user_flags (owner_sub, item_kind, item_id) WHERE state = 'open'", to: "ON public.user_flags (item_kind, item_id) WHERE state = 'open'", test: "src/contracts/flag_once_test.ts", killer: "FM1" },
-  { id: "M4c", what: "the owner left out of the rule (two people, one item)", file: "init", from: "ON public.user_flags (owner_sub, item_kind, item_id) WHERE state = 'open'", to: "ON public.user_flags (item_kind, item_id) WHERE state = 'open'", test: "src/contracts/flag_once_integration_test.ts", killer: "F13", lab: true },
   { id: "M5", what: "the read-back gives away another person's flag (no owner in it)", file: "repo", from: "WHERE owner_sub = $1 AND item_kind = $2 AND item_id = $3 AND state = 'open'", to: "WHERE $1::text IS NOT NULL AND item_kind = $2 AND item_id = $3 AND state = 'open'", test: "src/contracts/flag_once_test.ts", killer: "FO2" },
   { id: "M5b", what: "the refusal carries the database's own words", file: "repo", from: 'throw new Conflict("This item is already flagged by you with another open flag. Take that one back first, then reopen this one.", { rule: "one_open_flag" });', to: 'throw new Conflict((e as Error).message, { rule: "one_open_flag" });', test: "src/contracts/flag_once_test.ts", killer: "FO7" },
   { id: "M6", what: "a withdrawn flag counts (the index has no WHERE)", file: "init", from: "ON public.user_flags (owner_sub, item_kind, item_id) WHERE state = 'open'", to: "ON public.user_flags (owner_sub, item_kind, item_id)", test: "src/contracts/flag_once_test.ts", killer: "FM1" },
@@ -42,17 +38,15 @@ const M: Mutant[] = [
   { id: "M12", what: "a page with no look-ahead (the last page of a full set claims a next)", file: "repo", from: "args.push(paged ? o.limit + 1 : o.limit);", to: "args.push(o.limit);", test: "src/contracts/flag_once_test.ts", killer: "FL2" },
   { id: "M16", what: "next claimed when the last page holds exactly limit rows (>= for >)", file: "repo", from: "rows.length > o.limit && last", to: "rows.length >= o.limit && last", test: "src/contracts/flag_once_test.ts", killer: "FL4" },
   { id: "M13", what: "item_ids without a cap", file: "repo", from: "if (ids.length > MAX_ITEM_IDS)", to: "if (false)", test: "src/contracts/flag_once_test.ts", killer: "FL2" },
-  { id: "M14", what: "the NEWEST doubled open flag stays open instead of the oldest", file: "init", from: "ORDER BY created_at, id) AS rn", to: "ORDER BY created_at DESC, id) AS rn", test: "src/contracts/flag_once_test.ts", killer: "FM1", lab: false },
+  { id: "M14", what: "the NEWEST doubled open flag stays open instead of the oldest", file: "init", from: "ORDER BY created_at, id) AS rn", to: "ORDER BY created_at DESC, id) AS rn", test: "src/contracts/flag_once_test.ts", killer: "FM1" },
   { id: "M15", what: "a plain insert refused by the new index inside the window is a 500, not 'already flagged'", file: "repo", from: "if (!retried && (e as", to: "if (false && (e as", test: "src/contracts/flag_once_test.ts", killer: "FO8" },
 ];
 
 const only = Deno.args.includes("--only") ? Deno.args[Deno.args.indexOf("--only") + 1] : null;
-const lab = Deno.args.includes("--lab");
 const deno = Deno.execPath();
 let bad = 0;
 for (const m of M) {
   if (only && m.id !== only) continue;
-  if (m.lab && !lab) continue;
   const url = FILES[m.file];
   const original = await Deno.readTextFile(url);
   const hit = typeof m.from === "string" ? original.includes(m.from) : m.from.test(original);
