@@ -102,8 +102,9 @@ export function createFake({ now = () => Date.now() } = {}) {
   const err = (status, error) => ({ status, body: { error } });
   const invalid = () => err(400, "invalid request");
   const clean = (s) => !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(s);
-  const text = (v, max) => typeof v === "string" && v.length <= max && clean(v);
-  const name = (v) => typeof v === "string" && v.length >= 1 && v.length <= 120 && clean(v) && v.trim() !== "";
+  const chars = (v) => [...v].length; // a limit counts characters, not UTF-16 units: an emoji is one (the server's schema does not count it as two)
+  const text = (v, max) => typeof v === "string" && chars(v) <= max && clean(v);
+  const name = (v) => typeof v === "string" && chars(v) >= 1 && chars(v) <= 120 && clean(v) && v.trim() !== "";
   const nameTaken = (m, sub, n, exceptId) => mine(m, sub).some((r) => r.name === n && r.id !== exceptId);
   const speedOk = (v) => typeof v === "number" && v > 0.25 && v <= 4;
   const strictKeys = (b, keys) => b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).every((k) => keys.includes(k));

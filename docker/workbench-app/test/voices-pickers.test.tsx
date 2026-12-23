@@ -2,9 +2,10 @@
 // words, keeps every saved value (odd, empty, very long), writes exactly what the free-text boxes wrote, and judges every awaited
 // write for the person who clicked. The back end is e2e/voices-fake.mjs (held to the server source by test/voices-drift.test.ts).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
+import { render, renderHook, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { readFileSync, readdirSync } from "node:fs";
-import { Voices, GUARD_MS } from "../src/screens/voices/Voices";
+import { Voices, GUARD_MS, usePending } from "../src/screens/voices/Voices";
+import { make } from "../src/screens/voices/draft-model";
 import { ToastProvider } from "../src/shell/Toast";
 import { ChoiceMenu } from "../src/components/ChoiceMenu";
 import { Segmented } from "../src/components/Segmented";
@@ -667,7 +668,7 @@ describe("focus: type your own or search for an existing one (one field)", () =>
 });
 
 describe("a create that got no answer in time may still have made the row: the lists decide, and the editor becomes the row", () => {
-  type Kind = "presenters" | "teams" | "formats";
+  type Kind = "presenters" | "teams" | "formats" | "voices"; // "voices": the voice link made before a presenter (only lateCreate takes it)
   // The first POST of the kind is made by the fetcher below: "lands" = the server makes the row at once and never answers; "held" = nothing is made until
   // the test calls land() (and it never answers either). Everything else goes to the fake as usual (reads can be held with holdReads()).
   const lateCreate = (kind: Kind, mode: "lands" | "held") => {
@@ -698,7 +699,7 @@ describe("a create that got no answer in time may still have made the row: the l
   const line = () => screen.queryByTestId("form-error")?.textContent ?? "";
   const note = () => screen.queryByTestId("draft-note")?.textContent ?? "";
   // fills a new row of the kind with the name and one more thing, and presses Create
-  const fill = async (kind: Kind, name: string) => {
+  const fill = async (kind: Exclude<Kind, "voices">, name: string) => {
     if (kind !== "presenters") await tab(kind);
     fireEvent.click(screen.getByTestId("new"));
     type("Name", name);
@@ -708,7 +709,7 @@ describe("a create that got no answer in time may still have made the row: the l
   };
   const shownThing = (kind: Kind) => (kind === "presenters" ? segOn("Tone")[0] : kind === "teams" ? screen.getAllByTestId("team-order")[0].textContent : menuBtn("Team").textContent);
 
-  for (const kind of ["presenters", "teams", "formats"] as Kind[]) {
+  for (const kind of ["presenters", "teams", "formats"] as Exclude<Kind, "voices">[]) {
     it(`${kind}: after a create without an answer the lists show the row, and the editor becomes it (no "not saved yet", no second row)`, async () => {
       const was = { ...GUARD_MS }; GUARD_MS.write = 150;
       try {
@@ -735,26 +736,6 @@ describe("a create that got no answer in time may still have made the row: the l
       } finally { Object.assign(GUARD_MS, was); }
     });
   }
-  it("the row appears only at a second read: the line stays, Create reads the list first, finds the row and opens it; no second create is sent", async () => {
-    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
-    try {
-      seedAll(); stub();
-      await open();
-      await fill("teams", "Fresh");
-      const late = lateCreate("teams", "held");
-      fireEvent.click(screen.getByTestId("save"));
-      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
-      await flush(); // the first read did not hold the row (it was not made yet)
-      expect(screen.getByTestId("editor-name").textContent).toBe("New team");
-      expect(line()).toMatch(/may still have been saved/);
-      expect(note()).toMatch(/may or may not/);
-      late.land(); // now the server makes it
-      fireEvent.click(screen.getByTestId("save")); // Create again: the list is read first
-      await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Fresh"), { timeout: 3000 });
-      expect(creates("teams")).toBe(1);
-      expect([...fake.t.teams.values()].filter((r) => r.name === "Fresh").length).toBe(1);
-    } finally { Object.assign(GUARD_MS, was); }
-  });
   it("only what the person did after the press of Create stays: a new name typed meanwhile is an unsaved change of the row that was made", async () => {
     const was = { ...GUARD_MS }; GUARD_MS.write = 150;
     try {
@@ -806,7 +787,7 @@ describe("a create that got no answer in time may still have made the row: the l
       lateCreate("presenters", "lands");
       holdReads();
       fireEvent.click(screen.getByTestId("save"));
-      fake.seed.presenter(fake.people.alice.sub, { name: "Fresh", tone: "Calm", voice_id: fake.seed.voice(fake.people.alice.sub, {}) }); // made from another tab, meanwhile
+      fake.seed.presenter(fake.people.alice.sub, { name: "Fresh", tone: "Sharp", voice_id: fake.seed.voice(fake.people.alice.sub, {}) }); // made from another tab, meanwhile, with the same words
       await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
       releaseReads(); await flush();
       expect(screen.getByTestId("editor-name").textContent).toBe("New presenter"); // two new rows of that name: not chosen
@@ -841,27 +822,161 @@ describe("a create that got no answer in time may still have made the row: the l
     expect(sent.filter((x) => x.method === "POST" && x.url.endsWith("/voices")).length).toBe(1);
     expect([...fake.t.presenters.values()].filter((r) => r.name === "Twice").length).toBe(1);
   });
-  it("a list that cannot be read: Create sends nothing, says so, and the line stays", async () => {
+  for (const kind of ["presenters", "teams", "formats"] as Exclude<Kind, "voices">[]) {
+    const noun = kind === "presenters" ? "New presenter" : kind === "teams" ? "New team" : "New format";
+    it(`${kind}: the row appears only at a second read: the line stays, Create reads the list first, finds the row and opens it; no second create is sent`, async () => {
+      const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+      try {
+        seedAll(); stub();
+        await open();
+        await fill(kind, "Fresh");
+        const late = lateCreate(kind, "held");
+        fireEvent.click(screen.getByTestId("save"));
+        await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+        await flush(); // the first read did not hold the row (it was not made yet)
+        expect(screen.getByTestId("editor-name").textContent).toBe(noun);
+        expect(line()).toMatch(/may still have been saved/);
+        expect(note()).toMatch(/may or may not/);
+        late.land(); // now the server makes it
+        fireEvent.click(screen.getByTestId("save")); // Create again: the list is read first
+        await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Fresh"), { timeout: 3000 });
+        expect(creates(kind)).toBe(1);
+        expect([...fake.t[kind].values()].filter((r) => r.name === "Fresh").length).toBe(1);
+      } finally { Object.assign(GUARD_MS, was); }
+    });
+    it(`${kind}: a list that cannot be read: Create sends nothing, says so, and the line stays`, async () => {
+      const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+      try {
+        seedAll(); stub();
+        await open();
+        await fill(kind, "Fresh");
+        lateCreate(kind, "held");
+        fireEvent.click(screen.getByTestId("save"));
+        await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+        setFetcher(async (u, init) => {
+          const method = (init?.method ?? "GET").toUpperCase();
+          if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
+          if (method === "GET") return new Response("{}", { status: 500 });
+          sent.push({ method, url: u, body: undefined as never }); return new Response("{}", { status: 500 });
+        });
+        sent.length = 0;
+        fireEvent.click(screen.getByTestId("save"));
+        await waitFor(() => expect(line()).toMatch(/could not be read, so nothing was sent/));
+        expect(sent).toEqual([]);
+        expect(note()).toMatch(/may or may not/);
+      } finally { Object.assign(GUARD_MS, was); }
+    });
+    it(`${kind}: a row of the sent name that does NOT hold what was sent is not taken (the create did not land, the same name was made elsewhere): the line and the typed words stay`, async () => {
+      const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+      try {
+        seedAll((A) => {
+          const v = fake.seed.voice(A, {});
+          ids.sam = fake.seed.presenter(A, { name: "Sam", voice_id: v });
+          ids.team2 = fake.seed.team(A, { name: "Other crew", members: [ids.sam], user_seat: 0 });
+        }); stub();
+        await open(2);
+        await fill(kind, "Fresh");
+        lateCreate(kind, "held"); // the create is never made
+        holdReads();
+        fireEvent.click(screen.getByTestId("save"));
+        const A = fake.people.alice.sub;
+        // made elsewhere meanwhile: the same name with other words, and a new row with another name
+        if (kind === "presenters") { fake.seed.presenter(A, { name: "Fresh", tone: "Calm", voice_id: fake.seed.voice(A, {}) }); fake.seed.presenter(A, { name: "Other", voice_id: fake.seed.voice(A, {}) }); }
+        if (kind === "teams") { fake.seed.team(A, { name: "Fresh", members: [ids.sam], user_seat: 0 }); fake.seed.team(A, { name: "Other", members: [ids.sam], user_seat: 0 }); }
+        if (kind === "formats") { fake.seed.format(A, { name: "Fresh", team_id: ids.team2 }); fake.seed.format(A, { name: "Other", team_id: ids.team }); }
+        await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+        releaseReads(); await flush();
+        expect(screen.getByTestId("editor-name").textContent).toBe(noun); // not taken: the words are still here
+        expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Fresh");
+        expect(line()).toMatch(/may still have been saved/);
+        expect(note()).toMatch(/may or may not/);
+        if (kind === "presenters") expect(segOn("Tone")).toEqual(["Sharp"]);
+      } finally { Object.assign(GUARD_MS, was); }
+    });
+  }
+  it("presenters: the sentence after a create without an answer says what is true (a second try can make a second presenter); teams and formats do not say it", async () => {
     const was = { ...GUARD_MS }; GUARD_MS.write = 150;
     try {
       seedAll(); stub();
+      await open();
+      await fill("presenters", "Fresh");
+      lateCreate("presenters", "held");
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+      expect(line()).toMatch(/Creating it again can make a second presenter/);
+      expect(line()).not.toMatch(/is refused/);
+      cleanup(); seedAll(); stub();
       await open();
       await fill("teams", "Fresh");
       lateCreate("teams", "held");
       fireEvent.click(screen.getByTestId("save"));
       await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
-      setFetcher(async (u, init) => {
-        const method = (init?.method ?? "GET").toUpperCase();
-        if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
-        if (method === "GET") return new Response("{}", { status: 500 });
-        sent.push({ method, url: u, body: undefined as never }); return new Response("{}", { status: 500 });
-      });
-      sent.length = 0;
-      fireEvent.click(screen.getByTestId("save"));
-      await waitFor(() => expect(line()).toMatch(/could not be read, so nothing was sent/));
-      expect(sent).toEqual([]);
-      expect(note()).toMatch(/may or may not/);
+      expect(line()).not.toMatch(/second presenter|is refused/);
     } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("Create pressed again after a lost answer, another presenter opened while the list is read: the answer does not move the screen and nothing is sent", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seedAll(); stub();
+      await open();
+      await fill("presenters", "Fresh");
+      lateCreate("presenters", "lands");
+      holdReads(); // no list read answers yet
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+      fireEvent.click(screen.getByTestId("save")); // Create again: the list is read first (held)
+      await waitFor(() => expect(heldGets.length).toBeGreaterThan(0));
+      await pick("Alex"); // the person opens another presenter while that read is out
+      type("Backstory", "words typed in Alex");
+      releaseReads(); await flush();
+      expect(screen.getByTestId("editor-name").textContent).toBe("Alex"); // not moved to the row that was found
+      expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("words typed in Alex");
+      expect(creates("presenters")).toBe(1); // and no second create was sent
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("only the voice link's request got no answer: the presenter was never sent, and the screen says that (not 'may or may not have been saved'); Create stays on", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seedAll(); stub();
+      await open();
+      await fill("presenters", "Fresh");
+      lateCreate("voices" as Kind, "held");
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(line()).toMatch(/when the voice was made, so nothing was sent and nothing was saved/), { timeout: 3000 });
+      expect(note()).not.toMatch(/may or may not/);
+      expect(line()).not.toMatch(/may still have been saved/);
+      expect(creates("presenters")).toBe(0); // the presenter was never sent
+      expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false);
+      expect(screen.getByTestId("editor-name").textContent).toBe("New presenter");
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("a retry after a create that did not land reuses the voice link the first try made (one voice link, one presenter)", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seedAll(); stub();
+      await open();
+      await fill("presenters", "Fresh");
+      lateCreate("presenters", "held"); // the first create is never made and never answers
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+      fireEvent.click(screen.getByTestId("save")); // the list is read first, shows nothing, and the create is sent again (it answers)
+      await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Fresh"), { timeout: 3000 });
+      expect(sent.filter((x) => x.method === "POST" && x.url.endsWith("/voices")).length).toBe(1); // the link of the first try
+      expect(creates("presenters")).toBe(2);
+      const made = [...fake.t.presenters.values()].filter((r) => r.name === "Fresh");
+      expect(made.length).toBe(1);
+      expect(made[0].voice_id).toBe(JSON.stringify(sent.find((x) => x.method === "POST" && x.url.endsWith("/presenters"))!.body).match(/voice-[0-9a-f-]+/)![0]);
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("usePending: a read that started before the time-out does not decide, one that started after does, and an editor that is gone is not moved", () => {
+    const form = { ref: { current: make({ name: "" }, 0) } };
+    const found: string[] = [];
+    const rows = [{ id: "new1", name: "Fresh" }];
+    const { result, rerender } = renderHook(({ at, alive }: { at: number; alive: boolean }) => usePending(rows, at, form, (r) => ({ name: r.name }), () => alive, (id) => { found.push(id); }), { initialProps: { at: 5, alive: true } });
+    result.current.ref.current = { name: "Fresh", before: [], rev: 0, lateAt: 10, sent: { name: "Fresh" } };
+    rerender({ at: 7, alive: true }); expect(found).toEqual([]); // started before the time-out
+    rerender({ at: 12, alive: false }); expect(found).toEqual([]); // the editor is gone: the answer does not move the screen
+    rerender({ at: 13, alive: true }); expect(found).toEqual(["new1"]);
   });
 });
 
@@ -1612,8 +1727,10 @@ describe("round 6: one model, no conflict handling (an act of the person is an e
       const v = fake.seed.voice(A, {});
       fake.seed.presenter(A, { name: "One", voice_id: v });
       const two = fake.seed.presenter(A, { name: "Two", tone: "Calm", voice_id: v });
-      fake.seed.team(A, { name: "T1", members: [two], user_seat: 0, description: "d0" });
+      const t1 = fake.seed.team(A, { name: "T1", members: [two], user_seat: 0, description: "d0" });
       fake.seed.team(A, { name: "T2", members: [two], user_seat: 0 });
+      fake.seed.format(A, { name: "F1", team_id: t1, briefing: "b0" });
+      fake.seed.format(A, { name: "F2", team_id: t1 });
     }); stub();
     await open(2);
     await pick("Two");
@@ -1636,6 +1753,16 @@ describe("round 6: one model, no conflict handling (an act of the person is an e
     await waitFor(() => expect([...fake.t.teams.values()].find((t) => t.name === "T1").description).toBe("d1"));
     await pick("T1");
     await waitFor(() => expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("d1"));
+    await tab("formats"); await pick("F1");
+    fireEvent.change(screen.getByLabelText("Briefing", { selector: "textarea" }), { target: { value: "b1" } });
+    fetchHold = true;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(held.length).toBe(1));
+    await pick("F2");
+    fetchHold = false; releaseHeld();
+    await waitFor(() => expect([...fake.t.formats.values()].find((f) => f.name === "F1").briefing).toBe("b1"));
+    await pick("F1");
+    await waitFor(() => expect((screen.getByLabelText("Briefing", { selector: "textarea" }) as HTMLTextAreaElement).value).toBe("b1"));
   });
   it("a read that started BEFORE the time-out does not settle the unknown fields: the line stays until a read that started after it", async () => {
     const was = { ...GUARD_MS }; GUARD_MS.write = 150;

@@ -23,7 +23,7 @@ import {
   segmentsWord, SPEAKING_STYLES, SPEEDS, speedKey, speedWord, SPEED_MAX, SPEED_MIN, STANCES, TONES, updateFormat, updatePresenter, updateTeam, updateVoice, voiceChoices, voiceWords,
   type Format, type Listed, type Presenter, type PresenterFields, type Result, type Team, type Voice,
 } from "./voices-data";
-import { begin, confirm, edit as editForm, editsAfter, editsOf, failed, make, note as formNote, read as readForm, shown, status as formStatus, unknownOutcome, type Form, type Vals } from "./draft-model";
+import { begin, confirm, edit as editForm, editsAfter, editsOf, failed, make, note as formNote, same, read as readForm, shown, status as formStatus, unknownOutcome, type Form, type Vals } from "./draft-model";
 import "./voices.css";
 
 type Tab = "presenters" | "teams" | "formats";
@@ -81,10 +81,12 @@ export const WHO_WORDS = {
   out: "You are signed out, so nothing was saved. Sign in again, then try again.",
   unknown: "Could not check who is signed in, so nothing was saved. Try again.",
   moved: "The person signed in changed while this was saving, so its answer was dropped.",
-  late: "The server did not answer in time, and the change may still have been saved. The lists are being read again: look there before you try again (a second try with the same name is refused if the first one did save).",
+  late: "The server did not answer in time, and the change may still have been saved. The lists are being read again: look there before you try again.",
 };
 // Nothing waits for ever: the "who is signed in" read counts as unreadable after WHO_MS, and a write that has not answered after WRITE_MS says
 // so (its late answer, if one comes, is dropped: it is never shown as Saved). A test shortens both.
+// The voice link is made BEFORE the presenter is sent: when only that request got no answer, the presenter was never sent.
+export const VOICE_LATE = "The server did not answer in time when the voice was made, so nothing was sent and nothing was saved. Try again.";
 export const GUARD_MS = { who: 10000, write: 30000 };
 const NEVER = Symbol("no answer in time");
 function within<T>(p: Promise<T>, ms: number): Promise<T | typeof NEVER> {
@@ -289,17 +291,19 @@ function useForm(serverVals: Vals, at: number, acts?: Vals, fresh = false) {
   return { form, ref, set, apply: (fn: (f: Form) => Form) => set(fn(ref.current)), edit: (p: Vals) => set(editForm(ref.current, p)), d: shown(form), st: formStatus(form) };
 }
 // A create that got no answer in time may or may not have made the row. A new row cannot be judged against its empty form, so the LISTS decide: a row
-// with exactly the name that was sent, which was not in the list when Create was pressed, is the one this create made (exactly one such row: if a second one was made elsewhere meanwhile, nothing is chosen); the editor then becomes that row
+// with exactly the name that was sent, which was not in the list when Create was pressed and which holds what was sent, is the one this create made (exactly one such row: if a second one was made elsewhere meanwhile, nothing is chosen); the editor then becomes that row
 // (with its server values, and only what the person did after the press of Create). Until then the sentence says it is not known, and Create stays on.
 // Names are unique per person for teams (OB1/docker/init-podcasts.sql:61) and formats (:85), NOT for presenters (:38-50), so for a presenter the list is
 // the only way to tell a second try from the first one.
-type Pending = { name: string; before: string[]; rev: number; lateAt: number };
-function usePending(rows: { id: string; name: string }[], at: number, fm: { ref: { current: Form } }, onFound: (id: string, carry: Vals) => void) {
+export type Pending = { name: string; before: string[]; rev: number; lateAt: number; sent: Vals };
+export function usePending<T extends { id: string; name: string }>(rows: T[], at: number, fm: { ref: { current: Form } }, valsOf: (r: T) => Vals, alive: () => boolean, onFound: (id: string, carry: Vals) => void) {
   const ref = useRef<Pending | null>(null);
-  const resolve = (list: { id: string; name: string }[]): boolean => {
+  const resolve = (list: T[]): boolean => {
     const p = ref.current;
-    const found = p ? list.filter((r) => r.name === p.name && !p.before.includes(r.id)) : [];
-    if (!p || found.length !== 1) return false; // none, or more than one (made elsewhere too): it is not chosen for the person, the line stays and they look at the list
+    if (!p || !alive()) return false; // the editor no longer shows this create (the person opened another row): the answer of a read must not move the screen
+    // a row is the one this create made only if it has the name, was not there before, AND holds what was sent (a row of the same name made elsewhere, with other words, is not taken)
+    const found = list.filter((r) => r.name === p.name && !p.before.includes(r.id) && Object.keys(p.sent).every((k) => same(valsOf(r)[k], p.sent[k])));
+    if (found.length !== 1) return false; // none, or more than one: it is not chosen for the person, the line stays and they look at the list
     ref.current = null;
     onFound(found[0].id, editsAfter(fm.ref.current, p.rev));
     return true;
@@ -361,13 +365,15 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   // The "no answer in time" line is true while the fields of that save are still unknown. It goes when the state settles: a read that started after the
   // timeout shows what landed (the model clears them), a newer save replaces the line, or the next act clears it.
   const [lateSave, setLateSave] = useState(false);
-  const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
+  // a presenter's name need not be unique (the server has no such rule), so after a create without an answer the sentence says that creating it again can make a second one
+  const raise = (msg: string) => { setError(isNew && msg === WHO_WORDS.late ? msg + " Creating it again can make a second presenter: a presenter's name need not be unique." : msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
   const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
-  const pend = usePending(ctx.presenters, ctx.at.presenters, fm, (id, c) => onSaved(id, c));
+  const pend = usePending(ctx.presenters, ctx.at.presenters, fm, (r) => pdOf(r) as unknown as Vals, () => live.current, (id, c) => onSaved(id, c));
   // pressing Create again after a create that got no answer: the lists are read first, because the row may be there (and for a presenter nothing refuses a second one)
   async function createdAlready(): Promise<boolean> {
     if (!pend.ref.current) return false;
     const lst = await readPresenters().then((x) => x.rows, () => null);
+    if (!live.current) return true; // the person opened another row meanwhile: nothing is sent and nothing moves
     if (!lst) { raise("The list could not be read, so nothing was sent. The create may or may not have been made: look at the list, then press Create again."); return true; }
     return pend.resolve(lst);
   }
@@ -416,7 +422,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
     const send = r.send as Partial<PD>;
     const cur = shown(r.form) as unknown as PD;
     pend.ref.current = null;
-    const mark = (x: Result<unknown>) => { if (isNew && x.message === WHO_WORDS.late) pend.ref.current = { name: cur.name, before: ctx.presenters.map((y) => y.id), rev: r.form.rev, lateAt }; };
+    const mark = (x: Result<unknown>) => { if (isNew && x.message === WHO_WORDS.late) pend.ref.current = { name: cur.name, before: ctx.presenters.map((y) => y.id), rev: r.form.rev, lateAt, sent: send as Vals }; };
     const speed = Number(cur.speed);
     const voiceKeys = (["voice", "speed"] as const).filter((k) => k in send);
     const route = row?.voice.route ?? ctx.voices[0]?.route ?? DEFAULT_ROUTE;
@@ -431,12 +437,12 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       return b as PresenterFields;
     };
     if (isNew) {
-      // a first try that timed out may still have landed: a second try reuses the voice link the first one made (never a second link) and asks
-      // for the same presenter name, which the server refuses (409) if the first try did save, so one Save can never make two presenters
+      // a first try that timed out may still have landed: a second try reuses the voice link the first one made (never a second link). Nothing refuses a
+      // second presenter of the same name (the server has no such rule), so pressing Create again first reads the list (createdAlready) and opens the row when it is there
       let vid = madeVoice.current && madeVoice.current.voice === cur.voice && madeVoice.current.speed === speed ? madeVoice.current.id : "";
       if (!vid) {
         const v = await ctx.guard(() => createVoice({ route, voice: cur.voice, speed }));
-        if (!v.ok || !v.row) { if (v.ok) fm.apply(failed); else { outcome(v); mark(v); } done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
+        if (!v.ok || !v.row) { fm.apply(failed); done(v.ok ? "Could not set up the voice. Try again." : v.message === WHO_WORDS.late ? VOICE_LATE : v.message); return; }
         vid = v.row.id; madeVoice.current = { id: vid, voice: cur.voice, speed };
       }
       res = await ctx.guard(() => createPresenter({ ...bodyFor(), name: cur.name, voice_id: vid }));
@@ -452,7 +458,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
         if (reuse) voiceId = newLink = reuse;
         else {
           const v = await ctx.guard(() => createVoice({ route, voice: cur.voice, speed }));
-          if (!v.ok || !v.row) { if (v.ok) fm.apply(failed); else { outcome(v); mark(v); } done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
+          if (!v.ok || !v.row) { fm.apply(failed); done(v.ok ? "Could not set up the voice. Try again." : v.message === WHO_WORDS.late ? VOICE_LATE : v.message); return; }
           voiceId = newLink = v.row.id; madeVoice.current = { id: newLink, voice: cur.voice, speed };
         }
       }
@@ -726,11 +732,12 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
   const [lateSave, setLateSave] = useState(false);
   const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
   const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
-  const pend = usePending(ctx.teams, ctx.at.teams, fm, (id, c) => onSaved(id, c));
+  const pend = usePending(ctx.teams, ctx.at.teams, fm, (r) => tdOf(r) as unknown as Vals, () => live.current, (id, c) => onSaved(id, c));
   // pressing Create again after a create that got no answer: the lists are read first, because the row may be there (and for a presenter nothing refuses a second one)
   async function createdAlready(): Promise<boolean> {
     if (!pend.ref.current) return false;
     const lst = await readTeams().then((x) => x.rows, () => null);
+    if (!live.current) return true; // the person opened another row meanwhile: nothing is sent and nothing moves
     if (!lst) { raise("The list could not be read, so nothing was sent. The create may or may not have been made: look at the list, then press Create again."); return true; }
     return pend.resolve(lst);
   }
@@ -773,7 +780,7 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
       : await ctx.guard(() => updateTeam(row!.id, { ...("name" in send ? { name: cur.name } : {}), ...("description" in send ? { description: cur.description } : {}), ...("order" in send ? { members: membersNow, user_seat: seat } : {}) }));
     if (!live.current) { if (res.ok) ctx.reload(); return; }
     setSaving(false);
-    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); if (isNew && res.message === WHO_WORDS.late) pend.ref.current = { name: cur.name, before: ctx.teams.map((y) => y.id), rev: r.form.rev, lateAt }; raise(res.message); return; }
+    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); if (isNew && res.message === WHO_WORDS.late) pend.ref.current = { name: cur.name, before: ctx.teams.map((y) => y.id), rev: r.form.rev, lateAt, sent: send as Vals }; raise(res.message); return; }
     fm.apply((f) => confirm(f, Object.keys(send), tdOf(res.row as Team) as unknown as Vals, stamp()));
     setSaved(true);
     onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);
@@ -860,11 +867,12 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   const [lateSave, setLateSave] = useState(false);
   const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
   const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
-  const pend = usePending(ctx.formats, ctx.at.formats, fm, (id, c) => onSaved(id, c));
+  const pend = usePending(ctx.formats, ctx.at.formats, fm, (r) => fdOf(r) as unknown as Vals, () => live.current, (id, c) => onSaved(id, c));
   // pressing Create again after a create that got no answer: the lists are read first, because the row may be there (and for a presenter nothing refuses a second one)
   async function createdAlready(): Promise<boolean> {
     if (!pend.ref.current) return false;
     const lst = await readFormats().then((x) => x.rows, () => null);
+    if (!live.current) return true; // the person opened another row meanwhile: nothing is sent and nothing moves
     if (!lst) { raise("The list could not be read, so nothing was sent. The create may or may not have been made: look at the list, then press Create again."); return true; }
     return pend.resolve(lst);
   }
@@ -900,7 +908,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
     const res = isNew ? await ctx.guard(() => createFormat(b as any)) : await ctx.guard(() => updateFormat(row!.id, b as any));
     if (!live.current) { if (res.ok) ctx.reload(); return; }
     setSaving(false);
-    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); if (isNew && res.message === WHO_WORDS.late) pend.ref.current = { name: cur.name, before: ctx.formats.map((y) => y.id), rev: r.form.rev, lateAt }; raise(res.message); return; }
+    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); if (isNew && res.message === WHO_WORDS.late) pend.ref.current = { name: cur.name, before: ctx.formats.map((y) => y.id), rev: r.form.rev, lateAt, sent: send as Vals }; raise(res.message); return; }
     fm.apply((f) => confirm(f, Object.keys(send), fdOf(res.row as Format) as unknown as Vals, stamp()));
     setSaved(true);
     onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);
