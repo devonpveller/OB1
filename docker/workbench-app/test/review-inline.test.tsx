@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { Review } from "../src/screens/review/Review";
-import { InlineDiff } from "../src/screens/review/InlineDiff";
+import { InlineDiff, drawn } from "../src/screens/review/InlineDiff";
 import { describePart, knownOf, baseOf, RAW_LIMIT } from "../src/screens/review/inline-diff";
 import { parseLog } from "../src/screens/review/inline-labels";
 import { ToastProvider } from "../src/shell/Toast";
@@ -654,5 +654,25 @@ describe("round 5: the line before a change: a real heading without its marks, e
     await before(SECTION, 9, ["The 10980XE draws far more than the 7820X under all-core load [3]."], ["The 10980XE draws about 165 W more than the 7820X under all-core load [3]."]);
     await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toMatch(/^near line/));
     expect(screen.getByTestId("rev-before").textContent).toContain("## Power and cooling");
+  });
+});
+
+describe("round 5: a decision draws no other part again (the 70 ms block)", () => {
+  it("20 parts: after the labels have landed, two decisions redraw no diff", async () => {
+    const N = 20;
+    const body: string[] = [];
+    for (let i = 0; i < N; i++) body.push(`# S${i}`, "", `Para ${i} is here.`, "");
+    commit(body.join("\n"));
+    const c = plant(Array.from({ length: N }, (_, i) => ({ start: 4 * i + 5, old: [`Para ${i} is here.`], neu: [`Para ${i} was here.`] })));
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(within(part(N - 1)).getByTestId("rev-where").textContent).toMatch(/^§ S19/));
+    await new Promise((r) => setTimeout(r, 100));
+    const before = drawn.n;
+    fireEvent.click(screen.getByTestId("rev-accept-0"));
+    await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"));
+    fireEvent.click(screen.getByTestId("rev-reject-1"));
+    await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("rejected"));
+    expect(drawn.n - before, "diffs drawn again by two decisions").toBe(0);
   });
 });

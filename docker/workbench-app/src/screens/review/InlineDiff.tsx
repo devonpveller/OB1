@@ -4,6 +4,7 @@
 // Told apart without colour: <del> is struck through with a "-" and the spoken label "Removed:"; <ins> is underlined with a "+" and
 // "Added:". The labels, the sign and the markers for invisible characters carry data-aux, so a test (or a person copying) can rebuild the
 // old and the new text from the data-seg elements alone: same + del = the old text, same + ins = the new text.
+import { memo } from "react";
 import type { PartView, Piece, Row, Seg } from "./inline-diff";
 import { isBlank, pieces } from "./inline-diff";
 
@@ -89,7 +90,10 @@ function RowView({ r }: { r: Row }) {
   );
 }
 
-export function InlineDiff({ v, n }: { v: PartView; n: number }) {
+// how many times a part has been drawn (a test counts them: a decision must not draw the other parts again)
+export const drawn = { n: 0 };
+function InlineDiffView({ v, n }: { v: PartView; n: number }) {
+  drawn.n++;
   return (
     <div className="rev-ix" data-testid="rev-diff" data-mode={v.mode} role="group" aria-label={`The change in part ${n}`}>
       {v.before && <p className="rev-ictx" data-testid="rev-before"><span className="rev-sr" data-aux="">The sentence before: </span><Text t={v.before} spaces={false} /></p>}
@@ -113,3 +117,4 @@ export function InlineDiff({ v, n }: { v: PartView; n: number }) {
     </div>
   );
 }
+export const InlineDiff = memo(InlineDiffView);

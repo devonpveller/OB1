@@ -416,7 +416,11 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewsKey]);
   void labelsDone;
-  const views = rowViews.map((v, i) => { const id = change?.partsList[i]?.id; const l = id ? labelCache.current.get(id) : undefined; return l ? { ...v, ...l } : v; });
+  // the same view objects until the parts or the labels change, so a decision (which changes only `change`) leaves every drawn diff as it is
+  const partIds = change ? change.partsList.map((p) => p.id).join(",") : "";
+  const views = useMemo(() => rowViews.map((v, i) => { const id = change?.partsList[i]?.id; const l = id ? labelCache.current.get(id) : undefined; return l ? { ...v, ...l } : v; }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rowViews, labelsDone, partIds]);
 
   const back = <Link to={reviewHref(docRef)} className="btn" data-testid="rev-back">All changes</Link>;
   if (read.s === "loading") return <section className="screen rev" data-testid="review"><h1>Review</h1><p className="meta" role="status">Loading...</p></section>;

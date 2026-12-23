@@ -443,9 +443,15 @@ const openLong = JSON.parse(await ev(`JSON.stringify(window.__lt)`));
 const docKB = Math.round((await docText(BIGP)).length / 1024);
 ok(docKB >= 90 && Math.max(0, ...openLong) < 200, `opening 60 parts on a ${docKB} KB document: the longest block of the page is ${Math.max(0, ...openLong)} ms (long tasks ${JSON.stringify(openLong)}; budget 200)`);
 await ev(`window.__lt.length=0`);
-const dec = await ev(`(async()=>{const b=document.querySelector('[data-testid=rev-accept-30]'); const t0=performance.now(); b.click(); await new Promise((r)=>{const i=setInterval(()=>{ if(document.querySelector('[data-testid=rev-part-30]').dataset.decision==='accepted'){clearInterval(i); r()} },0)}); const t=performance.now()-t0; await new Promise((r)=>setTimeout(r,300)); return JSON.stringify({ms:Math.round(t), long:window.__lt.slice()})})()`);
-const dj = JSON.parse(dec);
-ok(Math.max(0, ...dj.long) < 50 && dj.ms < 400, `a decision on 60 parts of a ${docKB} KB document: ${dj.ms} ms from click to shown, long tasks ${JSON.stringify(dj.long)} (budget: none, i.e. under 50 ms)`);
+// round 5: five decisions on five different parts, each timed on its own (the host's load is noted by whoever runs the lab)
+const djs = [];
+for (const n of [30, 31, 32, 33, 34]) {
+  await ev(`window.__lt.length=0`);
+  const dec = await ev(`(async()=>{const b=document.querySelector('[data-testid=rev-accept-${n}]'); const t0=performance.now(); b.click(); await new Promise((r)=>{const i=setInterval(()=>{ if(document.querySelector('[data-testid=rev-part-${n}]').dataset.decision==='accepted'){clearInterval(i); r()} },0)}); const t=performance.now()-t0; await new Promise((r)=>setTimeout(r,300)); return JSON.stringify({ms:Math.round(t), long:window.__lt.slice()})})()`);
+  djs.push(JSON.parse(dec));
+}
+const worst = Math.max(0, ...djs.flatMap((d) => d.long));
+ok(worst < 50 && djs.every((d) => d.ms < 400), `five decisions on 60 parts of a ${docKB} KB document: ms from click to shown ${JSON.stringify(djs.map((d) => d.ms))}, longest block of the page ${worst} ms, long tasks ${JSON.stringify(djs.map((d) => d.long))} (budget: none, i.e. under 50 ms)`);
 await ev(`window.__lt.length=0`);
 if (process.env.SHOTS) {
   const shot = async (name) => { const r = await send("Page.captureScreenshot", { format: "png" }); await (await import("node:fs/promises")).writeFile(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
@@ -460,6 +466,14 @@ if (process.env.SHOTS) {
   await ev(`document.querySelector('[data-testid=rev-part-1]').scrollIntoView()`); await sleep(200); await shot("inline-r3-parts-1440");
   await viewport(400, 900); await openChange(IR, GWP); await sleep(300);
   await ev(`document.querySelector('[data-testid=rev-part-0]').scrollIntoView()`); await sleep(200); await shot("inline-r3-400"); await viewport(1440, 900);
+  // round 5: blank lines beside a changed word, a document that moved on, a real heading as the line before, the captions
+  await stub("/__reset", "POST"); await setMode("alice");
+  const IBR2 = await idOf("INLINE-BREAKS");
+  await openChange(IBR2, GWP); await sleep(400); await shot("round5-breaks-1440");
+  await viewport(400, 900); await openChange(IBR2, GWP); await sleep(400); await shot("round5-breaks-400"); await viewport(1440, 900);
+  await openChange(I4, GWP); await sleep(400); await shot("round5-captions-before-1440");
+  await stub("/__moveon", "POST"); await click("[data-testid=rev-accept-2]"); await sleep(600); await shot("round5-moved-on-1440");
+  await stub("/__reset", "POST"); await setMode("alice");
   await openChange(I60, MANYP); await sleep(300); await ev(`document.querySelector('[data-testid=rev-part-6]').scrollIntoView()`); await sleep(200); await shot("inline-60-1440");
   await viewport(400, 900); await openChange(I60, MANYP); await sleep(300); await ev(`document.querySelector('[data-testid=rev-part-6]').scrollIntoView()`); await sleep(200); await shot("inline-60-400"); await viewport(1440, 900);
 }
