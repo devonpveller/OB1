@@ -7600,7 +7600,7 @@
         ],
         "description": "only for the caller's own private report or own run; else null"
       },
-      "Flag": {
+      "FlagCreated": {
         "type": "object",
         "properties": {
           "id": {
@@ -7658,6 +7658,10 @@
             "type": "string",
             "nullable": true,
             "description": "who flagged it: set ONLY in an admin's all-flags listing, null for everyone else"
+          },
+          "already_flagged": {
+            "type": "boolean",
+            "description": "true: the caller's own open flag on this item existed before this request and is returned unchanged (HTTP 200); false: a new flag (HTTP 201)"
           }
         },
         "required": [
@@ -7670,7 +7674,8 @@
           "state",
           "created_at",
           "updated_at",
-          "flagged_by"
+          "flagged_by",
+          "already_flagged"
         ]
       },
       "FlagFrom": {
@@ -7748,12 +7753,90 @@
           },
           "total": {
             "type": "integer",
-            "description": "the caller's own flags (all flags for an admin asking scope=all), not only this page"
+            "description": "the caller's own flags (all flags for an admin asking scope=all) that match the filters, not only this page"
+          },
+          "next": {
+            "type": "string",
+            "nullable": true,
+            "description": "only in a paged read (item_ids or after given): the `after` value for the next page, null on the last page. Absent otherwise."
           }
         },
         "required": [
           "flags",
           "total"
+        ]
+      },
+      "Flag": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "f1a90000-0000-4000-8000-000000000001",
+            "description": "flag id"
+          },
+          "item_kind": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "flag_item_kinds",
+            "example": "source",
+            "description": "A key of the `flag_item_kinds` registry (GET /workbench/contract/registries/flag_item_kinds)."
+          },
+          "item_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "11111111-1111-4111-8111-111111111111",
+            "description": "the flagged source / claim / reference id"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "flag_reasons",
+            "example": "low_quality",
+            "description": "A key of the `flag_reasons` registry (GET /workbench/contract/registries/flag_reasons)."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "the flagger's own note; shown only to the flagger and to admins, never on a shared surface"
+          },
+          "from": {
+            "$ref": "#/components/schemas/FlagFrom"
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "flag_states",
+            "example": "open",
+            "description": "A key of the `flag_states` registry (GET /workbench/contract/registries/flag_states)."
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "ISO-8601 timestamp"
+          },
+          "updated_at": {
+            "type": "string",
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "ISO-8601 timestamp"
+          },
+          "flagged_by": {
+            "type": "string",
+            "nullable": true,
+            "description": "who flagged it: set ONLY in an admin's all-flags listing, null for everyone else"
+          }
+        },
+        "required": [
+          "id",
+          "item_kind",
+          "item_id",
+          "reason",
+          "note",
+          "from",
+          "state",
+          "created_at",
+          "updated_at",
+          "flagged_by"
         ]
       },
       "FlagUpdate": {
@@ -22993,7 +23076,7 @@
           "flags (cleanup)"
         ],
         "summary": "flag a source, claim or reference for cleanup; nothing about the item changes",
-        "description": "The reason is a key of the flag_reasons registry (wrong_claim, low_quality, duplicate, other); anything else is refused (422). `from` is where the flag was made: a document of the caller's own, or a source.",
+        "description": "The reason is a key of the flag_reasons registry (wrong_claim, low_quality, duplicate, other); anything else is refused (422). `from` is where the flag was made: a document of the caller's own, or a source. A person has at most one OPEN flag per kind and item (the database holds the rule): when the caller's own open flag on this item is already there the answer is 200 with that flag as it is (its reason, note and place are the first flag's, the new ones are not applied) and `already_flagged: true`; a new flag is 201 with `already_flagged: false`. A withdrawn flag does not count, so a withdrawn item can be flagged again. Another person's flag never shows in either answer.",
         "requestBody": {
           "required": true,
           "content": {
@@ -23015,8 +23098,8 @@
           }
         },
         "responses": {
-          "201": {
-            "description": "the flag, recorded as the caller's",
+          "200": {
+            "description": "the caller's own open flag on this item was already there: returned unchanged (already_flagged true)",
             "content": {
               "application/json": {
                 "example": {
@@ -23032,10 +23115,37 @@
                   "state": "open",
                   "created_at": "2026-10-17T12:00:00.000Z",
                   "updated_at": "2026-10-17T12:00:00.000Z",
-                  "flagged_by": null
+                  "flagged_by": null,
+                  "already_flagged": true
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/Flag"
+                  "$ref": "#/components/schemas/FlagCreated"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "a new flag, recorded as the caller's (already_flagged false)",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "f1a90000-0000-4000-8000-000000000001",
+                  "item_kind": "source",
+                  "item_id": "11111111-1111-4111-8111-111111111111",
+                  "reason": "low_quality",
+                  "note": "thin and repeated elsewhere",
+                  "from": {
+                    "kind": "source",
+                    "ref": "11111111-1111-4111-8111-111111111111"
+                  },
+                  "state": "open",
+                  "created_at": "2026-10-17T12:00:00.000Z",
+                  "updated_at": "2026-10-17T12:00:00.000Z",
+                  "flagged_by": null,
+                  "already_flagged": false
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/FlagCreated"
                 }
               }
             }
@@ -23143,6 +23253,28 @@
             "name": "item_kind",
             "in": "query",
             "example": "source"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "only flags on these items: ids, comma-separated, at most 100 (more is refused, 400); needs item_kind. The answer is a paged read (next)."
+            },
+            "required": false,
+            "description": "only flags on these items: ids, comma-separated, at most 100 (more is refused, 400); needs item_kind. The answer is a paged read (next).",
+            "name": "item_ids",
+            "in": "query",
+            "example": "11111111-1111-4111-8111-111111111111,11111111-1111-4111-8111-111111111112"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "a paged read: empty for the first page, then the `next` of the page before. The answer then has `next` (null on the last page)."
+            },
+            "required": false,
+            "description": "a paged read: empty for the first page, then the `next` of the page before. The answer then has `next` (null on the last page).",
+            "name": "after",
+            "in": "query",
+            "example": ""
           }
         ],
         "responses": {
@@ -23334,6 +23466,7 @@
           "flags (cleanup)"
         ],
         "summary": "change the caller's own flag: its reason, its note, or take it back (state withdrawn); another user's is not found",
+        "description": "Putting a withdrawn flag back to open (state open) while another open flag of the caller is on the same item is refused with 409 and nothing changes.",
         "parameters": [
           {
             "schema": {

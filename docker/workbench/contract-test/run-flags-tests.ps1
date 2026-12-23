@@ -164,6 +164,8 @@ try {
   New-Item -ItemType Directory -Force $stage | Out-Null
   $chain = @($rx.Matches($compose) | ForEach-Object { , @($_.Groups[1].Value, $_.Groups[2].Value) })
   foreach ($m in $chain) { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage $m[1]) }
+  # rw-flag-once -Red: the base has no slot 823, so the base database has no rule either (several open flags on the base are the red)
+  if ($Red) { $chain = @($chain | Where-Object { $_[1] -ne '823-init-flag-once.sql' }); Remove-Item -Force (Join-Path $stage '823-init-flag-once.sql') -ErrorAction SilentlyContinue }
   Check (@($chain | Where-Object { $_[1] -eq '500-init-flags.sql' }).Count -eq 1) "the chain mounts 500-init-flags.sql ($($chain.Count) migrations)"
 
   Write-Host '[2] the internal network'
@@ -258,6 +260,18 @@ try {
 ]*\.\.\. ok') "RED: every route case F1-F7 fails on the base $BaseSha ($($sum.Value); F8 reads only the database, which is this tree's chain, and the pool close pass)" }
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 9) "the flags integration test ($($sum.Value))" }
 
+  Write-Host '[5a2] the flag-once integration test (F9-F15: the race, the answer, withdrawn, reopen, two people, the list, the index)'
+  $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
+    '-e', "FLAGS_TEST_BASE=http://$P-wb:8000", '-e', "FLAGS_TEST_KEY=$key",
+    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/contracts/flag_once_integration_test.ts')
+  $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+  Save 'flag-once-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^F\d+:|error:|Assertion|=> ' }) -join "`n")
+  foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
+  $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+  if ($Red) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 7) "RED: F9-F15 fail on the base $BaseSha with the base database ($($sum.Value)): the same-moment flags leave several open rows there" }
+  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 7) "the flag-once integration test ($($sum.Value))" }
+
   if (-not $Red) {
     Write-Host '[5b] the migration round trip (forward x2, revert, forward; the schema dump compares)'
     $dump = 'pg_dump -U postgres -d openbrain --schema-only --no-owner --no-privileges -n public'
@@ -284,7 +298,13 @@ try {
     Check ($d0 -notmatch 'user_flags' -and $d0 -ne $d1) 'the reverted schema has no flags object'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-flags.sql
     Check ($script:rc -eq 0) 'revert twice: no error'
+    # rw-flag-once: slot 823 refuses (nothing changed) while slot 500's table is missing, then runs on the empty table after it
+    $null = Dk cp (Join-Path $dockerDir 'init-flag-once.sql') "${db}:/tmp/init-823.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-823.sql
+    Check (($script:rc -ne 0) -and ($o -match 'user_flags is missing')) 'slot 823 refuses without slot 500 (the table is gone)'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-flags.sql
+    $o = Dk exec $db psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql
+    Check (($script:rc -eq 0) -and ($o -match '0 person/item group\(s\).*0 extra open flag\(s\) withdrawn.*open flags before 0 after 0')) "slot 823 on an empty table: runs, prints 0 / 0 ($($o -replace '\s+',' '))"
     $d2 = & $dumpF (Get-Dump $db $dump)
     if ($d2 -ne $d1) { Save 'schema-diff.log' ((Compare-Object ($d1 -split "`n") ($d2 -split "`n") | Out-String)) }
     if ($d1 -ne $d1b) { Save 'schema-diff-twice.log' ((Compare-Object ($d1 -split "`n") ($d1b -split "`n") | Out-String)) }
@@ -322,6 +342,68 @@ try {
     $revObjs = (Get-Content -Raw (Join-Path $dockerDir 'revert-flags.sql'))
     Check (($revObjs -notmatch '(?i)DROP (TABLE|FUNCTION|TRIGGER)[^;]*(sources|claims|reference)') ) 'the revert drops nothing of the shared knowledge'
     Save 'schema-roundtrip.log' "forward-twice identical: $($d1 -eq $d1b); revert-removes: $($d0 -notmatch 'user_flags'); forward-after-revert identical: $($d2 -eq $d1)"
+  }
+  if (-not $Red) {
+    Write-Host '[5d] slot 823 on doubled open flags; the new server before, just after and well after the slot'
+    $psqlF2 = { param($f) $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f $f }
+    $null = Dk cp (Join-Path $dockerDir 'revert-flag-once.sql') "${db}:/tmp/revert-823.sql"
+    $null = Dk cp (Join-Path $dockerDir 'check-flag-once.sql') "${db}:/tmp/check-823.sql"
+    $chk823 = { (Dk exec $db psql -U postgres -d openbrain -X -tA -f /tmp/check-823.sql) -join "`n" }
+    $idxDef = { (Dk exec $db psql -U postgres -d openbrain -tAc "select pg_get_indexdef(c.oid) from pg_class c where c.relname = 'uq_user_flags_one_open'").Trim() }
+    Check ((& $chk823) -match 'check: OK') 'slot 823 check passes after the slot'
+    $idx1 = & $idxDef
+    & $psqlF2 /tmp/init-823.sql
+    Check (($script:rc -eq 0) -and ((& $idxDef) -eq $idx1)) 'slot 823 twice: no error, the index is the same'
+    & $psqlF2 /tmp/revert-823.sql
+    Check (($script:rc -eq 0) -and ((& $chk823) -match 'check: FAIL index_missing_or_wrong')) 'the 823 revert drops the index; the check says so'
+    & $psqlF2 /tmp/revert-823.sql
+    Check ($script:rc -eq 0) 'revert 823 twice: no error'
+    # doubled open flags: owner X holds three open flags on item I (and one withdrawn); owner Y one on I; X one on J
+    $I = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'; $J = 'f2000000-0000-4000-8000-000000000001'
+    $row = { param($id, $own, $item, $st, $at, $note) "insert into public.user_flags (id, owner_sub, actor_sub, item_kind, item_id, reason, note, from_kind, from_ref, state, created_at, updated_at) values ('$id', '$own', '$own', 'claim', '$item', 'other', '$note', 'source', '11111111-1111-4111-8111-111111111111', '$st', '$at', '$at');" }
+    $plant = (@(
+      (& $row 'd0000000-0000-4000-8000-000000000001' 'dbl-x' $I 'withdrawn' '2026-12-01 10:00:00+00' 'older withdrawn'),
+      (& $row 'd0000000-0000-4000-8000-000000000002' 'dbl-x' $I 'open' '2026-12-02 10:00:00+00' 'OLDEST open'),
+      (& $row 'd0000000-0000-4000-8000-000000000003' 'dbl-x' $I 'open' '2026-12-03 10:00:00+00' 'middle'),
+      (& $row 'd0000000-0000-4000-8000-000000000004' 'dbl-x' $I 'open' '2026-12-04 10:00:00+00' 'newest'),
+      (& $row 'd0000000-0000-4000-8000-000000000005' 'dbl-y' $I 'open' '2026-12-05 10:00:00+00' 'other person'),
+      (& $row 'd0000000-0000-4000-8000-000000000006' 'dbl-x' $J 'open' '2026-12-06 10:00:00+00' 'other item')) -join ' ')
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $plant
+    Check ($script:rc -eq 0) 'planted 6 flags: three open on one item for one person, one withdrawn, one for another person, one for another item'
+    Check ((& $chk823) -match 'check: FAIL index_missing_or_wrong,doubled_open_flags') 'the check names both faults before the slot'
+    $stateSql = "select string_agg(id::text || ':' || state || ':' || note, ',' order by id) from public.user_flags where owner_sub like 'dbl-%'"
+    $textSql = "select string_agg(id::text || ':' || note || ':' || reason || ':' || from_ref, ',' order by id) from public.user_flags where owner_sub like 'dbl-%'"
+    $textBefore = (Dk exec $db psql -U postgres -d openbrain -tAc $textSql).Trim()
+    $o = Dk exec $db psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql
+    Save 'slot-823-doubled.log' $o
+    Check (($script:rc -eq 0) -and ($o -match '1 person/item group\(s\) held more than one open flag; 2 extra open flag\(s\) withdrawn \(none deleted\); open flags before 4 after 2')) "the numbers are printed: $((($o -split "`n") | Where-Object { $_ -match 'flag-once' }) -join ' ')"
+    $st = (Dk exec $db psql -U postgres -d openbrain -tAc $stateSql).Trim()
+    $want = 'd0000000-0000-4000-8000-000000000001:withdrawn:older withdrawn,d0000000-0000-4000-8000-000000000002:open:OLDEST open,d0000000-0000-4000-8000-000000000003:withdrawn:middle,d0000000-0000-4000-8000-000000000004:withdrawn:newest,d0000000-0000-4000-8000-000000000005:open:other person,d0000000-0000-4000-8000-000000000006:open:other item'
+    Check ($st -eq $want) "the oldest open stays open, the others are withdrawn, the rest is untouched ($st)"
+    Check ((Dk exec $db psql -U postgres -d openbrain -tAc "select count(*) from public.user_flags where owner_sub like 'dbl-%'").Trim() -eq '6') 'none was deleted (6 rows)'
+    Check ((Dk exec $db psql -U postgres -d openbrain -tAc $textSql).Trim() -eq $textBefore) 'no note, reason or place changed'
+    Check ((& $chk823) -match 'check: OK') 'the check passes after the slot ran on the doubled rows'
+    $o = Dk exec $db psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql
+    Check (($script:rc -eq 0) -and ($o -match '0 person/item group\(s\).*0 extra open flag\(s\) withdrawn')) 'a second run on the folded rows: 0 / 0'
+    Check ((Dk exec $db psql -U postgres -d openbrain -tAc $stateSql).Trim() -eq $st) '...and the rows are the same'
+    # the new server, running, before the slot: drop the index under it
+    & $psqlF2 /tmp/revert-823.sql
+    $preEnv = @('-e', "FLAGS_TEST_BASE=http://$P-wb:8000", '-e', "FLAGS_TEST_KEY=$key", '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw", '-e', "PRESLOT_WHO=preslot-$rand")
+    $pre = { param($phase) Lab-Docker 300 (@('run', '--rm', '--label', $label, '--network', $net) + $preEnv + @('-e', "PRESLOT_PHASE=$phase", $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/contracts/flag_once_preslot_test.ts')) }
+    $o = (& $pre 'before') -replace '\x1b\[[0-9;]*m', ''
+    Save 'preslot-before.log' $o
+    Check (($script:rc -eq 0) -and ($o -match 'ok \| 1 passed \| 0 failed')) 'the new server before slot 823: a flag is made as before, no error, no rule'
+    # the slot applied under the running server: fold the two open flags the server just made, create the index, and ask at once
+    & $psqlF2 /tmp/init-823.sql
+    Check ($script:rc -eq 0) 'slot 823 applied under the running server (the doubled flags of the step before are folded)'
+    $o = (& $pre 'inside') -replace '\x1b\[[0-9;]*m', ''
+    Save 'preslot-inside.log' $o
+    Check (($script:rc -eq 0) -and ($o -match 'ok \| 1 passed \| 0 failed')) 'at once after the slot, with no restart: a repeat is the existing flag (200), a new item is new (201)'
+    Start-Sleep -Seconds 35
+    $o = (& $pre 'after') -replace '\x1b\[[0-9;]*m', ''
+    Save 'preslot-after.log' $o
+    Check (($script:rc -eq 0) -and ($o -match 'ok \| 1 passed \| 0 failed')) 'after the retry window: the same through the normal path'
+    Check ((& $chk823) -match 'check: OK') 'the 823 check passes at the end'
   }
   if (-not $Red) {
     Write-Host '[5c] Dredd over the flag routes (generated/openapi.json against the lab workbench; hooks as the contract run)'

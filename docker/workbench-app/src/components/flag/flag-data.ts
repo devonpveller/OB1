@@ -30,7 +30,7 @@ export const NOTE_MAX = 2000; // the route's cap
 export const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
 export type FlagOutcome =
-  | { kind: "flagged" }
+  | { kind: "flagged"; already?: true } // already: the person's own open flag was there before (rw-flag-once): the first flag stands as it was
   | { kind: "gone" }      // the item (or where it was flagged from) is not available: missing and someone else's are ONE answer
   | { kind: "refused" }   // the back end did not accept the flag (a value it does not know, a note it will not take)
   | { kind: "failed" };   // nothing could be said (a network failure, a 5xx, an answer that is not a flag)
@@ -42,7 +42,10 @@ export async function flagItem(item: FlagItem, reason: ReasonKey, note: string, 
     const body: Record<string, unknown> = { item_kind: item.kind, item_id: item.id, reason, from: { kind: from.kind, ref: from.ref } };
     if (note.trim() !== "") body.note = note;
     const { data } = await api<any>("POST", "/workbench/contract/flags", body);
-    return data && typeof data.id === "string" ? { kind: "flagged" } : { kind: "failed" };
+    // 201 a new flag, 200 the one that was already there (rw-flag-once, `already_flagged: true`): both are "flagged" to a caller that
+    // only needs to know the item is flagged; an old server answers 201 without the field, which reads as a new flag.
+    if (!data || typeof data.id !== "string") return { kind: "failed" };
+    return data.already_flagged === true ? { kind: "flagged", already: true } : { kind: "flagged" };
   } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 404) return { kind: "gone" };

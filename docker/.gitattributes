@@ -36,3 +36,6 @@ check-show-suggestions.sql text eol=lf
 init-export-version.sql text eol=lf
 revert-export-version.sql text eol=lf
 check-export-version.sql text eol=lf
+init-flag-once.sql text eol=lf
+revert-flag-once.sql text eol=lf
+check-flag-once.sql text eol=lf

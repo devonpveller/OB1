@@ -766,6 +766,20 @@ export type FlagCreate = {
   from: FlagFrom;
 };
 
+export type FlagCreated = {
+  id: string;
+  item_kind: string; /** registry: flag_item_kinds */
+  item_id: string;
+  reason: string; /** registry: flag_reasons */
+  note: string;
+  from: FlagFrom;
+  state: string; /** registry: flag_states */
+  created_at: string;
+  updated_at: string;
+  flagged_by: string | null;
+  already_flagged: boolean;
+};
+
 export type FlagFrom = {
   kind: string; /** registry: flag_from_kinds */
   ref: string;
@@ -780,6 +794,7 @@ export type FlagUpdate = {
 export type Flags = {
   flags: Array<Flag>;
   total: number;
+  next?: string | null;
 };
 
 export type Flow = {

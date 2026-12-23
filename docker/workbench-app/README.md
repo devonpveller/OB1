@@ -171,7 +171,9 @@ flagger and admins see the flag), offers exactly four reasons as radio buttons (
 the `flag_reasons` registry; the mockup's Outdated and Broken link need two registry rows, a migration this item does not make) and an
 optional note (2000 characters, no control characters), then `POST /workbench/contract/flags`. A flag changes nothing about the item, so
 the done state is a line that links to Cleanup, kept in memory for that person, item and document until the page is left (closing and
-reopening the drawer shows it; no second flag); the toast names no title, note or id.
+reopening the drawer shows it; no second flag); the toast names no title, note or id. rw-flag-once (slot 823): the server holds one OPEN flag per person, kind and item; a second `POST` for the same item answers 200 with the
+existing flag and `already_flagged: true` (a new flag is 201), and `flagItem` reads both as `flagged` (the first reason, note and place stay; the
+messages are the same ones).
 
 - Mounted today in the citation drawer of the writing surface (`SourceDrawer`: "Flag this reference" for a `[n]` citation, "Flag this
   source" for its source; a held source is not in the shared library and offers nothing). A claim view and the Source screen (Library,
