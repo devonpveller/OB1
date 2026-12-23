@@ -425,19 +425,23 @@ for (const r of READS) {
   await fx({ fault: {} });
 }
 
+// a real Enter key press: the browser makes a click of it only when the key carries its character (the shared key() sends a raw key, which does not)
+const pressEnter = async () => { await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r" }); await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }); };
 // ---- D12. focus after Retry (attempt 1, D7): keyboard focus goes to the section heading, never to the page
 {
   await plantAll({ snaps: "500" });
   await openDetails(); await quiet(200); await sleep(300);
   await ev(`[...document.querySelectorAll('[data-testid=dtl-snaps-failed] button')].find(b=>/Retry/.test(b.textContent)).focus()`);
   await fx({ fault: {} });
-  await key("Enter"); await sleep(1500);
+  await pressEnter();
+  ok(await until(`!document.querySelector('[data-testid=dtl-snaps-failed]')`, 40), "D12 Enter on Retry made the read again and the card went");
+  await sleep(600);
   const f = await ev(`(()=>{const a=document.activeElement;return JSON.stringify({tag:a?.tagName,id:a?.id||'',inDetails:!!document.querySelector('[data-testid=details]')?.contains(a)})})()`);
   ok(JSON.parse(f).inDetails && !!JSON.parse(f).id, `D12 Enter on Retry: focus stays in the panel, on the section heading: ${f}`);
   await plantAll({ snaps: "500" });
   await openDetails(); await quiet(200); await sleep(300);
   await ev(`[...document.querySelectorAll('[data-testid=dtl-snaps-failed] button')].find(b=>/Retry/.test(b.textContent)).focus()`);
-  await key("Enter"); await sleep(2000); // fails again
+  await pressEnter(); await sleep(2000); // fails again
   const g = await ev(`(()=>{const a=document.activeElement;return JSON.stringify({tag:a?.tagName,inDetails:!!document.querySelector('[data-testid=details]')?.contains(a)})})()`);
   ok(JSON.parse(g).inDetails, `D12 a Retry that fails again keeps the focus in the panel: ${g}`);
 }
