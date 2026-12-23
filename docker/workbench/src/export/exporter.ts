@@ -29,7 +29,7 @@
 import { Hono } from "hono";
 import type { RegistryEntry } from "../contracts/registry.ts";
 import { MigrationRefused } from "../contracts/repo/references.ts";
-import { safeJoin, safeRelPath } from "../util/paths.ts";
+import { safeRelPath } from "../util/paths.ts";
 import { publicError } from "../util/public-error.ts";
 import { type CslItem, printedTitle, recordToCsl } from "./csl.ts";
 import { IdentifierError, type IdentifierKind, sourceIdentifier } from "./identifiers.ts";
@@ -37,6 +37,7 @@ import { RequestRefused, ResolutionFailed, type Resolver } from "./resolver.ts";
 import type { ExportRef } from "./repo.ts";
 import { citeKey, type FormatDef, type RefItem, render as realRender, RenderFailed, type StyleDef, UnnumberedCitation } from "./render.ts";
 import { aboutExport } from "./about.ts";
+import { vaultImages } from "./images.ts";
 import type { Limits } from "./markdown.ts";
 import { judgeSecret } from "./credentials.ts";
 import { bibliographyEntries } from "./biborder.ts";
@@ -68,6 +69,7 @@ export interface ExporterDeps {
   resolver: Resolver;
   cslDir: string;
   vaultDir: string;
+  mayReadImage?(c: Context, rel: string): Promise<boolean>; // may the person exporting read the image file at this vault path (absent: none)
   readNote(rel: string): Promise<string | null>; // null: no such note
   loadRefs(rel: string, md: string, atVersion?: boolean): Promise<ExportRef[]>; // may throw MigrationRefused; atVersion: an explicit past version (no attached-only references)
   docVersion?: DocVersionWiring; // rwr-doc-details-export: a user document is read at a version (documents/ only)
@@ -199,7 +201,7 @@ const styleOf = (e: RegistryEntry): StyleDef => ({ key: e.key, ...(e.definition 
 // export cannot verify (`format`) is the server's, 503 - never a 200. rw-p6a-resolve2: an output the
 // verifier could not judge within its budget (`verification-budget`) is 503 too, under its own code.
 const STATUS_OF: Record<string, 422 | 503> = {
-  glyphs: 422, citation: 422, pandoc: 422, "too-complex": 422,
+  glyphs: 422, citation: 422, pandoc: 422, images: 422, "too-complex": 422,
   font: 503, "style-integrity": 503, "output-verification": 503, credential: 503, "verification-budget": 503, "verification-busy": 503, format: 503,
 };
 
@@ -312,9 +314,9 @@ export function createExporter(deps: ExporterDeps): Hono {
     const refItems = copy ? [...items, ...unresolved.map((u) => markedItem(u, refs))].sort((a, b) => a.number - b.number) : items;
 
     const noteDir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
-    // Relative images resolve from the vault root and the note's folder (absolute paths: pandoc's
-    // cwd is a scratch directory, never the vault).
-    const resourcePath = [deps.vaultDir, noteDir ? safeJoin(deps.vaultDir, noteDir) : deps.vaultDir].join(":");
+    // Relative images resolve from the vault root and the note's folder; the exporter reads them, pandoc never
+    // sees the vault (images.ts).
+    const images = vaultImages(deps.vaultDir, noteDir, async (p) => await deps.mayReadImage?.(c, p) === true);
     const format = formatOf(fmtEntry);
     const gated = !copy && fmtEntry.definition.gate === true;
     if (gated && !deps.gated) {
@@ -322,7 +324,7 @@ export function createExporter(deps: ExporterDeps): Hono {
     }
     try {
       const out = await render({
-        md, refs: refItems, format, style: styleOf(styleEntry), cslDir: deps.cslDir, wrapNone: noWrap, resourcePath,
+        md, refs: refItems, format, style: styleOf(styleEntry), cslDir: deps.cslDir, wrapNone: noWrap, images,
         secrets: deps.resolver.secrets, limits: deps.limits,
       });
       let gateHeaders: Record<string, string> = {};

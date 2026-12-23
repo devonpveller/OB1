@@ -8,9 +8,9 @@
 import { prepareDocument } from "./prepare.ts";
 
 self.onmessage = (e: MessageEvent) => {
-  const [md, refs, format, limits] = e.data;
+  const [md, refs, format, limits, leaveOut] = e.data;
   try {
-    self.postMessage({ ok: true, prepared: prepareDocument(md, refs, format, limits) });
+    self.postMessage({ ok: true, prepared: prepareDocument(md, refs, format, limits, leaveOut) });
   } catch (err) {
     const x = err as Error & { limit?: string; value?: number; max?: number };
     self.postMessage({ ok: false, name: x?.constructor?.name ?? "Error", message: String(x?.message ?? err), limit: x.limit, value: x.value, max: x.max });

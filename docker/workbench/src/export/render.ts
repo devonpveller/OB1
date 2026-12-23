@@ -44,7 +44,9 @@
 import type { CslItem } from "./csl.ts";
 import { describe, uncovered } from "./glyphs.ts";
 import { DEFAULT_LIMITS, type Limits, TooComplex } from "./markdown.ts";
-import { type Prepared, UnnumberedCitation } from "./prepare.ts";
+import { type ImageReader, ImagesTooLarge, MAX_IMAGES, MAX_IMAGES_BYTES } from "./images.ts";
+import { asPandocReads, MAX_TREE_BYTES, treeArgs, unpreparedImage } from "./pandoc_read.ts";
+import { embedsImages, type Prepared, UnnumberedCitation } from "./prepare.ts";
 import { Budget, OutputRejected, unverifiableWriter, verifyDrawnText, verifyOutput } from "./verify.ts";
 // the pandoc input (prepare.ts), re-exported where the tests and the exporter have always found it
 export { citeKey, frontmatterTitle, literalMarkdown, type Prepared, prepareDocument, UnnumberedCitation } from "./prepare.ts";
@@ -75,7 +77,7 @@ export interface RefItem {
   csl: CslItem;
 }
 
-export type RenderCode = "citation" | "font" | "glyphs" | "pandoc" | "style-integrity" | "too-complex" | "output-verification" | "credential" | "verification-budget" | "verification-busy" | "format";
+export type RenderCode = "citation" | "font" | "glyphs" | "pandoc" | "style-integrity" | "too-complex" | "output-verification" | "credential" | "verification-budget" | "verification-busy" | "format" | "images";
 
 export class RenderFailed extends Error {
   constructor(message: string, public detail: string, public code: RenderCode = "pandoc", public extra: Record<string, unknown> = {}) {
@@ -107,7 +109,7 @@ export interface RenderInput {
   style: StyleDef;
   cslDir: string;
   wrapNone?: boolean;
-  resourcePath?: string;
+  images?: ImageReader; // reads the note's own images for the person exporting (images.ts); none: they are left out
   engineOpts?: string[]; // extra engine options (the glyph test renders a no-system-fonts control)
   secrets?: string[]; // the configured key and mailto: no output may carry them (verify.ts)
   limits?: Limits;
@@ -138,7 +140,11 @@ export function pandocArgs(dir: string, i: RenderInput): string[] {
     "--csl", `${dir}/${i.style.file}`,
     "--bibliography", `${dir}/references.json`,
     "--metadata-file", `${dir}/meta.json`,
-    ...(i.resourcePath ? ["--resource-path", i.resourcePath] : []),
+    // rw-export-no-fetch: the only files an image may come from are the copies the export made; a format that
+    // draws none has pandoc refuse every file but those named here, and the network (measured: with a PDF
+    // engine --sandbox stops neither, and for DOCX it would stop the copies too)
+    "--resource-path", `${dir}/images`,
+    ...(embedsImages(i.format) ? [] : ["--sandbox"]),
     ...(i.wrapNone ? ["--wrap=none"] : []),
     ...(i.format.engine ? ["--pdf-engine", i.format.engine] : []),
     ...[...(i.format.engine_opts ?? []), ...(i.engineOpts ?? [])].map((o) => `--pdf-engine-opt=${o}`),
@@ -221,12 +227,19 @@ export const pandocTimeoutMs = () => {
   return Number.isFinite(v) && v > 0 ? v : 60_000;
 };
 
+// rw-export-no-fetch, the third layer: nothing an export needs is on the network, so what pandoc and the programs it
+// starts are told to go through is a proxy that is not there (both honour it: pandoc for an image, Typst for a package).
+export const NO_NETWORK: Record<string, string> = Object.fromEntries([
+  ...["http_proxy", "https_proxy", "all_proxy"].flatMap((k) => [[k, "http://127.0.0.1:9"], [k.toUpperCase(), "http://127.0.0.1:9"]]),
+  ["no_proxy", ""], ["NO_PROXY", ""],
+]);
+
 // One pandoc run, bounded: wall clock, a CPU-time limit on its process (prlimit, inherited by
 // Typst), and on timeout pandoc and every process it started are killed.
 async function runPandoc(args: string[], cwd: string, timeoutMs: number): Promise<{ code: number; stderr: string; timedOut: boolean }> {
   // a CLEAN environment: pandoc and Typst get the path, a home in the scratch directory and a locale -
   // never the workbench's own variables (the OpenAlex key, the Crossref mailto, the database password)
-  const env: Record<string, string> = { PATH: Deno.env.get("PATH") ?? "/usr/local/bin:/usr/bin:/bin", HOME: cwd, LANG: "C.UTF-8" };
+  const env: Record<string, string> = { PATH: Deno.env.get("PATH") ?? "/usr/local/bin:/usr/bin:/bin", HOME: cwd, LANG: "C.UTF-8", ...NO_NETWORK };
   const fonts = Deno.env.get("TYPST_FONT_PATHS");
   if (fonts) env.TYPST_FONT_PATHS = fonts;
   const child = new Deno.Command(PANDOC, { args, cwd, clearEnv: true, env, stdin: "null", stdout: "piped", stderr: "piped" }).spawn();
@@ -321,9 +334,9 @@ function runJob(slot: Slot, job: ParseJob) {
   };
   slot.w.postMessage(job.args);
 }
-export function prepareBounded(md: string, refs: RefItem[], format: FormatDef, limits: Limits, ms: number): Promise<Prepared> {
+export function prepareBounded(md: string, refs: RefItem[], format: FormatDef, limits: Limits, ms: number, leaveOut: string[] = []): Promise<Prepared> {
   return new Promise<Prepared>((resolve, reject) => {
-    waiting.push({ args: [md, refs, format, limits], ms, resolve, reject });
+    waiting.push({ args: [md, refs, format, limits, leaveOut], ms, resolve, reject });
     dispatch();
   });
 }
@@ -332,11 +345,53 @@ export function closeParserPool() {
   for (const s of [...pool]) drop(s);
 }
 
+// The second layer (pandoc_read.ts): what pandoc read in the text it is about to convert.
+async function onlyPrepared(dir: string, read: { code: number; stderr: string }, prepared: Set<string>) {
+  const refused = (why: string, detail: string) => new RenderFailed(`the document can't be exported: ${why}`, detail.slice(0, 2000), "images");
+  let found: string | null;
+  try {
+    if (read.code !== 0) throw new Error(`pandoc: ${read.stderr}`);
+    if ((await Deno.stat(`${dir}/tree.json`)).size > MAX_TREE_BYTES) throw new Error("the parsed form is too large");
+    found = unpreparedImage(await Deno.readTextFile(`${dir}/tree.json`), prepared);
+  } catch (e) {
+    throw refused("its images could not be checked", String((e as Error)?.message ?? e));
+  }
+  if (found !== null) throw refused("it has an image that is not one of its own", `not prepared: ${found}`);
+}
+
+// The note's own images, read for this person (images.ts): their bytes by target, and the targets that could not be.
+async function readImages(p: Prepared, read: ImageReader | undefined): Promise<{ files: Map<string, Uint8Array>; gone: string[] }> {
+  const files = new Map<string, Uint8Array>(), gone: string[] = [];
+  const limit = (what: string, max: number) => new RenderFailed(`the document can't be exported: ${what}`, "", "too-complex", { limit: "images", max });
+  if (p.images.length > MAX_IMAGES) throw limit(`it has ${p.images.length} different images, and the limit is ${MAX_IMAGES}`, MAX_IMAGES);
+  let room = MAX_IMAGES_BYTES;
+  for (const { src } of p.images) {
+    let bytes: Uint8Array | null;
+    try {
+      bytes = read ? await read(src, room) : null;
+    } catch (e) {
+      if (e instanceof ImagesTooLarge) throw limit(`its images are larger than ${MAX_IMAGES_BYTES / 1024 / 1024} MB together`, MAX_IMAGES_BYTES);
+      throw e;
+    }
+    if (bytes) files.set(src, bytes);
+    else gone.push(src);
+    room -= bytes?.byteLength ?? 0;
+  }
+  return { files, gone };
+}
+
 export async function render(i: RenderInput): Promise<RenderOutput> {
   if (i.verify !== false) checkWriter(i.format); // (verify: false - a test's control render only)
   let p: Prepared;
+  let files = new Map<string, Uint8Array>();
   try {
-    p = await prepareBounded(i.md, i.refs, i.format, i.limits ?? DEFAULT_LIMITS, i.parseTimeoutMs ?? parseTimeoutMs());
+    const prepare = (leaveOut?: string[]) => prepareBounded(i.md, i.refs, i.format, i.limits ?? DEFAULT_LIMITS, i.parseTimeoutMs ?? parseTimeoutMs(), leaveOut);
+    p = await prepare();
+    if (embedsImages(i.format) && p.images.length) {
+      const r = await readImages(p, i.images);
+      files = r.files;
+      if (r.gone.length) p = await prepare(r.gone); // again without them: their alt text in their place
+    }
   } catch (e) {
     if (e instanceof TooComplex) throw new RenderFailed(e.message, "", "too-complex", { limit: e.limit, value: e.value, max: e.max });
     throw e;
@@ -375,12 +430,18 @@ export async function render(i: RenderInput): Promise<RenderOutput> {
     await Deno.writeFile(`${dir}/${i.style.file}`, style);
     await Deno.writeTextFile(`${dir}/references.json`, JSON.stringify(p.references));
     await Deno.writeTextFile(`${dir}/meta.json`, JSON.stringify(p.metadata));
+    await Deno.mkdir(`${dir}/images`);
+    for (const { src, name } of p.images) if (files.has(src)) await Deno.writeFile(`${dir}/images/${name}`, files.get(src)!);
+    const prepared = new Set(p.images.map((x) => asPandocReads(x.name)));
     const args = pandocArgs(dir, i);
     let markdown = p.markdown;
     const timeoutMs = i.timeoutMs ?? pandocTimeoutMs();
     for (let pass = 0; ; pass++) {
+      const until = performance.now() + timeoutMs; // reading the text and converting it, together
       await Deno.writeTextFile(`${dir}/in.md`, markdown);
-      const { code, stderr: err, timedOut } = await runPandoc(args, dir, timeoutMs);
+      const read = await runPandoc([...PANDOC_RTS, ...treeArgs(dir, INPUT_FORMAT)], dir, timeoutMs);
+      if (!read.timedOut) await onlyPrepared(dir, read, prepared);
+      const { code, stderr: err, timedOut } = read.timedOut ? read : await runPandoc(args, dir, Math.max(1, until - performance.now()));
       if (timedOut) {
         throw new RenderFailed(`the document could not be converted within ${Math.round(timeoutMs / 1000)} s (pandoc was stopped)`, err.slice(0, 2000), "too-complex", { limit: "pandoc's time", max: timeoutMs });
       }
