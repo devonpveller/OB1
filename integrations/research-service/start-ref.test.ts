@@ -101,5 +101,7 @@ Deno.test("POST /research: the reference is looked up inside the job's own trans
   assert(begin > 0 && look > begin && insert > look, `${begin} ${look} ${insert}`);
   assert(/request_ref: _rr/.test(door));
   assert(/\.\.\.\(ref \? \{ once_for_s: ONCE_FOR_S \} : \{\}\)/.test(door), "an accepted start says so too: a later failure is then told rightly");
-  assert(/once_for_s: ONCE_FOR_S/.test(src.slice(src.indexOf('"/health"'), src.indexOf('"/health"') + 1200)), "the service says that it keeps the reference");
+  // review note T-N1: nobody reads once_for_s from /health (the workbench takes it from the answer to a start), so the health answer carries none
+  const health = src.slice(src.indexOf('"/health"'), src.indexOf("// REPO-SOURCES-WIRING RS.1: ingest"));
+  assert(health.includes('service: "openbrain-research"') && !health.includes("once_for_s"), "the health answer names no once_for_s");
 });

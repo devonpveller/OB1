@@ -1398,8 +1398,7 @@ Deno.serve({ port: PORT }, async (req) => {
     try { const c = await pool.connect(); try { await c.queryArray("SELECT 1"); db = true; } finally { c.release(); } } catch { /* */ }
     // `model` is informational (the model-down latch); `ok` stays DB-only so a
     // model outage does not make the container look unhealthy and get restarted.
-    // `once_for_s`: this service keeps request_ref (start-ref.ts); for this long after a start the same research is not started again; the workbench promises on this word alone.
-    return Response.json({ ok: db, db, service: "openbrain-research", once_for_s: ONCE_FOR_S, model: modelHealth.snapshot() }, { status: db ? 200 : 503 });
+    return Response.json({ ok: db, db, service: "openbrain-research", model: modelHealth.snapshot() }, { status: db ? 200 : 503 });
   }
 
   // REPO-SOURCES-WIRING RS.1: ingest an onboarded repo's docs + structural manifests as

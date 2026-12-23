@@ -127,7 +127,7 @@ for `categories=general,science` - the category the scholarly engines answer (se
 - `POST /research` and the steer below take an optional `request_ref` (32 to 64 hex characters the caller makes for one start,
   `start-ref.ts`): the same start sent again while that run waits or works, or within 15 minutes of its start when it ended well, answers
   that job or branch (`repeated: true`, `status`, `again_in_s`: from when the same words start a new run) and writes nothing; after a failed or cancelled run it starts a new one. It is kept
-  in `research_jobs.options`; without it nothing changes. `/health` and every answer to a start with a reference name the time as `once_for_s`.
+  in `research_jobs.options`; without it nothing changes. Every answer to a start with a reference names the time as `once_for_s`.
 - `POST /research/jobs/:id/steer` `{step_id, text, contract?, context_snapshot?}` -> 201: a child job
   rooted at the named stage step (`s1`, `s2`, ... from the job's stage events), queued in the
   research-branch lane while the parent keeps running (its status is untouched). The child's anchor
