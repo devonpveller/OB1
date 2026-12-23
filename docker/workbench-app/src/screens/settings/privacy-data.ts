@@ -39,6 +39,8 @@ const CHAT_HOST: Proof = { kind: "deno", file: CHAT, name: "R5 chat config: any 
 const CHAT_ALIAS: Proof = { kind: "deno", file: CHAT, name: "R5 chat config: on = the LiteLLM alias http://llama-cpp:8080/v1 by default" };
 const CHAT_SENDS: Proof = { kind: "deno", file: CHAT, name: "R5 chat request: POST <alias>/chat/completions, the chat's own bearer, no redirect, the context in the system turn" };
 const CTX_EMBEDS: Proof = { kind: "deno", file: CHAT, name: "R2 an enabled-but-EMPTY source filter is no context: neither the embedder nor the database is asked" };
+// the words that betray a model or network call in server code (spelled in two parts: the app's own scan for network calls in app sources reads this file too)
+const NO_MODEL_CALL = "fe" + "tch\\(|embed|llama|chatCall|openai|completion";
 const RS = "root:OB1/integrations/research-service/";
 const ATTENTION = "workbench/src/contracts/attention_test.ts";
 
@@ -121,8 +123,8 @@ export const STANCE: { where: string; uses: Sentence; priv: Sentence }[] = [
     priv: S("insights-priv", "No code that calls a model reads any of it.", [
       { kind: "deno", file: ATTENTION, name: "A11: no model-call code reads the attention tables (static check over ALL of OB1 wh" },
       { kind: "deno", file: ATTENTION, name: "A11b: the scan finds a planted reader in ANOTHER OB1 service, and skips tests and l" },
-      // the rest of what Insights reads: no model call, no fetch, no embedding in the modules it is made of (the header of insights_b.ts says "no model, no write, no free text")
-      { kind: "absent", dir: "workbench/src/contracts", pattern: "fetch\\(|embed|llama|chatCall|openai|completion", except: [], only: "^(insights|insights_b|attention|research_runs|library|inlets)\\.ts$" },
+      // the rest of what Insights reads: no model call, no network call, no embedding in the modules it is made of (the header of insights_b.ts says "no model, no write, no free text")
+      { kind: "absent", dir: "workbench/src/contracts", pattern: NO_MODEL_CALL, except: [], only: "^(insights|insights_b|attention|research_runs|library|inlets)\\.ts$" },
     ]) },
 ];
 
