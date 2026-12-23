@@ -8,7 +8,7 @@
 // (deno test, pytest, the SQL checks); the findings record the ones run at the time. It runs in the repo checkout (the server source is beside the app)
 // and is skipped in the app image build (whose context holds only the app).
 import { describe, it, expect } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { allSentences, textOf, type Proof, type Mode } from "../src/screens/settings/privacy-data";
 import { authMe, AUTH_ME_KEYS } from "../e2e/auth-me-fake.mjs";
@@ -43,14 +43,28 @@ const envValue = (block: string[], key: string): string | null => {
   }
   return null;
 };
+function appFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const full = resolve(dir, e.name);
+    if (e.isDirectory()) out.push(...appFiles(full));
+    else if (/\.(ts|tsx)$/.test(e.name)) out.push(full);
+  }
+  return out;
+}
 function check(p: Proof): string | null {
+  if (p.kind === "absent") {
+    const root = at(p.dir);
+    const hits = appFiles(root).filter((f) => !p.except.some((x) => f.split("\\").join("/").includes("/" + x)) && new RegExp(p.pattern).test(read(f))).map((f) => f.replace(root, ""));
+    return hits.length ? `${p.dir}: ${hits.join(", ")} match /${p.pattern}/` : null;
+  }
   const f = at(p.file);
   if (!existsSync(f)) return `${p.file} does not exist`;
   const text = read(f);
   if (p.kind === "deno") return new RegExp("(Deno\\.test\\(|\\bt\\()\\s*\\{?\\s*(name:\\s*)?[\"'`]" + esc(p.name)).test(text) ? null : `${p.file}: no Deno test named ${JSON.stringify(p.name)}`;
   if (p.kind === "py") return new RegExp(`^def ${esc(p.name)}\\(`, "m").test(text) ? null : `${p.file}: no test function ${p.name}`;
   if (p.kind === "vitest") return new RegExp("\\b(it|describe)\\([\"'`]" + esc(p.name)).test(text) ? null : `${p.file}: no vitest case named ${JSON.stringify(p.name)}`;
-  if (p.kind === "sql") return text.includes(p.has) ? null : `${p.file}: does not hold ${JSON.stringify(p.has)}`;
+  if (p.kind === "sql" || p.kind === "text") return text.includes(p.has) ? null : `${p.file}: does not hold ${JSON.stringify(p.has)}`;
   if (p.kind === "env") {
     const b = serviceBlock(text, p.service);
     if (!b) return `${p.file}: no service ${p.service}`;
@@ -73,7 +87,7 @@ function check(p: Proof): string | null {
 
 const NO_PROOF_NEEDED = new Set(["podcasts-priv"]); // "Not stated here.": it claims nothing
 const proofs = () => allSentences().flatMap((s) => s.proof);
-const modes: Mode[] = ["on", "off", "unknown"];
+const modes: Mode[] = ["on", "off", "header", "unknown"];
 
 describe("the stance is only what a test of the behaviour backs", () => {
   it("every sentence has a proof (a sentence that claims nothing is the only exception)", () => {
@@ -99,6 +113,12 @@ describe("the stance is only what a test of the behaviour backs", () => {
     const dn = proofs().find((p) => p.kind === "deno")!;
     expect(check(dn)).toBeNull();
     expect(check({ ...dn, name: "no such test" } as Proof)).toMatch(/no Deno test/);
+    const ab = proofs().find((p) => p.kind === "absent")!;
+    expect(check(ab)).toBeNull();
+    expect(check({ ...ab, pattern: "ItemPicker" } as Proof)).toMatch(/match/);
+    const tx = proofs().find((p) => p.kind === "text")!;
+    expect(check(tx)).toBeNull();
+    expect(check({ ...tx, has: "      - http://elsewhere:1" } as Proof)).toMatch(/does not hold/);
     const py = proofs().find((p) => p.kind === "py")!;
     expect(check({ ...py, name: "test_nothing" } as Proof)).toMatch(/no test function/);
   });

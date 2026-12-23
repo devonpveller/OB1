@@ -16,7 +16,7 @@ export function useSignIn(subject: string | null, epoch: () => number): SignIn {
     setMode("loading");
     void readAccount(subject).then((r) => {
       if (mine !== turn.current || person !== epoch()) return; // another read, or another person, since: nothing of this answer is used
-      setMode(r.kind === "ok" ? (r.account.state === "off" ? "off" : "on") : "unknown");
+      setMode(r.kind === "ok" ? (r.account.state === "off" ? (r.account.mode === "header" ? "header" : "off") : "on") : "unknown");
     });
   }, [subject, epoch]);
   useEffect(() => { load(); return () => { turn.current++; }; }, [load]);

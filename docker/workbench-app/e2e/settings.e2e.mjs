@@ -437,10 +437,10 @@ const LKB = await measure(A, "[data-testid=lock-chip]"), LKR = await measure(A, 
 ok(LKB && LKR && Math.abs(LKB.r - LKR.r) <= 1, "fidelity: the lock chip sits at the row's right edge (canvas)");
 const CC = await measure(A, "[data-testid=stance-card-cloud]"), CT = await measure(A, "[data-testid=stance-card-cloud] .tag");
 ok(CC && CT && CT.r <= CC.r + 0.5, "the longest chip (Can reach a cloud provider) stays inside its card");
-const EW = JSON.parse(await A.ev(`(()=>{const th=document.querySelector('[data-testid="stance-row-Embeddings and search"] th');const r=document.createRange();r.selectNodeContents(th);const tops=new Set([...r.getClientRects()].map((q)=>Math.round(q.top)));return JSON.stringify({w:th.getBoundingClientRect().width,lines:tops.size})})()`));
-ok(EW.w >= 100 && EW.lines <= 3, "the 'Embeddings and search' cell is not broken in the middle of a word (width " + Math.round(EW.w) + ", " + EW.lines + " lines of text; 'Embeddings' alone is wider than 70 px)");
+const EW = JSON.parse(await A.ev(`(()=>{const th=document.querySelector('[data-testid="stance-row-Search (embeddings)"] th');const r=document.createRange();r.selectNodeContents(th);const tops=new Set([...r.getClientRects()].map((q)=>Math.round(q.top)));return JSON.stringify({w:th.getBoundingClientRect().width,lines:tops.size})})()`));
+ok(EW.w >= 100 && EW.lines <= 3, "the Search (embeddings) cell is not broken in the middle of a word (width " + Math.round(EW.w) + ", " + EW.lines + " lines of text; 'Embeddings' alone is wider than 70 px)");
 await pin(A, "Your data button", "[data-testid=see-your-data]", { h: 30, fontSize: "12px", fontWeight: "500", paddingLeft: "10px", paddingRight: "10px", borderTopLeftRadius: "8px" });
-ok(JSON.stringify(await texts(A, "[data-testid=stance-table] tbody th")) === JSON.stringify(["Chat", "Research", "Podcasts", "Embeddings and search", "Insights"]), "7: the table's five rows, in the canvas's order");
+ok(JSON.stringify(await texts(A, "[data-testid=stance-table] tbody th")) === JSON.stringify(["Chat", "Research", "Podcasts", "Search (embeddings)", "Insights"]), "7: the table's five rows, in the canvas's order");
 ok(JSON.stringify(await texts(A, "[data-testid=stance-box] .cell-h .tag")) === JSON.stringify(["Private", "Shared", "Can reach a cloud provider"]), "7: the three cards");
 ok(!(await A.ev(`!!document.querySelector('[data-testid=privacy] input, [data-testid=privacy] select, [data-testid=privacy] [role=switch]')`)), "7: Privacy has no control that could change anything");
 // the Saved chip in the pane head after a save
