@@ -189,9 +189,16 @@ export function goesToText(room: Room, ctx: GoesCtx): string {
   const asks = "asks which document when you add a reference";
   const d = ctx.doc;
   switch (room.kind) {
-    case "document": return room.subject.gone ? "nowhere: this chat's document is no longer available" : room.subject.title ? room.subject.title + " (this document)" : "this document";
+    case "document": return d.kind === "gone" ? "nowhere: this chat's document is no longer available" : room.subject.title ? room.subject.title + " (this document)" : "this document";
     case "library": return ctx.lockedTitle ? `asks which document; your locked one (${ctx.lockedTitle}) is chosen for you` : "asks which document";
-    case "idea": return d.kind === "present" ? `${d.title} (the idea's document)` : asks;
+    case "idea":
+      switch (d.kind) {
+        case "present": return `${d.title} (the idea's document)`;
+        case "loading": return "looking up the idea's document";
+        case "unreadable": return `${asks} (the idea's document could not be read)`;
+        case "gone": return d.whose === "idea" ? "nowhere: this idea is no longer available" : "nowhere: the idea's document is no longer available";
+        default: return asks;
+      }
     case "choice": return "this research run (an answer used as a steer lands here); Add to references asks which document";
     default: return asks; // a research run, a source
   }

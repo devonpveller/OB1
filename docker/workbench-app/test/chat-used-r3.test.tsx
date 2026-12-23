@@ -178,7 +178,7 @@ describe("ONE function flags (the bar, the row and Retry), and it asks the serve
     fake.hook("inject", { method: "POST", url: "contract/flags", status: 404, reply: { error: "no such source" } });
     fireEvent.click(within(t.src()).getByTestId("used-flag"));
     const card = await screen.findByTestId("used-failure");
-    expect(card.textContent).toMatch(/no longer available, so they were not flagged/);
+    expect(card.textContent).toMatch(/no longer available, so it was not flagged/);
     expect(card.textContent).not.toMatch(/may or may not/);
   });
   it("while the flags are being read (and the read never answers) the hint does not claim a state it is not in", async () => {
@@ -366,15 +366,16 @@ describe("every failure card says what is true: one state per (action, cause), a
   type Spec = { action: "refs" | "coverage" | "save" | "flag"; why: string; inject?: any; setup?: () => void; text?: string; person?: "out" | "unknown" | "other"; expect: RegExp };
   const R = (s: string) => new RegExp(s);
   const specs: Spec[] = [
-    { action: "refs", why: "failed", inject: { method: "POST", url: "pending-refs", status: 503 }, expect: R("the server did not take them just now") },
+    { action: "refs", why: "maybe", inject: { method: "POST", url: "pending-refs", status: 503 }, expect: R("may or may not have been added to the references") },
     { action: "refs", why: "gone", inject: { method: "POST", url: "pending-refs", status: 404, reply: { error: "no such source" } }, expect: R("no longer available, so they were not added to the references") },
     { action: "refs", why: "full", inject: { method: "POST", url: "pending-refs", status: 409, reply: { error: "full" } }, expect: R("to-place list is full") },
     { action: "refs", why: "no-document-bound", inject: { method: "POST", url: "pending-refs", status: 404, reply: { error: "no such document" } }, expect: R("This chat's document is no longer available, so the ticked items were not added to it") },
-    { action: "coverage", why: "failed", inject: { method: "POST", url: "contract/gaps", status: 503 }, expect: R("not added to Coverage: the server did not take them") },
+    { action: "coverage", why: "maybe", inject: { method: "POST", url: "contract/gaps", status: 503 }, expect: R("may or may not have been added to Coverage") },
+    { action: "coverage", why: "failed", inject: { method: "POST", url: "contract/gaps", status: 401 }, expect: R("not added to Coverage: the server did not take them") },
     { action: "coverage", why: "refused", inject: { method: "POST", url: "contract/gaps", status: 422 }, expect: R("not accepted by Coverage") },
     { action: "coverage", why: "no-document-bound", inject: { method: "POST", url: "contract/gaps", status: 404, reply: { error: "no such document" } }, expect: R("did not go to its Coverage|not added to its Coverage") },
     { action: "coverage", why: "too-long", text: "z".repeat(2100), expect: R("longer than the 2,000 characters Coverage takes") },
-    { action: "save", why: "failed", inject: { method: "POST", url: "contract/saved", status: 503 }, expect: R("not saved for reading: the server did not take") },
+    { action: "save", why: "maybe", inject: { method: "POST", url: "contract/saved", status: 503 }, expect: R("may or may not have been saved for reading") },
     { action: "save", why: "gone", inject: { method: "POST", url: "contract/saved", status: 404 }, expect: R("no longer available, so they were not saved") },
     { action: "save", why: "full", inject: { method: "POST", url: "contract/saved", status: 409 }, expect: R("Saved list is full") },
     { action: "flag", why: "failed", inject: { method: "POST", url: "contract/flags", status: 401 }, expect: R("not flagged: the server did not take them") },
@@ -390,9 +391,9 @@ describe("every failure card says what is true: one state per (action, cause), a
     ]),
   ];
   const DISTINCT: Record<string, RegExp[]> = {
-    refs: [R("the server did not take them just now"), R("no longer available, so they were not added to the references"), R("to-place list is full"), R("This chat's document is no longer available"), R("you are signed out"), R("could not tell who is signed in"), R("the person signed in changed")],
-    coverage: [R("the server did not take them"), R("not accepted by Coverage"), R("not added to its Coverage"), R("longer than the 2,000"), R("you are signed out"), R("could not tell who is signed in"), R("the person signed in changed")],
-    save: [R("the server did not take"), R("no longer available, so they were not saved"), R("Saved list is full"), R("you are signed out"), R("could not tell who is signed in"), R("the person signed in changed")],
+    refs: [R("may or may not"), R("the server did not take them just now"), R("no longer available, so they were not added to the references"), R("to-place list is full"), R("This chat's document is no longer available"), R("you are signed out"), R("could not tell who is signed in"), R("the person signed in changed")],
+    coverage: [R("may or may not"), R("the server did not take them"), R("not accepted by Coverage"), R("not added to its Coverage"), R("longer than the 2,000"), R("you are signed out"), R("could not tell who is signed in"), R("the person signed in changed")],
+    save: [R("may or may not"), R("the server did not take"), R("no longer available, so they were not saved"), R("Saved list is full"), R("you are signed out"), R("could not tell who is signed in"), R("the person signed in changed")],
     flag: [R("the server did not take them"), R("may or may not"), R("no longer available, so they were not flagged"), R("not accepted as flags"), R("could not be read first"), R("more open flags"), R("you are signed out"), R("could not tell who is signed in"), R("the person signed in changed")],
   };
   for (const sp of specs) {

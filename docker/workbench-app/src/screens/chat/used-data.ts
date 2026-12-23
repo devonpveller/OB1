@@ -63,7 +63,7 @@ export async function writeRefs(path: string, r: UsedRow): Promise<Out> {
   const o = await addToPlace(path, { kind: r.kind, id: r.id }, "chat");
   if (o === "added") return OK;
   if (o === "already") return ALREADY;
-  return { ok: false, why: o === "full" ? "full" : o === "gone" ? "gone" : o === "no-document" ? "no-document" : "failed" };
+  return { ok: false, why: o === "full" ? "full" : o === "gone" ? "gone" : o === "no-document" ? "no-document" : "maybe" }; // anything else: the answer is not known
 }
 // THE one rule for the text Coverage is sent (schemas/gaps.ts TEXT: 2000 CHARACTERS, counted as code points, on the text the route trims): the claim's whole
 // words, control characters as spaces, trimmed. A text longer than that is refused, never cut.
@@ -84,14 +84,15 @@ export async function writeCoverage(path: string, r: UsedRow): Promise<Out> {
       if (e.status === 403) return { ok: false, why: "forbidden" };
       if (e.status === 404) return { ok: false, why: "no-document" };
       if (e.status === 400 || e.status === 422) return { ok: false, why: "refused" };
+      if (e.status < 500) return { ok: false, why: "failed" }; // another refusal (401 ...): the server answered, so nothing was saved
     }
-    return { ok: false, why: "failed" };
+    return { ok: false, why: "maybe" }; // a lost answer, a 5xx or an answer the page could not read: the server may have kept it
   }
 }
 export async function writeSave(r: UsedRow): Promise<Out> {
   const o = await saveItem({ kind: r.kind, id: r.id }, "reading");
   if (o.kind === "saved") return OK; // the server keeps one row per item and kind: saving twice is the same row
-  return { ok: false, why: o.kind };
+  return { ok: false, why: o.kind === "failed" ? "maybe" : o.kind }; // a save that failed may still have been kept: the page does not know
 }
 // ── Flag it: ONE function (flagOnce) is the only way to flag, for the bar, the row and Retry ──
 // A flag has no dedupe on the server (flags.ts inserts; init-flags.sql has no unique rule), so right before a batch the person's own OPEN flags are read,

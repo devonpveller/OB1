@@ -409,7 +409,7 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
           {s.private && <span className="meta" data-testid="head-private">Private to you.</span>}
           <span className="meta">It can see: <span data-testid="head-see">{canSee(room)}</span></span>
           <span className="meta">Citations go to: <b data-testid="head-goes">{goesToText(room, { lockedTitle: locked?.title, doc })}</b></span>
-          {room.kind === "document" && !s.gone && <span className="meta chat-bound" data-testid="head-bound">Bound to this document; locking another document does not change it.</span>}
+          {room.kind === "document" && doc.kind === "present" && <span className="meta chat-bound" data-testid="head-bound">Bound to this document; locking another document does not change it.</span>}
         </div>
         <div className="chat-head-actions">
           {back && <Link to={back.to} className="btn sm" data-testid="head-back">{back.label}</Link>}

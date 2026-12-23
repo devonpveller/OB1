@@ -26,7 +26,7 @@ import {
   type Action, type Guard, type Why,
 } from "./used-data";
 import {
-  ACTION_WORD, askOk, askQuestion, ASK_FAILED, ASK_LOADING, ASK_NONE, cameIn, cardFor, CLAIMS_CARD, COUNT_LINE, docName, docShown, EMPTY_CLAIMS, EMPTY_SOURCES, FLAG_WORD, flagLabel, FOOT, hintFor, IDEA_DOC_CARD,
+  ACTION_WORD, askOk, askQuestion, ASK_FAILED, ASK_LOADING, ASK_NONE, cameIn, cardFor, CHECKING_SOURCES, claimsEmpty, CLAIMS_CARD, COUNT_LINE, docName, DOC_SEARCH_CAP, docShown, EMPTY_CLAIMS, EMPTY_SOURCES, FLAG_WORD, flagLabel, FOOT, hintFor, IDEA_DOC_CARD,
   noteFor, progressLine, READING_CLAIMS, rowLine, STATES_CARD, tickLabel, type Last as SayLast, type Placed,
 } from "./used-say";
 import { claimRows, keepTicks, sharedSourceIds, sourceRows, type ClaimsRead, type StateOf, type UsedRow } from "./used-model";
@@ -89,6 +89,7 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
   // only a source whose state is known to be active has its claims read: a hidden, cut-loose or erased one is named by state and nothing of it is read
   const ids = useMemo(() => sharedSourceIds(entries).filter((id) => stateOf[id.toLowerCase()] === "active"), [entries, stateOf]);
   const unknownStates = sharedSourceIds(entries).filter((id) => stateOf[id.toLowerCase()] === "unknown");
+  const statesPending = sharedSourceIds(entries).filter((id) => { const st = stateOf[id.toLowerCase()]; return st === undefined || st === "checking"; });
   useEffect(() => {
     const need = ids.filter((id) => !claims.has(id.toLowerCase()) && !inflight.current.has(id.toLowerCase()));
     if (!need.length) return;
@@ -103,6 +104,7 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids.join(","), retryTick]);
   const failedReads = ids.filter((id) => claims.get(id.toLowerCase())?.state === "failed");
+  const emptyClaims = claimsEmpty({ nClaims: claimList.length, reading, unread: ids.filter((id) => !claims.has(id.toLowerCase())).length, failedReads: failedReads.length, statesPending: statesPending.length, statesUnknown: unknownStates.length });
   const retryReads = async () => {
     setClaims((prev) => { const m = new Map(prev); for (const id of failedReads) m.delete(id.toLowerCase()); return m; });
     setRetryTick((n) => n + 1);
@@ -144,7 +146,7 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
   };
   const fromOf = (r: UsedRow): { kind: "document" | "source"; ref: string } => (room.kind === "document" && present ? { kind: "document", ref: present.path } : { kind: "source", ref: r.sourceId });
 
-  const run = async (action: Action, rows: UsedRow[], target: Doc | null): Promise<void> => {
+  const run = async (action: Action, rows: UsedRow[], target: Doc | null, from: "ticks" | "row" = "ticks"): Promise<void> => {
     if (busyRef.current || rows.length === 0) return; // locked from the first press (a ref: two presses in one tick cannot both start)
     busyRef.current = action; lastAction.current = action; stopRef.current = false; setProgress(null); setBusy(action); setNote("");
     const snap = action === "flag" ? await readFlagSnapshot(rows, guard) : undefined; // once per kind of row, right before the batch
@@ -171,7 +173,7 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
     setNote(noteFor({ action, done, already, notStarted, total: rows.length, target }));
     const bound = !!target && target.path === present?.path;
     if (bound && fails.has("no-document")) onVanished(); // a bound document that answers "not there" is gone for this chat: no other document is offered
-    setLasts(() => [...fails.entries()].map(([why, keys]) => ({ action, target, keys, why, bound })));
+    setLasts(() => [...fails.entries()].map(([why, keys]) => ({ action, target, keys, why, bound, from, partial: done + already > 0 })));
   };
 
   const keysToRows = (keys: string[]) => all.filter((r) => keys.includes(r.key));
@@ -184,8 +186,8 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
     }
     void run(action, rows, action === "coverage" ? covTarget : null);
   };
-  const flagOne = (r: UsedRow) => { if (!busyRef.current && !flagged.has(r.key)) void run("flag", [r], null); };
-  const retry = (l: Last) => run(l.action, keysToRows(l.keys), l.target);
+  const flagOne = (r: UsedRow) => { if (!busyRef.current && !flagged.has(r.key)) void run("flag", [r], null, "row"); };
+  const retry = (l: Last) => run(l.action, keysToRows(l.keys), l.target, l.from);
 
   // ── the document question ──
   useEffect(() => {
@@ -263,7 +265,7 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
                 </label>
               ))}
               {Array.isArray(docs) && choices.length === 0 && <span className="meta">{ASK_NONE}</span>}
-              {choices.length > SHOWN && <span className="meta">{docShown(SHOWN, choices.length)}</span>}
+              {choices.length > SHOWN && <span className="meta">{docShown(SHOWN, choices.length, Array.isArray(docs) && docs.length >= DOC_SEARCH_CAP)}</span>}
             </div>
             <div className="used-ask-actions">
               <button type="button" className="btn sm pri" data-testid="used-ask-ok" aria-disabled={!pickedDoc || busy !== null ? true : undefined}
@@ -287,7 +289,8 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
           {sources.length === 0 && <span className="meta used-empty" data-testid="used-no-sources">{EMPTY_SOURCES}</span>}
           <span className="lab used-lab-2">Claims {"·"} <span data-testid="used-n-claims">{claimList.length}</span></span>
           <ul className="plain used-ul" data-testid="used-claims" aria-label="Claims used">{claimList.map(rowView)}</ul>
-          {claimList.length === 0 && reading === 0 && failedReads.length === 0 && <span className="meta used-empty" data-testid="used-no-claims">{EMPTY_CLAIMS}</span>}
+          {emptyClaims === "none" && <span className="meta used-empty" data-testid="used-no-claims">{EMPTY_CLAIMS}</span>}
+          {emptyClaims === "checking" && <span className="meta used-empty" role="status" data-testid="used-checking">{CHECKING_SOURCES}</span>}
           {reading > 0 && <span className="meta used-empty" role="status" data-testid="used-reading">{READING_CLAIMS}</span>}
           {failedReads.length > 0 && reading === 0 && (
             <div data-return="used-lists"><FailureCard fixable={false} {...CLAIMS_CARD} testid="used-claims-failure" onRetry={retryReads} /></div>

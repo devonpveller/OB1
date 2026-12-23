@@ -302,11 +302,11 @@ describe("acceptance: some rows succeed and some fail", () => {
     fireEvent.click(act$("act-save"));
     const card = await screen.findByTestId("used-failure");
     expect(posts().length).toBe(3);
-    expect(card.textContent).toMatch(/Some of the ticked items were not saved for reading/);
+    expect(card.textContent).toMatch(/Some of the ticked items may or may not have been saved for reading/);
     expect(card.querySelector("[data-testid=fc-fixable]")!.textContent).toMatch(/No\./);
-    expect(card.querySelector("[data-testid=fc-next]")!.textContent).toMatch(/Retry sends only those/);
+    expect(card.querySelector("[data-testid=fc-next]")!.textContent).toMatch(/Retry sends them again/);
     expect(ticked().map((r) => r.getAttribute("data-key"))).toEqual([s[1].getAttribute("data-key")]);
-    expect(within(s[1]).getByTestId("used-row-line").textContent).toMatch(/Save for reading: it could not be sent just now\./);
+    expect(within(s[1]).getByTestId("used-row-line").textContent).toMatch(/Save for reading: the answer was lost, so it is not known whether it was saved./);
     expect(within(s[0]).getByTestId("used-row-line").textContent).toMatch(/saved for reading/);
     expect(fake.saved.rows().length).toBe(2);
     fake.hook("inject-clear");
