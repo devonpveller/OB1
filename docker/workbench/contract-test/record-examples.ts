@@ -54,7 +54,7 @@ const writes: Req[] = [
   ["userSourceAdded", "POST", `/ideas/${F.idea}/user-sources`, { title: "A user-provided note on retrieval", content: "User provided text. Second sentence.", url: "https://example.org/user-added" }],
   ["userSourceRemoved", "DELETE", `/ideas/${F.idea}/user-sources/cccccccc-cccc-4ccc-8ccc-ccccccccccc2`],
   ["settingWritten", "PUT", `/settings/podcast.archive_destination`, { value: { path: "/mounts/podcast-archive/alt" }, by: "dredd" }],
-  ["steer", "POST", `/sessions/${F.job}/steer`, { step_id: "s1", text: "narrow to erasure", review: { state: "typed", ref: "99999999-9999-4999-8999-999999999999" } }],
+  ["steer", "POST", `/sessions/${F.job}/steer`, { step_id: "s1", text: "narrow to erasure", review: { state: "typed" } }],
   // P7a: a render request by the fixture team (PODCAST_RENDER_URL blank in the lab: it stays queued)
   ["podcastRequest", "POST", `/podcasts/requests`, {
     team_id: "pod-fx-team", title: "A recorded request",
