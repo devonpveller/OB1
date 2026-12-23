@@ -155,7 +155,7 @@ export function registerSessions(app: ContractApp, deps: ContractDeps, s: Sessio
       const o = r.body as Record<string, string>;
       return send(c, SteerResult, {
         steer: { steer_id: o.steer_id, child_job_id: o.child_job_id, root_job_id: o.root_job_id, parent_job_id: o.parent_job_id, step_id: o.step_id, steer_kind: o.steer_kind },
-        card: after.card, ...(acceptedOf(r.body).repeated ? { repeated: acceptedOf(r.body).repeated } : {}),
+        card: after.card, ...((({ repeated, again_in_s }) => ({ ...(repeated ? { repeated } : {}), ...(again_in_s !== undefined ? { again_in_s } : {}) }))(acceptedOf(r.body))),
       }, 201);
     } catch (e) {
       if (e instanceof RuleRefused || isStartAnswer(e)) return c.json(e.body, e.status);

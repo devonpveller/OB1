@@ -27,7 +27,7 @@ import type { Identity } from "../../middleware/identity.ts";
 import { ownsDocumentPaths } from "../../documents/ownership.ts";
 import { safeRelPath } from "../../util/paths.ts";
 import { check, looksClean, MAX_TEXT, type Review, type Reviewed, reviewQuestion, sameWords, shownTexts } from "../../textcheck/rule.ts";
-import { type Accepted, type Repeated, StartNotNoted, twice } from "../../textcheck/start.ts";
+import { type Accepted, StartNotNoted, twice } from "../../textcheck/start.ts";
 
 export interface GapRow {
   id: string;
@@ -222,6 +222,9 @@ export async function deleteGap(db: Db, who: Identity, id: string): Promise<bool
 
 export type QueueResearch = (path: string, query: Reviewed, who: Identity) => Promise<Accepted>;
 
+/** The research service's ONCE_FOR_S (start-ref.ts); doors_test.ts compares the two. */
+export const ONCE_FOR_S = 900;
+
 /** The ONE question a run is queued with: the gap's own words, or the numbered list for several. */
 export function runQuery(texts: string[]): string {
   if (texts.length === 1) return texts[0];
@@ -245,7 +248,7 @@ export async function researchGaps(db: Db, queue: QueueResearch | undefined, who
     looked = new Map(rows.map((r) => [r.id, r.text]));
   }
   let held: { path: string; texts: string[] } | undefined;
-  let there: { job_id: string; gaps: ReturnType<typeof shape>[]; repeated: Repeated } | undefined;
+  let there: Omit<Accepted, "once_for_s"> & { gaps: ReturnType<typeof shape>[] } | undefined;
   // 1. a short transaction: lock the rows, check them, mark them researching (no run yet). A second request for the
   //    same gaps waits on the lock, then finds them researching - so one set of ticked gaps never makes two runs.
   //    No connection is held while the research service is called.
@@ -257,10 +260,17 @@ export async function researchGaps(db: Db, queue: QueueResearch | undefined, who
     // another user's gap and a missing one: the same refusal, before anything else is said
     if (rows.length !== want.length) throw new NotFound(NO_SUCH_GAP);
     if (new Set(rows.map((r) => r.doc_path)).size !== 1) throw new BadRequest("tick gaps of one document");
-    // pressed again after an answer that got lost: these very gaps are in one run already, so that run is the answer
+    // pressed again after an answer that got lost: these very gaps are in one run already. While it waits, works or ended well a
+    // short while ago, that run is the answer; one that failed, was stopped, is gone or is long over is not, and the gaps are
+    // researched again - the rule of the other doors (research-service/start-ref.ts), asked of the run itself
     const run = rows[0].job_id;
-    if (run && rows.every((r) => r.state === "researching" && r.job_id === run)) { there = { job_id: run, gaps: rows.map(shape), repeated: "running" }; return; }
-    if (rows.some((r) => r.state !== "open")) throw new Conflict("only open gaps can be researched");
+    const together = !!run && rows.every((r) => r.state === "researching" && r.job_id === run);
+    if (together) {
+      const j = (await t.query<{ status: string; left_s: number }>(
+        `SELECT status, ceil(extract(epoch FROM created_at + interval '${ONCE_FOR_S} seconds' - now()))::int AS left_s FROM public.research_jobs WHERE id = $1`, [run]))[0];
+      const at = j && (j.status === "queued" || j.status === "running") ? { repeated: "running" as const } : j?.status === "done" && j.left_s > 0 ? { repeated: "done" as const, again_in_s: j.left_s } : null;
+      if (at) { there = { job_id: run, gaps: rows.map(shape), ...at }; return; }
+    } else if (rows.some((r) => r.state !== "open")) throw new Conflict("only open gaps can be researched");
     // the words that were checked, or nothing: a gap reworded in between is looked at again first
     if (looked && rows.some((r) => looked!.get(r.id) !== r.text)) throw new Conflict("a gap was changed; look again");
     held = { path: rows[0].doc_path, texts: rows.map((r) => confirmed?.get(r.id.toLowerCase()) ?? sameWords(r.text)) };
@@ -269,14 +279,15 @@ export async function researchGaps(db: Db, queue: QueueResearch | undefined, who
   if (there) return there;
   // 2. ONE run for all of them, through the existing research path; if it cannot be queued the gaps are open again
   // (also when the run was accepted and a write after it failed: the error says so, and the same request again finds that run)
-  let jobId: string, repeated: Repeated | undefined;
+  let jobId: string, more: { repeated?: Accepted["repeated"]; again_in_s?: number } = {};
   try {
     const run = await queue(held!.path, await reviewQuestion(who, `gaps:${held!.path}`, runQuery(held!.texts)), who);
-    jobId = run.job_id; repeated = run.repeated;
+    jobId = run.job_id;
+    if (run.repeated) more = { repeated: run.repeated, ...(run.again_in_s !== undefined ? { again_in_s: run.again_in_s } : {}) };
     // 3. both (all) gaps carry that one job id
     try {
       await twice(() => db.query(`UPDATE public.document_gaps SET job_id = $3, updated_at = now() WHERE id = ANY($1::uuid[]) AND owner_sub = $2 AND state = 'researching' AND job_id IS NULL`, [want, who.sub, jobId]));
-    } catch { throw new StartNotNoted(run.once === true); }
+    } catch { throw new StartNotNoted(run.once_for_s ?? null); }
   } catch (e) {
     await db.query(
       `UPDATE public.document_gaps SET state = 'open', updated_at = now() WHERE id = ANY($1::uuid[]) AND owner_sub = $2 AND state = 'researching' AND job_id IS NULL`,
@@ -285,7 +296,7 @@ export async function researchGaps(db: Db, queue: QueueResearch | undefined, who
     throw e;
   }
   const rows = await db.query<Raw>(`SELECT ${COLS} FROM public.document_gaps WHERE job_id = $1 AND owner_sub = $2 ORDER BY created_at, id`, [jobId, who.sub]);
-  return { job_id: jobId, gaps: rows.map(shape), ...(repeated ? { repeated } : {}) };
+  return { job_id: jobId, gaps: rows.map(shape), ...more };
 }
 
 // ── the rotate-out rule ────────────────────────────────────────────────────────────────────

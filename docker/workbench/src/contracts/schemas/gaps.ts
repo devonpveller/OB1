@@ -4,7 +4,7 @@
 // unknown field is refused (strict schemas).
 import { z } from "../deps.ts";
 import { REGISTRY, registryValue } from "../registry.ts";
-import { Iso, Repeated, ReviewMark, uuid } from "./common.ts";
+import { AgainInS, Iso, Repeated, ReviewMark, uuid } from "./common.ts";
 
 const GAP = "9a900000-0000-4000-8000-000000000001";
 const JOB = "9a900000-0000-4000-8000-0000000000a1";
@@ -61,6 +61,7 @@ export const GapResearchStarted = z.object({
   job_id: uuid(JOB, "the ONE research run queued for the ticked gaps"),
   gaps: z.array(Gap),
   repeated: Repeated.optional(),
+  again_in_s: AgainInS.optional(),
 }).openapi("GapResearchStarted");
 
 const T = "2026-10-17T12:00:00.000Z";

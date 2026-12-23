@@ -59,26 +59,39 @@ export const AND = ["and", "&", "und", "en", "et", "y", "e", "og", "och", "i"];
 /** Titles that stand before a private person's surname in ordinary life. */
 export const TITLES = ["Mr", "Mrs", "Ms", "Miss", "Mx"];
 export const TITLES_ELSEWHERE = ["Herr", "Frau", "Mme", "Mlle", "Monsieur", "Madame", "Señor", "Señora", "Sr", "Sra", "Signor", "Signora", "Sig", "Pan", "Pani", "Meneer", "Mevrouw", "Mevr", "Dhr", "Senhor", "Senhora"];
-/** Surnames that, after a title, mean a public or invented person. Short on purpose: anybody else counts as private. */
-export const PUBLIC_SURNAMES = new Set(list(`Darcy, Bennet, Bingley, Collins, Dalloway, Ramsay, Rochester, Havisham, Micawber, Pickwick, Scrooge, Doubtfire, Bean, Bond, Spock, Robot, Men, Magoo, Burns, Potato, Miyagi, Freeze, Fox, Ripley, Hyde, Jekyll, Universe, World, America, Marple,
-  Piggy, Saigon, Who, Watson, House, Strange, Strangelove, Frankenstein, Faustus, Zhivago, Dolittle, Seuss, Oz, Phil, Dre, Martens, Pepper, Evil, No, King, Freud, Jung, Livingstone, Mengele, Fauci, Birx, Mudd, Atkins, Spock, Snow, Semmelweis, Salk, Sabin, Kellogg,
-  Thatcher, Churchill, Trump, Biden, Obama, Clinton, Bush, Reagan, Nixon, Kennedy, Roosevelt, Johnson, Blair, Cameron, Sunak, Starmer, Putin, Zelensky, Netanyahu, Modi, Macron, Merkel, Scholz, Merz, Musk, Gates, Bezos, Zuckerberg, Altman, Powell, Keynes, Gladstone, Disraeli,
-  Lincoln, Washington, Jefferson, Gorbachev, Mandela, Gandhi, Tesla, Edison, Darwin, Right, Wrong, Big, Universe, Justice, Speaker, President, Chairman, Secretary,
-  Tussauds, Tussaud, Bovary, Butterfly, Curie, Pompadour, Web, Hulot, Holle, Quixote, Tadeusz, Twardowski, American, European, African, Asian, Am, Germany, France, Congeniality, Havisham, Muffet, Kitty, Piggy, Hercules, Nobody, Incredible, Wolf, Wonka, Beeton, Kipling, Whippy, Clean, Peanut, Happy, Olympia, Earth`));
+/** After a title: nobody's private name, whatever the sentence says. */
+export const NO_PERSON = new Set(list(`Darcy, Bingley, Dalloway, Havisham, Micawber, Pickwick, Scrooge, Doubtfire, Bean, Spock, Robot, Men, Magoo, Potato, Miyagi, Freeze, Jekyll, Universe, World, America, Piggy, Saigon, Who, Strangelove, Frankenstein, Faustus, Zhivago, Dolittle, Seuss, Oz, Phil, Dre,
+  Martens, Pepper, Evil, No, Freud, Mengele, Semmelweis, Churchill, Trump, Biden, Obama, Reagan, Putin, Zelensky, Netanyahu, Merkel, Musk, Zuckerberg, Gorbachev, Mandela, Gandhi, Tesla, Right, Wrong, Big, Justice, Speaker, President, Chairman, Secretary, Tussauds, Tussaud, Bovary, Butterfly, Pompadour, Web,
+  Hulot, Quixote, Tadeusz, American, European, African, Asian, Am, Congeniality, Muffet, Kitty, Hercules, Nobody, Incredible, Wonka, Whippy, Clean, Peanut, Olympia, Earth, Livingstone`));
+/** Surnames of public or invented people that ordinary people have too: private when the writer speaks of themselves near them ("our
+ *  Mr Collins", "Mrs King told me"), public otherwise ("Mr Collins proposes to Elizabeth"). */
+export const PUBLIC_SURNAMES = new Set(list(`Bennet, Collins, Ramsay, Rochester, Bond, Burns, Fox, Ripley, Hyde, Marple, Watson, House, Strange, King, Jung, Fauci, Birx, Mudd, Atkins, Snow, Salk, Sabin, Kellogg, Thatcher, Clinton, Bush, Nixon, Kennedy, Roosevelt, Johnson, Blair, Cameron, Sunak,
+  Starmer, Modi, Macron, Scholz, Merz, Gates, Bezos, Altman, Powell, Keynes, Gladstone, Disraeli, Lincoln, Washington, Jefferson, Edison, Darwin, Curie, Holle, Twardowski, Germany, France, Wolf, Beeton, Kipling, Happy`));
+/** The writer speaks of themselves, in the languages covered. */
+export const MYSELF = list(`I, i, my, me, mine, our, ours, us, we, ich, mich, mir, mein, meine, meinem, meinen, meiner, wir, uns, unser, unsere, unserem, unseren, ik, mij, mijn, wij, ons, onze, je, moi, mon, ma, mes, nous, notre, nos, yo, mi, mis, nosotros, nuestro, nuestra, io, mio, mia, miei, noi, nostro, nostra, eu, meu, minha, nosso, nossa, jeg, jag, min, mit, mig, vi, vores, vår`);
+/** Words that greet somebody by name. */
+export const GREETINGS = list(`dear, hi, hey, hello, good morning, good afternoon, good evening, morning, liebe, lieber, liebes, hallo, hallöchen, moin, servus, guten morgen, guten tag, guten abend, sehr geehrte, sehr geehrter, beste, geachte, goedemorgen, goedemiddag, goedenavond, dag,
+  cher, chère, bonjour, bonsoir, salut, coucou, estimado, estimada, querido, querida, hola, buenos días, buenas tardes, caro, cara, gentile, egregio, ciao, buongiorno, buonasera, olá, oi, bom dia, boa tarde, prezado, prezada, kære, hej, hei, god morgen, god dag, cześć, dzień dobry, witaj`);
+
 /** Closing words of a letter, before a signature. */
 export const CLOSINGS = list(`kind regards, best regards, warm regards, warmest regards, many regards, with regards, yours sincerely, yours faithfully, yours truly, sincerely yours, best wishes, all the best, many thanks,
-  mit freundlichen grüßen, mit freundlichen grüssen, mit freundlichem gruß, viele grüße, liebe grüße, beste grüße, schöne grüße, herzliche grüße, met vriendelijke groet, met vriendelijke groeten, hartelijke groet, cordialement, bien cordialement, bien à vous, salutations distinguées,
+  mit freundlichen grüßen, mit freundlichen grüssen, mit freundlichem gruß, viele grüße, viele grüsse, freundliche grüße, freundliche grüsse, freundlichen gruß, herzlichen gruß, lieben gruß, schönen gruß, besten gruß, mit besten grüßen, mit herzlichen grüßen, mit lieben grüßen, liebe grüße, liebe grüsse, beste grüße, schöne grüße, herzliche grüße, met vriendelijke groet, met vriendelijke groeten, hartelijke groet, cordialement, bien cordialement, bien à vous, salutations distinguées,
   un saludo, saludos cordiales, atentamente, cordiali saluti, distinti saluti, atenciosamente, com os melhores cumprimentos, med venlig hilsen, med vänlig hälsning, med vänliga hälsningar, vänliga hälsningar, med vennlig hilsen, z poważaniem, pozdrawiam, sent from my phone, sent from my iphone, von meinem iphone gesendet, verzonden vanaf mijn iphone, envoyé de mon iphone`);
 /** Closing words that also start an ordinary sentence: only on a line of their own, or with a comma and a name that ends the text. */
-export const SHORT_CLOSINGS = list(`regards, sincerely, cheers, thanks, thank you, thanks again, thanks so much, best, love, take care, danke, vielen dank, grüße, gruß, lg, mfg, vg, groet, groeten, groetjes, mvg, merci, bises, bisous, amitiés, saludos, gracias, abrazo, un abrazo, grazie, saluti, a presto, obrigado, obrigada, hilsen, hälsningar, mvh, dziękuję`);
+export const SHORT_CLOSINGS = list(`regards, sincerely, cheers, thanks, thank you, thanks again, thanks so much, best, love, take care, danke, vielen dank, grüße, gruß, lg, mfg, vg, groet, groeten, groetjes, MfG, mvg, merci, bises, bisous, amitiés, saludos, gracias, abrazo, un abrazo, grazie, saluti, a presto, obrigado, obrigada, hilsen, hälsningar, mvh, dziękuję`);
 
 // ── addresses ──
 export const STREETS = list(`Street, Avenue, Road, Lane, Boulevard, Terrace, Crescent, Parkway, Highway, Mews, Esplanade`);
 export const STREETS_SHORT = list(`St, Ave, Rd, Ln, Blvd, Pkwy, Hwy, Cres`);
 /** Words that end a street's name and are ordinary words too: what follows must not be the noun they belong to ("3 court cases"). */
 export const STREETS_WEAK = list(`Drive, Dr, Court, Ct, Place, Pl, Way, Close, Square, Sq, Gardens, Grove, Row, Walk, Quay, Hill, Rise, Yard, End, Circle, Trail, View, Parade, Vale, Meadow, Meadows, Wharf, Green, Park`);
+/** What makes "street" the first half of another word: "5 cool street food ideas". */
+export const STREET_THINGS = new Set(list(`food, art, view, light, lights, lighting, lamp, lamps, parking, vendor, vendors, sign, signs, works, safety, network, networks, maintenance, racing, race, trip, trips, users, user, crossing, crossings, closure, closures, name, names, performers, children, style, fashion, market, markets, map, maps,
+  shops, shop, stores, photography, photos, scenes, traffic, noise, trees, tree, cleaning, design, layout, capacity, length, width, surface, surfaces, salt, tax, accident, accidents, cyclists, cycling, bike, bikes, level, corner, corners, party, parties, dance, performance, sales, prices, addresses, numbers, segments, projects`));
 /** Endings of one-word street names. The first list ends nothing but a street, in any letters; the second needs its capital. */
 export const STREET_ENDS = list(`straße, strasse, straat, gracht, laan, gatan, vägen, stræde, allee`);
+/** Compounds that end like a street and are none. */
+export const NO_STREET = new Set(list(`arbeitsplatz, stammplatz, parkplatz, spielplatz, bolzplatz, sportplatz, stellplatz, sitzplatz, speicherplatz, studienplatz, ausbildungsplatz, kitaplatz, steckplatz, marktplatz, umweg, radweg, gehweg, fußweg, rechtsweg, fahrradweg, feldweg, transportweg, bremsweg, schulweg, arbeitsweg, brigade, renegade, upgrade, downgrade, norweg, schaden, wereldkade, afgrade, snelweg, fietsweg, onderweg, halfweg, zandweg, straatweg, autoweg`));
 export const STREET_ENDS_CAPITAL = list(`str., weg, platz, gasse, damm, ufer, plein, kade, dijk, singel, gade, vej, gata, veien, katu, tie`);
 /** Words between a number and "street" that make it no address: "3 busy city streets". */
 export const NOT_IN_STREET = new Set(list(`way, per, the, of, a, an, km, mile, miles, different, other, others, busy, people, year, years, minute, minutes, hour, hours, metre, metres, meter, meters, feet, lane, city, urban, rural, residential, quiet, narrow, wide, public, major, minor, local, separate, more, in, and, or, to, from,

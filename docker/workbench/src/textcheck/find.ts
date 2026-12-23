@@ -85,11 +85,14 @@ export function* heat(): Generator<void> {
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/'/g, "'").replace(/ /g, " {1,2}");
 /** An alternation, the longest first, so that "born on" is not read as "born". */
 const alt = (ws: readonly string[]) => [...new Set(ws)].sort((a, b) => b.length - a.length).map(esc).join("|");
-/** The same with the first letter small or large: my, My. */
-const altCap = (ws: readonly string[]) => [...new Set(ws)].sort((a, b) => b.length - a.length).map((w) => {
-  const l = w[0].toLowerCase(), u = w[0].toUpperCase();
-  return (l === u ? esc(w[0]) : `[${l}${u}]`) + esc(w.slice(1));
-}).join("|");
+/** The same with the first letter of each word small or large. */
+const altCap = (ws: readonly string[]) => [...new Set(ws)].sort((a, b) => b.length - a.length).map((w) => // each word: "Mit freundlichen Grüßen", "My Neighbour"
+  w.split(" ").map((x) => {
+    const l = x[0].toLowerCase(), u = x[0].toUpperCase();
+    return (l === u ? esc(x[0]) : `[${l}${u}]`) + esc(x.slice(1));
+  }).join(" {1,2}")).join("|");
+/** ... and all of it in capitals. */
+const altAny = (ws: readonly string[]) => altCap(ws) + "|" + alt(ws.map((w) => w.toUpperCase()));
 const both = (ws: readonly string[]) => alt([...ws, ...ws.map((w) => w.toUpperCase())]);
 
 // one character in, one or more out, with the way back: offsets stay those of the text the person sees
@@ -185,6 +188,9 @@ const EU_TWO_LOWER = R(`(?<!\\p{L})\\p{L}{3,24}\\s(?:straße|strasse|straat)\\s{
 const EU_AT = R("(?<!\\p{L})(?:Am|An der|An den|Im|In der|In den|Zum|Zur|Auf dem|Auf der|Unter den)\\s{1,2}(?:\\p{Lu}[\\p{L}-]{1,24}\\s{1,2}){1,2}\\d{1,3}\\s?[a-z]?(?=,?\\s{1,2}\\d{5}\\b)");
 const RUE = R("\\b\\d{1,4}(?:\\s?(?:bis|ter|quater))?,?\\s{1,2}(?:rue|avenue|av\\.|boulevard|bd|place|chemin|impasse|allée|quai|route|cours|square)\\s{1,2}(?:(?:de la|de l'|du|des|de|d'|la|le|les)\\s{0,2})?\\p{Lu}[\\p{L}'-]{0,24}(?:[\\s-](?:(?:de|du|des|la|et)\\s{1,2})?\\p{Lu}[\\p{L}'-]{0,24}){0,3}", "giu");
 const RUE_LOWER = R("\\b\\d{1,4}(?:\\s?(?:bis|ter|quater))?,?\\s{1,2}(?:rue|impasse|allée|chemin|quai)\\s{1,2}(?:de la|de l'|du|des|de|d')\\s{0,2}[\\p{L}'-]{3,24}", "giu");
+const EU_SMALL = R(`(?<![\\p{L}-])([\\p{Ll}][\\p{Ll}-]{1,30}(?:${alt(V.STREET_ENDS_CAPITAL.filter((w) => w !== "tie" && w !== "katu"))}))\\s{1,2}(\\d{1,4})\\s?[a-z]?(?![\\p{L}\\d%]|[.,]\\d| ?(?:km|m|meter|uhr|euro|jahre|personen|jaar|minuten)(?!\\p{L}))`);
+const RUE_SMALL = R("(?<![\\p{L}\\d.,/-])\\d{1,4}(?:\\s?(?:bis|ter|quater))?,?\\s{1,2}(?:rue|boulevard|impasse|avenue|chemin|allée)\\s{1,2}((?:[\\p{Ll}][\\p{Ll}'-]{2,20}\\s{0,2}){1,2})(?!\\p{L})", "gu");
+const FRENCH_GOES_ON = /^(?:est|sont|était|dans|pour|avec|sans|qui|que|mais|sur|pas|the|and|was|has|had|with|near|for|when|what|which|does|can|will|are|isn't|floods?|please|paris|lyon|names?|numbers?)$/;
 const CALLE = R("(?<!\\p{L})(?:Calle|CALLE|C\\/|Avenida|AVENIDA|Avda\\.?|Av\\.|Plaza|Paseo|Carrer|Camino|Via|VIA|Viale|VIALE|Piazza|PIAZZA|Corso|CORSO|Vicolo|Rua|RUA|Travessa|Alameda|Largo|Praça|ul\\.|Ul\\.|al\\.|os\\.|pl\\.)\\s{0,2}(?:(?:de|del|della|dei|da|das|do|dos|la|las|los|di)\\s{1,2}){0,2}\\p{Lu}[\\p{L}'.-]{0,24}(?:\\s{1,2}(?:(?:de|del|da|das|do|dos|la|e|y)\\s{1,2}){0,2}\\p{Lu}[\\p{L}'.-]{0,24}){0,3},?\\s{0,2}(?:n[º°.]\\s{0,2})?(\\d{1,5})[a-zA-Z]?(?:[/-]\\d{1,4}[a-z]?)?(?:,\\s{0,2}\\d{1,2}\\s?[ºª°o](?:\\s{0,2}[A-Z]\\b)?)?");
 const CALLE_LOWER = R("(?<!\\p{L})(?:calle|c\\/|avda\\.?|rua|viale|vicolo|piazza|ul\\.|via (?=de[il]|di|d'))\\s{0,2}(?:[\\p{L}'-]{2,24}\\s{1,2}){0,3}[\\p{L}'-]{3,24},?\\s{1,2}(\\d{1,4})[a-z]?(?:[/-]\\d{1,4}[a-z]?)?(?![\\p{L}\\d%]|[.,]\\d)", "gu");
 const PO_BOX = R("\\b(?:P\\.?\\s?O\\.?\\s{0,2}Box|Postfach|Postbus|Apartado(?: de correos)?|Casella postale|Boîte postale)\\s{0,2}#?\\d[\\d ]{0,9}", "giu");
@@ -242,10 +248,10 @@ const I_TOLD = R(`\\b(?:I|[Ww]e) {1,3}(?:\\p{Ll}{1,20} {1,3})?(?:told|asked|emai
 const MET_WITH = R(`(?:^|[.\\n]\\s{0,3})(?:Met|Spoke|Talked|Lunch|Call|Meeting) {1,3}(?:with|to) {1,3}${RUN}`);
 const WROTE_TO_ME = R(`${RUN} {1,3}(?:has {1,3})?(?:emailed|e-mailed|called|texted|told|asked|messaged|phoned|owes|lent|sold) {1,3}(?:me|us)\\b`);
 const FROM_HERE = R(`${RUN} {1,3}(?:from|in|at) {1,3}(?:HR|work|next door|upstairs|downstairs|the office|my office|our office|payroll|reception|across the (?:road|street|hall)|(?:number|no\\.?|flat|apartment) {1,2}\\d{1,4})(?!\\p{L})`);
-const DEAR = R(`(?<!\\p{L})(?:[Dd]ear|[Hh]i|[Hh]ello|[Ll]iebe[rs]?|[Bb]este|[Cc]her|[Cc]hère|[Ee]stimad[oa]|[Hh]ola|[Cc]aro|[Cc]ara|[Gg]entile|[Ss]ehr geehrte[rs]?|[Kk]ære|[Hh]ej) {1,3}${RUN}(?= {0,3}(?:,|!|$|\\n))`);
+const DEAR = R(`(?<!\\p{L})(?:${altCap(V.GREETINGS)}) {1,3}${RUN}(?= {0,3}(?:,|!|$|\\n))`);
 const FIRST_WORD = "(?:(?:\\p{Lu}\\.? {1,2}){1,2})?";
-const SIGNED = R(`(?<!\\p{L})(?:${altCap(V.CLOSINGS)})(?: {0,2}[,.!-]{0,2} {1,3}| {0,2}[,.!-]{0,2} {0,3}\\n[\\n ]{0,6})(${FIRST_WORD}(?:${ONE}|${CAPS}))`);
-const SIGNED_SHORT = R(`(?:^|[\\n.!?]) {0,3}(?:${altCap(V.SHORT_CLOSINGS)})(?: {0,2}, {0,3}| {0,2}[,.!-]{0,2} {0,3}\\n[\\n ]{0,6})(${FIRST_WORD}(?:${ONE}|${CAPS}))(?= {0,3}(?:$|\\n|\\.? {0,3}$))`);
+const SIGNED = R(`(?<!\\p{L})(?:${altAny(V.CLOSINGS)})(?: {0,2}[,.!-]{0,2} {1,3}| {0,2}[,.!-]{0,2} {0,3}\\n[\\n ]{0,6})(${FIRST_WORD}(?:${ONE}|${CAPS}))`);
+const SIGNED_SHORT = R(`(?:^|[\\n.!?]) {0,3}(?:${altAny(V.SHORT_CLOSINGS)})(?: {0,2}, {0,3}| {0,2}[,.!-]{0,2} {0,3}\\n[\\n ]{0,6})(${FIRST_WORD}(?:${ONE}|${CAPS}))(?= {0,3}(?:$|\\n|\\.? {0,3}$))`);
 const ASK_NAME = R(`(?:^|[.\\n]\\s{0,3})(?:Ask|Tell|Remind|Invite|Email|Text|Phone|Call|Pay) {1,3}${RUN} {1,3}(?:whether|if|to|about|for|on|at|that|when)\\b`);
 const MY_NAME_IS = R(`(?<!\\p{L})(?:[Mm]y name is|[Mm]y name's|[Ii]ch heiße|[Mm]ein Name ist|[Ii]k heet|[Mm]ijn naam is|[Jj]e m'appelle|[Mm]e llamo|[Mm]i chiamo|[Mm]e chamo|[Jj]eg hedder|[Jj]ag heter|[Nn]azywam się) {1,3}${RUN}`);
 const I_AM = R(`(?<!\\p{L})(?:[Ii](?: am|'m)|[Ii]ch bin|[Ii]k ben|[Jj]e suis|[Ss]oy|[Ss]ono|[Ss]ou|[Jj]eg er|[Jj]ag är|[Jj]estem) {1,3}${RUN2}`);
@@ -256,12 +262,13 @@ const DOCTOR = R(`(?<!\\p{L})(?:[Dd]r|DR|[Dd]octor)\\.? {1,2}((?:\\p{Lu}\\.? {1,
 const AGAIN = P(/(?<![\p{L}\p{M}])\p{Lu}[\p{L}\p{M}'-]{2,49}/gu);
 const SENTENCE_END = P(/(?<!\b(?:Mr|Mrs|Ms|Dr|Prof))[.?!]\s|\n/g);
 const FIRST = /\b(?:I|[Mm]y|[Mm]e|[Oo]ur|[Uu]s|[Ww]e)\b/;
+const MYSELF = new RegExp(`(?<!\\p{L})(?:${altCap(V.MYSELF.filter((w) => w !== "i" && w !== "us" && w !== "I"))}|I|i|us|Us)(?![\\p{L}.-])`, "u");
 const CARE = /\b(?:prescri\w+|referred|diagnos\w+|examined|operated|recommended|advised|put me|told|surgery|appointment|practice|clinic|scan|blood test|medication|dose|tablets)\b/i;
 
 const NOT_NAME = new Set(`i i'm i'd i've the a an in on at is it he she we you they and or but if so no yes dr mr mrs what which who why when how does do did can will should would could are was has have please thanks thank hello also this that these those my our
   english german french dutch spanish italian polish swedish danish norwegian finnish portuguese greek turkish russian ukrainian irish scottish welsh american canadian australian british european asian african indian pakistani chinese japanese korean arab arabic mexican brazilian
   catholic protestant christian muslim jewish hindu buddhist january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday
-  google amazon apple microsoft facebook whatsapp ikea netflix nhs covid adhd parkinson alzheimer parkinson's alzheimer's crohn's sir madam team all everyone colleagues`.split(/\s+/));
+  google amazon apple microsoft facebook whatsapp ikea netflix nhs covid adhd parkinson alzheimer parkinson's alzheimer's crohn's sir madam team all everyone colleagues folks guys there world welt mundo monde mondo everybody friends siri alexa chatgpt cortana jude vietnam america grüße grüsse gruß grüßen regards wishes damen herren mesdames messieurs señores`.split(/\s+/));
 const ORG = /\b(?:University|College|Institute|Museum|Hospital|Clinic|School|Council|Department|Ministry|Bank|Company|Ltd|Limited|Inc|GmbH|Corp|LLC|Group|Energy|Center|Centre|Foundation|Association|Society|Court|Street|Road|Avenue|Lane|Park|Station|Airport|Library|Church|Insurance|River|Lake|Mount|Bay|North|South|East|West|Saint|Medicare|Codice|National|Team|Support|Service|Services|Customer|Office|Committee)\b/;
 const PLACE2 = K(/^(?:New York|Los Angeles|San \p{L}+|Santa \p{L}+|São \p{L}+|Sao \p{L}+|Buenos Aires|Rio de Janeiro|Hong Kong|New \p{L}+|Great Britain|United \p{L}+|Costa Rica|Puerto Rico|Sri Lanka|Las Vegas|Cape Town|Den Haag|Bad \p{L}+|Le \p{L}+|La \p{L}+|El \p{L}+)$/u);
 
@@ -347,7 +354,12 @@ export function find(text: string, o: Opts = {}): Part[] {
   each(STREET_LOWER, (m, a) => {
     const names = m[2].trim().split(/\s+/), b = a + m[0].length;
     if (names.some((w) => V.NOT_IN_STREET.has(w.toLowerCase())) || PUBLIC_ADDRESS.test(m[0]) || isYear(houseNo(m[1])) && YEAR_WORD.test(before(a))) return;
+    // "14 elm street": the plain words for a street need no more than that it is not "the 3 ... street food ...". The others are
+    // ordinary words too, so what follows has to fit
+    const strong = !WEAK.has(m[3].toLowerCase()), next = NEXT_WORD.exec(s.slice(b, b + 40))?.[1]?.toLowerCase();
+    if (strong && !V.STREET_THINGS.has(next ?? "") && !/\b(?:a|an|the|this|these|those|only|about|all|over|under|top|than|per|x|for|within|every|some)\s+$/i.test(before(a))) { putA(a, b); return; }
     if (!goesOn(b)) return;
+    if (!strong && names.some((w) => !known(w) && !/^st$/i.test(w))) { putA(a, b); return; }
     // a cue before it, or the address stands between commas or line ends by itself
     if (AT_HOME.test(before(a)) || /(?:^|[\n,;:(])\s*$/.test(s.slice(Math.max(0, a - 3), a)) && ENDS_HERE.test(s.slice(b, b + 3))) putA(a, b);
   });
@@ -359,9 +371,14 @@ export function find(text: string, o: Opts = {}): Part[] {
   each(UNIT_STREET, (m, a) => putA(a, a + m[0].length));
   each(EU_ONE, (m, a) => { if (!isYear(m[2])) putA(a, a + m[0].length); });
   each(EU_CAPITAL, (m, a) => { if (!isYear(m[2]) && !/^(?:Brigade|Renegade|Upgrade|Necktie|Norweg|Stammplatz|Arbeitsplatz)$/i.test(m[1])) putA(a, a + m[0].length); });
+  each(EU_SMALL, (m, a) => { if (!isYear(m[2]) && !known(m[1]) && !V.NO_STREET.has(m[1].toLowerCase())) putA(a, a + m[0].length); });
   for (const rx of [EU_TWO, EU_TWO_LOWER, CALLE, CALLE_LOWER]) each(rx, (m, a) => { if (!isYear(m[1])) putA(a, a + m[0].length); });
   for (const rx of [EU_AT, RUE_LOWER, PO_BOX]) each(rx, (m, a) => putA(a, a + m[0].length));
   each(RUE, (m, a) => { if (/\p{Lu}/u.test(m[0])) putA(a, a + m[0].length); });
+  each(RUE_SMALL, (m, a) => {
+    const w = m[1].split(/\s+/).filter(Boolean), k = w.findIndex((x) => FRENCH_GOES_ON.test(x)), take = k < 0 ? w : w.slice(0, k);
+    if (take.length) putA(a, a + m[0].indexOf(m[1]) + m[1].indexOf(take.at(-1)!) + take.at(-1)!.length);
+  });
   for (const p of got) if (p.kind === "address") {
     AFTER_HOUSE.lastIndex = 0;
     const m = AFTER_HOUSE.exec(small.slice(p.end, p.end + 32));
@@ -379,7 +396,7 @@ export function find(text: string, o: Opts = {}): Part[] {
   for (const [, e] of addr) {
     PC_BESIDE.lastIndex = 0;
     const m = PC_BESIDE.exec(view.slice(e, e + 60));
-    if (m && !(/^\d{4}$/.test(m[2]) && isYear(m[2]) && /(?:^|\b(?:in|since|from|by|of|until))\s*$/.test(m[1]))) put(e + m[1].length, e + m[0].length, "postcode");
+    if (m && !(/^\d{4}$/.test(m[2]) && isYear(m[2]) && /(?:^|[\s,])\p{Ll}\p{L}*,?\s*$/u.test(m[1]))) put(e + m[1].length, e + m[0].length, "postcode");
   }
 
   // 7. phone numbers
@@ -429,14 +446,17 @@ export function find(text: string, o: Opts = {}): Part[] {
   nm(I_AM, true);
   nm(IS_MY_RELATION);
   nm(NAME_IS, true);
-  const isPublic = (v: string) => { const w = v.replace(/'s$/, "").split(/\s+/).at(-1)!; return V.PUBLIC_SURNAMES.has(w[0].toUpperCase() + w.slice(1).toLowerCase()); };
+  const isPublic = (v: string, a: number) => {
+    const w = v.replace(/'s$/, "").split(/\s+/).at(-1)!, n = w[0].toUpperCase() + w.slice(1).toLowerCase();
+    return V.NO_PERSON.has(n) || V.PUBLIC_SURNAMES.has(n) && !MYSELF.test(s.slice(Math.max(0, a - 150), a + 150));
+  };
   each(TITLED, (m, a) => {
-    if (isPublic(m[2]) || (/^(?:MR|MRS|MS|Miss|miss|ms)$/.test(m[1]) || /^\p{Lu}+$/u.test(m[2])) && m[2].split(/\s+/).every(known)) return;
+    if (isPublic(m[2], a) || (/^(?:MR|MRS|MS|Miss|miss|ms)$/.test(m[1]) || /^\p{Lu}+$/u.test(m[2])) && m[2].split(/\s+/).every(known)) return;
     nameAt(a, m[0], false, true);
   });
-  each(TITLED_LOWER, (m, a) => { if (!known(m[1]) && !isPublic(m[1])) put(a, a + m[0].length, "name"); });
+  each(TITLED_LOWER, (m, a) => { if (!isPublic(m[1], a) && (!known(m[1]) || V.PUBLIC_SURNAMES.has(m[1][0].toUpperCase() + m[1].slice(1)))) put(a, a + m[0].length, "name"); });
   each(DOCTOR, (m, a) => {
-    if (isPublic(m[1]) || /^\p{Lu}+$/u.test(m[1]) && known(m[1])) return;
+    if (isPublic(m[1], a) || /^\p{Lu}+$/u.test(m[1]) && known(m[1])) return;
     const t = sentence(a);
     if (FIRST.test(t) || !/ /.test(m[1]) && CARE.test(t)) nameAt(a, m[0], false, true);
   });

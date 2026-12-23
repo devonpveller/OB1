@@ -505,7 +505,7 @@ request carries `review: { state }`: `checked` (the server looks again with its 
 looked for, and what is not, is `src/textcheck/contract.ts`; it does not find everything. A new door takes a `Reviewed`
 (`textcheck/rule.ts`), which only that rule makes.
 The same research asked for again (the same person, place and words) while its run waits or works, or within 15 minutes of its start,
-answers that run with `repeated: running | done` and starts nothing; after a failed or stopped run, or later, it starts a new one.
+answers that run with `repeated: running | done` (`again_in_s`: from when it would start anew) and starts nothing; after a failed or stopped run, or later, it starts a new one.
 
 `GET /workbench/contract/sessions` lists every running research session as one card of one shape,
 whatever started it (D17): origin badge, link back to the inlet where the job carries a reference

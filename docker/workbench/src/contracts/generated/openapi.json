@@ -5843,6 +5843,11 @@
             "type": "string",
             "example": "running",
             "description": "running or done: nothing new was started: this same research is running, or ended after a start less than 15 minutes ago"
+          },
+          "again_in_s": {
+            "type": "integer",
+            "example": 600,
+            "description": "with repeated: done, the seconds until the same research would start a new run"
           }
         },
         "required": [
@@ -8141,6 +8146,11 @@
             "type": "string",
             "example": "running",
             "description": "running or done: nothing new was started: this same research is running, or ended after a start less than 15 minutes ago"
+          },
+          "again_in_s": {
+            "type": "integer",
+            "example": 600,
+            "description": "with repeated: done, the seconds until the same research would start a new run"
           }
         },
         "required": [
@@ -24244,7 +24254,7 @@
             }
           },
           "502": {
-            "description": "start_unknown: no clear answer, the run may have started (once: the same request again makes no second run); start_refused: nothing started; start_not_noted: it started, but the gaps do not show it (once: the same request again repairs that)",
+            "description": "start_unknown: no clear answer, the run may have started (once_for_s: for so long after this request, the same one again makes no second run); start_refused: nothing started; start_not_noted: it started, but the gaps do not show it (the same request again repairs that)",
             "content": {
               "application/json": {
                 "schema": {

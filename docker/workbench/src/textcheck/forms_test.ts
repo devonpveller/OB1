@@ -55,7 +55,26 @@ Deno.test("names: a signature, on its own line and on the closing's line, after 
   for (const c of [...V.CLOSINGS, ...V.SHORT_CLOSINGS]) {
     for (const [gap, n] of [["\n", next(FIRST)], [",\n", full()], [",\n\n", full()], [", ", full()]] as const) cases.push([c, `How loud may it be?\n${cap(c)}${gap}`, n, next(["", "\n"])]);
   }
+  // as people write them: a capital on the first word, on every noun, on every word, on all letters
+  for (const c of ["Mit freundlichen Grüßen", "Viele Grüße", "Herzliche Grüße", "Liebe Grüße", "Mit Freundlichen Grüßen", "MIT FREUNDLICHEN GRÜSSEN", "Mit freundlichem Gruß", "Freundliche Grüsse", "MfG", "LG", "Lg", "VG", "Kind Regards", "KIND REGARDS", "Med Venlig Hilsen", "Un Saludo", "Vielen Dank", "Bien Cordialement"]) {
+    for (const n of [next(FIRST), full()]) cases.push([c, `Wie laut darf es sein?\n${c}${next(["\n", ",\n", "\n\n"])}`, n, ""]);
+  }
   taken(cases);
+});
+Deno.test("names: a greeting in every language", () => {
+  const cases: Case[] = [];
+  for (const g of V.GREETINGS) for (const a of [",\nhow loud may it be?", "!\nHow loud?", "\nhow loud may it be?"]) cases.push([g, `${cap(g)} `, next(FIRST), a]);
+  taken(cases);
+  left(["Hello World!", "Hallo Welt!", "Hi there,\nhow loud?", "Hey Siri, how loud?", "Good morning everyone,\nhow loud?", "Ciao a tutti,\nquanto costa?", "Good Morning Vietnam!", "Liebe Grüße", "Sehr geehrte Damen und Herren,\nwie laut?", "Morning coffee, how much?"]);
+});
+Deno.test("names: a public person's surname after a title is private when the writer speaks of themselves", () => {
+  const cases: Case[] = [];
+  for (const n of ["Collins", "Watson", "King", "Burns", "Bennet", "Fox", "Snow", "Johnson", "Kennedy", "Clinton"]) {
+    for (const t of ["Mr", "Mrs", "Ms", "Dr"]) cases.push([n, next(["Our neighbour's lawyer ", "Can ", "I had a call from "]), `${t} ${n}`, next([" told me to wait.", " refuse to pay our deposit?", " about my roof."])]);
+    cases.push([n + " small", "can ", `mr ${n.toLowerCase()}`, " enter my flat"]);
+  }
+  taken(cases);
+  left(["Mr Collins proposes to Elizabeth.", "Is Dr Watson a surgeon?", "Dr King led the march.", "How did Mrs Thatcher win in 1979?", "Is Mr Bond a spy?", "I watched Mr Robot twice.", "my dr pepper is flat"]);
 });
 Deno.test("names: a title and a surname anywhere in a sentence, large or small, also in capitals", () => {
   const cases: Case[] = [];
@@ -104,6 +123,9 @@ Deno.test("addresses: number and street, as written, in capitals and in small le
     if (!b || !V.STREETS_WEAK.includes(w)) cases.push([w + " small", b.replace(/^Is $/, "i live at "), s.toLowerCase(), a]);
     else cases.push([w + " small", "i live at ", s.toLowerCase(), " and it is loud"]);
   }
+  // typed in a hurry: no word that fits before the number, no comma after the street
+  for (const [b, a] of [["does ", " flood"], ["", " damp in basement"], ["planning permission ", " extension"], ["who owns ", " now"], ["neighbour at no ", " keeps bees"]]) for (const w of ["street", "road", "avenue", "lane", "st", "rd", "ave", "terrace"]) cases.push([w + " in a hurry", b, `14 ${next(["elm", "old mill", "church"])} ${w}`, a]);
+  for (const w of ["close", "drive", "court", "way", "gardens"]) cases.push([w + " in a hurry", "does ", `9 thornbury ${w}`, " in winter flood"]);
   for (const w of ["Court", "House Road", "Street"]) for (const f of ["Flat 3, 9", "Flat 3", "Apt 4B, 221", "flat 2, 14"]) cases.push(["flat", next(["I live at ", "my flat at "]), `${f} Orchard ${w}`, " wont dry out"]);
   for (const s of ["Unit 4, Mill Yard", "Flat 12, Orchard House Road", "18 Orchard End", "55 Maple Grove"]) for (const a of [", please", " says no", ""]) cases.push(["unit", "deliveries go to ", s, a]);
   for (const n of [", 14", " no. 14", " number 14"]) cases.push(["street, number", "I live at ", `Elm Street${n}`, "."]);
@@ -120,7 +142,7 @@ Deno.test("addresses: the other languages, as written, in capitals where people 
     it: ["Via Garibaldi 9", "Via Giuseppe Verdi, 22", "Piazza Dante 3", "VIA GARIBALDI 9", "viale monza 12"],
     pt: ["Rua Augusta 110", "Rua das Flores, 12", "RUA AUGUSTA 110", "rua das flores 12"],
     nordic: ["Vestergade 12", "Kungsgatan 44", "Storgata 5", "Björkvägen 3", "kungsgatan 44"],
-    pl: ["ul. Długa 5", "ul. Marii Konopnickiej 12/4", "al. Jana Pawła II 7", "ul. długa 5"], it2: ["via dei Gelsi 5", "Via dei Gelsi 5"],
+    pl: ["ul. Długa 5", "ul. Marii Konopnickiej 12/4", "al. Jana Pawła II 7", "ul. długa 5"], it2: ["via dei Gelsi 5", "Via dei Gelsi 5"], small: ["rosenweg 7", "bahnhofstr. 12", "schillerplatz 3", "dorpsplein 3", "zandvoortseweg 14b", "vestergade 12", "12 rue victor hugo", "4 avenue jean jaurès", "3 impasse moulin", "8 boulevard voltaire"],
   };
   for (const [l, xs] of Object.entries(forms)) for (const x of xs) for (const [b, a] of [["", ""], ["Is ", " in a flood zone?"], ["near ", ", what are the rules?"]]) cases.push([l, b, x, a]);
   taken(cases);
@@ -129,7 +151,7 @@ Deno.test("addresses: the same shapes that are no address stay", () => {
   left([
     "3 busy city streets were measured", "The 5 way street layout", "A 20 mph road costs less", "10 Downing Street", "The 14 Supreme Court cases", "there are 3 tennis court types", "in 2019 high street shops closed", "It is 5 miles down the road", "The Wall Street Journal", "9 out of 10 drive to work",
     "4 ways to drive safely", "we walked 3 km on the main road", "Main Street 2.0", "A Nightmare on Elm Street 3", "Route 66 road trip", "the 3 road signs", "2 lane road capacity", "a 12 step way out", "5 star court ruling", "Arbeitsplatz 4.0", "Bundesstraße im Winter", "the top 10 place names",
-    "Is 5 park rangers enough?", "In 1999 Oxford Street closed.", "60 percent drive", "2 close friends", "3 square metres", "12 square feet of garden", "7 hill climbs", "the 12 place settings",
+    "Is 5 park rangers enough?", "In 1999 Oxford Street closed.", "60 percent drive", "2 close friends", "3 square metres", "12 square feet of garden", "7 hill climbs", "the 12 place settings", "5 cool street food ideas", "12 oxford street shops", "the 14 longest street names", "ein arbeitsplatz 4 tage die woche", "der radweg 12 km lang", "brigade 12 arrived", "about 3 mile road closures", "20 rue names in paris",
   ]);
 });
 
@@ -186,4 +208,10 @@ Deno.test("web addresses: personal ones with https, with www and with neither", 
   for (const [b, u] of [["my blog is ", "http://kasper.example.com/blog"], ["My website ", "www.example.com/jakub"], ["here is my cv: ", "https://example.net/files/7/cv.pdf"], ["is this legit? ", "https://example.com/users/kasper-lund"], ["see ", "https://example.com/~jsmith/notes.html"], ["see ", "example.com/profile/petra.sandvik"], ["my facebook.com page: ", "facebook.com/jweber9"], ["her profile ", "instagram.com/jweber"]] as const) cases.push([u, b, u, ""]);
   taken(cases);
   left(["Is facebook.com/nasa official?", "github.com/denoland/deno has it", "See https://github.com/denoland.", "x.com/bbcnews", "en.wikipedia.org/wiki/Heat_pump says so", "https://www.google.com/maps/place/Berlin", "read example.org/reports/2024/heat.pdf", "and/or", "km/h", "node.js/express", "maps.google.com/?q=museums+in+Lyon", "docs.python.org/3/library/re.html", "my question is about https://example.org/reports", "https://example.org/users/guide", "https://example.org/people/history"]);
+});
+Deno.test("a year after a street is no postcode", () => {
+  const t = "Is 14 Elm Street, built 1910, listed?";
+  assertEquals(find(t).map((p) => t.slice(p.start, p.end)), ["14 Elm Street"]);
+  const n = "Storgata 5, 1912 Enebakk";
+  assertEquals(find(n).map((p) => p.kind), ["address", "postcode"]);
 });

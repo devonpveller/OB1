@@ -11,6 +11,7 @@ import { documentsRouter } from "../routes/documents.ts";
 import { researchClient } from "../documents/clients.ts";
 import * as refinery from "../documents/refinery.ts";
 import { gapQueue } from "../documents/gap_queue.ts";
+import { ONCE_FOR_S } from "../contracts/repo/gaps.ts";
 
 export const PLANTED = ["14 Elm Street", "marisol@example.com", "+44 7700 900123", "Marisol Featherstone"];
 export const DIRTY = "My neighbour Marisol Featherstone at 14 Elm Street (marisol@example.com, +44 7700 900123) has a loud heat pump. What are the rules?";
@@ -25,14 +26,14 @@ const RESEARCH = "http://research.test";
 const me = () => Deno.env.get("WORKSPACE_DEFAULT_SUB") ?? "operator";
 
 // ── the world: one document, two gaps, one steerable run, and a recorder where the research service would be ──
-export interface World { left: { url: string; body: string }[]; sql: { q: string; args: string }[]; logged: string[]; app: Hono; health: Record<string, unknown>; gapsOf: string; failing?: RegExp; gaps: Record<string, { text: string; state: string; job?: string }>; onRead?: (q: string) => void; answer: (url: string) => Response | Promise<Response> }
+export interface World { left: { url: string; body: string }[]; sql: { q: string; args: string }[]; logged: string[]; app: Hono; health: Record<string, unknown>; gapsOf: string; runs: Record<string, { status: string; left_s: number }>; failing?: RegExp; gaps: Record<string, { text: string; state: string; job?: string }>; onRead?: (q: string) => void; answer: (url: string) => Response | Promise<Response> }
 export async function world(gapTexts = [CLEAN, "What does a ground survey cost?"], run?: (w: World) => Promise<void>): Promise<World> {
   const w: World = {
-    left: [], sql: [], logged: [], app: new Hono(), health: { ok: true, starts_once: true }, gapsOf: DOC,
+    left: [], sql: [], logged: [], app: new Hono(), health: { ok: true, once_for_s: 900 }, gapsOf: DOC, runs: {},
     gaps: { [G1]: { text: gapTexts[0], state: "open" }, [G2]: { text: gapTexts[1], state: "open" } },
     answer: (url) => /\/steer$/.test(url)
       ? Response.json({ steer_id: JOB, child_job_id: JOB, root_job_id: JOB, parent_job_id: JOB, step_id: "s1", steer_kind: "human" }, { status: 201 })
-      : Response.json({ job_id: JOB, starts_once: true }, { status: 202 }),
+      : Response.json({ job_id: JOB, once_for_s: 900 }, { status: 202 }),
   };
   const raw = (id: string) => ({ id, doc_path: w.gapsOf, text: w.gaps[id].text, origin: "user", state: w.gaps[id].state, job_id: w.gaps[id].job ?? null, covered_at: null, created_at: "t", updated_at: "t" });
   const db: Db = {
@@ -46,6 +47,7 @@ export async function world(gapTexts = [CLEAN, "What does a ground survey cost?"
         if (/^UPDATE public\.document_gaps SET state = 'researching'/.test(q)) { for (const i of args[0] as string[]) w.gaps[i].state = "researching"; return []; }
         if (/^UPDATE public\.document_gaps SET state = 'open'/.test(q)) { for (const i of args[0] as string[]) w.gaps[i].state = "open"; return []; }
         if (/FROM public\.user_document_listings WHERE path = \$1/.test(q)) return [{ id: G1, path: args[0], title: "Notes", owner_sub: me(), refinery_id: null, outbound_links: [] }];
+        if (/^SELECT status, ceil\(extract/.test(q)) return w.runs[String(args[0])] ? [w.runs[String(args[0])]] : [];
         if (/SELECT kind FROM public\.research_job_events/.test(q)) return [{ kind: "steering" }];
         if (/AS private_other/.test(q)) {
           const id = String(args[0]).includes(OTHER_JOB) || JSON.stringify(args).includes(OTHER_JOB) ? OTHER_JOB : JOB;
@@ -220,11 +222,11 @@ for (const [name, door] of Object.entries(DOORS)) {
       "a broken body": () => new Response("<html>", { status: 502 }),
     };
     for (const [what, answer] of Object.entries(lost)) {
-      for (const [health, once] of [[{ starts_once: true }, true], [{ ok: true }, undefined]] as const) {
+      for (const [health, once] of [[{ once_for_s: 900 }, 900], [{ ok: true }, undefined], [{ starts_once: true, once_for_s: "900" }, undefined]] as const) {
         await world(door.gaps?.(DIRTY), async (w) => {
           w.answer = answer; w.health = health;
           const r = await door.send(w, DIRTY, { state: "shown" });
-          assertEquals([r.status, r.json.code, r.json.once], [502, "start_unknown", once], `${what}: ${r.text}`);
+          assertEquals([r.status, r.json.code, r.json.once_for_s], [502, "start_unknown", once], `${what}: ${r.text}`);
           none(r.text, "the answer"); none(w.logged.join("\n"), "the log");
           for (const g of Object.values(w.gaps)) assertEquals(g.state, "open");
         });
@@ -238,7 +240,7 @@ Deno.test("a start the research service refuses is a plain no", async () => {
     await world(undefined, async (w) => {
       w.answer = () => Response.json({ error: "unauthorized" }, { status: 401 });
       const r = await DOORS[n].send(w, CLEAN, { state: "checked" });
-      assertEquals([r.status, r.json.code, r.json.once], [502, "start_refused", undefined], n + r.text);
+      assertEquals([r.status, r.json.code, r.json.once_for_s], [502, "start_refused", undefined], n + r.text);
     });
   }
 });
@@ -347,10 +349,10 @@ for (const [name, door] of Object.entries(DOORS)) {
     for (const [status, repeated] of [["queued", "running"], ["running", "running"], ["done", "done"]]) {
       await world(door.gaps?.(CLEAN), async (w) => {
         const was = w.answer;
-        w.answer = async (u) => { const r = await was(u); return Response.json({ ...(await r.json()), repeated: true, status }, { status: r.status }); };
+        w.answer = async (u) => { const r = await was(u); return Response.json({ ...(await r.json()), repeated: true, status, again_in_s: 432 }, { status: r.status }); };
         const r = await door.send(w, CLEAN, { state: "checked" });
         assert(r.status === 201 || r.status === 202, r.text);
-        assertEquals(r.json.repeated, repeated);
+        assertEquals([r.json.repeated, r.json.again_in_s], [repeated, repeated === "done" ? 432 : undefined]);
       });
     }
     await world(door.gaps?.(CLEAN), async (w) => { assertEquals((await door.send(w, CLEAN, { state: "checked" })).json.repeated, undefined); });
@@ -365,7 +367,7 @@ Deno.test("a run that was accepted, and a write after it that fails: the answer 
         if (!once) w.answer = () => Response.json({ job_id: JOB }, { status: 202 }); // an older research service
         w.failing = failing;
         const r = await DOORS[n].send(w, DIRTY, { state: "shown" });
-        assertEquals([r.status, r.json.code, r.json.once], [502, "start_not_noted", once || undefined], `${n} ${failing}: ${r.text}`);
+        assertEquals([r.status, r.json.code, r.json.once_for_s], [502, "start_not_noted", once ? 900 : undefined], `${n} ${failing}: ${r.text}`);
         none(r.text, "the answer"); none(w.logged.join("\n"), "the log");
         assertEquals(w.sql.filter((x) => failing.test(x.q)).length, 2, "the write was tried twice");
         for (const g of Object.values(w.gaps)) assertEquals(g.state, "open", "open again, so that the button can be pressed again");
@@ -452,8 +454,31 @@ Deno.test("ticked gaps that are in one run already answer that run; two runs, or
   for (const [a, b, ok] of [[JOB, JOB, true], [JOB, OTHER_JOB, false], [JOB, undefined, false]] as const) {
     await world(undefined, async (w) => {
       Object.assign(w.gaps[G1], { state: "researching", job: a }); Object.assign(w.gaps[G2], { state: "researching", job: b });
+      w.runs = { [JOB]: { status: "running", left_s: 100 }, [OTHER_JOB]: { status: "running", left_s: 100 } };
       const r = await DOORS["Research the ticked gaps"].send(w, CLEAN, { state: "checked" });
       assertEquals([r.status, r.json.job_id, r.json.repeated, w.left.length], ok ? [202, JOB, "running", 0] : [409, undefined, undefined, 0], r.text);
     });
   }
+});
+
+Deno.test("ticked gaps that are in one run already: the run's own state decides, as at the other doors", async () => {
+  const runs: [string, { status: string; left_s: number } | undefined, string | undefined, number | undefined][] = [
+    ["waits", { status: "queued", left_s: -500 }, "running", undefined], ["works", { status: "running", left_s: -500 }, "running", undefined], ["ended well just now", { status: "done", left_s: 321 }, "done", 321],
+    ["ended well, long ago", { status: "done", left_s: 0 }, undefined, undefined], ["failed", { status: "error", left_s: 321 }, undefined, undefined], ["was stopped", { status: "cancelled", left_s: 321 }, undefined, undefined], ["is gone", undefined, undefined, undefined],
+  ];
+  for (const [what, run, repeated, again] of runs) {
+    await world(undefined, async (w) => {
+      for (const g of [G1, G2]) Object.assign(w.gaps[g], { state: "researching", job: OTHER_JOB });
+      if (run) w.runs[OTHER_JOB] = run;
+      const r = await DOORS["Research the ticked gaps"].send(w, CLEAN, { state: "checked" });
+      assertEquals([r.status, r.json.repeated, r.json.again_in_s, w.left.length], [202, repeated, again, repeated ? 0 : 1], what + r.text);
+      assertEquals(r.json.job_id, repeated ? OTHER_JOB : JOB, what);
+    });
+  }
+});
+
+Deno.test("the workbench and the research service count the same time", async () => {
+  let ref: string;
+  try { ref = await Deno.readTextFile(new URL("../../../../integrations/research-service/start-ref.ts", import.meta.url)); } catch { return; } // not in the image's build context
+  assert(ref.includes(`ONCE_FOR_S = ${ONCE_FOR_S};`));
 });

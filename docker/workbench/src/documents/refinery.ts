@@ -348,9 +348,9 @@ export async function queueResearch(
     }
   } catch (e) {
     console.error(`[documents.research] a job was accepted and a write after it failed (${(e as Error)?.name ?? "error"})`);
-    throw new StartNotNoted(r.once === true);
+    throw new StartNotNoted(r.once_for_s ?? null);
   }
-  return { job_id: r.job_id, refinery_id: joined, kind: input.kind, ...(r.repeated ? { repeated: r.repeated } : {}), ...(r.once ? { once: r.once } : {}) };
+  return { job_id: r.job_id, refinery_id: joined, kind: input.kind, ...(r.repeated ? { repeated: r.repeated } : {}), ...(r.again_in_s !== undefined ? { again_in_s: r.again_in_s } : {}), ...(r.once_for_s ? { once_for_s: r.once_for_s } : {}) };
 }
 
 // ── which documents link a source (the reference panel's "see all citations of this source") ─

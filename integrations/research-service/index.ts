@@ -31,7 +31,7 @@ import { screenSources } from "./injection.ts";
 import { resolveContract } from "./contract.ts";
 import { createChat, isModelDownError, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
 import { cancelQueued, DeadlineError, Dispatcher, JobCancelled, jobStatus, markCancelled, parseDeadline, pauseForModelDown, SlotGate, type ClaimedJob } from "./jobs.ts";
-import { requestRef, startedBefore } from "./start-ref.ts";
+import { ONCE_FOR_S, requestRef, startedBefore } from "./start-ref.ts";
 import { type Caller, callerFor, inletRef, MismatchLog, onBehalfOf, parseCallers, parseServiceCallers, promptOwner, requestKindOf, resolveOrigin } from "./origin.ts";
 import { type BoundaryDeps, derivedResultVisible, handbackRefused, insertDerivedJob, openHandback, parseDeliveries, parseDoorBody, recordDelivery, parseProposals, PROPOSER_SYSTEM, proposerUser, publicAddress, sha256Hex } from "./boundary.ts";
 import { canonicalLink } from "./boundary-gate.ts";
@@ -1398,8 +1398,8 @@ Deno.serve({ port: PORT }, async (req) => {
     try { const c = await pool.connect(); try { await c.queryArray("SELECT 1"); db = true; } finally { c.release(); } } catch { /* */ }
     // `model` is informational (the model-down latch); `ok` stays DB-only so a
     // model outage does not make the container look unhealthy and get restarted.
-    // `starts_once`: this service keeps request_ref (start-ref.ts); the workbench promises "only once" on this word alone.
-    return Response.json({ ok: db, db, service: "openbrain-research", starts_once: true, model: modelHealth.snapshot() }, { status: db ? 200 : 503 });
+    // `once_for_s`: this service keeps request_ref (start-ref.ts); for this long after a start the same research is not started again; the workbench promises on this word alone.
+    return Response.json({ ok: db, db, service: "openbrain-research", once_for_s: ONCE_FOR_S, model: modelHealth.snapshot() }, { status: db ? 200 : 503 });
   }
 
   // REPO-SOURCES-WIRING RS.1: ingest an onboarded repo's docs + structural manifests as
@@ -1726,7 +1726,7 @@ Deno.serve({ port: PORT }, async (req) => {
       const twin = ref ? await startedBefore(c, caller.name, ref) : null;
       if (twin) {
         await c.queryObject("COMMIT");
-        return Response.json({ job_id: twin.id, status: twin.status, repeated: true, starts_once: true, callback_armed: Boolean(callback && OWUI_BASE_URL && OWUI_API_KEY) }, { status: 202 });
+        return Response.json({ job_id: twin.id, status: twin.status, repeated: true, again_in_s: twin.again_in_s, once_for_s: ONCE_FOR_S, callback_armed: Boolean(callback && OWUI_BASE_URL && OWUI_API_KEY) }, { status: 202 });
       }
       const r = await c.queryObject<{ id: string }>(
         `INSERT INTO research_jobs (status, origin, query, thread_id, options, caller, origin_claimed, inlet_ref, request_kind)
@@ -1757,7 +1757,7 @@ Deno.serve({ port: PORT }, async (req) => {
     return Response.json({
       job_id: jobId,
       status: "queued",
-      ...(ref ? { starts_once: true } : {}),
+      ...(ref ? { once_for_s: ONCE_FOR_S } : {}),
       ...(deadlineAt ? { deadline_at: deadlineAt } : {}),
       callback_armed: Boolean(callback && OWUI_BASE_URL && OWUI_API_KEY),
     }, { status: 202 });

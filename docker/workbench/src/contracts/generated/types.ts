@@ -833,6 +833,7 @@ export type GapResearchStarted = {
   job_id: string;
   gaps: Array<Gap>;
   repeated?: string;
+  again_in_s?: number;
 };
 
 export type GapUpdate = {
@@ -2761,6 +2762,7 @@ export type SteerResult = {
   };
   card: SessionCard;
   repeated?: string;
+  again_in_s?: number;
 };
 
 export type Suggestion = {

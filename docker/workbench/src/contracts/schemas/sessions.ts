@@ -1,7 +1,7 @@
 // Research sessions (research_jobs), their stream, steer (P4b: the P4a door) and the jobs queue view.
 import { z } from "../deps.ts";
 import { REGISTRY, registryValue } from "../registry.ts";
-import { Iso, Json, recordState, Repeated, ReviewMark, StateDetail, uuid } from "./common.ts";
+import { AgainInS, Iso, Json, recordState, Repeated, ReviewMark, StateDetail, uuid } from "./common.ts";
 import { FX } from "./fixtures.ts";
 
 export const Session = z.object({
@@ -110,6 +110,7 @@ export const SteerResult = z.object({
   }),
   card: SessionCard,
   repeated: Repeated.optional(),
+  again_in_s: AgainInS.optional(),
 }).openapi("SteerResult");
 
 export const CancelRequest = z.object({ reason: z.string().max(200).optional() }).openapi("CancelRequest");
