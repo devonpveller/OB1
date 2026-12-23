@@ -337,13 +337,13 @@ Deno.test("acceptance 5: no source file drives pandoc through a filter or a JSON
   const offenders: string[] = [];
   for await (const f of walk(new URL("src/", root))) {
     if (f.pathname.endsWith("_test.ts")) continue;
-    const code = (await Deno.readTextFile(f)).replace(/\/\/.*$/gm, "");
+    let code = (await Deno.readTextFile(f)).replace(/\/\/.*$/gm, "");
+    // the one exception: pandoc_read.ts asks pandoc for its parsed form and only reads it (no round trip)
+    if (f.pathname.endsWith("/export/pandoc_read.ts")) code = code.replace('"--to=json"', "");
+    code = code.replace(/from "\.\/pandoc_(run|read|tree)\.ts"/g, "");
     // pandoc's filter options (--filter / -F, --lua-filter / -L), a JSON AST (to or from json), a
     // pandoc library or WASM build imported
-    // rw-md-fence-linebreaks: ONE file may ask for the parsed form, one way (out, to be read and judged:
-    // pandoc_read.ts); no file may hand one back to pandoc, which is what a round trip is
-    const src = f.pathname.endsWith("/export/pandoc_read.ts") ? code.replace('"--to=json"', "") : code;
-    if (/lua-filter|--filter\b|"-F"|"-L"|--(to|from|read|write)[= ]"?json\b|"json"\s*\]/.test(src) || /from\s+["'](?!\.\/pandoc_(?:run|read|tree)\.ts["'])[^"']*pandoc/i.test(src)) {
+    if (/lua-filter|--filter\b|"-F"|"-L"|--(to|from|read|write)[= ]"?json\b|"json"\s*\]/.test(code) || /from\s+["'][^"']*pandoc/i.test(code)) {
       offenders.push(f.pathname);
     }
   }

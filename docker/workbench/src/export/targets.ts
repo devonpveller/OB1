@@ -3,6 +3,9 @@
 // unchanged from markdown.ts by rw-md-fence-linebreaks.
 import { UNSAFE_SCHEME_TEXT } from "./schemes.ts";
 
+// An inline image pandoc may be given: a raster by its declared type, and nothing but base64 after it.
+export const INLINE_IMAGE = /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]*$/i;
+
 // A code block's info string that is a plain language name (anything else is cut, or refused).
 export const LANG = /^[A-Za-z0-9_+#.-]{1,40}$/;
 

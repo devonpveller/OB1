@@ -121,13 +121,16 @@ Deno.test("acceptance 5: pandoc runs as its own process, files in and out, and T
       assertEquals(text(out.bytes.slice(0, 5)), "%PDF-");
       const calls = (await Deno.readTextFile(log)).trim().split("\n");
       console.log(calls.map((c) => c.replace(/args=.*/, (a) => a.slice(0, 160))).join("\n"));
-      const p = /^pandoc pid=(\d+) ppid=(\d+) args=(.*)$/.exec(calls.find((c) => c.startsWith("pandoc"))!)!;
+      const p = /^pandoc pid=(\d+) ppid=(\d+) args=(.*)$/.exec(calls.find((c) => c.startsWith("pandoc") && !c.includes("--to=json"))!)!;
       const t = /^typst pid=(\d+) ppid=(\d+) args=(.*)$/.exec(calls.find((c) => c.startsWith("typst"))!)!;
       assert(Number(p[1]) !== Deno.pid && Number(p[2]) === Deno.pid, "pandoc is a child process of the workbench");
       assertEquals(Number(t[2]), Number(p[1]), "Typst is pandoc's child, not the workbench's");
       assertEquals(p[3], out.args.join(" "), "the argument list is the one the renderer built");
       assertMatch(p[3], /--metadata-file \S+\/meta\.json .*--output \S+\/out\.pdf \S+\/in\.md$/);
       assert(!/filter|json\b/.test(p[3].replace(/meta\.json|references\.json/g, "")), "no filter, no JSON AST");
+      // rw-export-no-fetch: one other run, which only reads the same text (pandoc_read.ts); its answer is handed to nobody
+      const pandocs = calls.filter((c) => c.startsWith("pandoc"));
+      assertEquals([pandocs.length, pandocs.filter((c) => / --sandbox .*--to=json .*--output \S+\/tree\.json \S+\/in\.md$/.test(c)).length, calls.filter((c) => /tree\.json/.test(c)).length], [2, 1, 1]);
     } finally {
       Deno.env.set("PATH", path);
     }

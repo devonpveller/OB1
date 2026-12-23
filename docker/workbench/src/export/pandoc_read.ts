@@ -1,9 +1,54 @@
+// pandoc's own reading, asked for by two checks and only READ (D9 rule 4: this is the one file that asks pandoc for its
+// parsed form; it comes OUT, for a yes or no; nothing of it reaches an output, nothing is ever handed back to pandoc,
+// and no filter runs, so there is no round trip):
+//   - of the text it is about to convert (treeArgs, unpreparedImage): every image must be one the export prepared;
+//   - of the MD export's bytes before they are served (readBack): nothing active, for four readers.
+// Both answers are files a worker reads (megabytes for a large note): they never pass through the workbench's thread.
+import type { Session } from "./judge_pool.ts";
+import { PANDOC_RTS, runPandoc } from "./pandoc_run.ts";
+import { INLINE_IMAGE } from "./targets.ts";
+
+const AS_TREE = "--to=json";
+// The most of a parsed form that is read (about 13 MB for the densest 1 MB note measured); more is refused.
+export const MAX_TREE_BYTES = 128 * 1024 * 1024;
+
+// ── the text going in ────────────────────────────────────────────────────────────────────────────
+// What pandoc's own reader makes of the text it is about to convert (rw-export-no-fetch, the second layer).
+// The cleaning (markdown.ts) is meant to leave no image but the prepared ones; this does not rely on it: pandoc
+// PARSES the prepared text, in the input format of the conversion and with the metadata file, and every image it
+// found must be one the export prepared (exactly that name) or an inline raster. Raw markup, which the input
+// format has off, is refused too. Anything but a complete, readable answer is a refusal.
+// It runs with --sandbox: pandoc itself reads nothing but the files named here and has no network.
+export const treeArgs = (dir: string, from: string) =>
+  ["--sandbox", "--from", from, AS_TREE, "--metadata-file", `${dir}/meta.json`, "--output", `${dir}/tree.json`, `${dir}/in.md`];
+
+// The first image (or raw markup) the export did not prepare, or null. Throws when the form is not one pandoc writes.
+export function unpreparedImage(json: string, prepared: Set<string>): string | null {
+  const doc = JSON.parse(json);
+  if (!Array.isArray(doc?.["pandoc-api-version"]) || !Array.isArray(doc.blocks) || !doc.meta || typeof doc.meta !== "object") throw new Error("not pandoc's form");
+  const todo: unknown[] = [doc.meta, doc.blocks];
+  while (todo.length) {
+    const v = todo.pop();
+    if (!v || typeof v !== "object") continue;
+    const { t, c } = v as { t?: string; c?: unknown[] };
+    if (t === "RawInline" || t === "RawBlock") return "raw markup";
+    if (t === "Image") {
+      const target = (c?.[2] as unknown[] | undefined)?.[0];
+      if (typeof target !== "string") throw new Error("an image without a target");
+      if (!prepared.has(target) && !INLINE_IMAGE.test(target)) return target;
+    }
+    for (const x of Object.values(v)) todo.push(x);
+  }
+  return null;
+}
+
+// A target as pandoc's reader gives it back (its escapeURI): what the MD and TXT exports, which open no image, keep.
+export const asPandocReads = (target: string) => target.replace(/[\s<>|"{}[\]^`]/gu, encodeURIComponent);
+
+// ── the MD export coming out ─────────────────────────────────────────────────────────────────────
 // The MD export's last check, the reading (rw-md-fence-linebreaks): the very bytes that will be served,
 // given to pandoc's own markdown readers, and what they parsed judged by pandoc_tree.ts. Anything but a
 // complete, understood, clean answer from EVERY reader refuses the export.
-//
-// D9: pandoc stays a separate, unmodified process; its parsed form comes OUT and is only read. Nothing is
-// ever handed back to pandoc in that form, and no filter runs, so there is no round trip.
 //
 // THE CONTRACT (round 4): the readers are these four, and an export that was served carries nothing active for
 // any of them, however the note is written. None covers another: `markdown` (pandoc's default) gives attributes
@@ -20,15 +65,9 @@
 // at most READERS.length of these processes exist in the workbench. Each writes its answer (megabytes for a large
 // export) to a file that a worker of the pool reads: it never passes through the workbench's own thread, where
 // taking it in held up every other request (round 5, F-b2).
-import type { Session } from "./judge_pool.ts";
-import { PANDOC_RTS, runPandoc } from "./pandoc_run.ts";
-
 export const READERS = ["markdown", "commonmark_x", "commonmark", "gfm"] as const;
 const WITHOUT_AUTO_IDS = { markdown: "-auto_identifiers", commonmark_x: "-gfm_auto_identifiers", commonmark: "", gfm: "-gfm_auto_identifiers" };
-// The most of a parsed form that is read (about 13 MB for the densest 1 MB note measured); more is refused.
-export const MAX_TREE_BYTES = 128 * 1024 * 1024;
-
-export const readArgs = (reader: typeof READERS[number]) => [...PANDOC_RTS, "--sandbox", `--from=${reader}${WITHOUT_AUTO_IDS[reader]}`, "--to=json"];
+export const readArgs = (reader: typeof READERS[number]) => [...PANDOC_RTS, "--sandbox", `--from=${reader}${WITHOUT_AUTO_IDS[reader]}`, AS_TREE];
 
 // The first offence found, by whichever reader (they run together, and the others are stopped at once); `late`
 // when none found one but the time ran out before every reader answered. null only when ALL have answered.

@@ -522,7 +522,7 @@ Deno.test("RB-5: the walker - every rule, every place a node can hide, unknown k
 async function withShim<T>(body: string, f: (dir: string) => Promise<T>): Promise<T> {
   const dir = await Deno.makeTempDir({ prefix: "ob-rb-shim-" });
   const real = dec((await new Deno.Command("sh", { args: ["-c", "command -v pandoc"], stdout: "piped" }).output()).stdout).trim();
-  await Deno.writeTextFile(`${dir}/pandoc`, `#!/bin/sh\nREAL=${real}\nD=${dir}\nfor a; do case "$a" in --output=*) OUT="\${a#--output=}";; esac; done\ncase "$*" in *--to=json*)\n${body}\n;; esac\nexec $REAL "$@"\n`);
+  await Deno.writeTextFile(`${dir}/pandoc`, `#!/bin/sh\nREAL=${real}\nD=${dir}\nfor a; do case "$a" in --output=*) OUT="\${a#--output=}";; esac; done\ncase "$*" in *tree.json*) ;; *--to=json*)\n${body}\n;; esac\nexec $REAL "$@"\n`);
   await Deno.chmod(`${dir}/pandoc`, 0o755);
   const path = Deno.env.get("PATH") ?? "";
   Deno.env.set("PATH", `${dir}:${path}`);
@@ -1077,12 +1077,12 @@ Deno.test("RB-19: a backslash in text is exported, and every reader sees one: no
     // code, maths, targets and titles as they were; a hard break is still one
     const same = ["`\\d` and `\\\\.`", `${T3}js\n/\\d+\\./\n${T3}`, "$\\alpha \\{x\\}$", "$$\n\\frac{a}{b} \\\\\n$$", '[a](https://a.example/x "t")', "x\\\ny"];
     assertEquals(await batch(same.map((x) => writing(prepareDocument(x + "\n", [], fmt("md"))))), same.map((x) => (x.startsWith(T3) ? x.replace(T3, T3 + " ") : x) + "\n"));
-    // the other formats are handed one
+    // the other formats are handed two, which pandoc reads as one (markdown four: one more for its writer)
     const refs = fixtureRefs(1);
     (refs[0].csl as Record<string, unknown>).title = "On C:\\Users and \\. x";
     for (const k of ["txt", "docx", "pdf"]) {
       const q = prepareDocument(`D:\\a ${cite1}\n`, refs, fmt(k));
-      assert(q.markdown.includes("D:\\a") && !q.markdown.includes("D:\\\\"), k);
+      assert(q.markdown.includes("D:\\\\a") && !q.markdown.includes("D:\\\\\\"), k);
       assertEquals(q.references[0].title, "On C:\\Users and \\. x", k);
     }
     // a reference's fields
@@ -1298,7 +1298,7 @@ Deno.test("RB-28: an export fetches nothing and embeds nothing that a note only 
 Deno.test("RB-29: carets as the live code has them: a superscript stays one, two carets that were none stay text; and a bare ftp address is an ordinary note", async () => {
   // [note, what is written]; the first group is byte for byte what the live code writes
   const SAME: [string, string][] = [["x^2^ a^b^c 10^-3^", "x^2^ a^b^c 10^-3^"], ["x^(a)^ m^1/2^", "x^(a)^ m^1/2^"], ["see^[1]^", "see^\\[1\\]^"], ["see^[1](https://b.example/?a=1&b=2)^", "see^[1](https://b.example/?a=1&b=2)^"], ["x^*a*^ x^**2**^ x^`c`^", "x^*a*^ x^**2**^ x^`c`^"], ["2^10 and 2^20", "2\\^10 and 2\\^20"], ["x^a b^", "x\\^a b\\^"], ["H~2~O", "H\\~2\\~O"], ["x^$a$^", "x^$a$^"]];
-  const NOW: [string, string][] = [["[^\\d][^\\w]", "\\[\\^\\\\d\\]\\[\\^\\\\w\\]"], ["x^\\d^", "x\\^\\\\d\\^"], ["^C:\\a^", "\\^C:\\\\a\\^"], ["x^\\\\.^", "x\\^\\\\.\\^"], ["a^2^ x^\\d^ b^3^", "a^2^ x\\^\\\\d\\^ b^3^"]];
+  const NOW: [string, string][] = [["[^\\d][^\\w]", "\\[\\^\\\\d\\]\\[\\^\\\\w\\]"], ["x^\\d^", "x\\^\\\\d\\^"], ["^C:\\a^", "\\^C:\\\\a\\^"], ["x^\\\\.^", "x\\^\\\\.\\^"], ["a^2^ x^\\d^ b^3^", "a^2^ x\\^\\\\d\\^ b^3^"], ["x^!\\[a\\](https://b.example/p.png)^", "x\\^\\![a\\](https://b.example/p.png)\\^"], ["x^\\*a\\*^", "x\\^\\*a\\*\\^"], ["x^a_b^ y^{2}^", "x^a_b^ y^{2}^"]];
   const FTP = ["Get it from ftp://f.example/a.", "a[^1]\n\n[^1]: ftp://f.example/a.", "ftp://f.example/a_b/~u/x?y=1, (ftp://f.example) and **ftp://g.example/a**"];
   await withPandoc(async (batch) => {
     const rows = [...SAME, ...NOW], out = await batch(rows.map(([n]) => writing(prepareDocument(n + "\n", [], fmt("md")))));

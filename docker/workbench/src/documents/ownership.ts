@@ -20,7 +20,7 @@ import type { Context, Next } from "hono";
 import type { Db } from "../contracts/db.ts";
 import { DOCUMENTS_ROOT } from "./paths.ts";
 import { ENCODED_DOTS } from "../util/paths.ts";
-import { identityConfig, seamIdentity } from "../middleware/identity.ts";
+import { type Identity, identityConfig, seamIdentity } from "../middleware/identity.ts";
 import { seesHiddenSources, sourceLeafId } from "../contracts/logic/hidden.ts";
 import { hiddenSourceIds } from "../contracts/repo/sources.ts";
 
@@ -310,6 +310,19 @@ export function documentPathsIn(s: string): string[] {
   return [...new Set(found.map(normalize).filter((p) => isDocumentsPath(p) && p.length > "documents/".length))];
 }
 
+
+// May this person be given the image FILE at this vault path (rw-export-no-fetch: the export embeds the images a
+// note names, and checking the note alone gave out anybody's)? An allow-list: the places where they could
+// read a note - their own documents directory and the shared notes/ - and the images of a source that exists and is
+// not hidden from them. Every other place is no.
+const SOURCE_IMAGE = /^assets\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/./;
+export async function mayReadImage(db: Db, rel: string, who: Identity): Promise<boolean> {
+  if (rel.startsWith(`${DOCUMENTS_ROOT}/${who.key}/`)) return await ownsDocumentPaths(db, [rel], who);
+  if (rel.startsWith("notes/")) return true;
+  const id = SOURCE_IMAGE.exec(rel)?.[1];
+  if (!id || !(await db.query(`SELECT 1 FROM public.sources WHERE id = $1::uuid`, [id])).length) return false;
+  return seesHiddenSources(who) || !(await hiddenSourceIds(db, [id])).has(id);
+}
 
 // A route's own check on the vault path it is handed in ?path= (export, note-history): another user's
 // document is 404, as if it did not exist - the same answer the request gate gives, kept in the route
