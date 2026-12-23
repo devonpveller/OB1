@@ -69,9 +69,12 @@ export function Account({ subject, epoch }: { subject: string | null; epoch: () 
         <div className="s-main"><span className="s-label">Sign-in</span><p className="meta">{off ? "Not through a sign-in on this workbench." : "Authentik signs you in before a request reaches the workbench."}</p></div>
         <div className="s-side"><span className="acct-val" data-testid="acct-signin-value">{how}</span></div>
       </div>
-      <div className="srow acct-row" data-testid="acct-sessions">
-        <div className="s-main"><span className="s-label">Sessions</span><p className="meta" data-testid="acct-sessions-note">{SESSIONS_NOTE}</p></div>
-      </div>
+      {/* with sign-in off (or when it could not be read: no row at all) there is no Authentik session to point to, so the sentence is not shown */}
+      {!off && (
+        <div className="srow acct-row" data-testid="acct-sessions">
+          <div className="s-main"><span className="s-label">Sessions</span><p className="meta" data-testid="acct-sessions-note">{SESSIONS_NOTE}</p></div>
+        </div>
+      )}
       {off && <div className="note" data-testid="acct-off-note">{a.state === "off" && a.mode === "header" ? HEADER_NOTE : SIGN_IN_OFF_NOTE}</div>}
     </div>
   );

@@ -68,8 +68,8 @@ export const CARDS: { id: "private" | "shared" | "cloud"; tag: "only_you" | "on_
     unknown: `${YOURS}\nWhether other people are shown them depends on sign-in, and whether it is on could not be read here.`,
   }, [C1, C3, C5, ...OWNER_VIEW, SIGNIN_OFF_VIEW, ...PRIVATE_RUN]) },
   { id: "shared", tag: "on_server", title: "Shared", s: S("card-shared",
-    "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research from an idea that ran privately is not part of it.",
-    [C1, ...PRIVATE_RUN]) },
+    "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library.",
+    [C1]) },
   { id: "cloud", tag: "cloud", title: "Can reach a cloud provider", s: S("card-cloud",
     "Items marked for the cloud can be read by cloud tools connected to this server, such as Claude Code or ChatGPT.\nWorkbench items without that mark are not given to them.\nNo screen in this workbench lets you set that mark yet.\nThe workbench's own models are reached through one door on this server, the model gateway. It has no route to the internet.",
     [
@@ -109,7 +109,13 @@ export const STANCE: { where: string; uses: Sentence; priv: Sentence | Sentence[
         { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, HOSTILE model, no link (rw-idea-topics-first): no topic passes -> the PRIVATE run, in one transaction; NO derived job; nothing of the idea in the verdict or the log" },
         { kind: "vitest", file: "app:test/doc-editor.test.tsx", name: "is off with nothing selected; with a selection it queues the document's own research route with the selected words" },
       ]),
-      S("research-priv-report", "Expect everyone who uses this workbench to be able to read the report. A private run of an idea is the exception.", PRIVATE_RUN),
+      // with sign-in off everyone is the same person, so everyone can read a private run: the exception is said only where sign-in is on
+      S("research-priv-report", {
+        on: "Expect everyone who uses this workbench to be able to read the report. A private run of an idea is the exception.",
+        off: "Expect everyone who uses this workbench to be able to read the report.",
+        header: "Expect everyone who uses this workbench to be able to read the report.",
+        unknown: "Expect everyone who uses this workbench to be able to read the report.",
+      }, PRIVATE_RUN),
     ] },
   { where: "Podcasts",
     uses: S("podcasts-uses", "Scripts are written by a model on this server.", [
@@ -161,31 +167,3 @@ export function allSentences(): Sentence[] {
   return [...CARDS.map((c) => c.s), ...STANCE.flatMap((r) => [r.uses, ...(Array.isArray(r.priv) ? r.priv : [r.priv])]), WIRED.s, YOUR_DATA.s];
 }
 export const textOf = (s: Sentence, m: Mode): string => (typeof s.text === "string" ? s.text : s.text[m]);
-
-// Every place that sends text to the research service from this workbench's screens, and what happens to it (the rule the Research row states). A new
-// caller (a screen's call to a research route) fails the drift test until it is added here AND the Research row says what happens to its text.
-export const RESEARCH_SCREEN_CALLERS: { file: string; route: string; how: "checked" | "as-is" | "no text" }[] = [
-  { file: "screens/research-start/start-data.ts", route: "/workbench/research", how: "checked" },        // Start research: the request boundary forms the question; the preview shows it
-  { file: "screens/ideas/ideas-data.ts", route: "research-now", how: "checked" },                        // an idea: the research service forms the question from the idea (gated)
-  { file: "screens/document-editor/editor-data.ts", route: "/workbench/documents/research", how: "as-is" }, // selected text
-  { file: "screens/document-editor/coverage-data.ts", route: "/workbench/contract/gaps/research", how: "as-is" }, // the ticked gaps
-  { file: "screens/research/runs-data.ts", route: "/steer", how: "as-is" },                             // steer a run, a follow-up, "Use this: steer" in a chat
-  { file: "screens/research/runs-data.ts", route: "/workbench/contract/research/runs", how: "no text" }, // the base of the run routes below (reads, and the paths of the calls below)
-  { file: "screens/research/runs-data.ts", route: "/cancel", how: "no text" },
-  { file: "screens/research/runs-data.ts", route: "/archive", how: "no text" },
-  { file: "screens/research/runs-data.ts", route: "/unarchive", how: "no text" },
-  { file: "screens/research/runs-data.ts", route: "/document", how: "no text" },
-  { file: "screens/research-start/start-data.ts", route: "/workbench/research/preview", how: "no text" }, // forms the question to show; starts nothing
-];
-// Files that hold the research service's address (RESEARCH_URL): the code that can call it at all. Besides the workbench's own routes behind the screens above
-// these are Open WebUI's Deep Research tool, the agent organisation's grounding, the idea refinery and the daily digest / podcast. The Research row speaks of
-// what you send "from here"; the others are in the findings.
-export const RESEARCH_SERVER_CALLERS = [
-  "OB1/docker/workbench/src/contracts/repo/research_start.ts", "OB1/docker/workbench/src/contracts/routes/sessions.ts", "OB1/docker/workbench/src/documents/clients.ts",
-  "OB1/docker/workbench/src/documents/refinery.ts", "OB1/docker/workbench/src/ideas/review.ts", "OB1/docker/workbench/src/intake/pipeline.ts",
-  "OB1/docker/workbench/src/intake/research_fetch.ts", "OB1/docker/workbench/src/intake/routes.ts", "OB1/docker/workbench/src/sessions/client.ts",
-  "OB1/integrations/openbrain-idea-refinery/index.ts", "OB1/integrations/openbrain-idea-refinery/lab/refinery-gap.lab.ts",
-  "OB1/recipes/daily-digest/link-enrich.ts", "OB1/recipes/daily-digest/podcast-server.ts", "OB1/recipes/daily-digest/src/enrich/research-client.ts",
-  "agent-org/agent-bridge/app/config.py", "agent-org/agent-bridge/app/modules/grounding.py", "agent-org/agent-bridge/app/orchestrator.py",
-  "frontend/owui/tools/deep_research.py",
-];
