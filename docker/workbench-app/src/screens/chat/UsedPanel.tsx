@@ -26,7 +26,7 @@ import {
   type Action, type Guard, type Why,
 } from "./used-data";
 import {
-  ACTION_WORD, askOk, askQuestion, ASK_FAILED, ASK_LOADING, ASK_NONE, cameIn, cardFor, CHECKING_SOURCES, claimsEmpty, CLAIMS_CARD, COUNT_LINE, docName, DOC_SEARCH_CAP, docShown, EMPTY_CLAIMS, EMPTY_SOURCES, FLAG_WORD, flagLabel, FOOT, hintFor, IDEA_DOC_CARD,
+  ACTION_WORD, askOk, CERTAINTY, askQuestion, ASK_FAILED, ASK_LOADING, ASK_NONE, cameIn, cardFor, CHECKING_SOURCES, claimsEmpty, CLAIMS_CARD, COUNT_LINE, docName, DOC_SEARCH_CAP, docShown, EMPTY_CLAIMS, EMPTY_SOURCES, FLAG_WORD, flagLabel, FOOT, hintFor, IDEA_DOC_CARD,
   noteFor, progressLine, READING_CLAIMS, rowLine, STATES_CARD, tickLabel, type Last as SayLast, type Placed,
 } from "./used-say";
 import { claimRows, keepTicks, sharedSourceIds, sourceRows, type ClaimsRead, type StateOf, type UsedRow } from "./used-model";
@@ -171,10 +171,7 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
     for (const r of rows) {
       let x = res.rows.get(r.key);
       if (!x) continue;
-      if (x.state === "skipped" && prevUnknown.has(r.key)) { // not tried again: its earlier answer is still not known (Stop says nothing else about it; another cause is shown as well)
-        if (x.why === "stopped") x = { state: "failed", why: "maybe" };
-        else { unknown++; fails.set("maybe", [...(fails.get("maybe") ?? []), r.key]); }
-      }
+      if (prevUnknown.has(r.key) && x.state !== "done" && x.state !== "already" && x.why && CERTAINTY[x.why] === "not-sent") x = { state: "failed", why: "maybe" }; // nothing was answered about this row (Stop, a read that failed, a change of person ...): it is still not known
       nextPlaced.set(r.key, { action, state: x.state, why: x.why });
       if (x.state === "done") { done++; okKeys.add(r.key); } else if (x.state === "already") { already++; okKeys.add(r.key); }
       else if (x.why === "stopped") notStarted++;

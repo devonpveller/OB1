@@ -1,6 +1,6 @@
 {
   "_howto": "rwr-chat-used-panel mutants. Each one edits ONE file of src/ (find -> replace, find must occur exactly once), runs the named vitest cases and must make at least one of them go RED. node e2e/run-chat-used-mutants.mjs [id ...]  (from OB1/docker/workbench-app; restores every file, also on a crash). A mutant that hangs the run is not a pass: each run has a hard time limit.",
-  "tests": "test/chat-used.test.tsx test/chat-used-r2.test.tsx test/chat-used-r3.test.tsx test/chat-used-r4b.test.tsx test/chat-used-r5.test.tsx test/chat-used-r6.test.tsx test/chat-used-r7.test.tsx test/chat-used-r8.test.tsx test/chat-used-say.test.ts test/chat.test.tsx test/chat-css-scope.test.ts",
+  "tests": "test/chat-used.test.tsx test/chat-used-r2.test.tsx test/chat-used-r3.test.tsx test/chat-used-r4b.test.tsx test/chat-used-r5.test.tsx test/chat-used-r6.test.tsx test/chat-used-r7.test.tsx test/chat-used-r8.test.tsx test/chat-used-r9.test.tsx test/chat-used-say.test.ts test/chat.test.tsx test/chat-css-scope.test.ts",
   "mutants": [
     {
       "id": "M-epoch",
@@ -749,13 +749,6 @@
       "replace": "    // Stop is asked again"
     },
     {
-      "id": "S6-stop-clears-unknown",
-      "why": "Stop turns an unknown result into 'not started'",
-      "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "if (x.why === \"stopped\") x = { state: \"failed\", why: \"maybe\" };",
-      "replace": "void 0;"
-    },
-    {
       "id": "S6-row-hint",
       "why": "a row's own Flag it says it works on the ticked rows",
       "file": "src/screens/chat/used-say.ts",
@@ -831,6 +824,20 @@
       "file": "src/screens/chat/UsedPanel.tsx",
       "find": "docs.length >= DOC_SEARCH_CAP",
       "replace": "docs.length >= 1"
+    },
+    {
+      "id": "S7-unsettled-not-kept",
+      "why": "an answer-less outcome (Stop, a failed read, a change of person) settles an unknown row",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "x.why && CERTAINTY[x.why] === \"not-sent\") x =",
+      "replace": "x.why && false) x ="
+    },
+    {
+      "id": "S7-prev-any-action",
+      "why": "an unknown Save makes a later flag of the same row look unknown",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "lasts.filter((l) => l.action === action && l.why === \"maybe\")",
+      "replace": "lasts.filter((l) => l.why === \"maybe\")"
     }
   ]
 }

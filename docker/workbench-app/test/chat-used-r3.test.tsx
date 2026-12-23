@@ -138,7 +138,7 @@ describe("ONE function flags (the bar, the row and Retry), and it asks the serve
     const card = await screen.findByTestId("used-failure");
     who = "bob"; clearRequestLog();
     fireEvent.click(within(card).getByTestId("fc-retry"));
-    await waitFor(() => expect(screen.getAllByTestId("used-failure").map((c) => c.textContent).join(" ")).toMatch(/the person signed in changed/));
+    await waitFor(() => expect(screen.getAllByTestId("used-failure").map((c) => c.textContent).join(" ")).toMatch(/may or may not have been flagged/)); // nothing was answered: the row is still not known (the person changed, so nothing was read or sent)
     expect(requestLog().some((q) => /contract\/flags/.test(q.url))).toBe(false);
     expect(within(r).getByTestId("used-flag").textContent).toBe("Flag it");
     expect(tickOf(r).getAttribute("aria-checked")).toBe("true");
