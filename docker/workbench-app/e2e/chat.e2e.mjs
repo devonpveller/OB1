@@ -168,7 +168,8 @@ await pin("the panel at 1440", [
   ["[data-testid=used-hint]", { fontSize: "12px", color: "rgb(91, 102, 112)", lineHeight: "18px" }],
   [".used .lab", { fontSize: "11px", letterSpacing: "0.88px", textTransform: "uppercase", color: "rgb(91, 102, 112)", paddingTop: "2px", lineHeight: "16.5px" }],
   [".used .lab", { paddingTop: "10px" }, 1],
-  ["[data-testid=used-lists]", { rowGap: "2px", overflowY: "auto" }],
+  ["[data-testid=used-lists]", { rowGap: "2px" }],
+  ["[data-testid=used-scroll]", { overflowY: "auto" }],
   ["[data-testid=used-row]", { paddingTop: "6px", paddingBottom: "6px", paddingLeft: "0px", columnGap: "8px", borderBottomColor: "rgb(240, 238, 232)", borderBottomWidth: "1px" }],
   ["[data-testid=used-tick]", { w: 18, h: 18, borderTopWidth: "1px", borderTopColor: "rgb(91, 102, 112)", borderTopLeftRadius: "4px", backgroundColor: "rgb(255, 255, 255)", marginTop: "1px" }],
   [".used-main", { fontSize: "13px", color: "rgb(29, 35, 39)" }],
@@ -232,7 +233,7 @@ ok(await waitFor(`!!document.querySelector('[data-testid=used-failure]')`), "one
 const card = await ev(`document.querySelector('[data-testid=used-failure]').innerText`);
 ok(/What happened:/.test(card) && /Can you fix it\?/.test(card) && /What happens next:/.test(card) && /not saved for reading/.test(card), `the card says what happened, whether you can fix it and what happens next: ${JSON.stringify(card.slice(0, 160))}`);
 ok((await ev(`document.querySelectorAll('[data-testid=used-tick][aria-checked=true]').length`)) === 1 && (await stub("/__state")).saved === savedBefore + 2, "the two that went through are un-ticked; the failed one is still ticked");
-ok(await ev(`(()=>{const w=document.querySelector('[data-testid=used-failure]').getBoundingClientRect().width; return w===310 || w===295})()`), "the failure card fills the panel (310 px as on the canvas, 295 px when the panel scrolls and its scrollbar takes 15 px)");
+ok(await ev(`(()=>{const c=document.querySelector('[data-testid=used-failure]'); const r=document.querySelector('[data-testid=used-scroll]'); const bar=r.offsetWidth-r.clientWidth; return Math.round(c.getBoundingClientRect().width)===310-bar && (bar===0 || r.scrollHeight>r.clientHeight)})()`), "the failure card fills the panel: 310 px as on the canvas, and 15 px less only when the panel really scrolls and shows a scrollbar");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} the panel with a failure card`); }
 await scheme("light");
 const logN = (await stub("/__log")).length;
@@ -270,7 +271,7 @@ for (const [n, m, room, label] of sizeRooms) {
     ok(cnt[0] === n + m && cnt[1] === String(n) && cnt[2] === String(m), `${label} at ${w} px: the panel lists ${n} sources and ${m} claims (${JSON.stringify(cnt)})`);
     const bad = await ev(overflowExpr({ scroll: "any", edge: "right" }));
     ok(bad.length === 0, `${label} at ${w} px: nothing inside main overflows (long titles included)` + (bad.length ? " " + JSON.stringify(bad) : ""));
-    const geo = await ev(`(()=>{const p=document.querySelector('[data-testid=used]').getBoundingClientRect(), l=document.querySelector('[data-testid=used-lists]'), bar=document.querySelector('[data-testid=used-bar]').getBoundingClientRect(), c=document.querySelector('[data-testid=compose-text]').getBoundingClientRect(), head=document.querySelector('[data-testid=chat-head]').getBoundingClientRect(); return JSON.stringify({panelH:p.height, panelTop:p.top, listScrolls:l.scrollHeight>l.clientHeight+1, listOverflow:getComputedStyle(l).overflowY, barAbove:bar.bottom<=l.getBoundingClientRect().top+1, composeVisible:c.width>0&&c.height>0, panelBelowHead:p.top>=head.bottom-1, panelRight:p.right<=innerWidth+1})})()`).then(JSON.parse);
+    const geo = await ev(`(()=>{const p=document.querySelector('[data-testid=used]').getBoundingClientRect(), l=document.querySelector('[data-testid=used-scroll]'), bar=document.querySelector('[data-testid=used-bar]').getBoundingClientRect(), c=document.querySelector('[data-testid=compose-text]').getBoundingClientRect(), head=document.querySelector('[data-testid=chat-head]').getBoundingClientRect(); return JSON.stringify({panelH:p.height, panelTop:p.top, listScrolls:l.scrollHeight>l.clientHeight+1, listOverflow:getComputedStyle(l).overflowY, barAbove:bar.bottom<=l.getBoundingClientRect().top+1, composeVisible:c.width>0&&c.height>0, panelBelowHead:p.top>=head.bottom-1, panelRight:p.right<=innerWidth+1})})()`).then(JSON.parse);
     ok(geo.barAbove && geo.panelRight && geo.composeVisible && (n < 12 || (geo.listOverflow === "auto" && (n < 200 || geo.listScrolls))), `${label} at ${w} px: the bar stays above the lists, the lists scroll inside the panel, the reply box is there (${JSON.stringify(geo)})`);
     if (w === 400) {
       ok(geo.panelBelowHead && geo.panelH <= h * 0.75, `${label} at 400 px: the panel sits under the header and is at most 75% of the screen (${Math.round(geo.panelH)} of ${h})`);
@@ -296,17 +297,17 @@ await viewport(1440, 900);
   await ev(`document.querySelectorAll('[data-testid=used-tick]')[120].scrollIntoView({block:'center'}); document.querySelectorAll('[data-testid=used-tick]')[120].click()`);
   const key = await ev(`document.querySelector('[data-testid=used-tick][aria-checked=true]').closest('[data-testid=used-row]').getAttribute('data-key')`);
   await sleep(200);
-  const top0 = await ev(`document.querySelector('[data-testid=used-lists]').scrollTop`);
+  const top0 = await ev(`document.querySelector('[data-testid=used-scroll]').scrollTop`);
   await hook("plant-entry", { room, kind: "assistant", body: "B", context: [{ source_id: set.sources[5], chunk: 1, held: false, kind: "source", private: false }] });
   await typeAndSend("more");
   await waitFor(`document.querySelectorAll('[data-testid=msg]').length>=4`);
   await sleep(600);
-  ok((await ev(`document.querySelector('[data-testid=used-tick][aria-checked=true]')?.closest('[data-testid=used-row]').getAttribute('data-key')`)) === key && (await ev(`document.querySelector('[data-testid=used-lists]').scrollTop`)) === top0, "a new answer leaves the ticked row ticked (the same item) and does not move the list under the person's eye");
+  ok((await ev(`document.querySelector('[data-testid=used-tick][aria-checked=true]')?.closest('[data-testid=used-row]').getAttribute('data-key')`)) === key && (await ev(`document.querySelector('[data-testid=used-scroll]').scrollTop`)) === top0, "a new answer leaves the ticked row ticked (the same item) and does not move the list under the person's eye");
 }
 // ---- 4d. every combination of the document question, a failure card and a note, at both widths and at 600 px height: the lists keep a height, the footer stays inside the panel
-const measure = (label, w, h, want) => ev(`(()=>{const l=document.querySelector('[data-testid=used-lists]'); const f=document.querySelector('.used-foot'); f.scrollIntoView({block:'end'}); const fb=f.getBoundingClientRect(), pb=document.querySelector('[data-testid=used]').getBoundingClientRect(); return JSON.stringify({listH:Math.round(l.getBoundingClientRect().height), footInside: fb.bottom<=pb.bottom+1 && fb.top>=pb.top-1, q:!!document.querySelector('[data-testid=used-ask]'), card:!!document.querySelector('[data-testid=used-failure]'), note:!!document.querySelector('[data-testid=used-note]')})})()`).then(JSON.parse).then(async (g) => {
+const measure = (label, w, h, want) => ev(`(()=>{const r=document.querySelector('[data-testid=used-scroll]'); const f=document.querySelector('.used-foot'); const bar=document.querySelector('[data-testid=used-bar]'); const panel=document.querySelector('[data-testid=used]'); const bt0=bar.getBoundingClientRect().top; r.scrollTop=r.scrollHeight; const rb=r.getBoundingClientRect(), fb=f.getBoundingClientRect(), bb=bar.getBoundingClientRect(), pb=panel.getBoundingClientRect(); return JSON.stringify({regionH:Math.round(rb.height), scrolls:r.scrollHeight>r.clientHeight+1, footInside: fb.bottom<=rb.bottom+1 && fb.top>=rb.top-1, barStays: Math.abs(bb.top-bt0)<1 && bb.top>=pb.top && bb.bottom<=pb.bottom && bb.bottom<=rb.top+1 && bb.top>=0 && bb.bottom<=innerHeight, q:!!document.querySelector('[data-testid=used-ask]'), card:!!document.querySelector('[data-testid=used-failure]'), note:!!document.querySelector('[data-testid=used-note]')})})()`).then(JSON.parse).then(async (g) => {
   const bad = await ev(overflowExpr({ scroll: "any", edge: "right" }));
-  ok(g.listH >= 100 && g.footInside && g.q === want[0] && g.card === want[1] && g.note === want[2] && bad.length === 0, `${label} at ${w} x ${h}: lists ${g.listH} px, footer inside the panel, nothing overflows sideways (${JSON.stringify(g)})` + (bad.length ? " " + JSON.stringify(bad) : ""));
+  ok(g.regionH >= 100 && g.footInside && g.barStays && g.q === want[0] && g.card === want[1] && g.note === want[2] && bad.length === 0, `${label} at ${w} x ${h}: the part under the bar is ${g.regionH} px high, scrolled to its end the footer is inside it and the action bar has not moved or left the panel, nothing overflows sideways (${JSON.stringify(g)})` + (bad.length ? " " + JSON.stringify(bad) : ""));
 });
 let vi = 0;
 for (const [w, h] of [[1440, 900], [1440, 600], [400, 800], [400, 600]]) {

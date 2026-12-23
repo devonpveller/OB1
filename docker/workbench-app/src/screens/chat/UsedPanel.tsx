@@ -356,6 +356,7 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
           <div className="used-ask" role="group" aria-labelledby={uid + "-askq"} data-testid="used-ask">
             <span className="meta used-ask-q" id={uid + "-askq"}>Which document gets these references?{lockedDoc && chosen === lockedDoc.path ? " The locked one is chosen for you." : ""}</span>
             <input ref={askSearchEl} type="search" className="used-search" data-testid="used-ask-search" aria-label="Search your documents" placeholder="Search your documents" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="used-scroll" data-testid="used-scroll">
             <div role="radiogroup" aria-label="Which document" className="used-radios" data-testid="used-radios">
               {docs === null && <span className="meta" role="status">Looking for your documents...</span>}
               {docs === "failed" && <span className="err" role="alert">Your documents could not be read just now. Nothing was added.</span>}
@@ -418,3 +419,4 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
     </section>
   );
 }
+        </div>
