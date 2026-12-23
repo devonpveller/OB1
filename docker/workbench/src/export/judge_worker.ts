@@ -10,7 +10,7 @@
 import { judgeSecret } from "./credentials.ts";
 
 self.onmessage = async (e: MessageEvent) => {
-  const { op, text, bytes, secrets, left } = e.data as { op?: "offence" | "tree"; text: string; bytes?: Uint8Array; secrets: string[]; left: number | null };
+  const { op, text, path, secrets, left } = e.data as { op?: "offence" | "tree"; text: string; path?: string; secrets: string[]; left: number | null };
   const deadline = left === null ? Infinity : performance.now() + left;
   try {
     if (op === "offence") {
@@ -20,7 +20,7 @@ self.onmessage = async (e: MessageEvent) => {
     }
     if (op === "tree") { // rw-md-fence-linebreaks: the MD output as pandoc's own reader parsed it
       const { treeOffence } = await import("./pandoc_tree.ts");
-      self.postMessage({ offence: treeOffence(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))) });
+      self.postMessage({ offence: treeOffence(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Deno.readFileSync(path!)))) });
       return;
     }
     self.postMessage({ verdict: judgeSecret(text, secrets, deadline) });

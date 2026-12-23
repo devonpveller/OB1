@@ -37,14 +37,13 @@ export interface PandocRun {
   timeoutMs: number;
   stdin?: Uint8Array; // the bytes pandoc reads (default: none)
   signal?: AbortSignal; // aborted: pandoc is killed, as at the timeout (its result means nothing)
-  maxStdout?: number; // most bytes of standard output kept; past it pandoc is killed and `overflow` is set
+  maxFile?: number; // most bytes of a file it may write (prlimit); past it the system stops pandoc
 }
 export interface PandocResult {
   code: number;
   stdout: Uint8Array;
   stderr: string;
   timedOut: boolean;
-  overflow: boolean;
 }
 
 // Wall clock, a CPU-time limit on its process (prlimit, inherited by Typst), and on timeout pandoc and
@@ -56,7 +55,7 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
   const fonts = Deno.env.get("TYPST_FONT_PATHS");
   if (fonts) env.TYPST_FONT_PATHS = fonts;
   const child = new Deno.Command(PANDOC, { args, cwd: o.cwd, clearEnv: true, env, stdin: o.stdin ? "piped" : "null", stdout: "piped", stderr: "piped" }).spawn();
-  let timedOut = false, overflow = false, killed = false;
+  let timedOut = false, killed = false;
   const kill = () => {
     killed = true;
     for (const p of descendants(child.pid)) {
@@ -76,20 +75,13 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
   o.signal?.addEventListener("abort", kill, { once: true });
   if (o.signal?.aborted) kill();
   const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
-  const drain = async (s: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array> => {
+  const drain = async (s: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
     const r = s.getReader();
     readers.push(r);
     const parts: Uint8Array[] = [];
-    let n = 0;
     for (;;) {
       const { done, value } = await r.read();
       if (done) break;
-      n += value.byteLength;
-      if (n > max) {
-        overflow = true;
-        kill();
-        break;
-      }
       parts.push(value);
     }
     const out = new Uint8Array(parts.reduce((k, c) => k + c.byteLength, 0));
@@ -118,12 +110,12 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
   const cpu = String(Math.max(1, Math.ceil(o.timeoutMs / 1000)));
   const limit = async () => {
     try {
-      await new Deno.Command("prlimit", { args: ["--pid", String(child.pid), `--cpu=${cpu}:${cpu}`], stdin: "null", stdout: "null", stderr: "null" }).output();
+      await new Deno.Command("prlimit", { args: ["--pid", String(child.pid), `--cpu=${cpu}:${cpu}`, ...(o.maxFile ? [`--fsize=${o.maxFile}:${o.maxFile}`] : [])], stdin: "null", stdout: "null", stderr: "null" }).output();
     } catch { /* no prlimit outside the image: the wall clock still bounds the run */ }
   };
   try {
-    const [stdout, stderr, status] = await Promise.all([drain(child.stdout, o.maxStdout ?? Infinity), drain(child.stderr, Infinity), ended(), feed(), limit()]);
-    return { code: status.code, stdout, stderr: new TextDecoder().decode(stderr), timedOut, overflow };
+    const [stdout, stderr, status] = await Promise.all([drain(child.stdout), drain(child.stderr), ended(), feed(), limit()]);
+    return { code: status.code, stdout, stderr: new TextDecoder().decode(stderr), timedOut };
   } finally {
     clearTimeout(timer);
     o.signal?.removeEventListener("abort", kill);

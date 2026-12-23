@@ -17,7 +17,9 @@
 // Bounds: runPandoc's (one capability, -M2g, prlimit, killed with its children at the deadline), the tree's
 // size (MAX_TREE_BYTES), and the caller's time: what is left of the export's one verification budget. It
 // runs only inside a verification (verify.ts Budget.check with the slot held), so however many exports run,
-// at most READERS.length of these processes exist in the workbench.
+// at most READERS.length of these processes exist in the workbench. Each writes its answer (megabytes for a large
+// export) to a file that a worker of the pool reads: it never passes through the workbench's own thread, where
+// taking it in held up every other request (round 5, F-b2).
 import type { Session } from "./judge_pool.ts";
 import { PANDOC_RTS, runPandoc } from "./pandoc_run.ts";
 
@@ -33,6 +35,14 @@ export const readArgs = (reader: typeof READERS[number]) => [...PANDOC_RTS, "--s
 export type ReadBack = { offence: string } | { late: string } | null;
 
 export async function readBack(bytes: Uint8Array, msLeft: () => number, session: Session): Promise<ReadBack> {
+  const dir = await Deno.makeTempDir({ prefix: "ob-readback-" });
+  try {
+    return await readBackIn(dir, bytes, msLeft, session);
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+  }
+}
+async function readBackIn(dir: string, bytes: Uint8Array, msLeft: () => number, session: Session): Promise<ReadBack> {
   const stop = new AbortController();
   let first: { offence: string } | null = null;
   const one = async (reader: typeof READERS[number]): Promise<ReadBack> => {
@@ -40,16 +50,18 @@ export async function readBack(bytes: Uint8Array, msLeft: () => number, session:
     const late = { late: `reading the file back with pandoc (${reader}) did not finish` };
     if (ms <= 0) return late;
     const wrong = (why: string) => ({ offence: `a file pandoc's ${reader} reader could not be shown to read safely (${why})` });
+    const answer = `${dir}/${reader}.json`;
     let r;
     try {
-      r = await runPandoc(readArgs(reader), { timeoutMs: ms, stdin: bytes, maxStdout: MAX_TREE_BYTES, signal: stop.signal });
+      r = await runPandoc([...readArgs(reader), `--output=${answer}`], { timeoutMs: ms, stdin: bytes, maxFile: MAX_TREE_BYTES, signal: stop.signal });
     } catch (e) {
       console.error("[export] pandoc read-back could not start:", (e as Error)?.message ?? e);
       return wrong("pandoc did not start");
     }
     if (first) return first; // stopped: another reader has refused the export
     if (r.timedOut) return late;
-    if (r.overflow) return wrong("its parsed form is too large");
+    const size = await Deno.stat(answer).then((s) => s.size, () => 0);
+    if (size >= MAX_TREE_BYTES) return wrong("its parsed form is too large"); // stopped by its limit, or just there
     if (r.code !== 0) {
       // killed by its CPU-time limit (prlimit: the same number of seconds) is the time running out too
       if (msLeft() <= 0) return late;
@@ -57,7 +69,7 @@ export async function readBack(bytes: Uint8Array, msLeft: () => number, session:
       return wrong("pandoc failed");
     }
     try {
-      const o = await session.tree(r.stdout);
+      const o = await session.tree(answer, size);
       return o ? { offence: `${o}, as pandoc's ${reader} reader reads it` } : null;
     } catch (e) {
       console.error(`[export] pandoc read-back not understood (${reader}):`, (e as Error)?.message ?? e);

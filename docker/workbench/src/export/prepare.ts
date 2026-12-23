@@ -47,11 +47,12 @@ const strings = (v: unknown, out: string[] = []): string[] => {
   return out;
 };
 
-// A reference's fields as the markdown writer needs them (markdown.ts doubleBackslashes); a URL and a DOI are
-// targets, and a type is a name of citeproc's.
+// A reference's fields as the markdown writer needs them (markdown.ts doubleBackslashes). A URL and a DOI are printed
+// AND link targets: their backslash, which no address may hold, is written as an address writes it. A type is a name
+// of citeproc's.
 // deno-lint-ignore no-explicit-any
 const doubledFields = (v: unknown, key = ""): any =>
-  typeof v === "string" ? (["URL", "DOI", "type"].includes(key) ? v : doubleBackslashes(v))
+  typeof v === "string" ? (key === "type" ? v : key === "URL" || key === "DOI" ? v.replaceAll("\\", "%5C") : doubleBackslashes(v))
     : Array.isArray(v) ? v.map((x) => doubledFields(x, key))
     : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, doubledFields(x, k)]))
     : v;

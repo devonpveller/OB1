@@ -21,6 +21,7 @@
 //         stops the other readers; RB-19 backslashes in text
 //   RB-23, 24 what is changed in maths, form by form; RB-25 no lost character; RB-26 targets that begin with `[`
 //   RB-27, 28, 29 carets: escaped text stays text for pandoc's reader, nothing is fetched or embedded; a bare ftp address
+//   RB-30 a backslash in an alt text and in a reference's fields
 //   RB-20 the joiner after a brace, form by form; RB-21 large files are read back; RB-22 the allow-list's patterns
 //   RB-11 the budget: one for the export, spent by the read-back too; never two exports' readers at once
 //
@@ -521,7 +522,7 @@ Deno.test("RB-5: the walker - every rule, every place a node can hide, unknown k
 async function withShim<T>(body: string, f: (dir: string) => Promise<T>): Promise<T> {
   const dir = await Deno.makeTempDir({ prefix: "ob-rb-shim-" });
   const real = dec((await new Deno.Command("sh", { args: ["-c", "command -v pandoc"], stdout: "piped" }).output()).stdout).trim();
-  await Deno.writeTextFile(`${dir}/pandoc`, `#!/bin/sh\nREAL=${real}\nD=${dir}\ncase "$*" in *--to=json*)\n${body}\n;; esac\nexec $REAL "$@"\n`);
+  await Deno.writeTextFile(`${dir}/pandoc`, `#!/bin/sh\nREAL=${real}\nD=${dir}\nfor a; do case "$a" in --output=*) OUT="\${a#--output=}";; esac; done\ncase "$*" in *--to=json*)\n${body}\n;; esac\nexec $REAL "$@"\n`);
   await Deno.chmod(`${dir}/pandoc`, 0o755);
   const path = Deno.env.get("PATH") ?? "";
   Deno.env.set("PATH", `${dir}:${path}`);
@@ -546,17 +547,17 @@ const EMPTY = '{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}';
 Deno.test("RB-6: a read-back that fails, dies, answers rubbish, floods or never ends refuses the export; nothing is left running", async () => {
   const FAIL: [string, string, string, RegExp][] = [
     ["exit 1", "exit 1", "output-verification", /could not be shown to read safely \(pandoc failed\)/],
-    ["a clean answer, then exit 1", `cat >/dev/null; echo '${EMPTY}'; exit 1`, "output-verification", /pandoc failed/],
+    ["a clean answer, then exit 1", `cat >/dev/null; echo '${EMPTY}' > $OUT; exit 1`, "output-verification", /pandoc failed/],
     ["killed", "kill -9 $$", "output-verification", /pandoc failed/],
     ["no answer", "cat >/dev/null; exit 0", "output-verification", /its answer was not understood/],
-    ["not JSON", "cat >/dev/null; echo hello; exit 0", "output-verification", /its answer was not understood/],
-    ["cut short", `cat >/dev/null; printf '%s' '${EMPTY.slice(0, -2)}'; exit 0`, "output-verification", /its answer was not understood/],
-    ["another version", `cat >/dev/null; echo '${EMPTY.replace("23", "24")}'; exit 0`, "output-verification", /its answer was not understood/],
+    ["not JSON", "cat >/dev/null; echo hello > $OUT; exit 0", "output-verification", /its answer was not understood/],
+    ["cut short", `cat >/dev/null; printf '%s' '${EMPTY.slice(0, -2)}' > $OUT; exit 0`, "output-verification", /its answer was not understood/],
+    ["another version", `cat >/dev/null; echo '${EMPTY.replace("23", "24")}' > $OUT; exit 0`, "output-verification", /its answer was not understood/],
     ["only one reader fails", 'case "$*" in *commonmark_x*) exit 1;; esac', "output-verification", /commonmark_x reader could not be shown/],
     ["never ends", "exec sleep 600", "verification-budget", /could not be checked within the verification budget \(reading the file back with pandoc \(markdown\) did not finish; the budget is 1\.5 s per export\)/],
     ["only one reader never ends", 'case "$*" in *commonmark_x*) exec sleep 600;; esac', "verification-budget", /commonmark_x\) did not finish/],
     ["a child that holds the pipe past the end", "sleep 40 & wait", "verification-budget", /did not finish/],
-    ["a flood", "exec yes", "output-verification", /its parsed form is too large/],
+    ["a flood", "exec yes > $OUT", "output-verification", /its parsed form is too large/],
   ];
   for (const [n, body, code, re] of FAIL) {
     await withShim(body, async () => {
@@ -1311,6 +1312,33 @@ Deno.test("RB-29: carets as the live code has them: a superscript stays one, two
   assertEquals(link("ftp://f.example/a", "ftp://f.example/a"), null);
   for (const [t, u] of [["here", "ftp://f.example/a"], ["ftp://g.example", "ftp://f.example"], ["ftps://f.example", "ftps://f.example"], ["file:///etc/x", "file:///etc/x"], ["javascript:x", "javascript:x"], ["ssh://h", "ssh://h"], ["ftp:javascript:x", "ftp:javascript:x"], ["tel:1", "tel:1"]]) assertMatch(String(link(t, u)), /^a link to/, `${t} ${u}`);
   assertMatch(String(link("ftp://f.example/a.png", "ftp://f.example/a.png", "Image")), /^an image from/);
+});
+
+Deno.test("RB-30: a backslash in an image's alt text and in a reference's title, URL and DOI: exported, and every reader shows what was written", async () => {
+  const seen = async (md: string, refs: RenderInput["refs"] = []) => {
+    const o = await render(input(md + "\n", { refs, format: fmt("md") }));
+    return await Promise.all(READERS.map(async (r) => {
+      const p = new Deno.Command("pandoc", { args: readArgs(r), stdin: "piped", stdout: "piped" }).spawn();
+      const w = p.stdin.getWriter();
+      await w.write(o.bytes);
+      await w.close();
+      const json = dec((await p.output()).stdout);
+      return { r, text: readIn(json).text.replace(/[\u201c\u201d]/g, '"'), links: [...json.matchAll(/\["(https?:[^"]*)",""\]/g)].map((m) => m[1]) };
+    }));
+  };
+  for (const [alt, want] of [["a\\\\b C:\\dir", "a\\b C:\\dir"], ["x\\\\.y", "x\\.y"], ["x\\\\\\*y", "x\\*y"], ["\\\\d", "\\d"]]) {
+    for (const s of await seen(`q ![${alt}](p.png) q`)) assertEquals(s.text, `q ${want} q`, `${s.r}: the alt text ${alt}`); // (in a line: alone, it has a caption, too)
+  }
+  for (const [url, want] of [["https://a.example/x\\y", "https://a.example/x%5Cy"], ["https://a.example/x\\.y", "https://a.example/x%5C.y"], ["https://a.example/a_b", "https://a.example/a_b"]]) {
+    const refs = fixtureRefs(1);
+    refs[0].csl = { ...refs[0].csl, type: "webpage", title: "T \\d \\. e", URL: url };
+    delete refs[0].csl.DOI;
+    for (const s of await seen(`Text [[source/${fixtureId(1)}|s]].`, refs)) {
+      assert(s.text.includes("T \\d \\. e"), `${s.r}: the title: ${s.text}`);
+      assert(s.text.includes(want), `${s.r}: ${want}: ${s.text}`);
+      assertEquals(s.links, [want], s.r);
+    }
+  }
 });
 
 Deno.test("RB-13: a lone CR in the note is a line break, in text and in code, as its parser reads it (pandoc would delete it and join the lines)", () => {
