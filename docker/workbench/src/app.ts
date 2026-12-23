@@ -86,12 +86,9 @@ import { refetchClient, researchClient } from "./documents/clients.ts";
 import { createContractApp, openApiDocument } from "./contracts/app.ts";
 import { contractDeps } from "./contracts/wiring.ts";
 import { createDocument, DocError, readDocument } from "./documents/repo.ts";
-import * as refinery from "./documents/refinery.ts";
+import { gapQueue } from "./documents/gap_queue.ts";
+import type { RefineryDeps } from "./documents/refinery.ts";
 import { textCheckRouter } from "./textcheck/routes.ts";
-import type { Reviewed } from "./textcheck/rule.ts";
-import { StartRefused, StartUnknown } from "./textcheck/start.ts";
-import { Conflict, NotFound } from "./contracts/repo/lifecycle.ts";
-import { ResearchUnavailable } from "./contracts/repo/gaps.ts";
 import type { Identity } from "./middleware/identity.ts";
 import { ownDocumentsReader } from "./data_export/documents.ts";
 import { privateViewsMode } from "./identity/private_view.ts";
@@ -138,20 +135,7 @@ const cdeps = {
       throw e;
     }
   },
-  // rwr-doc-gaps-api: "research these" queues ONE gap-kind run through the existing research path (the refinery module's
-  // queueResearch: the workspace caller key, the local model, the prompt kept owner-scoped in research_prompts). Whatever
-  // goes wrong is answered without the service's own words.
-  queueGapResearch: async (path: string, query: Reviewed, who: Identity) => {
-    try {
-      const r = await refinery.queueResearch(docDeps, path, { query, kind: "gap" }, who);
-      return { job_id: r.job_id };
-    } catch (e) {
-      if (e instanceof DocError && e.status === 404) throw new NotFound("no such document");
-      if (e instanceof DocError && e.status === 409) throw new Conflict(e.message); // not listed yet: save the document first
-      if (e instanceof StartUnknown || e instanceof StartRefused) throw e;
-      throw new ResearchUnavailable("the research run could not be queued");
-    }
-  },
+  queueGapResearch: gapQueue((): RefineryDeps => docDeps), // rwr-doc-gaps-api
 };
 // rwr-cleanup-scan: what the nightly scan (main.ts) and "Scan again" run with: the gate client, the workbench's own embedding key, the D15 scorer
 export const scanDeps = { db: cdeps.db, registry: cdeps.registry, gateFetch: cdeps.gateFetch, privateEmbed: cdeps.privateEmbed ?? null, scorer: cdeps.scorer, limits: cdeps.scanLimits };

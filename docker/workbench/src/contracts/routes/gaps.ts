@@ -12,14 +12,14 @@ import { parseLimit as lim } from "../logic/scope.ts";
 import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
 import { reviewOf, RuleRefused } from "../../textcheck/rule.ts";
-import { StartRefused, StartUnknown } from "../../textcheck/start.ts";
+import { isStartAnswer, NOT_STARTED } from "../../textcheck/start.ts";
 import { REGISTRY, requireRegistered } from "../registry.ts";
 
 const T = ["gaps (documents)"];
 const P = `${PREFIX}/gaps`;
 const NO_SUCH = { error: gp.NO_SUCH_GAP };
 const unavailable = { content: { "application/json": { schema: ErrorBody } }, description: "the research service is not configured or could not queue the run" };
-const startAnswer = { content: { "application/json": { schema: ErrorBody } }, description: "start_unknown: no clear answer, the run may have started (once: the same request again makes no second run); start_refused: nothing started" };
+const startAnswer = { content: { "application/json": { schema: ErrorBody } }, description: "start_unknown: no clear answer, the run may have started (once: the same request again makes no second run); start_refused: nothing started; start_not_noted: it started, but the gaps do not show it (once: the same request again repairs that)" };
 const Deleted = z.object({ id: z.string(), deleted: z.boolean() }).openapi("GapDeleted");
 
 // a write whose JSON body is missing or does not parse is the caller's error: 400 before the validator
@@ -43,7 +43,7 @@ export function registerGaps(app: ContractApp, deps: ContractDeps, minSim = gp.p
   app.use(P, jsonBody);
   app.use(`${P}/*`, jsonBody);
   const unavail = (c: Context, e: unknown) =>
-    e instanceof gp.ResearchUnavailable ? c.json({ error: "the research service is not available for the workbench" }, 503) : fail(c, e);
+    e instanceof gp.ResearchUnavailable ? c.json({ error: "the research service is not available for the workbench", ...NOT_STARTED }, 503) : fail(c, e);
   // the settle (a finished run covers a gap or hands it back) happens as the caller reads their own list or gap
   const settle = async (who: Awaited<ReturnType<typeof identityOf>>) => {
     try {
@@ -109,7 +109,7 @@ export function registerGaps(app: ContractApp, deps: ContractDeps, minSim = gp.p
       const b = c.req.valid("json");
       return send(c, GapResearchStarted, await gp.researchGaps(deps.db, deps.queueGapResearch, who, b.ids, reviewOf(b.review), b.texts), 202);
     } catch (e) {
-      if (e instanceof RuleRefused || e instanceof StartUnknown || e instanceof StartRefused) return c.json(e.body, e.status);
+      if (e instanceof RuleRefused || isStartAnswer(e)) return c.json(e.body, e.status);
       if (e instanceof gp.ResearchUnavailable) return unavail(c, e);
       return fail(c, e);
     }

@@ -2,7 +2,7 @@
 // empty-trash, the start-up reconcile and the server.
 import { app, docDeps, scanDeps, seam, uploadCfg, uploads } from "./app.ts";
 import { config } from "./config.ts";
-import { warm } from "./textcheck/rule.ts";
+import { ready } from "./textcheck/rule.ts";
 import { emptyDocumentsTrash, reconcileOnStart } from "./routes/documents.ts";
 import { ensureVaultRepo } from "./util/vault.ts";
 import { emptyTrash } from "./repositories/notes.ts";
@@ -15,7 +15,7 @@ import { startExpirySweeper } from "./data_export/jobs.ts";
 import { DEFAULT_IDENTITY_LOG, privateViewConfig, privateViewsMode } from "./identity/private_view.ts";
 
 // rw-research-text-check: the first look at a text builds the word list; done here, not in a person's request
-warm();
+await ready();
 
 // Make sure we can commit notes / the Changes log into the vault (best-effort).
 await ensureVaultRepo();

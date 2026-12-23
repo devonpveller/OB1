@@ -832,6 +832,7 @@ export type GapResearch = {
 export type GapResearchStarted = {
   job_id: string;
   gaps: Array<Gap>;
+  repeated?: string;
 };
 
 export type GapUpdate = {
@@ -2446,7 +2447,6 @@ export type ResearchStarted = {
 
 export type ReviewMark = {
   state?: string;
-  ref?: string;
 };
 
 export type RollupWeight = {
@@ -2760,6 +2760,7 @@ export type SteerResult = {
     steer_kind: string;
   };
   card: SessionCard;
+  repeated?: string;
 };
 
 export type Suggestion = {

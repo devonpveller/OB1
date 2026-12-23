@@ -5838,6 +5838,11 @@
           },
           "card": {
             "$ref": "#/components/schemas/SessionCard"
+          },
+          "repeated": {
+            "type": "string",
+            "example": "running",
+            "description": "running or done: nothing new was started: this same research is running, or ended after a start less than 15 minutes ago"
           }
         },
         "required": [
@@ -5903,11 +5908,6 @@
             "type": "string",
             "example": "checked",
             "description": "checked (the check found nothing), shown (the person confirmed exactly these words) or, for a steer only, typed"
-          },
-          "ref": {
-            "type": "string",
-            "example": "99999999-9999-4999-8999-999999999999",
-            "description": "a uuid the page makes for this one start; the same start sent twice makes one run"
           }
         }
       },
@@ -8136,6 +8136,11 @@
             "items": {
               "$ref": "#/components/schemas/Gap"
             }
+          },
+          "repeated": {
+            "type": "string",
+            "example": "running",
+            "description": "running or done: nothing new was started: this same research is running, or ended after a start less than 15 minutes ago"
           }
         },
         "required": [
@@ -20529,8 +20534,7 @@
                 "step_id": "s1",
                 "text": "narrow to erasure",
                 "review": {
-                  "state": "typed",
-                  "ref": "99999999-9999-4999-8999-999999999999"
+                  "state": "typed"
                 }
               },
               "schema": {
@@ -24153,8 +24157,7 @@
                   "9a900000-0000-4000-8000-000000000001"
                 ],
                 "review": {
-                  "state": "checked",
-                  "ref": "9a900000-0000-4000-8000-0000000000a1"
+                  "state": "checked"
                 }
               },
               "schema": {
@@ -24241,7 +24244,7 @@
             }
           },
           "502": {
-            "description": "start_unknown: no clear answer, the run may have started (once: the same request again makes no second run); start_refused: nothing started",
+            "description": "start_unknown: no clear answer, the run may have started (once: the same request again makes no second run); start_refused: nothing started; start_not_noted: it started, but the gaps do not show it (once: the same request again repairs that)",
             "content": {
               "application/json": {
                 "schema": {

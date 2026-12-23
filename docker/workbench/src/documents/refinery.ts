@@ -34,6 +34,7 @@ import { writeReopened } from "./trail.ts";
 import { HOLDER_KIND } from "./paths.ts";
 import { gateErrorBody, isGateError } from "../fetch-gate/client.ts";
 import { Reviewed } from "../textcheck/rule.ts";
+import { type Accepted, NOT_STARTED, StartNotNoted, twice } from "../textcheck/start.ts";
 
 export interface RefineryDeps {
   db: Db;
@@ -43,7 +44,7 @@ export interface RefineryDeps {
   // a link's new contents (replace on a held source with a URL), through the search gate only; null = none
   refetch: ((url: string) => Promise<{ title: string; content: string }>) | null;
   // the research service, with the workspace's own caller key (origin `workspace`, D17 item 1)
-  research: ((body: Record<string, unknown>) => Promise<{ job_id: string }>) | null;
+  research: ((body: Record<string, unknown>) => Promise<Accepted>) | null;
 }
 
 async function tetheredRefinery(db: Db, rel: string) {
@@ -320,7 +321,7 @@ export async function queueResearch(
   deps: RefineryDeps, path: string, input: { query: Reviewed; kind: "research" | "gap" }, who: Identity,
 ) {
   if (!(input.query instanceof Reviewed)) throw new Error("research is queued from reviewed text only");
-  if (!deps.research) throw new DocError("the research service is not configured for the workspace (RESEARCH_URL, RESEARCH_WORKSPACE_KEY)", 503);
+  if (!deps.research) throw new DocError("the research service is not configured for the workspace (RESEARCH_URL, RESEARCH_WORKSPACE_KEY)", 503, NOT_STARTED);
   const rel = await ownedPath(deps.db, path, who);
   const { refinery } = await tetheredRefinery(deps.db, rel);
   const joined = refinery && !refinery.archived_at ? refinery.id : null;
@@ -333,16 +334,23 @@ export async function queueResearch(
     ...(input.kind === "gap" ? { gap_research: "preliminary" } : {}),
   };
   const r = await deps.research(body);
+  // From here on it HAS started, so a failure below is never answered as if it had not (start.ts StartNotNoted). Both writes are
+  // the same when done again, and a repeated request brings the same job here, so pressing again repairs it.
+  try {
   // the text the user typed is theirs: kept owner-scoped; the contract shows it to its owner only
-  await deps.db.query(
-    `INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $3, $4) ON CONFLICT (job_id) DO NOTHING`,
-    [r.job_id, who.sub, who.actor, input.query.text],
-  );
-  if (joined) {
-    // the session joins the refinery (session -> refinery -> document); it stays an ordinary session
-    await deps.db.query(`UPDATE public.research_jobs SET refinery_id = $2 WHERE id = $1 AND refinery_id IS NULL`, [r.job_id, joined]);
+    await twice(() => deps.db.query(
+      `INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $3, $4) ON CONFLICT (job_id) DO NOTHING`,
+      [r.job_id, who.sub, who.actor, input.query.text],
+    ));
+    if (joined) {
+      // the session joins the refinery (session -> refinery -> document); it stays an ordinary session
+      await twice(() => deps.db.query(`UPDATE public.research_jobs SET refinery_id = $2 WHERE id = $1 AND refinery_id IS NULL`, [r.job_id, joined]));
+    }
+  } catch (e) {
+    console.error(`[documents.research] a job was accepted and a write after it failed (${(e as Error)?.name ?? "error"})`);
+    throw new StartNotNoted(r.once === true);
   }
-  return { job_id: r.job_id, refinery_id: joined, kind: input.kind };
+  return { job_id: r.job_id, refinery_id: joined, kind: input.kind, ...(r.repeated ? { repeated: r.repeated } : {}), ...(r.once ? { once: r.once } : {}) };
 }
 
 // ── which documents link a source (the reference panel's "see all citations of this source") ─

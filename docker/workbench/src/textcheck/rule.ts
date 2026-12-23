@@ -3,10 +3,12 @@
 //   checked  the check found nothing. Not taken on trust: the server looks again and refuses what it finds
 //   shown    the person read exactly these words in the window and started: they go as they are, and nothing else does
 //   typed    a steer the person typed by hand (that door alone; it has a quiet line, no check)
-// Anything else is refused and starts nothing. `ref` is the page's id for this one start: with the person and the words it
-// makes the reference the research service knows a repeated request by, so a lost answer never starts the same research twice.
+// Anything else is refused and starts nothing. Every Reviewed carries a reference made here from WHAT is started: the person, the
+// door with its document or run, and the words as they go out (`sameWords`). It holds nothing of how the person got there, so the
+// same research asked for again - after a lost answer, a refusal, a reload, from a second tab - has the same reference, and the
+// research service (start-ref.ts there) answers with the run it already has.
 // Nothing here logs, stores or answers a word of the text.
-import { find, type Kind, type Part, TooSlow } from "./find.ts";
+import { find, heat, type Kind, type Part, TooSlow } from "./find.ts";
 import { COVERED } from "./contract.ts";
 import { words } from "./words.ts";
 
@@ -19,8 +21,11 @@ export const MAX_TEXT = 10_000;
 export const MAX_TEXTS = 50;      // the ticked gaps of one run
 /** The words a person may confirm for Research this: longer than the cut, as a neutral word can be longer than the detail. */
 export const MAX_SHOWN = 2000;
-/** One text holds the thread for a few milliseconds (textcheck_test.ts, "speed"); past this it counts as "could not be checked". */
-export const BUDGET_MS = 150;
+/** Looking at one text takes a few milliseconds, some 50 at worst (textcheck_test.ts, "speed"). This limit is for a real fault only:
+ *  a pattern that runs away, a host that stands still. Building the patterns is NOT in it (`ready`). */
+export const BUDGET_MS = 2000;
+/** All the looks of one request together: below what the page waits (CHECK_MS there). */
+export const TOTAL_MS = 5000;
 
 export type RuleCode = "text_not_reviewed" | "text_needs_look" | "text_not_checked" | "text_refused";
 export class RuleRefused extends Error {
@@ -36,25 +41,36 @@ export type Checked = { ok: true; items: Found[][] } | { ok: false };
 
 const breathe = () => new Promise<void>((r) => setTimeout(r, 0));
 
+/** Building the patterns takes about a second. main.ts has it done at the start; it is asked for again before every look, because an
+ *  engine may forget them, and it is never counted as a slow text. It lets others in every 50 ms; when all is built it takes well
+ *  under a millisecond. */
+export async function ready(): Promise<void> {
+  words();
+  let since = performance.now();
+  for (const _ of heat()) if (performance.now() - since > 50) { await breathe(); since = performance.now(); }
+}
+
 /** Every text's private details. One name is looked for in all of them (the ticked gaps are one question). `cut`: the text
  *  goes out only up to there, so it is read whole AND as it would go, and only what touches the part that goes counts.
  *  Too long, too many, too slow or an error = { ok: false }, never an empty list. */
 export async function check(texts: readonly string[], o: { ownName?: string; cut?: number; now?: () => number } = {}): Promise<Checked> {
   if (!texts.length || texts.length > MAX_TEXTS || texts.some((t) => typeof t !== "string" || t.length > MAX_TEXT)) return { ok: false };
-  warm();
   const now = o.now ?? (() => performance.now());
-  const look = (t: string, also: readonly string[], found: string[]) => {
-    const until = now() + BUDGET_MS;
-    return find(t, { ownName: o.ownName, also, found, late: () => now() > until });
+  let used = 0;
+  const look = async (t: string, also: readonly string[], found: string[]) => {
+    await breathe();
+    await ready();
+    const from = now(), until = from + Math.min(BUDGET_MS, TOTAL_MS - used);
+    const parts = find(t, { ownName: o.ownName, also, found, late: () => now() > until });
+    used += now() - from;
+    return parts;
   };
   try {
     const one = async (t: string, also: readonly string[], found: string[]): Promise<Part[]> => {
-      await breathe();
-      const whole = look(t, also, found);
+      const whole = await look(t, also, found);
       if (o.cut === undefined || t.length <= o.cut) return whole;
       const parts = whole.filter((p) => p.start < o.cut!);
-      await breathe();
-      for (const p of look(cutText(t, o.cut), also, found)) if (!parts.some((q) => p.start < q.end && p.end > q.start)) parts.push(p);
+      for (const p of await look(cutText(t, o.cut), also, found)) if (!parts.some((q) => p.start < q.end && p.end > q.start)) parts.push(p);
       return parts.sort((a, b) => a.start - b.start);
     };
     const names: string[] = [];
@@ -80,16 +96,19 @@ export function cutText(t: string, cap = RESEARCH_CAP): string {
   return t.slice(0, c >= 0xd800 && c <= 0xdbff ? cap - 1 : cap);
 }
 
+/** One way to write a text everywhere: line ends as \n, nothing around it. The page does the same (edit.ts sameWords) before it asks,
+ *  so a text sent as it was selected and the same text confirmed in the window are one text. */
+export const sameWords = (t: string): string => t.replace(/\r\n?/g, "\n").trim();
+
 export type State = "checked" | "shown" | "typed";
-export interface Review { state: State; ref: string }
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export interface Review { state: State }
 
 /** The request's word on its text, or the refusal. `typed` is taken only where the caller says so. */
 export function reviewOf(v: unknown, o: { typed?: boolean } = {}): Review {
   const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const ok = r.state === "checked" || r.state === "shown" || (r.state === "typed" && o.typed === true);
-  if (!ok || typeof r.ref !== "string" || !UUID.test(r.ref)) throw new RuleRefused(409, "text_not_reviewed", NOT_REVIEWED);
-  return { state: r.state as State, ref: r.ref.toLowerCase() };
+  if (!ok) throw new RuleRefused(409, "text_not_reviewed", NOT_REVIEWED);
+  return { state: r.state as State };
 }
 
 /** Text that may leave: made by the functions below and nowhere else (the constructor asks for this module's own mark). */
@@ -101,23 +120,23 @@ export class Reviewed {
 }
 
 const hex = async (s: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
-async function reviewed(who: { sub: string }, review: Review, target: string, text: string): Promise<Reviewed> {
-  // the person is part of it (nobody can name another person's start) and so are the words (other words = other research)
-  return new Reviewed(MADE_HERE, text, (await hex(JSON.stringify(["start", who.sub, target, review.ref, text]))).slice(0, 48));
+/** `target`: the door and what it was pressed on ("document:<path>", "gaps:<path>", "steer:<run>"). */
+async function reviewed(who: { sub: string }, target: string, text: string): Promise<Reviewed> {
+  return new Reviewed(MADE_HERE, text, (await hex(JSON.stringify(["start", who.sub, target, text]))).slice(0, 48));
 }
 
 type Who = { sub: string; name?: string };
 
 /** One text (Research this, a steer). `cut`: the door sends only the first RESEARCH_CAP characters. */
 export async function reviewText(who: Who, review: Review, target: string, raw: string, o: { cut?: boolean } = {}): Promise<Reviewed> {
-  const text = raw.trim();
+  const text = sameWords(raw);
   if (!text) throw new RuleRefused(400, "text_refused", "Nothing was started. The text is empty.");
   if (review.state !== "checked") {
     if (o.cut && text.length > MAX_SHOWN) throw new RuleRefused(400, "text_refused", `Nothing was started. The text is longer than ${MAX_SHOWN} characters.`);
-    return await reviewed(who, review, target, text);
+    return await reviewed(who, target, text);
   }
   await looksClean(await check([text], { ownName: who.name, cut: o.cut ? RESEARCH_CAP : undefined }));
-  return await reviewed(who, review, target, o.cut ? cutText(text).trim() : text);
+  return await reviewed(who, target, o.cut ? cutText(text).trim() : text);
 }
 
 /** Throws unless the check ran and found nothing. */
@@ -127,7 +146,7 @@ export function looksClean(c: Checked): void {
 }
 
 /** The ticked gaps' one question, from words that were checked or confirmed one by one (contracts/repo/gaps.ts). */
-export const reviewQuestion = (who: Who, review: Review, target: string, question: string) => reviewed(who, review, target, question);
+export const reviewQuestion = (who: Who, target: string, question: string) => reviewed(who, target, question);
 
 /** The confirmed words of every ticked gap, exactly those, or the refusal. */
 export function shownTexts(ids: readonly string[], v: unknown, max: number): Map<string, string> {
@@ -135,18 +154,9 @@ export function shownTexts(ids: readonly string[], v: unknown, max: number): Map
   for (const x of Array.isArray(v) ? v : []) {
     const id = String((x as Record<string, unknown>)?.id ?? "").toLowerCase(), t = (x as Record<string, unknown>)?.text;
     if (typeof t !== "string" || !t.trim() || Array.from(t).length > max || out.has(id) || !ids.includes(id)) { out.clear(); break; }
-    out.set(id, t.trim());
+    out.set(id, sameWords(t));
   }
   if (out.size !== ids.length) throw new RuleRefused(400, "text_refused", "Nothing was started. Every ticked gap needs its confirmed text.");
   return out;
 }
 
-let warmed = false;
-/** The first look builds the word list and the patterns (some 0.3 s). main.ts calls this at start-up, so no person's request
- *  pays for it, and check() makes sure of it, so a cold start never counts as "too slow". */
-export function warm(): void {
-  if (warmed) return;
-  warmed = true;
-  words();
-  for (let i = 0; i < 3; i++) find("My neighbour Anna Example at 14 Elm Street, Springfield, IL 62704 (anna@example.com, +44 7700 900123), born on 3 May 1987, IBAN DE89 3704 0044 0532 0130 00, https://example.com/a?b=1");
-}

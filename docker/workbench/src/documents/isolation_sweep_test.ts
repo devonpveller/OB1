@@ -179,7 +179,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   const st = await wb("GET", `/workbench/documents/state?path=${encodeURIComponent(bPath)}`, undefined, B);
   const bRefinery: string = st.json.refinery?.id;
   assert(bRefinery, `B's refinery: ${st.text}`);
-  const research = await wb("POST", "/workbench/documents/research", { path: bPath, query: M.prompt, kind: "research", review: { state: "shown", ref: crypto.randomUUID() } }, B);
+  const research = await wb("POST", "/workbench/documents/research", { path: bPath, query: M.prompt, kind: "research", review: { state: "shown" } }, B);
   assertEquals(research.status, 202, research.text);
   const bJob: string = research.json.job_id;
   // rw-p4b-sessions: B steers B's own session from its card (a steering stage planted as the harness
@@ -191,7 +191,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     if (root) {
       await sql(`INSERT INTO public.research_job_events (job_id, root_job_id, step_id, type, kind, payload)
                  VALUES ($1, $2, 'sweepstep', 'stage', 'steering', '{"phase":"plan"}')`, [bJob, root]).catch(() => {});
-      const st = await wb("POST", `/workbench/contract/sessions/${bJob}/steer`, { step_id: "sweepstep", text: M.steer, review: { state: "typed", ref: crypto.randomUUID() } }, B);
+      const st = await wb("POST", `/workbench/contract/sessions/${bJob}/steer`, { step_id: "sweepstep", text: M.steer, review: { state: "typed" } }, B);
       steerPlanted = st.status === 201;
       console.log(`sweep: B steered B's session from its card: ${steerPlanted ? "201" : `skipped (${st.status})`}`);
     }
@@ -298,7 +298,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     if (svcJob) {
       await sql(`INSERT INTO public.research_job_events (job_id, root_job_id, step_id, type, kind, payload) VALUES ($1, $1, 'sweepsvc', 'stage', 'steering', '{"phase":"plan"}')`, [svcJob]);
       const words = `AdminSteerSecret${rnd()}`;
-      const as = await call(BASE, "POST", `/workbench/contract/sessions/${svcJob}/steer`, { step_id: "sweepsvc", text: words, review: { state: "typed", ref: crypto.randomUUID() } }, await signIn(ADMIN_LOGIN));
+      const as = await call(BASE, "POST", `/workbench/contract/sessions/${svcJob}/steer`, { step_id: "sweepsvc", text: words, review: { state: "typed" } }, await signIn(ADMIN_LOGIN));
       if (as.status === 201) adminSteer = words;
       console.log(`sweep: an admin steered a service's session: ${as.status === 201 ? "201" : `skipped (${as.status})`}`);
     }

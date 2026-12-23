@@ -4,7 +4,7 @@
 // unknown field is refused (strict schemas).
 import { z } from "../deps.ts";
 import { REGISTRY, registryValue } from "../registry.ts";
-import { Iso, ReviewMark, uuid } from "./common.ts";
+import { Iso, Repeated, ReviewMark, uuid } from "./common.ts";
 
 const GAP = "9a900000-0000-4000-8000-000000000001";
 const JOB = "9a900000-0000-4000-8000-0000000000a1";
@@ -60,6 +60,7 @@ export const GapResearch = z.object({
 export const GapResearchStarted = z.object({
   job_id: uuid(JOB, "the ONE research run queued for the ticked gaps"),
   gaps: z.array(Gap),
+  repeated: Repeated.optional(),
 }).openapi("GapResearchStarted");
 
 const T = "2026-10-17T12:00:00.000Z";
@@ -71,7 +72,7 @@ export const GPX = {
   gaps: { gaps: [] as unknown[], total: 1, counts: { open: 1, researching: 0, covered: 0, dismissed: 0 } },
   create: { path: "documents/lab-user/notes.md", text: "How does the pump hold pressure at altitude?" },
   update: { state: "dismissed" },
-  research: { ids: [GAP], review: { state: "checked", ref: JOB } },
+  research: { ids: [GAP], review: { state: "checked" } },
   started: { job_id: JOB, gaps: [] as unknown[] },
 };
 GPX.gaps.gaps.push(GPX.gap);

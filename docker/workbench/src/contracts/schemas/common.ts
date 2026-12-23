@@ -16,9 +16,9 @@ export const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F
 
 // rw-research-text-check: how a text that becomes internet searches was looked at. Loose on purpose: textcheck/rule.ts judges it,
 // so that a missing or made-up mark gets the rule's own refusal, not a schema error
+export const Repeated = z.string().openapi({ example: "running", description: "running or done: nothing new was started: this same research is running, or ended after a start less than 15 minutes ago" });
 export const ReviewMark = z.object({
   state: z.string().optional().openapi({ example: "checked", description: "checked (the check found nothing), shown (the person confirmed exactly these words) or, for a steer only, typed" }),
-  ref: z.string().optional().openapi({ example: "99999999-9999-4999-8999-999999999999", description: "a uuid the page makes for this one start; the same start sent twice makes one run" }),
 }).openapi("ReviewMark");
 
 export function uuid(example: string = FX.sourceActive, description = "uuid") {

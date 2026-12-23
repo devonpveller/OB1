@@ -237,7 +237,7 @@ Deno.test({ name: "S2 a steer from the card is a pending branch in its answer an
     for (let i = 0; i < 40 && !s.got.some((e) => e.event === "card"); i++) await sleep(250);
     assert(s.got.some((e) => e.event === "card"), `the stream sends the card while the session runs: ${JSON.stringify(s.got.map((e) => e.event))}`);
     const before = s.got.length;
-    const r = await ad.req("POST", `${C}/sessions/${L.jobs.ao}/steer`, { step_id: "p2", text: `narrow to raised beds ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+    const r = await ad.req("POST", `${C}/sessions/${L.jobs.ao}/steer`, { step_id: "p2", text: `narrow to raised beds ${rnd()}`, review: { state: "typed" } });
     assertEquals(r.status, 201, r.text);
     const child = r.json.steer.child_job_id;
     const inAnswer = (r.json.card.tree as any[]).find((b) => b.id === child);
@@ -259,7 +259,7 @@ Deno.test({ name: "S3 a due-process step carries no steer: the card never offers
   const steps = await sql<{ step_id: string; kind: string }>(`SELECT step_id, kind FROM public.research_job_events WHERE job_id = $1 AND type = 'stage'`, [L.jobs.nb]);
   assertEquals(steps.find((x) => x.step_id === c.next_steering_point.step_id)?.kind, "steering");
   for (const step of ["p1", "p3"]) {
-    const r = await ad.req("POST", `${C}/sessions/${L.jobs.nb}/steer`, { step_id: step, text: "steer at a fetch", review: { state: "typed", ref: crypto.randomUUID() } });
+    const r = await ad.req("POST", `${C}/sessions/${L.jobs.nb}/steer`, { step_id: step, text: "steer at a fetch", review: { state: "typed" } });
     assertEquals(r.status, 409, `${step}: ${r.text}`);
   }
   const n = await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.research_steers WHERE parent_job_id = $1`, [L.jobs.nb]);
@@ -318,7 +318,7 @@ Deno.test({ name: "S5 one card per origin, one shape, a badge each, working link
   // the admin steers the Mattermost-started job from its card
   const ad = await new Browser().signIn("admin");
   const before = (await rs("GET", `/research/jobs/${L.jobs.ao}`, K.ao)).json;
-  const r = await ad.req("POST", `${C}/sessions/${L.jobs.ao}/steer`, { step_id: "p2", text: `focus on clay soils ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+  const r = await ad.req("POST", `${C}/sessions/${L.jobs.ao}/steer`, { step_id: "p2", text: `focus on clay soils ${rnd()}`, review: { state: "typed" } });
   assertEquals(r.status, 201, r.text);
   const st = await sql<{ actor_sub: string; caller: string; steer_kind: string }>(`SELECT actor_sub, caller, steer_kind FROM public.research_steers WHERE id = $1`, [r.json.steer.steer_id]);
   assertEquals(st[0], { actor_sub: sub("admin"), caller: "workspace", steer_kind: "human" }, "the steer is recorded with its actor");
@@ -394,7 +394,7 @@ Deno.test({ name: "S7 another user's card carries no prompt, inlet, branch text 
   }
   // alice steers her own job: the actor is alice
   const a = await new Browser().signIn("alice");
-  const own = await a.req("POST", `${C}/sessions/${L.jobs.owui}/steer`, { step_id: "p2", text: `only peer-reviewed ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+  const own = await a.req("POST", `${C}/sessions/${L.jobs.owui}/steer`, { step_id: "p2", text: `only peer-reviewed ${rnd()}`, review: { state: "typed" } });
   assertEquals(own.status, 201, own.text);
   assertEquals((await sql(`SELECT actor_sub FROM public.research_steers WHERE id = $1`, [own.json.steer.steer_id]))[0].actor_sub, sub("alice"));
   // the admin, impersonating alice (a reason first), steers alice's job as alice - recorded as the admin
@@ -402,7 +402,7 @@ Deno.test({ name: "S7 another user's card carries no prompt, inlet, branch text 
   const go = await ad.req("POST", "/workbench/auth/impersonate", { sub: sub("alice"), reason: `checking alice's session card ${rnd()}` });
   assertEquals(go.status, 200, go.text);
   try {
-    const imp = await ad.req("POST", `${C}/sessions/${L.jobs.ws}/steer`, { step_id: "p2", text: `steered while impersonating ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+    const imp = await ad.req("POST", `${C}/sessions/${L.jobs.ws}/steer`, { step_id: "p2", text: `steered while impersonating ${rnd()}`, review: { state: "typed" } });
     assertEquals(imp.status, 201, imp.text);
     assertEquals((await sql(`SELECT actor_sub FROM public.research_steers WHERE id = $1`, [imp.json.steer.steer_id]))[0].actor_sub, sub("admin"));
   } finally {
@@ -418,7 +418,7 @@ Deno.test({ name: "S8 a service's job is steered and cancelled by an admin only;
   const c = (await cardsOf(ca)).get(L.jobs.nb);
   assertEquals([c.can_act, c.next_steering_point.step_id], [false, null], "a non-admin's card offers no steer or cancel");
   const n0 = (await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.research_steers`))[0].n;
-  assertEquals((await ca.req("POST", `${C}/sessions/${L.jobs.nb}/steer`, { step_id: "p2", text: "carol narrows", review: { state: "typed", ref: crypto.randomUUID() } })).status, 404);
+  assertEquals((await ca.req("POST", `${C}/sessions/${L.jobs.nb}/steer`, { step_id: "p2", text: "carol narrows", review: { state: "typed" } })).status, 404);
   assertEquals((await ca.req("POST", `${C}/sessions/${L.jobs.nb}/cancel`, {})).status, 404);
   assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.research_steers`))[0].n, n0, "nothing recorded");
   // straight to the research service: only the workspace key may assert an admin
@@ -432,15 +432,15 @@ Deno.test({ name: "S8 a service's job is steered and cancelled by an admin only;
   const ad = await new Browser().signIn("admin");
   const cd = (await cardsOf(ad)).get(L.jobs.nb);
   assertEquals(cd.can_act, true);
-  const stA = await ad.req("POST", `${C}/sessions/${L.jobs.nb}/steer`, { step_id: "p2", text: `narrow ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() }, contract: { budget: { max_fetch: 3 }, sources: { deny: ["example.com"] } } });
+  const stA = await ad.req("POST", `${C}/sessions/${L.jobs.nb}/steer`, { step_id: "p2", text: `narrow ${rnd()}`, review: { state: "typed" }, contract: { budget: { max_fetch: 3 }, sources: { deny: ["example.com"] } } });
   assertEquals(stA.status, 201, stA.text);
   const childOpts = (await sql<{ o: any }>(`SELECT options AS o FROM public.research_jobs WHERE id = $1`, [stA.json.steer.child_job_id]))[0].o;
   assertEquals([childOpts.contract?.budget?.max_fetch, childOpts.contract?.sources?.deny], [3, ["example.com"]], "narrow: the branch's contract");
-  const addS = await ad.req("POST", `${C}/sessions/${L.jobs.nb}/steer`, { step_id: "p2", text: "use this source", review: { state: "typed", ref: crypto.randomUUID() }, add_source: { url: "https://example.org/added", title: "Added", content: "the added text" } });
+  const addS = await ad.req("POST", `${C}/sessions/${L.jobs.nb}/steer`, { step_id: "p2", text: "use this source", review: { state: "typed" }, add_source: { url: "https://example.org/added", title: "Added", content: "the added text" } });
   assertEquals(addS.status, 201, addS.text);
   const seeded = (await sql<{ o: any }>(`SELECT options AS o FROM public.research_jobs WHERE id = $1`, [addS.json.steer.child_job_id]))[0].o;
   assertEquals(seeded.seed_sources?.[0]?.url, "https://example.org/added", "add-source: the branch is seeded");
-  assertEquals((await ad.req("POST", `${C}/sessions/${L.jobs.owui}/steer`, { step_id: "p2", text: "admin on a user's job", review: { state: "typed", ref: crypto.randomUUID() } })).status, 404);
+  assertEquals((await ad.req("POST", `${C}/sessions/${L.jobs.owui}/steer`, { step_id: "p2", text: "admin on a user's job", review: { state: "typed" } })).status, 404);
   assertEquals((await ad.req("POST", `${C}/sessions/${L.jobs.owui}/cancel`, {})).status, 404);
   const can = await ad.req("POST", `${C}/sessions/${L.jobs.manual}/cancel`, { reason: "admin cancels a service job" });
   assertEquals(can.status, 200, can.text);
@@ -450,7 +450,7 @@ Deno.test({ name: "S8 a service's job is steered and cancelled by an admin only;
     const plain = new Browser(WB_PLAIN, INTERNAL);
     const pc = (await plain.req("GET", `${C}/sessions?limit=200`)).json.sessions.find((x: any) => x.id === L.jobs.nb);
     assertEquals(pc?.can_act, true, "single-user: the default subject may act on a service job");
-    const ps = await plain.req("POST", `${C}/sessions/${L.jobs.nb}/steer`, { step_id: "p2", text: `single-user steer ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+    const ps = await plain.req("POST", `${C}/sessions/${L.jobs.nb}/steer`, { step_id: "p2", text: `single-user steer ${rnd()}`, review: { state: "typed" } });
     assertEquals(ps.status, 201, ps.text);
     assertEquals((await sql(`SELECT actor_sub FROM public.research_steers WHERE id = $1`, [ps.json.steer.steer_id]))[0].actor_sub, sub("prof"));
   }
@@ -482,7 +482,7 @@ Deno.test({ name: "S10 a cancel records its actor; an admin's steer or cancel of
   const job = await serviceJob(`CancelMe${rnd()}`);
   const ad = await new Browser().signIn("admin");
   const audit0 = (await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.admin_audit WHERE actor_sub = $1 AND action IN ('session.steer', 'session.cancel')`, [sub("admin")]))[0].n;
-  const st = await ad.req("POST", `${C}/sessions/${job}/steer`, { step_id: "p2", text: `admin steer to audit ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+  const st = await ad.req("POST", `${C}/sessions/${job}/steer`, { step_id: "p2", text: `admin steer to audit ${rnd()}`, review: { state: "typed" } });
   assertEquals(st.status, 201, st.text);
   const can = await ad.req("POST", `${C}/sessions/${job}/cancel`, { reason: "tester repro: the admin cancels a service job" });
   assertEquals(can.status, 200, can.text);
@@ -515,7 +515,7 @@ Deno.test({ name: "S11 the stream equals the card: a viewer who may not act gets
   const job = await serviceJob(`StreamEqCard${rnd()}`);
   const words = `AdminSteerWords${rnd()}`;
   const ad = await new Browser().signIn("admin");
-  assertEquals((await ad.req("POST", `${C}/sessions/${job}/steer`, { step_id: "p2", text: words, review: { state: "typed", ref: crypto.randomUUID() } })).status, 201);
+  assertEquals((await ad.req("POST", `${C}/sessions/${job}/steer`, { step_id: "p2", text: words, review: { state: "typed" } })).status, 201);
   const ca = await new Browser().signIn("carol");
   const card = (await cardsOf(ca)).get(job);
   assertEquals([card.can_act, card.next_steering_point.step_id], [false, null]);
@@ -542,7 +542,7 @@ Deno.test({ name: "S12 an admin's steer text on a service job is the admin's (an
   const job = await serviceJob(`SteerTextPrivate${rnd()}`);
   const words = `AdminPrivateSteer${rnd()}`;
   const ad = await new Browser().signIn("admin");
-  const st = await ad.req("POST", `${C}/sessions/${job}/steer`, { step_id: "p2", text: words, review: { state: "typed", ref: crypto.randomUUID() } });
+  const st = await ad.req("POST", `${C}/sessions/${job}/steer`, { step_id: "p2", text: words, review: { state: "typed" } });
   assertEquals(st.status, 201, st.text);
   const child = st.json.steer.child_job_id;
   const ca = await new Browser().signIn("carol");
@@ -567,7 +567,7 @@ Deno.test({ name: "S13 a cancelled or failed session's card offers no steer", ..
   const c = (r.json.sessions as any[]).find((x) => x.id === job);
   assert(c, "the failed session is listed (recent)");
   assertEquals(c.next_steering_point, null);
-  const s = await ad.req("POST", `${C}/sessions/${job}/steer`, { step_id: "p2", text: "steer a failed job", review: { state: "typed", ref: crypto.randomUUID() } });
+  const s = await ad.req("POST", `${C}/sessions/${job}/steer`, { step_id: "p2", text: "steer a failed job", review: { state: "typed" } });
   assertEquals(s.status, 409, s.text);
 } });
 
@@ -576,7 +576,7 @@ Deno.test({ name: "S14 an admin's steer on a service job: its text and step ids 
   const job = await serviceJob(`S14Service${rnd()}`);
   const words = `S14AdminSteer${rnd()}`;
   const ad = await new Browser().signIn("admin");
-  const st = await ad.req("POST", `${C}/sessions/${job}/steer`, { step_id: "p2", text: words, review: { state: "typed", ref: crypto.randomUUID() } });
+  const st = await ad.req("POST", `${C}/sessions/${job}/steer`, { step_id: "p2", text: words, review: { state: "typed" } });
   assertEquals(st.status, 201, st.text);
   const child = st.json.steer.child_job_id;
   // the workbench: carol's timeline (the tester's repro) and the contract reads naming either job
@@ -698,7 +698,7 @@ Deno.test({ name: "S17 rw-research-run-steer: the person who started a run steer
   const L = await lab();
   const run = await plantStarted(sub("alice"), "chat");
   const a = await new Browser().signIn("alice"), bo = await new Browser().signIn("bob"), pr = await new Browser().signIn("prof"), ad = await new Browser().signIn("admin");
-  const missing = await bo.req("POST", `${C}/sessions/${crypto.randomUUID()}/steer`, { step_id: "p2", text: "x", review: { state: "typed", ref: crypto.randomUUID() } });
+  const missing = await bo.req("POST", `${C}/sessions/${crypto.randomUUID()}/steer`, { step_id: "p2", text: "x", review: { state: "typed" } });
   assertEquals(missing.status, 404);
   // the card: alice's can_act and mine; nobody else's
   const ac = (await cardsOf(a)).get(run);
@@ -707,7 +707,7 @@ Deno.test({ name: "S17 rw-research-run-steer: the person who started a run steer
     const c = (await cardsOf(b)).get(run);
     assertEquals([c?.can_act, c?.mine, c?.next_steering_point?.step_id ?? null], [false, false, null], `${who}: the foreign view of alice's started run`);
     assert(!JSON.stringify(c).includes('"p2"'), `${who}: no step id on the card`);
-    const s = await b.req("POST", `${C}/sessions/${run}/steer`, { step_id: "p2", text: `intrusion ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+    const s = await b.req("POST", `${C}/sessions/${run}/steer`, { step_id: "p2", text: `intrusion ${rnd()}`, review: { state: "typed" } });
     assertEquals([s.status, s.json], [404, missing.json], `${who}: steer is the missing-id 404`);
     const c2 = await b.req("POST", `${C}/sessions/${run}/cancel`, {});
     assertEquals([c2.status, c2.json], [404, missing.json], `${who}: cancel is the missing-id 404`);
@@ -718,7 +718,7 @@ Deno.test({ name: "S17 rw-research-run-steer: the person who started a run steer
   assertEquals(await steerCount(run), 0, "no steer row written by anyone else");
   assertEquals(Number((await sql(`SELECT count(*)::int AS n FROM public.research_cancels WHERE job_id = $1`, [run]))[0].n), 0, "no cancel row");
   // alice: steer opens a branch (201), recorded as hers
-  const own = await a.req("POST", `${C}/sessions/${run}/steer`, { step_id: "p2", text: `focus on loam ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+  const own = await a.req("POST", `${C}/sessions/${run}/steer`, { step_id: "p2", text: `focus on loam ${rnd()}`, review: { state: "typed" } });
   assertEquals(own.status, 201, own.text);
   assertEquals((await sql(`SELECT actor_sub FROM public.research_steers WHERE id = $1`, [own.json.steer.steer_id]))[0].actor_sub, sub("alice"));
   // bob still reads no steer text on the (public-question) run
@@ -903,14 +903,14 @@ Deno.test({ name: "S23 ATK other per-id routes: coverage and research/runs answe
 
 Deno.test({ name: "S24 ATK steering verbs on a private non-user-start run: the default subject, bob and the admin get the missing-id 404 (brainstorm-gap, idea-research)", ...opts, fn: async () => {
   await lab();
-  const missing = await (await new Browser().signIn("bob")).req("POST", `${C}/sessions/${crypto.randomUUID()}/steer`, { step_id: "p2", text: "x", review: { state: "typed", ref: crypto.randomUUID() } });
+  const missing = await (await new Browser().signIn("bob")).req("POST", `${C}/sessions/${crypto.randomUUID()}/steer`, { step_id: "p2", text: "x", review: { state: "typed" } });
   const bad: string[] = [];
   for (const [kind, purpose] of [["brainstorm", "brainstorm-gap"], ["idea", "idea-research"]] as const) {
     for (const who of ["prof", "bob", "admin"]) {
       const run = await plantStarted(sub("alice"), kind, purpose);
       const b = await new Browser().signIn(who);
       const card = (await b.req("GET", `${C}/sessions?limit=200`)).json.sessions?.find((x: any) => x.id === run);
-      const s = await b.req("POST", `${C}/sessions/${run}/steer`, { step_id: "p2", text: `atk ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+      const s = await b.req("POST", `${C}/sessions/${run}/steer`, { step_id: "p2", text: `atk ${rnd()}`, review: { state: "typed" } });
       const c = await b.req("POST", `${C}/sessions/${run}/cancel`, {});
       const direct = await rs("POST", `/research/jobs/${run}/cancel`, K.ws, { "x-on-behalf-of": sub(who) }, {});
       const rows = await steerCount(run);
@@ -928,7 +928,7 @@ Deno.test({ name: "S25 ATK a branch of a private run: bob's session / flow / str
   await lab();
   const run = await plantStarted(sub("alice"), "document");
   const a = await new Browser().signIn("alice"), bo = await new Browser().signIn("bob");
-  const st = await a.req("POST", `${C}/sessions/${run}/steer`, { step_id: "p2", text: `branch ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+  const st = await a.req("POST", `${C}/sessions/${run}/steer`, { step_id: "p2", text: `branch ${rnd()}`, review: { state: "typed" } });
   assertEquals(st.status, 201, st.text);
   const child = String(st.json.steer.child_job_id);
   const missing = await bo.req("GET", `${C}/sessions/${crypto.randomUUID()}`);
@@ -995,7 +995,7 @@ Deno.test({ name: "S28 ATK 780 absent: every read and act fails closed (no 200, 
       ["prof steer chat", pr, `${C}/sessions/${chat}/steer`, "POST"], ["prof cancel chat", pr, `${C}/sessions/${chat}/cancel`, "POST"],
       ["alice runs list", a, `${C}/research/runs`, "GET"],
     ] as const) {
-      const r = await (b as Browser).req(m, p, m === "POST" ? (p.endsWith("steer") ? { step_id: "p2", text: "x", review: { state: "typed", ref: crypto.randomUUID() } } : {}) : undefined);
+      const r = await (b as Browser).req(m, p, m === "POST" ? (p.endsWith("steer") ? { step_id: "p2", text: "x", review: { state: "typed" } } : {}) : undefined);
       out[k] = [r.status, r.text.slice(0, 120)];
       assert(r.status !== 200 && r.status !== 201, `${k}: ${r.status} with 780 absent`);
       if (k === "bob list") assert(!r.text.includes(priv), "the private id with 780 absent");
@@ -1186,15 +1186,15 @@ Deno.test({ name: "S36 ATK2 every steering verb on live-shape private runs: non-
   const out: Record<string, unknown> = {};
   const bad: string[] = [];
   const bo0 = await new Browser().signIn("bob");
-  const missing = await bo0.req("POST", `${C}/sessions/${crypto.randomUUID()}/steer`, { step_id: "p2", text: "x", review: { state: "typed", ref: crypto.randomUUID() } });
+  const missing = await bo0.req("POST", `${C}/sessions/${crypto.randomUUID()}/steer`, { step_id: "p2", text: "x", review: { state: "typed" } });
   for (const [kind, purpose] of [["gmail", "user-start"], ["google_activity", "user-start"], ["brainstorm", "brainstorm-gap"], ["idea", "idea-research"], ["document", "user-start"]] as const) {
     const r = await plantLive(sub("alice"), kind, purpose, "running");
     for (const who of ["prof", "bob", "admin"]) {
       const b = await new Browser().signIn(who);
       const verbs = {
-        steer: await b.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `atk2 ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } }),
-        narrow: await b.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `atk2 narrow ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() }, contract: { max_sources: 1 } }),
-        addsrc: await b.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `atk2 add ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() }, add_source: { url: "https://example.org/x", title: "x", content: "pasted text" } }),
+        steer: await b.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `atk2 ${rnd()}`, review: { state: "typed" } }),
+        narrow: await b.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `atk2 narrow ${rnd()}`, review: { state: "typed" }, contract: { max_sources: 1 } }),
+        addsrc: await b.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `atk2 add ${rnd()}`, review: { state: "typed" }, add_source: { url: "https://example.org/x", title: "x", content: "pasted text" } }),
         cancel: await b.req("POST", `${C}/sessions/${r.id}/cancel`, {}),
       };
       const dSteer = await rs("POST", `/research/jobs/${r.id}/steer`, K.ws, { "x-on-behalf-of": sub(who) }, { step_id: "p2", text: `atk2 direct ${rnd()}` });
@@ -1212,7 +1212,7 @@ Deno.test({ name: "S36 ATK2 every steering verb on live-shape private runs: non-
     if (rows[0] || rows[1]) bad.push(`${kind}: rows written ${rows}`);
     // the owner acts
     const a = await new Browser().signIn("alice");
-    const st = await a.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `own ${rnd()}`, review: { state: "typed", ref: crypto.randomUUID() } });
+    const st = await a.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `own ${rnd()}`, review: { state: "typed" } });
     const ca = await a.req("POST", `${C}/sessions/${r.id}/cancel`, {});
     out[`${kind}/${purpose}/alice`] = [st.status, ca.status];
     if (st.status !== 201 || ca.status !== 200) bad.push(`${kind}/alice own: ${st.status}/${ca.status} ${st.text.slice(0, 120)}`);

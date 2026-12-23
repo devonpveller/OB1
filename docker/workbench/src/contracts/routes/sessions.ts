@@ -21,7 +21,7 @@ import { codeOf, type ResearchActions, researchActions } from "../../sessions/cl
 import { refetchClient } from "../../documents/clients.ts";
 import { audit } from "../../identity/store.ts";
 import { reviewOf, reviewText, RuleRefused } from "../../textcheck/rule.ts";
-import { StartRefused, StartUnknown } from "../../textcheck/start.ts";
+import { acceptedOf, isStartAnswer, NOT_STARTED } from "../../textcheck/start.ts";
 import type { Loaded, Who } from "../../sessions/repo.ts";
 
 // Round 2 (07-MULTI-USER: every admin action goes to the append-only audit log): an admin acting on a
@@ -116,15 +116,16 @@ export function registerSessions(app: ContractApp, deps: ContractDeps, s: Sessio
       const who = await identityOf(c);
       const before = await card(deps.db, id, who, s.owui);
       if (!before || !before.card.can_act) return c.json({ error: "no session with this id" }, 404);
-      if (!s.research) return c.json({ error: UNCONFIGURED }, 503);
+      if (!s.research) return c.json({ error: UNCONFIGURED, ...NOT_STARTED }, 503);
       if (before.card.status === "cancelled" || before.card.status === "error") {
         return c.json({ error: `a ${before.card.status} session is not steered` }, 409);
       }
       const kind = await stepKind(deps.db, id, b.step_id);
       if (kind === null) return c.json({ error: "this session has no such step" }, 400);
       if (kind !== "steering") return c.json({ error: "not a steering point: a due-process stage is not steered", detail: { step_id: b.step_id, kind } }, 409);
-      // rw-research-text-check: an answer used as a steer is checked or was shown; a steer typed by hand says so
-      const steer = await reviewText(who, reviewOf(b.review, { typed: true }), `steer:${id}:${b.step_id}`, b.text);
+      // rw-research-text-check: an answer used as a steer is checked or was shown; a steer typed by hand says so. The step is not in
+      // the start's reference (it moves on with the run); a narrowed contract and an added source are (other research)
+      const steer = await reviewText(who, reviewOf(b.review, { typed: true }), `steer:${id.toLowerCase()}:${JSON.stringify([b.contract ?? null, b.add_source ?? null])}`, b.text);
       let seeds: { url: string; title: string; content: string }[] | undefined;
       if (b.add_source) {
         let content = b.add_source.content ?? "";
@@ -138,7 +139,7 @@ export function registerSessions(app: ContractApp, deps: ContractDeps, s: Sessio
         }
         seeds = [{ url: b.add_source.url, title: title || b.add_source.url, content }];
       }
-      if (!(await auditAdminAct(deps, who, before, "session.steer", `${PREFIX}/sessions/${id}/steer`))) return c.json({ error: AUDIT_FAILED }, 503);
+      if (!(await auditAdminAct(deps, who, before, "session.steer", `${PREFIX}/sessions/${id}/steer`))) return c.json({ error: AUDIT_FAILED, ...NOT_STARTED }, 503);
       const r = await s.research.steer(id, {
         step_id: b.step_id, text: steer.text, request_ref: steer.requestRef, ...(b.contract ? { contract: b.contract } : {}),
         ...(b.context_snapshot ? { context_snapshot: b.context_snapshot } : {}), ...(seeds ? { seed_sources: seeds } : {}),
@@ -149,14 +150,15 @@ export function registerSessions(app: ContractApp, deps: ContractDeps, s: Sessio
         const f = steerFailure(r);
         return c.json({ error: f.error }, f.status as 400);
       }
-      const after = await card(deps.db, id, who, s.owui);
+      const after = await card(deps.db, id, who, s.owui).catch(() => null);
+      if (!after) throw await s.research.unknown(); // the branch is there; what cannot be read is not a "no"
       const o = r.body as Record<string, string>;
       return send(c, SteerResult, {
         steer: { steer_id: o.steer_id, child_job_id: o.child_job_id, root_job_id: o.root_job_id, parent_job_id: o.parent_job_id, step_id: o.step_id, steer_kind: o.steer_kind },
-        card: after!.card,
+        card: after.card, ...(acceptedOf(r.body).repeated ? { repeated: acceptedOf(r.body).repeated } : {}),
       }, 201);
     } catch (e) {
-      if (e instanceof RuleRefused || e instanceof StartUnknown || e instanceof StartRefused) return c.json(e.body, e.status);
+      if (e instanceof RuleRefused || isStartAnswer(e)) return c.json(e.body, e.status);
       return fail(c, e);
     }
   });

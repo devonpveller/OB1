@@ -6,15 +6,15 @@
 //   refetch   a held LINK's new contents (rw-workbench-fetch-posture): ONE call to the search gate's
 //             POST /v1/fetch with the workbench's own key (src/fetch-gate/client.ts) - intake's clean
 //             text, or the gate's refusal unchanged; no gate URL or key = the stated 503, never direct
-import { StartRefused, unknownStart } from "../textcheck/start.ts";
+import { type Accepted, acceptedOf, StartRefused, unknownStart } from "../textcheck/start.ts";
 import { type GateFetch, gateClient } from "../fetch-gate/client.ts";
 
 export function researchClient(env = (k: string) => Deno.env.get(k)) {
   const base = (env("RESEARCH_URL") ?? "").replace(/\/+$/, "");
   const key = env("RESEARCH_WORKSPACE_KEY") ?? "";
   if (!base || !key) return null;
-  return async (body: Record<string, unknown>) => {
-    let r: Response, j: { job_id?: unknown };
+  return async (body: Record<string, unknown>): Promise<Accepted> => {
+    let r: Response, j: Record<string, unknown>;
     try {
       r = await fetch(`${base}/research`, {
         method: "POST", headers: { "content-type": "application/json", "x-brain-key": key },
@@ -25,7 +25,7 @@ export function researchClient(env = (k: string) => Deno.env.get(k)) {
       console.error(`[research] no answer to a start (${(e as Error)?.name ?? "error"})`);
       throw await unknownStart(base); // the job may have been written all the same
     }
-    if (r.ok && j?.job_id) return { job_id: String(j.job_id) };
+    if (r.ok && j?.job_id) return { job_id: String(j.job_id), ...acceptedOf(j) };
     console.error(`[research] the research service answered a start with ${r.status}`);
     throw r.status >= 400 && r.status < 500 ? new StartRefused() : await unknownStart(base);
   };

@@ -17,7 +17,7 @@ import { type Identity, identityConfig, identityOf, resolveIdentity } from "../m
 import * as docs from "../documents/repo.ts";
 import * as refinery from "../documents/refinery.ts";
 import { reviewOf, reviewText, RuleRefused } from "../textcheck/rule.ts";
-import { StartRefused, StartUnknown } from "../textcheck/start.ts";
+import { isStartAnswer } from "../textcheck/start.ts";
 import { candidates } from "../documents/candidates.ts";
 import { hubContext } from "../documents/hub.ts";
 import { seedFromIdea } from "../documents/seed.ts";
@@ -68,7 +68,7 @@ const str = (v: unknown) => (v == null ? "" : String(v));
 
 function fail(c: Context, e: unknown) {
   if (e instanceof docs.DocError) return c.json({ error: e.message, ...e.detail }, e.status);
-  if (e instanceof RuleRefused || e instanceof StartUnknown || e instanceof StartRefused) return c.json(e.body, e.status);
+  if (e instanceof RuleRefused || isStartAnswer(e)) return c.json(e.body, e.status);
   if (e instanceof NotFound) return c.json({ error: e.message }, 404);
   if (e instanceof Conflict) return c.json({ error: e.message, ...(e.detail as Record<string, unknown> ?? {}) }, 409);
   if (e instanceof SelectorRefused) return c.json({ error: e.message }, 422);
