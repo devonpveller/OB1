@@ -66,7 +66,7 @@ describe("a sentence about what was NOT done can only be built from a cause the 
     let n = 0;
     for (const action of ACTIONS) for (const why of WHYS) for (const from of ["ticks", "row"] as const) for (const bound of [false, true]) for (const partial of [false, true]) {
       if (from === "row" && action !== "flag") continue;
-      const l: Last = { action, why, bound, from, partial };
+      const l: Last = { action, why, bound, idea: false, from, partial };
       const c = cardFor(l, undefined);
       const t = `${c.what} ${c.noFixLine} ${c.next}`;
       const where = JSON.stringify(l);

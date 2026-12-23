@@ -140,7 +140,7 @@ describe("'No claim used yet.' only after a complete read", () => {
 });
 
 describe("a document search that stops at 50 says there are more", () => {
-  it("63 documents match: 'Showing 8 of the first 50 matches, and there are more'", async () => {
+  it("63 documents match: 'Showing 8 of the first 50 matches' (the search cannot count past 50, so it does not say more)", async () => {
     const base = fake.refs.db().docs.get(fake.CPU);
     for (let i = 0; i < 63; i++) { const path = `docs/more-${i}.md`; fake.refs.db().docs.set(path, { ...base, path, title: `MORE document ${i}` }); }
     await plantSet(ids.rLibrary, 1, 0);
@@ -148,7 +148,8 @@ describe("a document search that stops at 50 says there are more", () => {
     fireEvent.click(btn("act-refs"));
     const q = await screen.findByTestId("used-ask");
     await waitFor(() => expect(within(q).getAllByTestId("used-doc").length).toBe(8), { timeout: 10000 });
-    expect(q.textContent).toMatch(/Showing 8 of the first 50 matches, and there are more\. Search to narrow\./);
+    expect(q.textContent).toMatch(/Showing 8 of the first 50 matches\. Search to narrow\./);
+    expect(q.textContent).not.toMatch(/there are more/);
     expect(q.textContent).not.toMatch(/Showing 8 of 50\./);
   });
 });

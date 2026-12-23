@@ -47,11 +47,14 @@ export function hintFor(f: HintFacts): string {
   return f.nClaims === 0 ? "Add to Coverage works on ticked claims." : `Ready: acting on ${f.nTicked} ticked.`;
 }
 export const WORKING = "Working on the ticked rows...";
-export const progressLine = (action: Action, n: number, total: number) => (total > 1 ? `${BUSY_WORD[action]} ${n} of ${total}...` : WORKING);
+export const WORKING_ROW = "Working on this item...";
+export const STOPPING = "Stopping after this one...";
+export const progressLine = (action: Action, n: number, total: number, o: { from: "ticks" | "row"; stopping: boolean }) => (o.stopping ? STOPPING : o.from === "row" ? WORKING_ROW : total > 1 ? `${BUSY_WORD[action]} ${n} of ${total}...` : WORKING);
 export const COUNT_LINE = (n: number) => (n ? `${n} ticked` : "nothing ticked");
 
 // ── the note after a batch ──
-export type NoteFacts = { action: Action; done: number; already: number; notStarted: number; total: number; target: { title: string } | null };
+export type NoteFacts = { action: Action; done: number; already: number; notStarted: number; unknown: number; total: number; from: "ticks" | "row"; target: { title: string } | null };
+const PAST: Record<Action, string> = { refs: "added", coverage: "added", save: "saved", flag: "flagged" };
 export function noteFor(f: NoteFacts): string {
   const bits: string[] = [];
   const where = f.target ? ` ${f.action === "refs" ? "to the references of" : "to the Coverage of"} “${f.target.title}”` : "";
@@ -59,7 +62,8 @@ export function noteFor(f: NoteFacts): string {
   if (f.done && f.action === "refs") bits.push("They wait in its References tab until you place them.");
   if (f.done && f.action === "flag") bits.push("See Cleanup, Flagged by you.");
   if (f.already) bits.push(`${plural(f.already, "item")} ${f.already === 1 ? "was" : "were"} ${ALREADY_WORD[f.action]}.`);
-  if (f.notStarted) bits.push(`Stopped: ${f.done + f.already} of ${f.total} done, ${f.notStarted} not started. The rest stay ticked.`);
+  if (f.unknown) bits.push(`${plural(f.unknown, "item")} may or may not have been ${PAST[f.action]}.`);
+  if (f.notStarted) bits.push(f.from === "row" ? "Stopped: this item was not started." : `Stopped: ${f.done + f.already} of ${f.total} done, ${f.notStarted} not started${f.unknown ? `, ${f.unknown} not known` : ""}. The rest stay ticked.`);
   return bits.join(" ");
 }
 
@@ -78,7 +82,7 @@ export const CERTAINTY = {
 export type DeniedWhy = { [W in Why]: (typeof CERTAINTY)[W] extends "refused" | "not-sent" ? W : never }[Why];
 export type MaybeWhy = Exclude<Why, DeniedWhy>;
 export const isDenied = (w: Why): w is DeniedWhy => CERTAINTY[w] !== "unknown";
-export type DeniedKey = `${Action}:${DeniedWhy}${"" | "-bound"}${"" | "-rest"}`;
+export type DeniedKey = `${Action}:${DeniedWhy}${"" | "-bound" | "-idea"}${"" | "-rest"}`;
 type RowKey = `flag:${DeniedWhy}`;
 
 const NOT_DONE = wordsTable({
@@ -96,6 +100,10 @@ const NOT_DONE = wordsTable({
   "coverage:no-document-bound": words("This chat's document is no longer available, so the ticked claims were not added to its Coverage. Nothing is sent to another document."),
   "refs:no-document-bound-rest": words("This chat's document is no longer available, so the rest of the ticked items were not added to it. Nothing is sent to another document."),
   "coverage:no-document-bound-rest": words("This chat's document is no longer available, so the rest of the ticked claims were not added to its Coverage. Nothing is sent to another document."),
+  "refs:no-document-idea": words("The idea's document is no longer available, so the ticked items were not added to it. Nothing is sent to another document."),
+  "coverage:no-document-idea": words("The idea's document is no longer available, so the ticked claims were not added to its Coverage. Nothing is sent to another document."),
+  "refs:no-document-idea-rest": words("The idea's document is no longer available, so the rest of the ticked items were not added to it. Nothing is sent to another document."),
+  "coverage:no-document-idea-rest": words("The idea's document is no longer available, so the rest of the ticked claims were not added to its Coverage. Nothing is sent to another document."),
   "refs:gone": words("Some of the ticked items are no longer available, so they were not added to the references."),
   "coverage:gone": words("Some of the ticked claims are no longer available, so they were not added to Coverage."),
   "save:gone": words("Some of the ticked items are no longer available, so they were not saved for reading."),
@@ -153,7 +161,7 @@ const MAYBE_NO_FIX = wordsTable({
 const MAYBE_NEXT = wordsTable({
   refs: words("Retry sends them again; one that the server kept is reported as already there."),
   coverage: words("Retry sends them again; one that the server kept is reported as already on its list."),
-  save: words("Retry sends them again; one that the server kept is reported as already saved."),
+  save: words("Retry sends them again; the server keeps one copy of an item, so a repeat does not make a second one."),
   flag: words("Retry first reads your own flags and sends only the ones that are not there; if your flags cannot be read, it sends nothing."),
 }, words("Retry sends them again."));
 const MAYBE_NEXT_ROW = words("Retry first reads your own flags and sends the flag only if it is not there; if your flags cannot be read, it sends nothing.");
@@ -165,6 +173,7 @@ const NO_FIX = wordsTable({
   "flags-unread": words("No. It is not something in your settings: the server did not answer the read of your flags, or answered with something the page could not use."),
   "flags-incomplete": words("No. The page reads at most the newest 500 of your open flags of one kind, and the server does not page them."),
   "no-document-bound": words("No. The document may have been moved or removed; this chat stays bound to it."),
+  "no-document-idea": words("No. The idea's document may have been moved or removed; the idea stays bound to it."),
   gone: words("No. Those items are gone, or were never yours to use."),
   full: words("Not from here. Make room first (place or remove some references in that document's References tab, or take items off your Saved list), then press the button again."),
   "no-document": words("No. The document may have been moved or removed."),
@@ -181,6 +190,7 @@ const NEXT = wordsTable({
   "flags-unread": words("Nothing was sent for these rows. They stay ticked; Retry reads your flags again first."),
   "flags-incomplete": words("Nothing was sent for these rows. They stay ticked; untick them, or take back some of your open flags."),
   "no-document-bound": words("Nothing more can be added from this chat. The rows stay ticked."),
+  "no-document-idea": words("Nothing more can be added from this chat. The rows stay ticked."),
   gone: words("They stay ticked so you can see which. Untick them: Retry would not bring them back."),
   full: words("The ones that fitted are done. The rest stay ticked; add them again once there is room."),
   "no-document": words("Nothing more was sent. The rows stay ticked; choose another document and try again."),
@@ -205,15 +215,16 @@ const RETRYABLE = new Set<Why>(["failed", "maybe", "flags-unread", "flags-timeou
 
 // what a failure card is about: the action, the cause, where it came from (the ticked rows, or one row's own Flag it), whether the chat's document was the
 // cause, and whether some of the batch had already gone through (then "the rest" is what was not done, never "the ticked items")
-export type Last = { action: Action; why: Why; bound: boolean; from: "ticks" | "row"; partial: boolean };
+export type Last = { action: Action; why: Why; bound: boolean; idea: boolean; from: "ticks" | "row"; partial: boolean };
 type Sentences = { what: Words; noFixLine: Words; next: Words };
-type CardOpts = { bound: boolean; from: "ticks" | "row"; partial: boolean };
+type CardOpts = { bound: boolean; idea: boolean; from: "ticks" | "row"; partial: boolean };
 export function notDone(action: Action, why: DeniedWhy, o: CardOpts): Sentences {
-  const bound = o.bound && why === "no-document";
+  const bound = o.bound && why === "no-document" && !o.idea;
+  const idea = o.bound && why === "no-document" && o.idea;
   const rest = o.partial && why === "no-document" ? "-rest" : "";
   const row = o.from === "row" && action === "flag";
-  const key = `${action}:${why}${bound ? "-bound" : ""}${rest}` as DeniedKey;
-  return { what: row ? NOT_DONE_ROW(`flag:${why}`) : NOT_DONE(key), noFixLine: NO_FIX(bound ? "no-document-bound" : why), next: row ? NEXT_ROW(why) : NEXT(bound ? "no-document-bound" : why) };
+  const key = `${action}:${why}${bound ? "-bound" : idea ? "-idea" : ""}${rest}` as DeniedKey;
+  return { what: row ? NOT_DONE_ROW(`flag:${why}`) : NOT_DONE(key), noFixLine: NO_FIX(bound ? "no-document-bound" : idea ? "no-document-idea" : why), next: row ? NEXT_ROW(why) : NEXT(bound ? "no-document-bound" : idea ? "no-document-idea" : why) };
 }
 export function maybeDone(action: Action, o: { from: "ticks" | "row" }): Sentences {
   const row = o.from === "row" && action === "flag";
@@ -264,6 +275,6 @@ export const ASK_FAILED = "Your documents could not be read just now. Nothing wa
 export const ASK_NONE = "No document matches. Nothing was added.";
 // the document search stops at DOC_SEARCH_CAP matches (library-data searchMyDocuments): at the cap, there are more than the ones counted
 export const DOC_SEARCH_CAP = 50;
-export const docShown = (shown: number, of: number, capped: boolean) => (capped ? `Showing ${shown} of the first ${DOC_SEARCH_CAP} matches, and there are more. Search to narrow.` : `Showing ${shown} of ${of}. Search to narrow.`);
+export const docShown = (shown: number, of: number, capped: boolean) => (capped ? `Showing ${shown} of the first ${DOC_SEARCH_CAP} matches. Search to narrow.` : `Showing ${shown} of ${of}. Search to narrow.`);
 export const docName = (title: string, locked: boolean) => title + (locked ? " (locked)" : "");
 export const askOk = (title: string | null) => (title ? `Add to “${title}”` : "Add to the document");

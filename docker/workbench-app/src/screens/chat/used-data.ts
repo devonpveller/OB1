@@ -9,7 +9,7 @@
 // A route that does not exist is NOT invented: the chat records which SOURCES an answer cited, not which claims; the claims listed are the
 // ones placed in the cited passages (see used-model.ts). A route that said "the claims this answer used" would replace that derivation.
 import { api, ApiError } from "../../lib/api";
-import { addToPlace } from "../library/library-data";
+import { PENDING_URL } from "../library/library-data";
 import { addGap, cleanText, GAP_MAX, chars } from "../document-editor/coverage-data";
 import { saveItem } from "../saved/saved-data";
 import { NotAvailable, readIdea } from "../ideas/ideas-data";
@@ -59,11 +59,27 @@ export async function readClaimsBatch(ids: readonly string[], isStale: () => boo
 }
 
 // ── the four writes, one row at a time (each returns a typed outcome; none throws) ──
+// THE one map from what came back to why a row did not go through, for all four actions: an answer from the server with a 4xx is a refusal (the server
+// KNOWS it did not take it: 403 forbidden, 400 and 422 refused, any other 4xx "failed"); a 5xx, a dropped connection or an answer the page cannot read is
+// "maybe" (the server may have kept it: a route can fail after its write, and the page cannot tell). `by` names the statuses an action reads in its own way.
+export function outOfError(e: unknown, by: Readonly<Record<number, Out>> = {}): Out {
+  if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+    if (e.status in by) return by[e.status];
+    if (e.status === 403) return { ok: false, why: "forbidden" };
+    if (e.status === 400 || e.status === 422) return { ok: false, why: "refused" };
+    return { ok: false, why: "failed" };
+  }
+  return { ok: false, why: "maybe" };
+}
 export async function writeRefs(path: string, r: UsedRow): Promise<Out> {
-  const o = await addToPlace(path, { kind: r.kind, id: r.id }, "chat");
-  if (o === "added") return OK;
-  if (o === "already") return ALREADY;
-  return { ok: false, why: o === "full" ? "full" : o === "gone" ? "gone" : o === "no-document" ? "no-document" : "maybe" }; // anything else: the answer is not known
+  try {
+    await api("POST", PENDING_URL, { path, ...(r.kind === "source" ? { source_id: r.id } : { claim_id: r.id }), added_from: "chat" });
+    return OK;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) return (e.body?.detail as { pending_ref_id?: unknown } | undefined)?.pending_ref_id ? ALREADY : { ok: false, why: "full" };
+    if (e instanceof ApiError && e.status === 404) return { ok: false, why: /document/.test(String(e.body?.error ?? "")) ? "no-document" : "gone" };
+    return outOfError(e);
+  }
 }
 // THE one rule for the text Coverage is sent (schemas/gaps.ts TEXT: 2000 CHARACTERS, counted as code points, on the text the route trims): the claim's whole
 // words, control characters as spaces, trimmed. A text longer than that is refused, never cut.
@@ -79,20 +95,14 @@ export async function writeCoverage(path: string, r: UsedRow): Promise<Out> {
   const t = coverageText(r.text);
   if ("why" in t) return { ok: false, why: t.why };
   try { await addGap(path, t.text, "user"); return OK; } catch (e) {
-    if (e instanceof ApiError) {
-      if (e.status === 409) return ALREADY;
-      if (e.status === 403) return { ok: false, why: "forbidden" };
-      if (e.status === 404) return { ok: false, why: "no-document" };
-      if (e.status === 400 || e.status === 422) return { ok: false, why: "refused" };
-      if (e.status < 500) return { ok: false, why: "failed" }; // another refusal (401 ...): the server answered, so nothing was saved
-    }
-    return { ok: false, why: "maybe" }; // a lost answer, a 5xx or an answer the page could not read: the server may have kept it
+    return outOfError(e, { 409: ALREADY, 404: { ok: false, why: "no-document" } });
   }
 }
 export async function writeSave(r: UsedRow): Promise<Out> {
   const o = await saveItem({ kind: r.kind, id: r.id }, "reading");
   if (o.kind === "saved") return OK; // the server keeps one row per item and kind: saving twice is the same row
-  return { ok: false, why: o.kind === "failed" ? "maybe" : o.kind }; // a save that failed may still have been kept: the page does not know
+  if (o.kind === "failed") return o.status !== undefined && o.status >= 400 && o.status < 500 ? outOfError(new ApiError(o.status, {})) : { ok: false, why: "maybe" };
+  return { ok: false, why: o.kind };
 }
 // ── Flag it: ONE function (flagOnce) is the only way to flag, for the bar, the row and Retry ──
 // A flag has no dedupe on the server (flags.ts inserts; init-flags.sql has no unique rule), so right before a batch the person's own OPEN flags are read,
@@ -104,6 +114,12 @@ export async function writeSave(r: UsedRow): Promise<Out> {
 // that needs a server rule (findings).
 export const FLAG_READ_LIMIT = 500;
 export const FLAG_READ_TIMEOUT = { ms: 12000 };
+// the check of who is signed in ends like any other read: after this long without an answer it is "unknown" (nothing is sent; the panel is never stuck)
+export const GUARD_TIMEOUT = { ms: 12000 };
+export async function within<T>(p: Promise<T>, otherwise: T, ms: number): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([p, new Promise<T>((res) => { t = setTimeout(() => res(otherwise), ms); })]); } finally { if (t) clearTimeout(t); }
+}
 type FlagRead = { ok: true; has: ReadonlySet<string> } | { ok: false; why: Why | "stale" };
 export async function readOpenFlags(kind: "source" | "claim", guard: Guard): Promise<FlagRead> {
   const g1 = await guard();
@@ -142,13 +158,7 @@ async function postFlag(r: UsedRow, from: { kind: "document" | "source"; ref: st
     const { data } = await api<any>("POST", "/workbench/contract/flags", { item_kind: r.kind, item_id: r.id, reason: "other", from: { kind: from.kind, ref: from.ref } });
     return data && typeof data.id === "string" ? OK : { ok: false, why: "maybe" };
   } catch (e) {
-    if (e instanceof ApiError && e.status < 500) {
-      if (e.status === 404) return { ok: false, why: "gone" };
-      if (e.status === 403) return { ok: false, why: "forbidden" }; // the server said you may not
-      if (e.status === 400 || e.status === 422) return { ok: false, why: "refused" };
-      return { ok: false, why: "failed" }; // another refusal (401, 409 ...): the server answered, so nothing was saved
-    }
-    return { ok: false, why: "maybe" }; // a lost answer or a 5xx: the server may have saved it
+    return outOfError(e, { 404: { ok: false, why: "gone" } });
   }
 }
 export async function flagOnce(r: UsedRow, from: { kind: "document" | "source"; ref: string }, snap: FlagSnapshot): Promise<Out> {
@@ -186,6 +196,7 @@ export async function runBatch(rows: readonly UsedRow[], write: (r: UsedRow) => 
     const g = await guard();
     if (g === "stale") return { stale: true, rows: res };
     if (g !== "ok") { halted = g; res.set(r.key, { state: "skipped", why: g }); continue; }
+    if (opts.stop?.()) { res.set(r.key, { state: "skipped", why: "stopped" }); continue; } // Stop is asked again right before the write, after the check of who is signed in
     opts.onProgress?.(++started, total);
     const o = await write(r);
     if (o.ok) { done.add(k); res.set(r.key, { state: o.already ? "already" : "done" }); }

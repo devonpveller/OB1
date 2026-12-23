@@ -22,7 +22,7 @@ import { searchMyDocuments } from "../library/library-data";
 import { FailureCard } from "../../components/failure";
 import type { DocFact, Entry, Room } from "./chat-data";
 import {
-  flagOnce, readClaimsBatch, readFlagSnapshot, readFlaggedForDisplay, runBatch, writeCoverage, writeRefs, writeSave,
+  flagOnce, GUARD_TIMEOUT, readClaimsBatch, readFlagSnapshot, readFlaggedForDisplay, runBatch, within, writeCoverage, writeRefs, writeSave,
   type Action, type Guard, type Why,
 } from "./used-data";
 import {
@@ -52,6 +52,11 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
   const [busy, setBusy] = useState<Action | null>(null);
   const [progress, setProgress] = useState<{ n: number; total: number } | null>(null);
   const stopRef = useRef(false);
+  const [stopping, setStopping] = useState(false); // Stop was pressed: shown at once, before the request in hand answers
+  const [runFrom, setRunFrom] = useState<"ticks" | "row">("ticks");
+  const stopEl = useRef<HTMLButtonElement | null>(null);
+  const noteEl = useRef<HTMLDivElement | null>(null);
+  const [noteFocus, setNoteFocus] = useState(0); // the pressed Stop had the focus and went away: the result note takes it
   const busyRef = useRef<Action | null>(null);
   const [placed, setPlaced] = useState<Map<string, Placed>>(() => new Map());
   const [note, setNote] = useState("");
@@ -117,6 +122,7 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
   useEffect(() => { void readFlaggedForDisplay(guard).then((f) => { if (f && !stale()) seedFlags(f); }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
   // keyboard: focus goes somewhere sensible after the question, Cancel and the note's OK
+  useEffect(() => { if (noteFocus) noteEl.current?.focus(); }, [noteFocus]);
   useEffect(() => { if (focusReq) { barEls.current[focusReq.a]?.focus(); setFocusReq(null); } }, [focusReq]);
   useEffect(() => { if (askRef) askSearchEl.current?.focus(); }, [askRef]);
   // the lock changes while the question is open: unless the person picked a document themselves, the selection follows the lock, so the sentence and the choice agree
@@ -140,7 +146,7 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
   // ── the guard and the one write path ──
   const guard: Guard = async () => {
     if (stale()) return "stale";
-    const st = await signedState(subject);
+    const st = await within(signedState(subject), "unknown" as const, GUARD_TIMEOUT.ms);
     if (stale()) return "stale";
     return st === "same" ? "ok" : st === "other" ? "changed" : st === "out" ? "signed-out" : "unknown";
   };
@@ -148,32 +154,40 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
 
   const run = async (action: Action, rows: UsedRow[], target: Doc | null, from: "ticks" | "row" = "ticks"): Promise<void> => {
     if (busyRef.current || rows.length === 0) return; // locked from the first press (a ref: two presses in one tick cannot both start)
-    busyRef.current = action; lastAction.current = action; stopRef.current = false; setProgress(null); setBusy(action); setNote("");
+    const prevUnknown = new Set(lasts.filter((l) => l.action === action && l.why === "maybe").flatMap((l) => l.keys)); // rows whose last answer was lost: only a later answer settles them
+    busyRef.current = action; lastAction.current = action; stopRef.current = false; setStopping(false); setRunFrom(from); setProgress(null); setBusy(action); setNote("");
     const snap = action === "flag" ? await readFlagSnapshot(rows, guard) : undefined; // once per kind of row, right before the batch
     const write = (r: UsedRow) => action === "refs" ? writeRefs(target!.path, r) : action === "coverage" ? writeCoverage(target!.path, r) : action === "save" ? writeSave(r) : flagOnce(r, fromOf(r), snap!);
     const tag = action === "refs" ? "refs|" + target!.path : action === "coverage" ? "cov|" + target!.path : action;
     const res = await runBatch(rows, write, guard, action === "flag" ? new Set<string>() : doneRef.current, tag, { onProgress: (n, total) => setProgress({ n, total }), stop: () => stopRef.current }); // flags: the server's own list decides, not a memory here
-    busyRef.current = null; setBusy(null); setProgress(null);
+    const hadStop = !!stopEl.current && document.activeElement === stopEl.current;
+    busyRef.current = null; setBusy(null); setProgress(null); setStopping(false);
+    if (hadStop) setNoteFocus((n) => n + 1);
     if (res.stale) return; // the person changed or the chat was left: nothing is shown from this run (the panel is dropped)
-    let done = 0, already = 0, notStarted = 0;
+    let done = 0, already = 0, notStarted = 0, unknown = 0;
     const fails = new Map<Why, string[]>();
     const nextPlaced = new Map(placed);
     const okKeys = new Set<string>();
     for (const r of rows) {
-      const x = res.rows.get(r.key);
+      let x = res.rows.get(r.key);
       if (!x) continue;
+      if (x.state === "skipped" && prevUnknown.has(r.key)) { // not tried again: its earlier answer is still not known (Stop says nothing else about it; another cause is shown as well)
+        if (x.why === "stopped") x = { state: "failed", why: "maybe" };
+        else { unknown++; fails.set("maybe", [...(fails.get("maybe") ?? []), r.key]); }
+      }
       nextPlaced.set(r.key, { action, state: x.state, why: x.why });
       if (x.state === "done") { done++; okKeys.add(r.key); } else if (x.state === "already") { already++; okKeys.add(r.key); }
       else if (x.why === "stopped") notStarted++;
+      else if (x.why === "maybe") { unknown++; fails.set("maybe", [...(fails.get("maybe") ?? []), r.key]); }
       else if (x.why) fails.set(x.why, [...(fails.get(x.why) ?? []), r.key]);
     }
     setPlaced(nextPlaced);
     setTicked((t) => { const n = new Set(t); okKeys.forEach((k) => n.delete(k)); return n; });
     if (action === "flag") setFlagged((f) => { const n = new Set(f); for (const k of okKeys) n.add(k); return n; });
-    setNote(noteFor({ action, done, already, notStarted, total: rows.length, target }));
+    setNote(noteFor({ action, done, already, notStarted, unknown, total: rows.length, from, target }));
     const bound = !!target && target.path === present?.path;
     if (bound && fails.has("no-document")) onVanished(); // a bound document that answers "not there" is gone for this chat: no other document is offered
-    setLasts(() => [...fails.entries()].map(([why, keys]) => ({ action, target, keys, why, bound, from, partial: done + already > 0 })));
+    setLasts(() => [...fails.entries()].map(([why, keys]) => ({ action, target, keys, why, bound, idea: room.kind === "idea", from, partial: done + already > 0 })));
   };
 
   const keysToRows = (keys: string[]) => all.filter((r) => keys.includes(r.key));
@@ -248,8 +262,8 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
               onClick={() => press(b.a)}>{ACTION_WORD[b.a]}</button>
           ))}
         </div>
-        <span className="meta used-hint" id={uid + "-hint"} data-testid="used-hint">{busy ? progressLine(busy, progress?.n ?? 0, progress?.total ?? 0) : hint}</span>
-        {busy && <button type="button" className="fl used-stop" data-testid="used-stop" onClick={() => { stopRef.current = true; }}>Stop</button>}
+        <span className="meta used-hint" id={uid + "-hint"} data-testid="used-hint">{busy ? progressLine(busy, progress?.n ?? 0, progress?.total ?? 0, { from: runFrom, stopping }) : hint}</span>
+        {busy && <button ref={stopEl} type="button" className="fl used-stop" data-testid="used-stop" aria-disabled={stopping ? true : undefined} onClick={() => { stopRef.current = true; setStopping(true); }}>Stop</button>}
         <div className="used-scroll" data-testid="used-scroll">
         {askRef && nT > 0 && (
           <div className="used-ask" role="group" aria-labelledby={uid + "-askq"} data-testid="used-ask">
@@ -276,7 +290,7 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
         )}
         <div role="status" aria-live="polite" className="used-live">
           {note && (
-            <div className="used-note" data-testid="used-note"><span>{note}</span><button type="button" className="fl" data-testid="used-note-ok" onClick={() => { setNote(""); setFocusReq({ a: lastAction.current ?? "save", n: Date.now() }); }}>OK</button></div>
+            <div className="used-note" data-testid="used-note" ref={noteEl} tabIndex={-1}><span>{note}</span><button type="button" className="fl" data-testid="used-note-ok" onClick={() => { setNote(""); setFocusReq({ a: lastAction.current ?? "save", n: Date.now() }); }}>OK</button></div>
           )}
         </div>
         {failCards}
