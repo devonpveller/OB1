@@ -13,79 +13,97 @@ import { isBlank, pieces } from "./inline-diff";
 function Text({ t, spaces, lead = false }: { t: string; spaces: boolean; lead?: boolean }) {
   if (lead && !spaces && /^ (?=\S)/.test(t)) return <><span className="rev-lead"> </span><Text t={t.slice(1)} spaces={spaces} /></>;
   const ps: Piece[] = pieces(t, spaces);
-  return <>{ps.map((x, i) => (x.mark ? <span key={i} className="rev-vis" data-show={x.mark.show} title={x.mark.name} data-vis={x.mark.name}>{x.t}</span> : x.t))}</>;
+  return <>{ps.map((x, i) => (x.mark ? <span key={i} className={x.t === "\n" ? "rev-vis rev-br" : "rev-vis"} data-show={x.mark.show} title={x.mark.name} data-vis={x.mark.name}>{x.t}</span> : x.t))}</>;
 }
 
-// The line breaks that END a block take no room, else an empty line is drawn under it; they stay in the text (`rev-eol`). But only the ones that are
-// NOT a difference: under a wholly added or wholly removed block all of them; in a struck/inserted pair only as many as both sides end with. A line break one
-// side has more than the other is a difference and is drawn as a mark (a block of nothing but line breaks is drawn whole, as marks).
-const trailingBreaks = (segs: Seg[] | null): number => {
+// Line breaks. Every inserted or removed character is drawn, as text or as a mark. The line breaks that END (or START) a wholly added or wholly removed block are
+// small inline marks at the end (start) of its last (first) line (`rev-br`: a mark that takes no line of its own, so no empty coloured line and an ordinary part keeps
+// its height). In a struck/inserted PAIR the line breaks both sides end with are matched, not a difference: they take no room and stay in the text (`rev-eol`); every
+// extra one is a mark. A block of nothing but line breaks is drawn whole, as marks.
+// line breaks are counted as units: a LF or a CRLF is one
+const units = (t: string) => (t.match(/\n/g) ?? []).length;
+const trailingBreaks = (segs: Seg[] | null, needText = true): number => {
   if (!segs) return 0;
   const all = segs.map((s) => s.t).join("");
-  const m = /\n+$/.exec(all);
-  return m && /\S/.test(all.slice(0, all.length - m[0].length)) ? m[0].length : 0;
+  const m = /(?:\r?\n)+$/.exec(all);
+  return m && (!needText || /\S/.test(all.slice(0, all.length - m[0].length))) ? units(m[0]) : 0;
 };
-function cutBreaks(segs: Seg[], n: number): Seg[] {
+const leadingBreaks = (segs: Seg[] | null): number => {
+  if (!segs) return 0;
+  const all = segs.map((s) => s.t).join("");
+  const m = /^(?:\r?\n)+/.exec(all);
+  return m && /\S/.test(all.slice(m[0].length)) ? units(m[0]) : 0;
+};
+// the segments without their last (or first) `n` line breaks
+function cutBreaks(segs: Seg[], n: number, fromStart = false): [Seg[], string] {
   const out = segs.map((s) => ({ ...s }));
-  let left = n;
-  while (left > 0 && out.length) {
-    const last = out[out.length - 1];
-    const m = /\n+$/.exec(last.t);
+  let cut = "";
+  for (let left = n; left > 0 && out.length; left--) {
+    const at = fromStart ? out[0] : out[out.length - 1];
+    const m = (fromStart ? /^(?:\r?\n)/ : /(?:\r?\n)$/).exec(at.t);
     if (!m) break;
-    const k = Math.min(left, m[0].length);
-    last.t = last.t.slice(0, last.t.length - k);
-    left -= k;
-    if (last.t === "") out.pop();
+    cut = fromStart ? cut + m[0] : m[0] + cut;
+    at.t = fromStart ? at.t.slice(m[0].length) : at.t.slice(0, at.t.length - m[0].length);
+    if (at.t === "") { if (fromStart) out.shift(); else out.pop(); }
   }
-  return out;
+  return [out, cut];
 }
 
-// `hide` line breaks at the end take no room; the next `mark` are drawn as marks (they are the difference)
-function Segs({ segs, emph, lead, hide = 0, mark = 0 }: { segs: Seg[]; emph: boolean; lead: boolean; hide?: number; mark?: number }) {
-  const shown = hide + mark > 0 ? cutBreaks(segs, hide + mark) : segs;
+// `head` line breaks at the start and `mark` at the end are drawn as marks; `hide` more at the end (matched in a pair) take no room
+function Segs({ segs, emph, lead, hide = 0, mark = 0, head = 0 }: { segs: Seg[]; emph: boolean; lead: boolean; hide?: number; mark?: number; head?: number }) {
+  let shown = segs;
+  let tail = "";
+  let front = "";
+  if (hide + mark > 0) [shown, tail] = cutBreaks(shown, hide + mark);
+  if (head > 0) [shown, front] = cutBreaks(shown, head, true);
+  // the last `hide` line breaks of the cut tail (units: a CRLF is one) take no room; the ones before them are marks
+  let hiddenLen = 0;
+  for (let k = 0, at = tail.length; k < hide && at > 0; k++) { const m = /\r?\n$/.exec(tail.slice(0, at)); if (!m) break; at -= m[0].length; hiddenLen += m[0].length; }
+  const brk = (t: string) => <span className={emph ? "rev-hot" : undefined} data-hot={emph ? "" : undefined}><Text t={t} spaces={true} /></span>;
   return (
     <>
+      {front !== "" && brk(front)}
       {shown.map((s, i) => {
         // a plain space or line break is drawn only where it IS the difference: a changed text of nothing else
         const spaces = s.diff && isBlank(s.t);
-        const inner = <Text t={s.t} spaces={spaces} lead={lead && i === 0} />;
+        const inner = <Text t={s.t} spaces={spaces} lead={lead && i === 0 && front === ""} />;
         return s.diff && emph ? <span key={i} className="rev-hot" data-hot="">{inner}</span> : <span key={i}>{inner}</span>;
       })}
-      {mark > 0 && <span className={emph ? "rev-hot" : undefined} data-hot={emph ? "" : undefined}><Text t={"\n".repeat(mark)} spaces={true} /></span>}
-      {hide > 0 && <span className="rev-eol">{"\n".repeat(hide)}</span>}
+      {mark > 0 && brk(tail.slice(0, tail.length - hiddenLen))}
+      {hide > 0 && <span className="rev-eol">{tail.slice(tail.length - hiddenLen)}</span>}
     </>
   );
 }
 
-function Del({ segs, emph, lead, hide, mark, paired }: { segs: Seg[]; emph: boolean; lead: boolean; hide: number; mark: number; paired: boolean }) {
+type SideProps = { segs: Seg[]; emph: boolean; lead: boolean; hide: number; mark: number; head: number; paired: boolean };
+function Del({ segs, emph, lead, hide, mark, head, paired }: SideProps) {
   return (
     <del className="rev-idel" data-seg="del" data-pair={paired ? "" : undefined} data-testid="rev-del">
       <span className="rev-sr" data-aux="">Removed: </span><span className="rev-sign" aria-hidden="true" data-aux="">{"−"}</span>
-      <Segs segs={segs} emph={emph} lead={lead} hide={hide} mark={mark} />
+      <Segs segs={segs} emph={emph} lead={lead} hide={hide} mark={mark} head={head} />
     </del>
   );
 }
-function Ins({ segs, emph, lead, hide, mark, paired }: { segs: Seg[]; emph: boolean; lead: boolean; hide: number; mark: number; paired: boolean }) {
+function Ins({ segs, emph, lead, hide, mark, head, paired }: SideProps) {
   return (
     <ins className="rev-iins" data-seg="ins" data-pair={paired ? "" : undefined} data-testid="rev-ins">
       <span className="rev-sr" data-aux="">Added: </span><span className="rev-sign" aria-hidden="true" data-aux="">+</span>
-      <Segs segs={segs} emph={emph} lead={lead} hide={hide} mark={mark} />
+      <Segs segs={segs} emph={emph} lead={lead} hide={hide} mark={mark} head={head} />
     </ins>
   );
 }
 
 function RowView({ r }: { r: Row }) {
   if (r.k === "same") return <span className="rev-isame" data-seg="same" data-blank={isBlank(r.t) ? "" : undefined}><Text t={r.t} spaces={false} lead={r.lead} /></span>;
-  const td = trailingBreaks(r.del);
-  const ti = trailingBreaks(r.ins);
   const both = !!r.del && !!r.ins;
-  const h = both ? Math.min(td, ti) : 0;
-  const hd = both ? h : td;
-  const hi = both ? h : ti;
+  // a pair counts every trailing break (a side of nothing but breaks too: the ones both sides end with are matched); a lone block only after some text
+  const td = trailingBreaks(r.del, !both);
+  const ti = trailingBreaks(r.ins, !both);
+  const h = both ? Math.min(td, ti) : 0;          // matched in a pair: not a difference, takes no room
   return (
     <>
-      {r.del && <Del segs={r.del} emph={r.emph} lead={r.leadDel} hide={hd} mark={td - hd} paired={both} />}
-      {r.ins && <Ins segs={r.ins} emph={r.emph} lead={r.leadIns} hide={hi} mark={ti - hi} paired={both} />}
+      {r.del && <Del segs={r.del} emph={r.emph} lead={r.leadDel} hide={h} mark={td - h} head={both ? 0 : leadingBreaks(r.del)} paired={both} />}
+      {r.ins && <Ins segs={r.ins} emph={r.emph} lead={r.leadIns} hide={h} mark={ti - h} head={both ? 0 : leadingBreaks(r.ins)} paired={both} />}
     </>
   );
 }

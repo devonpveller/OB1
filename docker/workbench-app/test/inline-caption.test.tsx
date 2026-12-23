@@ -32,6 +32,10 @@ describe("the caption: a table of shapes", () => {
     ["a space made a no-break space", "First para.\n", "First para.\n", "changes text"],
     ["a space and a hidden character", "First para.\n", "First​  para.\n", "changes text"],
     ["a word moved", "alpha beta\n", "beta alpha\n", "changes text"],
+    ["a sentence moved to its own line", "Zed. Alpha one. Beta two.\n", "Zed. Beta two.\nAlpha one.\n", "changes text"],
+    ["a sentence moved to a new paragraph", "Zed. Alpha one. Beta two.\n", "Zed. Beta two.\n\nAlpha one.\n", "changes text"],
+    ["a line moved up past another", "one\ntwo\n", "two\none\n", "changes text"],
+    ["only the blank between two sentences moved", "A. B.\n", "A.\nB.\n", "changes spacing or line breaks only"],
     ["the text is the same", "same\n", "same\n", "changes text"],
   ];
   for (const [name, o, n, want] of ROWS) {
@@ -42,10 +46,10 @@ describe("the caption: a table of shapes", () => {
     });
   }
   it("a part shown raw is captioned from its two texts", () => {
-    expect(captionOfTexts("", "a")).toBe("adds text");
-    expect(captionOfTexts("a", "")).toBe("removes text");
-    expect(captionOfTexts("a", "b")).toBe("changes text");
-    expect(captionOfTexts("a b", "a  b")).toBe("changes spacing or line breaks only");
+    expect(captionOfTexts("", "a", "", "a")).toBe("adds text");
+    expect(captionOfTexts("a", "", "a", "")).toBe("removes text");
+    expect(captionOfTexts("a", "b", "a", "b")).toBe("changes text");
+    expect(captionOfTexts("a b", "a  b", "a b", "a  b")).toBe("changes spacing or line breaks only");
   });
   it("a part too large for prose is captioned too (adds text, removes text)", () => {
     const big = "x ".repeat(60000) + "\n";
@@ -80,6 +84,11 @@ describe("property: every caption is true of what is drawn", () => {
           const inss = [...container.querySelectorAll("[data-seg=ins]")];
           const D = dels.map(aux).join("");
           const N = inss.map(aux).join("");
+          // the WHOLE part, rebuilt from what is drawn: the old text is every same and struck text, the new text every same and inserted text
+          let oldAll = "";
+          let newAll = "";
+          for (const el of container.querySelectorAll("[data-seg]")) { const k = el.getAttribute("data-seg"); if (k !== "ins") oldAll += aux(el); if (k !== "del") newAll += aux(el); }
+          const subseq = (a: string, b: string) => { const x = Array.from(a); let i = 0; for (const c of Array.from(b)) if (c === x[i]) i++; return i === x.length; };
           const why = `seed ${seed} part ${p.index} ${v.what}: ${JSON.stringify([p.oldText, p.newText])}`;
           expect(CAPTIONS as readonly string[], why).toContain(v.what);
           seen.set(v.what, (seen.get(v.what) ?? 0) + 1);
@@ -87,11 +96,11 @@ describe("property: every caption is true of what is drawn", () => {
           const noBlank = (t: string) => t.replace(/[ \t\r\n]/g, "");
           const noHidden = (t: string) => t.replace(/[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}︀-️͏᠋-᠍ᅟᅠㅤﾠ⠀]/gu, (c) => (/[ \t\r\n]/.test(c) ? c : ""));
           switch (v.what) {
-            case "adds text": expect(dels.length === 0 && inss.length > 0 && D === "" && N !== "", why).toBe(true); break;
-            case "removes text": expect(inss.length === 0 && dels.length > 0 && N === "" && D !== "", why).toBe(true); break;
+            case "adds text": expect(dels.length === 0 && inss.length > 0 && D === "" && N !== "" && subseq(oldAll, newAll), why).toBe(true); break;
+            case "removes text": expect(inss.length === 0 && dels.length > 0 && N === "" && D !== "" && subseq(newAll, oldAll), why).toBe(true); break;
             case "changes text": expect(dels.length > 0 && inss.length > 0, why).toBe(true); break;
-            case "changes spacing or line breaks only": expect(D !== N && noBlank(D) === noBlank(N), why).toBe(true); break;
-            case "changes hidden characters only": expect(D !== N && noHidden(D) === noHidden(N), why).toBe(true); break;
+            case "changes spacing or line breaks only": expect(oldAll !== newAll && noBlank(oldAll) === noBlank(newAll), why).toBe(true); break;
+            case "changes hidden characters only": expect(oldAll !== newAll && noHidden(oldAll) === noHidden(newAll), why).toBe(true); break;
           }
           unmount();
           n++;

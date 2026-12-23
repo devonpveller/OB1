@@ -42,10 +42,13 @@ function changedChars(a: string[], b: string[]): string[] | null {
   return out;
 }
 
-// struck = the text drawn struck through (all of it), inserted = the text drawn inserted
-export function captionOfTexts(struck: string, inserted: string): Caption {
-  if (struck !== inserted && strip(struck) === strip(inserted)) {
-    const ch = changedChars(Array.from(struck), Array.from(inserted));
+// The statement each caption makes is checked on the right thing:
+//   "adds text" / "removes text" / "changes text": about what is DRAWN struck and inserted (nothing struck / nothing inserted / both);
+//   "changes spacing or line breaks only" / "changes hidden characters only": about the WHOLE part, its old text against its new text. They are equal once the blanks (or the
+//   invisible characters) are taken out, and the characters that differ are all of that kind. A sentence moved to another line is NOT this: the whole texts differ in order.
+export function captionOfTexts(oldAll: string, newAll: string, struck: string, inserted: string): Caption {
+  if (oldAll !== newAll && strip(oldAll) === strip(newAll)) {
+    const ch = changedChars(Array.from(oldAll), Array.from(newAll));
     if (ch && ch.length > 0) {
       if (ch.every(plainBlank)) return "changes spacing or line breaks only";
       if (!ch.some(plainBlank)) return "changes hidden characters only";
@@ -56,7 +59,7 @@ export function captionOfTexts(struck: string, inserted: string): Caption {
 }
 
 export function captionOf(v: Pick<PartView, "mode" | "rows" | "old" | "neu">): Caption {
-  if (v.mode === "raw") return captionOfTexts(v.old, v.neu);
+  if (v.mode === "raw") return captionOfTexts(v.old, v.neu, v.old, v.neu);
   let struck = "";
   let inserted = "";
   for (const r of v.rows) {
@@ -64,5 +67,5 @@ export function captionOf(v: Pick<PartView, "mode" | "rows" | "old" | "neu">): C
     if (r.del) struck += r.del.map((s) => s.t).join("");
     if (r.ins) inserted += r.ins.map((s) => s.t).join("");
   }
-  return captionOfTexts(struck, inserted);
+  return captionOfTexts(v.old, v.neu, struck, inserted);
 }

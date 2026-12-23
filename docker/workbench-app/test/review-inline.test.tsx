@@ -562,12 +562,13 @@ describe("U11: a discarded change (the document is still the base text) has the 
   });
 });
 
-describe("the line breaks that end a block take no room (no empty line under an added paragraph) and stay in the text", () => {
-  it("an added paragraph followed by a blank line", () => {
+describe("the line breaks that end a block are marks on its last line (no empty line under an added paragraph) and stay in the text", () => {
+  it("an added paragraph followed by a blank line: two marks, no hidden break, nothing on a line of its own", () => {
     const NN = "\n\n";
     const v = describePart({ index: 0, line: 5, oldText: "", newText: "Boards throttle." + NN, before: "x" + "\n", after: "y" + "\n" }, knownOf([], null));
     const { container } = render(<InlineDiff v={v} n={1} />);
-    expect(container.querySelector("ins .rev-eol")!.textContent).toBe(NN);
+    expect(container.querySelector("ins .rev-eol")).toBeNull();
+    expect([...container.querySelectorAll("ins .rev-br")].map((x) => x.getAttribute("data-show")).join("")).toBe("↵↵");
     expect(rebuildDom(container)).toEqual({ old: "", neu: "Boards throttle." + NN });
   });
 });

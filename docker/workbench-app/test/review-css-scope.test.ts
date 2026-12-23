@@ -93,6 +93,9 @@ describe("the inline diff keeps the canvas's measures", () => {
     expect(rule(".rev .rev-idel")).toMatch(/text-decoration-color: color-mix\(in srgb, var\(--del-ink\) 50%, transparent\)/);
     expect(rule(".rev .rev-eol")).toMatch(/white-space: normal/);
   });
+  it("a line-break mark takes no line of its own: its break collapses and the mark keeps its own size", () => {
+    expect(rule(".rev .rev-br")).toMatch(/white-space: normal; font-size: 0/);
+  });
   it("round 3: hunks are 12 px apart; the hint sits at the right of the label row; the decision word is spoken, not drawn", () => {
     expect(rule(".rev .rev-parts")).toMatch(/gap: 12px/);
     expect(rule(".rev .rev-lab .rev-hint")).toMatch(/margin-left: auto; text-align: right/);

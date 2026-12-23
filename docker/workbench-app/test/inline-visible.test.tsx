@@ -1,6 +1,7 @@
-// rwr-review-inline-diff: every whitespace or line-break change is VISIBLE. Only the line breaks that end a wholly added or wholly removed block take no
-// room (no empty green line under an added paragraph); in a struck/inserted PAIR the line breaks that both sides end with are not a difference and take no
-// room, and every line break one side has more than the other is drawn as a mark. A property over generated edits, in the DOM, plus the tester's shapes.
+// rwr-review-inline-diff: every inserted or removed character is VISIBLE, as text or as a mark (the anchor, amended 2026-12-22). The line breaks that end (or start)
+// a wholly added or wholly removed block are drawn as small inline marks at the end (start) of its last (first) line: they take no line of their own, so no
+// empty coloured line, and an ordinary part keeps its height. In a struck/inserted PAIR the line breaks both sides end with are matched (not a difference) and
+// take no room; every extra one is a mark. A property over generated edits, in the DOM, plus the tester's pairs.
 import { describe, it, expect } from "vitest";
 import { render, cleanup } from "@testing-library/react";
 import { InlineDiff } from "../src/screens/review/InlineDiff";
@@ -8,11 +9,18 @@ import { describePart, knownOf, baseOf } from "../src/screens/review/inline-diff
 import { rng, doc, edit, partsOf } from "./inline-diff-gen";
 
 const aux = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll("[data-aux]").forEach((x) => x.remove()); return c.textContent ?? ""; };
-const hiddenOf = (el: Element) => [...el.querySelectorAll(".rev-eol")].map((x) => x.textContent).join("");
+const hiddenOf = (el: Element) => [...el.querySelectorAll(".rev-eol")].map((x) => x.textContent).join("").replace(/\r/g, "");   // a CRLF counts as one break
 const marks = (el: Element) => [...el.querySelectorAll(".rev-vis")].map((x) => x.getAttribute("data-show")).join("");
 const all = (c: Element, k: "del" | "ins") => [...c.querySelectorAll(`[data-seg=${k}]`)];
 const marksOf = (c: Element, k: "del" | "ins") => all(c, k).map(marks).join("");
 const textOf = (c: Element, k: "del" | "ins") => all(c, k).map(aux).join("");
+// the text of a block without its marks and without the hidden (matched) breaks: what a person reads as plain text; its leading and trailing line breaks
+const plainEnds = (el: Element): [string, string] => {
+  const c = el.cloneNode(true) as Element;
+  c.querySelectorAll("[data-aux], .rev-vis, .rev-eol").forEach((x) => x.remove());
+  const t = c.textContent ?? "";
+  return [/^\n*/.exec(t)![0], /\n*$/.exec(t)![0]];
+};
 const drawn = (o: string, n: string, before = "x\n", after = "y\n") => {
   const v = describePart({ index: 0, line: 5, oldText: o, newText: n, before, after }, knownOf([], null));
   return render(<InlineDiff v={v} n={1} />);
@@ -26,11 +34,11 @@ function check(container: Element, why: string) {
     const next = els[i + 1];
     if (el.hasAttribute("data-pair") && el.getAttribute("data-seg") === "del" && next && next.getAttribute("data-seg") === "ins") {
       expect(hiddenOf(el), `${why}: a pair hides the same line breaks on both sides`).toBe(hiddenOf(next));
+      expect(plainEnds(el)[1] + plainEnds(next)[1], `${why}: no plain line break ends a pair's block`).toBe("");
       i++;
     } else {
-      const h = hiddenOf(el);
-      expect(h, `${why}: only line breaks are hidden`).toMatch(/^\n*$/);
-      if (h !== "") expect(/\S/.test(aux(el).slice(0, aux(el).length - h.length)), `${why}: a block of nothing but line breaks is drawn`).toBe(true);
+      expect(hiddenOf(el), `${why}: nothing is hidden in a wholly added or removed block`).toBe("");
+      expect(plainEnds(el), `${why}: no plain line break starts or ends a wholly added or removed block`).toEqual(["", ""]);
     }
   }
 }
@@ -64,16 +72,44 @@ describe("every line break or space that is a difference is drawn (the tester's 
     expect(marksOf(b.container, "ins").length).toBeGreaterThan(0);
     check(b.container, "final");
   });
-  it("only the empty line under a wholly added paragraph takes no room (and stays in the text)", () => {
+  it("a wholly added paragraph: its line breaks are marks at the end of its line, not an empty line (and nothing is hidden)", () => {
     const { container } = drawn("", "Boards throttle.\n\n");
-    expect(container.querySelector("ins .rev-eol")!.textContent).toBe("\n\n");
-    expect(marks(container.querySelector("ins")!)).toBe("");
+    const ins = container.querySelector("ins")!;
+    expect(ins.querySelector(".rev-eol")).toBeNull();
+    expect(marks(ins)).toBe("↵↵");
+    expect([...ins.querySelectorAll(".rev-vis")].every((m) => m.classList.contains("rev-br")), "each is an inline break mark").toBe(true);
+    expect(aux(ins)).toBe("Boards throttle.\n\n");
     check(container, "added paragraph");
+  });
+  it("the tester's pairs: with and without the blank line after a block are drawn differently", () => {
+    const rm = (o: string) => marksOf(drawn(o, "").container, "del");
+    expect(rm("- b\n"), "a removed list item").toBe("↵");
+    expect(rm("- b\n\n"), "the same with its blank line").toBe("↵↵");
+    expect(rm("Two.\n"), "a removed paragraph").toBe("↵");
+    expect(rm("Two.\n\n"), "the same with its blank line").toBe("↵↵");
+    const add = (n: string) => marksOf(drawn("", n).container, "ins");
+    expect(add("Two.\n"), "a paragraph added glued to the next").toBe("↵");
+    expect(add("Two.\n\n"), "the same apart").toBe("↵↵");
+  });
+  it("three blank lines after a code line are four marks", () => {
+    const { container } = drawn("", "x\n\n\n\n");
+    expect(marksOf(container, "ins")).toBe("↵↵↵↵");
+    expect(aux(container.querySelector("ins")!)).toBe("x\n\n\n\n");
+    check(container, "code line");
+  });
+  it("a block at the very end of a document starts with a break: marks in front, no empty line above it", () => {
+    const { container } = drawn("One.", "One.\n\nTwo.", "x\n", "");
+    const ins = container.querySelector("ins")!;
+    expect(marksOf(container, "ins")).toBe("↵↵");
+    expect(plainEnds(ins)).toEqual(["", ""]);
+    expect(aux(ins).startsWith("\n\nTwo.")).toBe(true);
+    check(container, "end of document");
   });
   it("a block of nothing but line breaks is drawn as marks", () => {
     const { container } = drawn("", "\n\n");
     expect(marks(container.querySelector("ins")!)).toBe("↵↵");
     expect(container.querySelector("ins .rev-eol")).toBeNull();
+    check(container, "breaks only");
   });
 });
 
