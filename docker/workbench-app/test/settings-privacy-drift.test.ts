@@ -65,7 +65,7 @@ function check(p: Proof): string | null {
   if (p.kind === "deno") return new RegExp("(Deno\\.test\\(|\\bt\\()\\s*\\{?\\s*(name:\\s*)?[\"'`]" + esc(p.name)).test(text) ? null : `${p.file}: no Deno test named ${JSON.stringify(p.name)}`;
   if (p.kind === "py") return new RegExp(`^def ${esc(p.name)}\\(`, "m").test(text) ? null : `${p.file}: no test function ${p.name}`;
   if (p.kind === "vitest") return new RegExp("\\b(it|describe)\\([\"'`]" + esc(p.name)).test(text) ? null : `${p.file}: no vitest case named ${JSON.stringify(p.name)}`;
-  if (p.kind === "sql" || p.kind === "text") return text.includes(p.has) ? null : `${p.file}: does not hold ${JSON.stringify(p.has)}`;
+  if (p.kind === "text") return text.includes(p.has) ? null : `${p.file}: does not hold ${JSON.stringify(p.has)}`;
   if (p.kind === "env") {
     const b = serviceBlock(text, p.service);
     if (!b) return `${p.file}: no service ${p.service}`;
@@ -137,8 +137,9 @@ describe("the stance is only what a test of the behaviour backs", () => {
 const slash = (x: string) => x.split("\\").join("/");
 
 // "Start research and Ideas first check the question": a new call inside those two screens that sends something to a write route fails here until it is listed and says
-// what happens to its text. EVERY api(...) call whose method is not the literal "GET" is counted, whatever its address looks like (a literal, a template, the name of a
-// constant, a variable method); the two editor functions that send unchecked text to research may not be used there at all.
+// what happens to its text. Each api(...) call whose method is not the literal "GET" is counted, whatever its address looks like (a literal, a template, the name of a
+// constant, a variable method); the two editor functions that send unchecked text to research may not be used there at all. It does not see other functions
+// that write (a steer imported from the Research screen, apiForm).
 const writeCalls = (src: string): string[] => {
   const out: string[] = [];
   for (const m of src.matchAll(/(?<![A-Za-z0-9_])api(?:<[^>]*>)?\(/g)) {

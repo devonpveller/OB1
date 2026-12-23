@@ -38,6 +38,7 @@ let who = { sub: "u-alice", name: "Alice Lab", admin: false };
 let meImpl: (() => Response | Promise<Response>) | null = null;
 let rows: Row[] = BASE;
 let adminFlag = false;
+let putImpl: ((key: string) => Response | Promise<Response | null> | null) | null = null; // review B1/B2: hold or refuse a save before the fake applies it
 const stored = new Map<string, { value: unknown; version: number }>();
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
 const meBody = (mode = "forward-auth", extra: Record<string, unknown> = {}) => authMe(mode, { sub: who.sub, name: who.name, admin: who.admin, kind: mode === "default" ? "default" : "user", ...extra }, "/x/sign_out");
@@ -56,6 +57,8 @@ function install() {
     if (m && method === "PUT") {
       const k = rows.find((r) => r.key === decodeURIComponent(m[1]));
       if (!k) return json({ error: "not a setting" }, 404);
+      const held = putImpl ? await putImpl(k.key) : null;
+      if (held) return held;
       const b = JSON.parse(String(init?.body));
       const cur = stored.get(who.sub + "|" + k.key)?.version ?? 0;
       stored.set(who.sub + "|" + k.key, { value: b.value, version: cur + 1 });
@@ -78,7 +81,7 @@ const links = () => within(screen.getByTestId("snav")).getAllByRole("link").map(
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); stored.clear();
-  who = { sub: "u-alice", name: "Alice Lab", admin: false }; meImpl = null; rows = BASE; adminFlag = false;
+  who = { sub: "u-alice", name: "Alice Lab", admin: false }; meImpl = null; rows = BASE; adminFlag = false; putImpl = null;
   setAccountTimeout(15000);
   window.localStorage.clear(); window.sessionStorage.clear(); document.title = "Workbench";
   install();
@@ -184,11 +187,118 @@ describe("the strip and the pane head", () => {
     fireEvent.click(screen.getByRole("button", { name: "Research defaults" }));
     expect(screen.getByTestId("pane-saved").textContent).toBe("");
   });
+  // review 1, B1 and B2: the "Saved" chip in the head says a row of THIS pane saved and nothing beside it says otherwise
+  const savedChip = () => screen.getByTestId("pane-saved").textContent;
+  const gateAnswer = () => { let release: (r: Response | null) => void = () => {}; const gate = new Promise<Response | null>((r) => { release = r; }); return { gate, release }; };
+  const research2 = () => ({ rows: [...BASE, ...many(2, "research")] });
+  const goResearch = () => fireEvent.click(screen.getByRole("button", { name: "Research defaults" }));
+  const flip = (key: string) => fireEvent.click(within(screen.getByTestId("setting-" + key)).getByTestId("control"));
+  it("B1: a save that is answered after the person opened another pane never puts 'Saved' in that pane's head (nor back in this one's)", async () => {
+    const { gate, release } = gateAnswer();
+    putImpl = () => gate;
+    await open();
+    goResearch();
+    flip("refinery.brainstorm");
+    fireEvent.click(screen.getByRole("button", { name: "Privacy defaults" }));
+    await act(async () => { release(null); });
+    await settle(60);
+    expect(screen.getByTestId("section-title").textContent).toBe("Privacy defaults");
+    expect(savedChip()).toBe("");
+    goResearch();
+    expect(savedChip()).toBe("");
+  });
+  it("B2: one save works, the next is refused: the head no longer says Saved while the row says Not saved", async () => {
+    await open(research2());
+    goResearch();
+    flip("fx.research_0");
+    await waitFor(() => expect(savedChip()).toBe("Saved"));
+    putImpl = () => json({ error: "the server could not complete this" }, 503);
+    flip("fx.research_0");
+    await waitFor(() => expect(within(screen.getByTestId("setting-fx.research_0")).getByText(/Not saved/)).toBeTruthy());
+    expect(savedChip()).toBe("");
+  });
+  it("B2: the head is cleared the moment a save starts, not when it ends", async () => {
+    await open(research2());
+    goResearch();
+    flip("fx.research_0");
+    await waitFor(() => expect(savedChip()).toBe("Saved"));
+    const { gate, release } = gateAnswer();
+    putImpl = () => gate;
+    flip("fx.research_1");
+    await waitFor(() => expect(savedChip()).toBe(""));
+    await act(async () => { release(null); });
+    await waitFor(() => expect(savedChip()).toBe("Saved"));
+  });
+  it("B2: two rows saved one right after the other, the first refused (its answer last, and first): the head never says Saved beside a Not saved", async () => {
+    for (const refusedFirst of [true, false]) {
+      cleanup(); stored.clear(); putImpl = null;
+      await open(research2());
+      goResearch();
+      const a = gateAnswer(), b = gateAnswer();
+      putImpl = (key) => (key === "fx.research_0" ? a.gate.then((r) => r) : b.gate);
+      flip("fx.research_0");
+      flip("fx.research_1");
+      const refuse = async () => { await act(async () => { a.release(json({ error: "the server could not complete this" }, 503)); }); };
+      const accept = async () => { await act(async () => { b.release(null); }); };
+      if (refusedFirst) { await refuse(); await accept(); } else { await accept(); await refuse(); }
+      await waitFor(() => expect(within(screen.getByTestId("setting-fx.research_0")).getByText(/Not saved/)).toBeTruthy());
+      await settle(60);
+      expect(savedChip(), refusedFirst ? "refused first" : "accepted first").toBe("");
+    }
+  });
+  it("B2: a row that was refused and then saves says Saved again (the Not saved is gone with the row's own)", async () => {
+    await open(research2());
+    goResearch();
+    putImpl = () => json({ error: "the server could not complete this" }, 503);
+    flip("fx.research_0");
+    await waitFor(() => expect(within(screen.getByTestId("setting-fx.research_0")).getByText(/Not saved/)).toBeTruthy());
+    putImpl = null;
+    flip("fx.research_0");
+    await waitFor(() => expect(savedChip()).toBe("Saved"));
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+  });
+  it("B2: a refusal in one pane does not hide the Saved of a save in another (the refused rows go with the pane)", async () => {
+    await open({ rows: [...BASE, ...many(1, "research"), ...many(1, "library")] });
+    goResearch();
+    putImpl = () => json({ error: "the server could not complete this" }, 503);
+    flip("fx.research_0");
+    await waitFor(() => expect(within(screen.getByTestId("setting-fx.research_0")).getByText(/Not saved/)).toBeTruthy());
+    putImpl = null;
+    fireEvent.click(screen.getByRole("button", { name: "Library and Recently viewed" }));
+    flip("fx.library_0");
+    await waitFor(() => expect(savedChip()).toBe("Saved"));
+  });
+  it("B4: Appearance says 'How the workbench looks for you...' once (the pane's blurb), not again as a paragraph", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    await screen.findByTestId("appearance");
+    const sentence = "How the workbench looks for you. The screens themselves have a fixed layout.";
+    expect(screen.getByTestId("spanel").textContent!.split(sentence).length - 1).toBe(1);
+  });
+  it("B3: no row of the Research pane is promised to be changeable on a single run", async () => {
+    await open();
+    goResearch();
+    expect(screen.getByTestId("pane-blurb").textContent).toBe("How your research runs start. The limits every run obeys are admin settings.");
+    expect(screen.getByTestId("spanel").textContent).not.toMatch(/on a single run/);
+  });
+  it("B1/B2: a save whose person changed while it ran shows nothing: no Saved, no Not saved", async () => {
+    const { gate, release } = gateAnswer();
+    putImpl = () => gate;
+    const view = await open(research2());
+    goResearch();
+    flip("fx.research_0");
+    who = { sub: "u-bob", name: "Bob", admin: false }; // the page is now someone else's: the fake answers whoami for him, the page is rendered for him
+    view.rerender(<Settings subject="u-bob" whoAnswered />);
+    await act(async () => { release(null); });
+    await settle(80);
+    expect(savedChip()).toBe("");
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+  });
   it("EXACT WORDS of every pane blurb", () => {
     expect(BLURBS).toEqual({
       "user-account": "Who you are to the workbench. When sign-in is on, it is through your Authentik account.",
       "user-privacy": "What happens to anything personal.",
-      "user-research": "How your research runs start. You can change any of these on a single run. The limits every run obeys are admin settings.",
+      "user-research": "How your research runs start. The limits every run obeys are admin settings.",
       "user-library": "Recently viewed is the row of things you just looked at in the Library: temporary, not the same as Saved. (The trail is something else: the history of changes, in What’s shifting.)",
       "user-attention-tracking": "Off until you switch it on. It counts your activity per topic: counts and minutes only. It is kept with your account, and no model reads it.",
       "user-digest": "Your radios, episodes and discussions. Who speaks, how they think and how they sound live in Cast and voices.",
@@ -207,7 +317,7 @@ describe("the strip and the pane head", () => {
 });
 
 describe("Account and sign-in", () => {
-  it("shows the signed-in person's name and role (from /auth/me), 'Authentik (single sign-on)', and a disabled 'Sign out other devices' with its plain reason", async () => {
+  it("shows the signed-in person's name and role (from /auth/me), 'Authentik (single sign-on)', and the sessions sentence (no button)", async () => {
     who.admin = true;
     await open();
     await screen.findByTestId("account");
@@ -420,7 +530,7 @@ describe("Privacy defaults", () => {
     [SEARCH]: ["To find related items, text is turned into numbers by a model on this server.", ""],
     Insights: ["Worked out on this server from what you do and keep in the workbench, and from the shared library.", "No model is used for it."],
   };
-  const WIRED = "The models this workbench uses are reached through the model gateway on this server, which has no route to the internet.\nThis is how the stack is wired, not a setting you can change.";
+  const WIRED = "The language models this workbench uses are reached through the model gateway on this server, which has no route to the internet.\nThis is how the stack is wired, not a setting you can change.";
   const YOUR_DATA = "Your data lists the kinds of thing an export holds and your past exports, and lets you make a copy. It does not list each item, and not all of your data is included yet.";
 
   it("the stance: the title, three cards (Private, Shared, Can reach a cloud provider) and the table with five rows", async () => {
