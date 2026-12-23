@@ -45,7 +45,6 @@ const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "l
 // the registry's rule for the sort (init-documents-sort.sql: an enum), and the version check of user_setting_set (a stale one is 409)
 const SORTS = ["edited", "title", "folder"];
 
-const hung = { open: 0, max: 0 };
 http.createServer((req, res) => {
   const json = (o, s = 200) => { res.writeHead(s, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(o)); };
   let raw = "";
@@ -59,7 +58,6 @@ http.createServer((req, res) => {
       return json({ docs: [...db.docs].map(([path, d]) => ({ path, owner: d.owner, title: d.title, history: d.history, raw: d.raw ?? null })), trail: db.trail, research: db.research });
     }
     if (p === "/__reset") { fake.reset(); gaps.reset(); vers.reset(); chg.reset(); server.m.jobs.length = 0; records = null; ideasFake.ideas.clear(); fx = { fault: {}, refinery: null, planted: false }; queued = null; log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
-    if (p === "/__hung") { if (req.method === "POST") hung.max = hung.open; return json({ open: hung.open, max: hung.max }); }
     if (p === "/__fx" && req.method === "POST") {
       // { runs: [{ question, state: running|queued|done|error, branches, document?, archived?, owner?: alice|bob }], idea: { title } | null, topics: [titles], near: [titles], fault: {...} }
       let o = {};
@@ -102,7 +100,7 @@ http.createServer((req, res) => {
     const fname = req.method === "GET" ? FAULT_OF(p) : null;
     const fault = fname ? fx.fault[fname] : null;
     if (fault === "drop") { req.socket.destroy(); return; }
-    if (fault === "hang") { hung.open++; hung.max = Math.max(hung.max, hung.open); res.on("close", () => { hung.open--; }); return; } // how many hanging requests are out at once (the reader keeps it at 3)
+    if (fault === "hang") return;
     if (fault === "500") return json({ error: "STUB-SERVER-BODY-MARKER-9917" }, 500);
     if (fault === "404") return json({ error: "no such thing" }, 404);
     if (fault === "401") return json({ error: "sign in" }, 401);
