@@ -550,7 +550,14 @@
       "why": "Stop does nothing",
       "file": "src/screens/chat/used-data.ts",
       "find": "if (opts.stop?.()) { res.set(r.key, { state: \"skipped\", why: \"stopped\" }); continue; } // Stop: what was started",
-      "replace": "// Stop: what was started"
+      "replace": "// Stop: what was started",
+      "also": [
+        {
+          "file": "src/screens/chat/used-data.ts",
+          "find": "    if (opts.stop?.()) { res.set(r.key, { state: \"skipped\", why: \"stopped\" }); continue; } // Stop is asked again",
+          "replace": "    // Stop is asked again"
+        }
+      ]
     },
     {
       "id": "S3-flag-timeout-off",
