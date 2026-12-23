@@ -1297,7 +1297,7 @@ Deno.test("RB-28: an export fetches nothing and embeds nothing that a note only 
 Deno.test("RB-29: carets as the live code has them: a superscript stays one, two carets that were none stay text; and a bare ftp address is an ordinary note", async () => {
   // [note, what is written]; the first group is byte for byte what the live code writes
   const SAME: [string, string][] = [["x^2^ a^b^c 10^-3^", "x^2^ a^b^c 10^-3^"], ["x^(a)^ m^1/2^", "x^(a)^ m^1/2^"], ["see^[1]^", "see^\\[1\\]^"], ["see^[1](https://b.example/?a=1&b=2)^", "see^[1](https://b.example/?a=1&b=2)^"], ["x^*a*^ x^**2**^ x^`c`^", "x^*a*^ x^**2**^ x^`c`^"], ["2^10 and 2^20", "2\\^10 and 2\\^20"], ["x^a b^", "x\\^a b\\^"], ["H~2~O", "H\\~2\\~O"], ["x^$a$^", "x^$a$^"]];
-  const NOW: [string, string][] = [["[^\\d][^\\w]", "\\[^\\\\d\\]\\[^\\\\w\\]"], ["x^\\d^", "x^\\\\d^"], ["^C:\\a^", "^C:\\\\a^"], ["x^\\\\.^", "x^\\\\.^"]];
+  const NOW: [string, string][] = [["[^\\d][^\\w]", "\\[\\^\\\\d\\]\\[\\^\\\\w\\]"], ["x^\\d^", "x\\^\\\\d\\^"], ["^C:\\a^", "\\^C:\\\\a\\^"], ["x^\\\\.^", "x\\^\\\\.\\^"], ["a^2^ x^\\d^ b^3^", "a^2^ x\\^\\\\d\\^ b^3^"]];
   const FTP = ["Get it from ftp://f.example/a.", "a[^1]\n\n[^1]: ftp://f.example/a.", "ftp://f.example/a_b/~u/x?y=1, (ftp://f.example) and **ftp://g.example/a**"];
   await withPandoc(async (batch) => {
     const rows = [...SAME, ...NOW], out = await batch(rows.map(([n]) => writing(prepareDocument(n + "\n", [], fmt("md")))));

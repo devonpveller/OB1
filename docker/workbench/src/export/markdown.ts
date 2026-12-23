@@ -597,7 +597,7 @@ export function carryText(tree: MdNode, toMarkdownFormat: boolean): (s: string) 
   const [slash, keep, literal, ...supers] = unused(tree, 3 + IN_SUPER.length);
   const three = "\\\\\\"; // an escaped escape: the first parse leaves `\x`, the second x
   const back = new Map([[slash, "\\\\\\\\"], [keep, "^"], [literal, "\\^"]]);
-  [...IN_SUPER].forEach((c, i) => back.set(supers[i], c === "\\" ? "\\".repeat(toMarkdownFormat ? 8 : 4) : three + c));
+  [...IN_SUPER].forEach((c, i) => back.set(supers[i], c === "\\" ? "\\".repeat(4) : three + c));
   const inSuper = (s: string) => [...s].map((c) => IN_SUPER.includes(c) ? supers[IN_SUPER.indexOf(c)] : c).join("");
   // the siblings between two carets, written: nothing in it may depend on an escape or an entity
   const plain = (kids: MdNode[]) => {
@@ -611,8 +611,9 @@ export function carryText(tree: MdNode, toMarkdownFormat: boolean): (s: string) 
       const k = kids[i];
       if (k.type === "image" && k.alt) k.alt = k.alt.replaceAll("^", literal);
       if (k.type !== "text" || !k.value?.includes("^")) continue;
-      // within one text
-      k.value = k.value.replace(/\^([^\s^]+)\^/g, (_m, x) => keep + inSuper(x) + keep);
+      // within one text. Not around a backslash where markdown is written: the writer writes it for ONE parse, and
+      // pandoc's reader, parsing twice, would take it for TeX (`[^\d][^\w]`): there the carets are text
+      k.value = k.value.replace(/\^([^\s^]+)\^/g, (m, x) => toMarkdownFormat && x.includes("\\") ? m : keep + inSuper(x) + keep);
       // from this text's last caret over whole nodes to a later text's first
       const at = k.value.lastIndexOf("^");
       const j = at < 0 ? -1 : kids.findIndex((x, q) => q > i && x.type === "text" && !!x.value?.includes("^"));
