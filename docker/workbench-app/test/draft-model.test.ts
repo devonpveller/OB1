@@ -9,7 +9,7 @@
 // and at the end, after everything is delivered and one more fresh read, the form shows what the server holds, and a field still touched holds the
 // person's last act on the server.
 import { describe, expect, it } from "vitest";
-import { begin, confirm, edit, editsOf, failed, make, note, read, sendable, shown, status, unknownOutcome, type Form, type Vals } from "../src/screens/voices/draft-model";
+import { begin, confirm, edit, editsAfter, editsOf, failed, make, note, read, sendable, shown, status, unknownOutcome, type Form, type Vals } from "../src/screens/voices/draft-model";
 
 const FIELDS = ["x", "y", "z"];
 const VALUES = ["A", "B", "C", "D"];
@@ -326,5 +326,14 @@ describe("the sequences that failed in test 3", () => {
     f = begin(f)!.form;
     expect(status(f).saving).toBe(true);
     expect(note(f)).toBe("");
+  });
+  it("editsAfter: only what was done after the act counter stood at a value (what follows a row that a create made)", () => {
+    let f = make({ name: "", text: "" }, 1);
+    f = edit(f, { name: "N" });
+    const rev = f.rev;
+    f = edit(f, { text: "after" });
+    f = edit(f, { name: "N2" });
+    expect(editsAfter(f, rev)).toEqual({ text: "after", name: "N2" });
+    expect(editsAfter(f, f.rev)).toEqual({});
   });
 });

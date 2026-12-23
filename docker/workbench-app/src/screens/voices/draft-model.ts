@@ -34,6 +34,9 @@ export const shown = (f: Form): Vals => { const o: Vals = { ...f.server }; for (
 /** the person's edits and their values (what is carried to the editor of a row that has just been made) */
 export const editsOf = (f: Form): Vals => { const o: Vals = {}; for (const k of keys(f.edits)) o[k] = f.edits[k].value; return o; };
 
+/** the edits made after the act counter stood at `rev` (what the person did after a press of Create: it follows the row that the create made) */
+export const editsAfter = (f: Form, rev: number): Vals => { const o: Vals = {}; for (const k of keys(f.edits)) if (f.edits[k].rev > rev) o[k] = f.edits[k].value; return o; };
+
 /** the person acts on fields */
 export function edit(f: Form, patch: Vals): Form {
   const o = clone(f);

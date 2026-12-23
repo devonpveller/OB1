@@ -23,7 +23,7 @@ import {
   segmentsWord, SPEAKING_STYLES, SPEEDS, speedKey, speedWord, SPEED_MAX, SPEED_MIN, STANCES, TONES, updateFormat, updatePresenter, updateTeam, updateVoice, voiceChoices, voiceWords,
   type Format, type Listed, type Presenter, type PresenterFields, type Result, type Team, type Voice,
 } from "./voices-data";
-import { begin, confirm, edit as editForm, editsOf, failed, make, note as formNote, read as readForm, shown, status as formStatus, unknownOutcome, type Form, type Vals } from "./draft-model";
+import { begin, confirm, edit as editForm, editsAfter, editsOf, failed, make, note as formNote, read as readForm, shown, status as formStatus, unknownOutcome, type Form, type Vals } from "./draft-model";
 import "./voices.css";
 
 type Tab = "presenters" | "teams" | "formats";
@@ -218,7 +218,7 @@ function VoicesScreen({ subject }: { subject: string }) {
                     <button type="button" className={"vrow" + (r.id === openId ? " isel" : "")} data-arrive={teamRow && tab === "teams" && r.id === teamRow.id ? "true" : undefined} aria-current={r.id === openId ? "true" : undefined}
                       data-testid="row" data-id={r.id} onClick={() => choose(r.id)}>
                       <span className="row-name">{r.name}</span>
-                      <span className="meta">{r.meta.map((m, i) => (m === "Untested" ? <span key={i} className="pill untested-pill">Untested</span> : <span key={i}>{(i ? " · " : "") + m}</span>))}</span>
+                      <span className="meta">{r.meta.map((m, i) => (m === "Untested" ? <span key={i}>{i ? " · " : ""}<span className="pill untested-pill">Untested</span></span> : <span key={i}>{(i ? " · " : "") + m}</span>))}</span>
                     </button>
                   </li>
                 ))}
@@ -278,15 +278,34 @@ function Footer({ target, canSave, saving, saved, error, onSave, onDelete, isNew
 
 // The form of one editor: the model of draft-model.ts held in a ref (so a save that is awaiting always sees the newest state). What the screen shows is
 // shown(form); what it sends is only what the person edited. The list's row comes in with the stamp of the read it came from.
-function useForm(serverVals: Vals, at: number, acts?: Vals) {
+function useForm(serverVals: Vals, at: number, acts?: Vals, fresh = false) {
   const ref = useRef<Form>(make(serverVals, at, acts));
   const [, bump] = useState(0);
   const set = (f: Form) => { ref.current = f; bump((n) => n + 1); };
   const rowKey = JSON.stringify(serverVals) + "@" + at;
   const first = useRef(true);
-  useEffect(() => { if (first.current) { first.current = false; return; } set(readForm(ref.current, serverVals, at)); }, [rowKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (first.current) { first.current = false; return; } if (!fresh) set(readForm(ref.current, serverVals, at)); }, [rowKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const form = ref.current;
   return { form, ref, set, apply: (fn: (f: Form) => Form) => set(fn(ref.current)), edit: (p: Vals) => set(editForm(ref.current, p)), d: shown(form), st: formStatus(form) };
+}
+// A create that got no answer in time may or may not have made the row. A new row cannot be judged against its empty form, so the LISTS decide: a row
+// with exactly the name that was sent, which was not in the list when Create was pressed, is the one this create made; the editor then becomes that row
+// (with its server values, and only what the person did after the press of Create). Until then the sentence says it is not known, and Create stays on.
+// Names are unique per person for teams (OB1/docker/init-podcasts.sql:61) and formats (:85), NOT for presenters (:38-50), so for a presenter the list is
+// the only way to tell a second try from the first one.
+type Pending = { name: string; before: string[]; rev: number; lateAt: number };
+function usePending(rows: { id: string; name: string }[], at: number, fm: { ref: { current: Form } }, onFound: (id: string, carry: Vals) => void) {
+  const ref = useRef<Pending | null>(null);
+  const resolve = (list: { id: string; name: string }[]): boolean => {
+    const p = ref.current;
+    const hit = p && list.find((r) => r.name === p.name && !p.before.includes(r.id));
+    if (!p || !hit) return false;
+    ref.current = null;
+    onFound(hit.id, editsAfter(fm.ref.current, p.rev));
+    return true;
+  };
+  useEffect(() => { const p = ref.current; if (p && at > p.lateAt) resolve(rows); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ref, resolve };
 }
 const KEY_WORDS: Record<string, string> = { name: "the name", role: "the role", personality: "the personality", backstory: "the backstory", language: "the language", focus: "the focus", stance: "the stance", tone: "the tone",
   speakingStyle: "the speaking style", notes: "the notes", promptMode: "the system prompt choice", systemPrompt: "the system prompt", voice: "the voice", speed: "the speed", description: "the description", order: "the speaking order",
@@ -332,7 +351,7 @@ const dayOf = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.
 function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGone, carry }: EditorProps<Presenter>) {
   const isNew = row === null;
   const base = pdOf(row);
-  const fm = useForm(base as unknown as Vals, ctx.at.presenters, carry);
+  const fm = useForm(base as unknown as Vals, ctx.at.presenters, carry, isNew);
   const d = fm.d as unknown as PD;
   const dirty = fm.st.unsaved.length > 0;
   const [saving, setSaving] = useState(false);
@@ -344,6 +363,14 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   const [lateSave, setLateSave] = useState(false);
   const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
   const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
+  const pend = usePending(ctx.presenters, ctx.at.presenters, fm, (id, c) => onSaved(id, c));
+  // pressing Create again after a create that got no answer: the lists are read first, because the row may be there (and for a presenter nothing refuses a second one)
+  async function createdAlready(): Promise<boolean> {
+    if (!pend.ref.current) return false;
+    const lst = await readPresenters().then((x) => x.rows, () => null);
+    if (!lst) { raise("The list could not be read, so nothing was sent. The create may or may not have been made: look at the list, then press Create again."); return true; }
+    return pend.resolve(lst);
+  }
   const [lastGone, setLastGone] = useState(false); // the notes from last episode were cleared here (the list is read again meanwhile)
   const [lastBusy, setLastBusy] = useState(false);
   const [lastError, setLastError] = useState("");
@@ -376,7 +403,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
     if (!isNew && voiceChanged && !link) { setSaved(false); setError("The voices could not be loaded, so the voice and speed cannot be changed now. Press Try again at the top, then save again."); return; }
     if (busy.current) return;
     busy.current = true; // locked from the first click to the last answer, on every path
-    try { await saveNow(); } finally { busy.current = false; }
+    try { if (pend.ref.current && (await createdAlready())) return; await saveNow(); } finally { busy.current = false; }
   }
   // the outcome of one write goes into the model: confirmed (base moves at once), refused (the fields stay mine), or no answer in time (they stay
   // mine and are marked unknown until a read shows what landed)
@@ -388,6 +415,8 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
     setSaving(true); setError(""); setSaved(false);
     const send = r.send as Partial<PD>;
     const cur = shown(r.form) as unknown as PD;
+    pend.ref.current = null;
+    const mark = (x: Result<unknown>) => { if (isNew && x.message === WHO_WORDS.late) pend.ref.current = { name: cur.name, before: ctx.presenters.map((y) => y.id), rev: r.form.rev, lateAt }; };
     const speed = Number(cur.speed);
     const voiceKeys = (["voice", "speed"] as const).filter((k) => k in send);
     const route = row?.voice.route ?? ctx.voices[0]?.route ?? DEFAULT_ROUTE;
@@ -407,7 +436,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       let vid = madeVoice.current && madeVoice.current.voice === cur.voice && madeVoice.current.speed === speed ? madeVoice.current.id : "";
       if (!vid) {
         const v = await ctx.guard(() => createVoice({ route, voice: cur.voice, speed }));
-        if (!v.ok || !v.row) { if (v.ok) fm.apply(failed); else outcome(v); done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
+        if (!v.ok || !v.row) { if (v.ok) fm.apply(failed); else { outcome(v); mark(v); } done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
         vid = v.row.id; madeVoice.current = { id: vid, voice: cur.voice, speed };
       }
       res = await ctx.guard(() => createPresenter({ ...bodyFor(), name: cur.name, voice_id: vid }));
@@ -423,7 +452,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
         if (reuse) voiceId = newLink = reuse;
         else {
           const v = await ctx.guard(() => createVoice({ route, voice: cur.voice, speed }));
-          if (!v.ok || !v.row) { if (v.ok) fm.apply(failed); else outcome(v); done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
+          if (!v.ok || !v.row) { if (v.ok) fm.apply(failed); else { outcome(v); mark(v); } done(v.ok ? "Could not set up the voice. Try again." : v.message); return; }
           voiceId = newLink = v.row.id; madeVoice.current = { id: newLink, voice: cur.voice, speed };
         }
       }
@@ -433,7 +462,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       if (res.ok) madeVoice.current = null;
       else if (newLink && res.message !== WHO_WORDS.late) { madeVoice.current = null; await ctx.guard(() => deleteVoice(newLink!)); }
     }
-    if (!res.ok) { outcome(res); done(res.message); return; }
+    if (!res.ok) { outcome(res); mark(res); done(res.message); return; }
     // the presenter write is confirmed: its answered row is the server row, and only the edits it sent go away (the voice ones too when the write
     // named a new link). A voice change on a link of its own is a second write: it names only what was edited, and confirms only that.
     if (wrote) {
@@ -445,7 +474,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       if (u.ok && u.row) fm.apply((f) => confirm(f, [...voiceKeys], { voice: u.row!.voice, speed: String(u.row!.speed) }, stamp()));
       else { outcome(u); note = u.message === WHO_WORDS.late ? u.message : "The other changes are saved, but the voice was not changed: " + u.message; }
     }
-    if (!live.current) return;
+    if (!live.current) { ctx.reload(); return; } // the person left this row while the save was out: the lists are read again so the new value shows
     setSaving(false);
     if (note) raise(note); else setSaved(true);
     onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);
@@ -684,7 +713,7 @@ const tdOf = (t: Team | null): TD => {
 
 function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGone, carry }: EditorProps<Team>) {
   const isNew = row === null;
-  const fm = useForm(tdOf(row) as unknown as Vals, ctx.at.teams, carry);
+  const fm = useForm(tdOf(row) as unknown as Vals, ctx.at.teams, carry, isNew);
   const d = fm.d as unknown as TD;
   const dirty = fm.st.unsaved.length > 0;
   const busy = useRef(false);
@@ -697,6 +726,14 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
   const [lateSave, setLateSave] = useState(false);
   const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
   const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
+  const pend = usePending(ctx.teams, ctx.at.teams, fm, (id, c) => onSaved(id, c));
+  // pressing Create again after a create that got no answer: the lists are read first, because the row may be there (and for a presenter nothing refuses a second one)
+  async function createdAlready(): Promise<boolean> {
+    if (!pend.ref.current) return false;
+    const lst = await readTeams().then((x) => x.rows, () => null);
+    if (!lst) { raise("The list could not be read, so nothing was sent. The create may or may not have been made: look at the list, then press Create again."); return true; }
+    return pend.resolve(lst);
+  }
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const edit = (p: Partial<TD>) => { fm.edit(p as Vals); setSaved(false); setError(""); };
@@ -720,7 +757,7 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
   async function save() {
     if (busy.current) return;
     busy.current = true; // locked from the first click to the last answer
-    try { await saveNow(); } finally { busy.current = false; }
+    try { if (pend.ref.current && (await createdAlready())) return; await saveNow(); } finally { busy.current = false; }
   }
   async function saveNow() {
     const r = begin(fm.ref.current);
@@ -729,13 +766,14 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
     setSaving(true); setError(""); setSaved(false);
     const send = r.send as Partial<TD>;
     const cur = shown(r.form) as unknown as TD;
+    pend.ref.current = null;
     const membersNow = cur.order.filter((x) => x !== YOU), seat = cur.order.indexOf(YOU);
     const res = isNew
       ? await ctx.guard(() => createTeam({ name: cur.name, description: cur.description, members: membersNow, user_seat: seat }))
       : await ctx.guard(() => updateTeam(row!.id, { ...("name" in send ? { name: cur.name } : {}), ...("description" in send ? { description: cur.description } : {}), ...("order" in send ? { members: membersNow, user_seat: seat } : {}) }));
-    if (!live.current) return;
+    if (!live.current) { if (res.ok) ctx.reload(); return; }
     setSaving(false);
-    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); raise(res.message); return; }
+    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); if (isNew && res.message === WHO_WORDS.late) pend.ref.current = { name: cur.name, before: ctx.teams.map((y) => y.id), rev: r.form.rev, lateAt }; raise(res.message); return; }
     fm.apply((f) => confirm(f, Object.keys(send), tdOf(res.row as Team) as unknown as Vals, stamp()));
     setSaved(true);
     onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);
@@ -809,7 +847,7 @@ const fdOf = (f: Format | null): FD => ({
 function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGone, carry }: EditorProps<Format>) {
   const isNew = row === null;
   const base = fdOf(row);
-  const fm = useForm(base as unknown as Vals, ctx.at.formats, carry);
+  const fm = useForm(base as unknown as Vals, ctx.at.formats, carry, isNew);
   const d = fm.d as unknown as FD;
   const dirty = fm.st.unsaved.length > 0;
   const busy = useRef(false);
@@ -822,6 +860,14 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   const [lateSave, setLateSave] = useState(false);
   const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
   const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
+  const pend = usePending(ctx.formats, ctx.at.formats, fm, (id, c) => onSaved(id, c));
+  // pressing Create again after a create that got no answer: the lists are read first, because the row may be there (and for a presenter nothing refuses a second one)
+  async function createdAlready(): Promise<boolean> {
+    if (!pend.ref.current) return false;
+    const lst = await readFormats().then((x) => x.rows, () => null);
+    if (!lst) { raise("The list could not be read, so nothing was sent. The create may or may not have been made: look at the list, then press Create again."); return true; }
+    return pend.resolve(lst);
+  }
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const edit = (p: Partial<FD>) => { fm.edit(p as Vals); setSaved(false); setError(""); };
@@ -833,7 +879,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   async function save() {
     if (busy.current) return;
     busy.current = true; // locked from the first click to the last answer
-    try { await saveNow(); } finally { busy.current = false; }
+    try { if (pend.ref.current && (await createdAlready())) return; await saveNow(); } finally { busy.current = false; }
   }
   async function saveNow() {
     const r = begin(fm.ref.current);
@@ -842,6 +888,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
     setSaving(true); setError(""); setSaved(false);
     const send = r.send as Partial<FD>;
     const cur = shown(r.form) as unknown as FD;
+    pend.ref.current = null;
     const b: Record<string, unknown> = {};
     const map: [keyof FD, string, (v: any) => unknown][] = [
       ["name", "name", (v) => v], ["description", "description", (v) => v], ["teamId", "team_id", (v) => v], ["briefing", "briefing", (v) => v], ["segments", "segments", (v) => Number(v)],
@@ -851,9 +898,9 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
       if (isNew ? (cur[k] !== "" && !(Array.isArray(cur[k]) && (cur[k] as string[]).length === 0) && !(k === "isDefault" && !cur[k]) && !(k === "scriptRoute" && cur[k] === "")) : k in send) b[wire] = f(cur[k]);
     }
     const res = isNew ? await ctx.guard(() => createFormat(b as any)) : await ctx.guard(() => updateFormat(row!.id, b as any));
-    if (!live.current) return;
+    if (!live.current) { if (res.ok) ctx.reload(); return; }
     setSaving(false);
-    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); raise(res.message); return; }
+    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); if (isNew && res.message === WHO_WORDS.late) pend.ref.current = { name: cur.name, before: ctx.formats.map((y) => y.id), rev: r.form.rev, lateAt }; raise(res.message); return; }
     fm.apply((f) => confirm(f, Object.keys(send), fdOf(res.row as Format) as unknown as Vals, stamp()));
     setSaved(true);
     onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);

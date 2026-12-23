@@ -27,7 +27,7 @@ const LONG = "A very long role that goes on and on ".repeat(12).slice(0, 480); /
 // a fetcher whose first presenter PATCH lands at once but is answered late (or never answers), and holds for the reads the test chooses to hold
 const lateAnswers: (() => void)[] = []; const releaseLate = () => lateAnswers.splice(0).forEach((f) => f());
 const flush = async () => { await act(async () => { for (let i = 0; i < 8; i++) await new Promise<void>((r) => setImmediate(r)); }); }; // lets answers that are already on their way be taken in: no number of milliseconds
-const slowPatch = (landed: boolean, ms = 600) => {
+const slowPatch = (landed: boolean, ms = 600, re: RegExp = /\/presenters\//) => {
   let first = true;
   setFetcher(async (u, init) => {
     const method = (init?.method ?? "GET").toUpperCase();
@@ -35,7 +35,7 @@ const slowPatch = (landed: boolean, ms = 600) => {
     if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
     if (method === "GET") { const a = fake.handle(method, u, body, who); if (holdGets) await new Promise<void>((r) => heldGets.push(r)); return new Response(JSON.stringify(a.body), { status: a.status }); }
     if (method !== "GET") { sent.push({ method, url: u, body }); requestLog(); }
-    const isIt = method === "PATCH" && /\/presenters\//.test(u) && first;
+    const isIt = method === "PATCH" && re.test(u) && first;
     if (isIt) { first = false; if (!landed) return new Promise<Response>(() => {}); const a = fake.handle(method, u, body, who); return new Promise<Response>((r) => { const go = () => r(new Response(JSON.stringify(a.body), { status: a.status })); if (ms < 0) lateAnswers.push(go); else setTimeout(go, ms); }); }
     const a = fake.handle(method, u, body, who);
     return new Response(JSON.stringify(a.body), { status: a.status });
@@ -666,38 +666,157 @@ describe("focus: type your own or search for an existing one (one field)", () =>
   });
 });
 
-describe("a write that timed out may still have landed: Retry cannot make a second presenter", () => {
-  it("says it may have saved, reads the lists again, and a second Save reuses the voice link and is refused as a duplicate name", async () => {
-    const was = { ...GUARD_MS };
-    GUARD_MS.who = 500; GUARD_MS.write = 150;
+describe("a create that got no answer in time may still have made the row: the lists decide, and the editor becomes the row", () => {
+  type Kind = "presenters" | "teams" | "formats";
+  // The first POST of the kind is made by the fetcher below: "lands" = the server makes the row at once and never answers; "held" = nothing is made until
+  // the test calls land() (and it never answers either). Everything else goes to the fake as usual (reads can be held with holdReads()).
+  const lateCreate = (kind: Kind, mode: "lands" | "held") => {
+    let first = true; let land: () => void = () => {};
+    setFetcher(async (u, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
+      if (method === "GET") { const a = fake.handle(method, u, body, who); if (holdGets) await new Promise<void>((r) => heldGets.push(r)); return new Response(JSON.stringify(a.body), { status: a.status }); }
+      sent.push({ method, url: u, body }); requestLog();
+      if (method === "POST" && u.endsWith("/" + kind) && first) {
+        first = false;
+        if (mode === "lands") fake.handle(method, u, body, who);
+        else land = () => { fake.handle(method, u, body, who); };
+        return new Promise<Response>(() => {}); // the answer never comes
+      }
+      const a = fake.handle(method, u, body, who);
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    });
+    return { land: () => land() };
+  };
+  const seedAll = (extra?: (A: string) => void) => seed((A) => {
+    const p = fake.seed.presenter(A, { name: "Alex", voice_id: fake.seed.voice(A, {}) });
+    ids.team = fake.seed.team(A, { name: "Crew", members: [p], user_seat: 0 });
+    extra?.(A);
+  });
+  const creates = (kind: Kind) => sent.filter((x) => x.method === "POST" && x.url.endsWith("/" + kind)).length;
+  const line = () => screen.queryByTestId("form-error")?.textContent ?? "";
+  const note = () => screen.queryByTestId("draft-note")?.textContent ?? "";
+  // fills a new row of the kind with the name and one more thing, and presses Create
+  const fill = async (kind: Kind, name: string) => {
+    if (kind !== "presenters") await tab(kind);
+    fireEvent.click(screen.getByTestId("new"));
+    type("Name", name);
+    if (kind === "presenters") segPick("Tone", "Sharp");
+    if (kind === "teams") fireEvent.click(screen.getByRole("button", { name: "Add Alex" }));
+    if (kind === "formats") choose("Team", "Crew");
+  };
+  const shownThing = (kind: Kind) => (kind === "presenters" ? segOn("Tone")[0] : kind === "teams" ? screen.getAllByTestId("team-order")[0].textContent : menuBtn("Team").textContent);
+
+  for (const kind of ["presenters", "teams", "formats"] as Kind[]) {
+    it(`${kind}: after a create without an answer the lists show the row, and the editor becomes it (no "not saved yet", no second row)`, async () => {
+      const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+      try {
+        seedAll(); stub();
+        await open();
+        await fill(kind, "Fresh");
+        lateCreate(kind, "lands");
+        holdReads(); // so the sentence of the moment of the time-out can be looked at before the lists answer
+        fireEvent.click(screen.getByTestId("save"));
+        await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+        expect(note()).toMatch(/may or may not have been saved/);
+        expect(note()).not.toMatch(/not saved yet/);
+        expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false); // Create stays on
+        releaseReads(); // the lists now hold the row
+        await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Fresh"), { timeout: 3000 });
+        expect(screen.getByRole("button", { name: /^Delete / })).toBeTruthy(); // an existing row's editor
+        expect(note()).not.toMatch(/not saved yet/);
+        expect(line()).toBe("");
+        expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true); // nothing is left to save
+        expect(creates(kind)).toBe(1);
+        expect([...fake.t[kind].values()].filter((r) => r.name === "Fresh").length).toBe(1);
+        expect(shownThing(kind)).toBeTruthy();
+        if (kind === "presenters") expect(segOn("Tone")).toEqual(["Sharp"]); // its server values
+      } finally { Object.assign(GUARD_MS, was); }
+    });
+  }
+  it("the row appears only at a second read: the line stays, Create reads the list first, finds the row and opens it; no second create is sent", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
     try {
-      seed(); stub();
-      await open(0);
-      fireEvent.click(screen.getByTestId("new"));
-      type("Name", "Retry");
-      let holdFirst = true;
+      seedAll(); stub();
+      await open();
+      await fill("teams", "Fresh");
+      const late = lateCreate("teams", "held");
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+      await flush(); // the first read did not hold the row (it was not made yet)
+      expect(screen.getByTestId("editor-name").textContent).toBe("New team");
+      expect(line()).toMatch(/may still have been saved/);
+      expect(note()).toMatch(/may or may not/);
+      late.land(); // now the server makes it
+      fireEvent.click(screen.getByTestId("save")); // Create again: the list is read first
+      await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Fresh"), { timeout: 3000 });
+      expect(creates("teams")).toBe(1);
+      expect([...fake.t.teams.values()].filter((r) => r.name === "Fresh").length).toBe(1);
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("only what the person did after the press of Create stays: a new name typed meanwhile is an unsaved change of the row that was made", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seedAll(); stub();
+      await open();
+      await fill("teams", "Fresh");
+      type("Description", "d-before"); // before the press: it is sent with the create
+      lateCreate("teams", "lands");
+      holdReads();
+      fireEvent.click(screen.getByTestId("save"));
+      type("Name", "Fresh two"); // after the press
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+      releaseReads();
+      await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Fresh"), { timeout: 3000 });
+      expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Fresh two");
+      expect(note()).toMatch(/One change not saved yet \(the name\)/); // only the name: the order was sent with the create
+      expect(creates("teams")).toBe(1);
+      // what was done before the press is not carried as an edit: another device's change to it shows, and the next Save sends only the name
+      [...fake.t.teams.values()].find((t) => t.name === "Fresh").description = "d-other";
+      sent.length = 0;
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(bodies()).toEqual([{ name: "Fresh two" }]));
+      await waitFor(() => expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("d-other"));
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("a row of that name that was there before the create is not taken for the new one: the line stays and the editor stays", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seedAll((A) => { const p = fake.seed.presenter(A, { name: "Sam", voice_id: fake.seed.voice(A, {}) }); fake.seed.team(A, { name: "Fresh", members: [p], user_seat: 0 }); }); stub();
+      await open();
+      await fill("teams", "Fresh");
+      lateCreate("teams", "held"); // nothing is made
+      holdReads();
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+      releaseReads(); await flush();
+      expect(screen.getByTestId("editor-name").textContent).toBe("New team");
+      expect(line()).toMatch(/may still have been saved/);
+      expect(note()).toMatch(/may or may not/);
+      expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false);
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("a list that cannot be read: Create sends nothing, says so, and the line stays", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seedAll(); stub();
+      await open();
+      await fill("teams", "Fresh");
+      lateCreate("teams", "held");
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
       setFetcher(async (u, init) => {
         const method = (init?.method ?? "GET").toUpperCase();
-        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-        if (method !== "GET") sent.push({ method, url: u, body });
-        const a = fake.handle(method, u, body, who);
-        const res = new Response(JSON.stringify(a.body), { status: a.status });
-        if (method === "GET" && holdGets && u !== "/workbench/workspace/whoami") await new Promise<void>((r) => heldGets.push(r));
-        if (method === "POST" && u.endsWith("/presenters") && holdFirst) { holdFirst = false; return new Promise<Response>((r) => setTimeout(() => r(res), 600)); } // it LANDS, the answer is late
-        return res;
+        if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
+        if (method === "GET") return new Response("{}", { status: 500 });
+        sent.push({ method, url: u, body: undefined as never }); return new Response("{}", { status: 500 });
       });
-      holdReads(); // the lists are read again the moment the save is given up on: held, so the sentence of THIS moment can be looked at
+      sent.length = 0;
       fireEvent.click(screen.getByTestId("save"));
-      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
-      expect(screen.getByTestId("form-error").textContent).toMatch(/read again/);
-      expect(screen.queryByTestId("saved")).toBeNull();
-      releaseReads();
-      await waitFor(() => expect(screen.queryAllByTestId("row").some((r) => r.querySelector(".row-name")!.textContent === "Retry")).toBe(true));
-      fireEvent.click(screen.getByTestId("save"));
-      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/already taken/));
-      expect([...fake.t.presenters.values()].filter((p) => p.name === "Retry").length).toBe(1);
-      expect(writes().filter((w) => w === "POST /voices").length).toBe(1); // the voice link was reused, not made again
-      expect(writes().filter((w) => w === "POST /presenters").length).toBe(2);
+      await waitFor(() => expect(line()).toMatch(/could not be read, so nothing was sent/));
+      expect(sent).toEqual([]);
+      expect(note()).toMatch(/may or may not/);
     } finally { Object.assign(GUARD_MS, was); }
   });
 });
@@ -1443,6 +1562,100 @@ describe("round 6: one model, no conflict handling (an act of the person is an e
       releaseLate(); await flush();
       expect(screen.queryByTestId("form-error")).toBeNull(); // the late answer changes nothing
     } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("leaving a row while its save is out: when the answer comes the lists are read again, so going back shows the new value (presenter and team)", async () => {
+    seed((A) => {
+      const v = fake.seed.voice(A, {});
+      fake.seed.presenter(A, { name: "One", voice_id: v });
+      const two = fake.seed.presenter(A, { name: "Two", tone: "Calm", voice_id: v });
+      fake.seed.team(A, { name: "T1", members: [two], user_seat: 0, description: "d0" });
+      fake.seed.team(A, { name: "T2", members: [two], user_seat: 0 });
+    }); stub();
+    await open(2);
+    await pick("Two");
+    segPick("Tone", "Sharp");
+    fetchHold = true;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(held.length).toBe(1));
+    await pick("One"); // leaves the row while its save is out
+    fetchHold = false; releaseHeld();
+    await waitFor(() => expect([...fake.t.presenters.values()].find((p) => p.name === "Two").tone).toBe("Sharp"));
+    await pick("Two");
+    await waitFor(() => expect(segOn("Tone")).toEqual(["Sharp"])); // the lists were read again when the answer came
+    await tab("teams"); await pick("T1");
+    type("Description", "d1");
+    fetchHold = true;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(held.length).toBe(1));
+    await pick("T2");
+    fetchHold = false; releaseHeld();
+    await waitFor(() => expect([...fake.t.teams.values()].find((t) => t.name === "T1").description).toBe("d1"));
+    await pick("T1");
+    await waitFor(() => expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("d1"));
+  });
+  it("a read that started BEFORE the time-out does not settle the unknown fields: the line stays until a read that started after it", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", tone: "Calm", voice_id: fake.seed.voice(A, {}), ...NOTE }); }); stub();
+      await open(); await pick("Solo");
+      segPick("Tone", "Sharp");
+      holdReads();
+      fireEvent.click(screen.getByTestId("last-episode-clear")); // an older read starts (the clear is a PATCH of the presenter too, so it is made before the late fetcher is put in)
+      await waitFor(() => expect(heldGets.length).toBeGreaterThan(0));
+      const older = heldGets.splice(0);
+      slowPatch(true, -1);
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      await waitFor(() => expect(heldGets.length).toBeGreaterThan(0)); // the read the time-out started
+      older.forEach((f) => f()); await flush(); // the older read arrives first
+      expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/);
+      expect(note()).toMatch(/may or may not/);
+      releaseReads();
+      await waitFor(() => expect(screen.queryByTestId("form-error")).toBeNull());
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("a save that did NOT land: the read that started after the time-out shows the row unchanged, and that settles it (the line goes, the change is said to be unsaved)", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", tone: "Calm", voice_id: fake.seed.voice(A, {}) }); }); stub();
+      await open(); await pick("Solo");
+      segPick("Tone", "Sharp");
+      slowPatch(false); // never lands, never answers
+      holdReads();
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      expect(note()).toMatch(/may or may not/);
+      releaseReads(); // the row is the same as before: a read of an unchanged row must still be taken in
+      await waitFor(() => expect(screen.queryByTestId("form-error")).toBeNull());
+      expect(note()).toMatch(/One change not saved yet \(the tone\)/);
+      expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false);
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("a team's and a format's late save settle the same way (the stamp of the time-out is taken before the lists are read again)", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seed((A) => { const p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, {}) }); const t = fake.seed.team(A, { name: "Crew", description: "d0", members: [p], user_seat: 0 }); fake.seed.format(A, { name: "Fmt", team_id: t, briefing: "b0" }); }); stub();
+      await open();
+      for (const [kind, row, field, re] of [["teams", "Crew", "Description", /\/teams\//], ["formats", "Fmt", "Briefing", /\/formats\//]] as const) {
+        await tab(kind); await pick(row);
+        fireEvent.change(screen.getByLabelText(field, { selector: "textarea" }), { target: { value: "changed" } });
+        slowPatch(true, -1, re);
+        holdReads();
+        fireEvent.click(screen.getByTestId("save"));
+        await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+        expect(note()).toMatch(/may or may not/);
+        releaseReads();
+        await waitFor(() => expect(screen.queryByTestId("form-error")).toBeNull()); // settled: it landed
+        expect(note()).toBe("");
+        releaseLate(); await flush();
+      }
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("the list row keeps the role and the Untested tag apart with the same ' · ' the other lists use", async () => {
+    seed((A) => { fake.seed.presenter(A, { name: "Solo", role: "host", voice_id: fake.seed.voice(A, {}) }); }); stub();
+    await open();
+    const meta = screen.getAllByTestId("row")[0].querySelector(".meta")!.textContent;
+    expect(meta).toBe("host · Untested · in no team");
   });
   it("survivors: text typed while a NEW team or a NEW format is created follows it to its own editor, and only it is saved next", async () => {
     seed((A) => { fake.seed.presenter(A, { name: "Alex", voice_id: fake.seed.voice(A, {}) }); }); stub();
