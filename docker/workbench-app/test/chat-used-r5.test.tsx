@@ -49,7 +49,10 @@ describe("the bar stays", () => {
     expect(region.contains(btn("act-save"))).toBe(false);
     expect(region.contains(btn("used-hint"))).toBe(false);
     expect(region.contains(btn("used-sources"))).toBe(true);
-    expect(region.contains(document.querySelector(".used-foot"))).toBe(true);
+    const foot = document.querySelector(".used-foot")!;
+    expect(region.contains(foot)).toBe(false); // the footer sits below the scroll region, always in sight
+    expect(foot.previousElementSibling).toBe(region);
+    expect(foot.parentElement).toBe(region.parentElement);
     fireEvent.click(tickOf(sRows()[0]));
     fake.hook("inject", { method: "POST", url: "contract/saved", status: 503, times: 1 });
     fireEvent.click(btn("act-save"));

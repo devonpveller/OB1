@@ -40,6 +40,8 @@ describe("chat.css is scoped and cannot overflow", () => {
     expect(css).toMatch(/\.chat \.used-main\s*\{[^}]*overflow-wrap:\s*anywhere/);
     expect(css).toMatch(/\.chat \.used\s*\{[^}]*width:\s*340px/);
     expect(css).toMatch(/\.chat \.used-scroll\s*\{[^}]*flex:\s*1;[^}]*overflow-y:\s*auto/); // everything under the bar scrolls as one
+    expect(css).toMatch(/\.chat \.chat-msgs\s*\{[^}]*overflow:\s*auto;[^}]*position:\s*relative/); // the sr-only headings of the messages are positioned against the list, not the page
+    expect(css).toMatch(/\.chat \.used-stop\s*\{[^}]*align-self:\s*flex-start/); // Stop is as wide as its text
     expect(css).not.toMatch(/\.chat \.used-body\s*\{[^}]*overflow/); // the bar and the hint above it never scroll away
     expect(css).not.toMatch(/\.chat \.used-lists\s*\{[^}]*overflow/); // one scrollbar, not two
     expect(css).toMatch(/@media \(max-width: 800px\)[\s\S]*\.chat \.used\s*\{[^}]*order:\s*-1/);

@@ -845,6 +845,27 @@
       "file": "src/screens/chat/UsedPanel.tsx",
       "find": "CERTAINTY[x.why] === \"not-sent\") x =",
       "replace": "true) x ="
+    },
+    {
+      "id": "S9-msgs-static",
+      "why": "the hidden message headings are positioned against the page again (a tall empty area under long chats)",
+      "file": "src/screens/chat/chat.css",
+      "find": "flex: 1; min-height: 0; overflow: auto; position: relative; }",
+      "replace": "flex: 1; min-height: 0; overflow: auto; }"
+    },
+    {
+      "id": "S9-stop-wide",
+      "why": "Stop runs across the whole panel width",
+      "file": "src/screens/chat/chat.css",
+      "find": ".chat .used-stop { align-self: flex-start; }",
+      "replace": ""
+    },
+    {
+      "id": "S9-foot-in-scroll",
+      "why": "the footer scrolls with the lists again",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "        </div>\n        <span className=\"meta used-foot\">{FOOT}</span>\n      </div>\n    </section>",
+      "replace": "        <span className=\"meta used-foot\">{FOOT}</span>\n        </div>\n      </div>\n    </section>"
     }
   ]
 }

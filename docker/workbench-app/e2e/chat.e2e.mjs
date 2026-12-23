@@ -305,9 +305,9 @@ await viewport(1440, 900);
   ok((await ev(`document.querySelector('[data-testid=used-tick][aria-checked=true]')?.closest('[data-testid=used-row]').getAttribute('data-key')`)) === key && (await ev(`document.querySelector('[data-testid=used-scroll]').scrollTop`)) === top0, "a new answer leaves the ticked row ticked (the same item) and does not move the list under the person's eye");
 }
 // ---- 4d. every combination of the document question, a failure card and a note, at both widths and at 600 px height: the lists keep a height, the footer stays inside the panel
-const measure = (label, w, h, want) => ev(`(()=>{const r=document.querySelector('[data-testid=used-scroll]'); const f=document.querySelector('.used-foot'); const bar=document.querySelector('[data-testid=used-bar]'); const panel=document.querySelector('[data-testid=used]'); const bt0=bar.getBoundingClientRect().top; r.scrollTop=r.scrollHeight; const rb=r.getBoundingClientRect(), fb=f.getBoundingClientRect(), bb=bar.getBoundingClientRect(), pb=panel.getBoundingClientRect(); return JSON.stringify({regionH:Math.round(rb.height), scrolls:r.scrollHeight>r.clientHeight+1, footInside: fb.bottom<=rb.bottom+1 && fb.top>=rb.top-1, barStays: Math.abs(bb.top-bt0)<1 && bb.top>=pb.top && bb.bottom<=pb.bottom && bb.bottom<=rb.top+1 && bb.top>=0 && bb.bottom<=innerHeight, q:!!document.querySelector('[data-testid=used-ask]'), card:!!document.querySelector('[data-testid=used-failure]'), note:!!document.querySelector('[data-testid=used-note]')})})()`).then(JSON.parse).then(async (g) => {
+const measure = (label, w, h, want) => ev(`(()=>{const r=document.querySelector('[data-testid=used-scroll]'); const f=document.querySelector('.used-foot'); const bar=document.querySelector('[data-testid=used-bar]'); const panel=document.querySelector('[data-testid=used]'); const bt0=bar.getBoundingClientRect().top; r.scrollTop=r.scrollHeight; const rb=r.getBoundingClientRect(), fb=f.getBoundingClientRect(), bb=bar.getBoundingClientRect(), pb=panel.getBoundingClientRect(); return JSON.stringify({regionH:Math.round(rb.height), scrolls:r.scrollHeight>r.clientHeight+1, footInside: fb.top>=rb.bottom-1 && fb.bottom<=pb.bottom+1 && fb.bottom<=innerHeight, gap: Math.round(pb.bottom-fb.bottom), barStays: Math.abs(bb.top-bt0)<1 && bb.top>=pb.top && bb.bottom<=pb.bottom && bb.bottom<=rb.top+1 && bb.top>=0 && bb.bottom<=innerHeight, q:!!document.querySelector('[data-testid=used-ask]'), card:!!document.querySelector('[data-testid=used-failure]'), note:!!document.querySelector('[data-testid=used-note]')})})()`).then(JSON.parse).then(async (g) => {
   const bad = await ev(overflowExpr({ scroll: "any", edge: "right" }));
-  ok(g.regionH >= 100 && g.footInside && g.barStays && g.q === want[0] && g.card === want[1] && g.note === want[2] && bad.length === 0, `${label} at ${w} x ${h}: the part under the bar is ${g.regionH} px high, scrolled to its end the footer is inside it and the action bar has not moved or left the panel, nothing overflows sideways (${JSON.stringify(g)})` + (bad.length ? " " + JSON.stringify(bad) : ""));
+  ok(g.regionH >= 100 && g.footInside && (w !== 1440 || (g.gap >= 10 && g.gap <= 20)) && g.barStays && g.q === want[0] && g.card === want[1] && g.note === want[2] && bad.length === 0, `${label} at ${w} x ${h}: the part under the bar is ${g.regionH} px high, scrolled to its end the footer is inside it and the action bar has not moved or left the panel, nothing overflows sideways (${JSON.stringify(g)})` + (bad.length ? " " + JSON.stringify(bad) : ""));
 });
 let vi = 0;
 for (const [w, h] of [[1440, 900], [1440, 600], [400, 800], [400, 600]]) {
@@ -326,8 +326,8 @@ for (const [w, h] of [[1440, 900], [1440, 600], [400, 800], [400, 600]]) {
   await openQ(); await measure("question only", w, h, [true, false, false]); await closeQ();
   await hook("inject", { method: "POST", url: "contract/saved", status: 503 });
   await click("[data-testid=act-save]"); await waitFor(`!!document.querySelector('[data-testid=used-failure]')`);
-  await measure("failure card only", w, h, [false, true, false]);
-  await openQ(); await measure("failure card + question", w, h, [true, true, false]); await closeQ();
+  await measure("failure card only", w, h, [false, true, true]); // the note ("1 item may or may not have been saved.") is there beside the card: it carries the count, which the card does not
+  await openQ(); await measure("failure card + question", w, h, [true, true, true]); await closeQ();
   await hook("inject-clear");
   await ev(`document.querySelector('[data-key="${E}"] [data-testid=used-flag]').click()`); await waitFor(`!document.querySelector('[data-testid=used-failure]') && !!document.querySelector('[data-testid=used-note]')`);
   await measure("note only", w, h, [false, false, true]);
@@ -338,6 +338,36 @@ for (const [w, h] of [[1440, 900], [1440, 600], [400, 800], [400, 600]]) {
   await openQ(); await measure("question + failure card + note", w, h, [true, true, true]);
   if (w === 1440 && h === 600) { await axe("light the panel with the question, a card and a note at 600 px height"); await scheme("dark"); await axe("dark the same"); await scheme("light"); }
 }
+await viewport(1440, 900);
+
+// ---- 4e. the footer is at the bottom of the panel (the canvas: 15 px above its edge) in a short chat, a crowded one and an empty one; and a chat with many answers does not make the page taller
+const footGap = () => ev(`(()=>{const f=document.querySelector('.used-foot'), p=document.querySelector('[data-testid=used]'); if(!f||!p) return -1; const fb=f.getBoundingClientRect(), pb=p.getBoundingClientRect(); return Math.round(pb.bottom-fb.bottom)})()`);
+await viewport(1440, 900);
+for (const [name, room] of [["a short chat", ids.rLibrary], ["a crowded chat", ids.rChoice], ["a chat with no answer yet", ids.rSource]]) {
+  await go(`/chat?room=${room}`);
+  await waitFor(`!!document.querySelector('[data-testid=used]') && !document.querySelector('[data-testid=used-reading]')`, 20000);
+  await sleep(400);
+  const g = await footGap();
+  ok(g >= 10 && g <= 20, `${name}: the panel's footer sits ${g} px above the panel's bottom edge (the canvas: 15)`);
+}
+const pageH = () => ev(`document.documentElement.scrollHeight - innerHeight`);
+await go(`/chat?room=${ids.rSession}`);
+await waitFor(`document.querySelectorAll('[data-testid=msg]').length>=1`);
+await viewport(400, 800); await sleep(300);
+const extra0 = await pageH();
+await viewport(1440, 900);
+for (let i = 0; i < 12; i++) {
+  await hook("plant-entry", { room: ids.rSession, kind: "user", body: "question " + i });
+  await hook("plant-entry", { room: ids.rSession, kind: "assistant", body: "An answer of some length, so that the list has to scroll inside its card. ".repeat(3), context: [] });
+}
+await go(`/chat?room=${ids.rSession}`);
+await waitFor(`document.querySelectorAll('[data-testid=msg]').length>=24`);
+await sleep(500);
+const extra1 = await pageH();
+ok(extra1 <= 4, `a chat with 12 more answers does not make the page taller than the window (the hidden headings are positioned against the list): ${extra1} px beyond the window`);
+await viewport(400, 800); await sleep(400);
+const extra2 = await pageH();
+ok(extra2 - extra0 <= 250, `at 400 px the page does not grow with the answers either: ${extra0} px beyond the window with the chat as it was, ${extra2} with 12 more answers`);
 await viewport(1440, 900);
 
 // ---- 5. Use this: steer lands on the choice chat's run only; a research-run chat has none

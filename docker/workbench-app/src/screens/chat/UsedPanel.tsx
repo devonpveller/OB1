@@ -310,8 +310,8 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
         {unknownStates.length > 0 && (
           <div data-return="used-lists"><FailureCard fixable={false} {...STATES_CARD} testid="used-states-failure" onRetry={async () => retryStates()} /></div>
         )}
-        <span className="meta used-foot">{FOOT}</span>
         </div>
+        <span className="meta used-foot">{FOOT}</span>
       </div>
     </section>
   );
