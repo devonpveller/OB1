@@ -227,6 +227,33 @@ for (const [name, body, [q, g, c]] of SIZE) {
 }
 await viewport(1440, 900);
 
+// ---- D3b. 50 runs read out of a list that holds 50 is said as a cut, not as a failure; a run shown from an old answer says so (attempt 4: G3, G4)
+for (const w of [1440, 400]) {
+  await viewport(w, 900);
+  await reset(); await detailsUp(3, 4, 2);
+  await fx({ runs: Array.from({ length: 60 }, (_, i) => ({ state: i === 0 ? "running" : "done", from: "this", branches: 1 })), idea: { title: "Plan the CPU upgrade" }, topics: ["Workstation hardware"], near: [] });
+  await openDetails(); await quiet(); await sleep(300);
+  const c = { cut: await text("dtl-runs-cut-doc"), incomplete: await exists("dtl-runs-incomplete"), tryAgain: /Try again/.test((await text("dtl-sec-active")) ?? "") };
+  ok(c.cut === "Showing the newest 50 runs." && !c.incomplete && !c.tryAgain, `D3b 50 runs at ${w} px: said as a cut ("Showing the newest 50 runs."), no failure sentence, no Try again: ${JSON.stringify(c)}`);
+  ok((await ev(overflowExpr({ root: "main", scroll: "any", edge: "right" }))).length === 0, `D3b 50 runs at ${w} px: nothing in main overflows`);
+  await axe(`D3b 50 runs at ${w} px`);
+  await shot(`details-fifty-${w}`);
+}
+for (const w of [1440, 400]) {
+  await viewport(w, 900);
+  await reset(); await detailsUp(3, 4, 2);
+  await fx({ runs: [{ state: "running", from: "dialog", branches: 2, question: "Does the new cooler fit?" }], idea: { title: "Plan the CPU upgrade" }, topics: ["Workstation hardware"], near: [] });
+  await openDetails(); await quiet(); await sleep(300);
+  await fx({ fault: { runs: "500" } }); // the next read of the runs list fails: the run is still shown, from the last answer, and says so
+  ok(await until(`!!document.querySelector('[data-testid=dtl-runs-stale]')`, 200), `D3b old run at ${w} px: the run said to be from the last read appears after the next read fails`);
+  const s = { note: await text("dtl-runs-stale"), run: await ev(`!!document.querySelector('[data-testid^=dtl-active-run-]')`), none: await exists("dtl-active-none") };
+  ok(/as of the last read/.test(s.note ?? "") && s.run && !s.none, `D3b old run at ${w} px: the run stays, never 'none', and the note says 'as of the last read': ${JSON.stringify(s)}`);
+  ok((await ev(overflowExpr({ root: "main", scroll: "any", edge: "right" }))).length === 0, `D3b old run at ${w} px: nothing in main overflows`);
+  await axe(`D3b old run at ${w} px`);
+  await shot(`details-oldrun-${w}`);
+}
+await viewport(1440, 900);
+
 // ---- D4. counts agree with the badges on the tool list
 for (const [q, g, c] of [[0, 0, 0], [1, 1, 1], [6, 4, 2], [99, 99, 99], [100, 100, 100]]) {
   await reset(); await detailsUp(q, g, c);
