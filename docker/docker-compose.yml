@@ -1287,6 +1287,11 @@ services:
       # 2026-08-21 - exits blocked by most sites). "" = direct. Needs the
       # --unstable-net flag (added in the Dockerfile).
       FETCH_PROXY_URL: ${RESEARCH_FETCH_PROXY_URL:-http://vpn:8888}
+      # rw-link-lookup-repair: the name lookup that decides whether a link leads to a public address (DNS-over-HTTPS,
+      # every request THROUGH the proxy above - no other egress). An ORDERED list: the next is asked only when the one
+      # before gave no usable answer (timeout, error, bad status, unreadable). Space or comma separated https URLs.
+      # Mullvad's service stopped answering through the tunnel about 2026-12-18, so Cloudflare is first.
+      INTAKE_DOH_URLS: ${RESEARCH_INTAKE_DOH_URLS:-https://cloudflare-dns.com/dns-query,https://dns.mullvad.net/dns-query}
       # Bounded preliminary gap research for article-mode (podcast) jobs.
       PRELIM_MAX_FETCH: ${RESEARCH_PRELIM_MAX_FETCH:-6}
       PRELIM_GAP_LIMIT: ${RESEARCH_PRELIM_GAP_LIMIT:-3}

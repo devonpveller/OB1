@@ -18,6 +18,8 @@ export interface EnrichedArticle {
   preliminary: string[]; // [UNCERTAIN] — "preliminary research suggests…"
   gaps: string[]; // [GAP] — open questions
   emailOnly: boolean; // couldn't enrich → narrate the caveat
+  /** rw-link-lookup-repair: email-only because the article's address could not be looked up tonight (it was not opened) */
+  lookupFailed?: boolean;
 }
 export interface EnrichedSegment {
   label: string; // gmail label, e.g. "brain/ai/nate b jones"
@@ -50,6 +52,8 @@ export interface EmailEnrichment {
   resolvedFollowUps?: ResolvedFollowUp[];
   /** Gap dives submitted but still running — "digging deeper overnight". */
   pendingFollowUps?: string[];
+  /** rw-link-lookup-repair: how many article links could not be looked up tonight (absent = all could) */
+  linkCheck?: { tried: number; couldNotCheck: number; degraded: boolean };
 }
 
 /** Strip tags/citations to email-ready prose. */

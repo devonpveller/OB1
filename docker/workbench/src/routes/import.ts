@@ -175,6 +175,7 @@ export async function retryImport(jobId: string, _who: Identity): Promise<void> 
     try {
       page = await fetchViaGate(jobUrl);
     } catch (e) {
+      // the person's own words for a lookup that did not answer come from gateErrorBody (GateRefusal.message): never the gate's raw text
       const why = isGateError(e) ? String((gateErrorBody(e) as { error?: unknown }).error ?? "the search gate refused the link") : "the import failed (see the workbench log)";
       if (!isGateError(e)) console.error(`[import] retry ${jobId} failed:`, String((e as Error)?.message ?? e).slice(0, 500));
       await repo.failJob(jobId, why.slice(0, 300));

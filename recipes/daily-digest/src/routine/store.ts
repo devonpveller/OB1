@@ -85,6 +85,10 @@ export interface DayRecord {
     reason?: string;
     /** produced | nothing-to-do (done) */
     outcome?: string;
+    /** rw-link-lookup-repair: the night's link check as the podcast run wrote it (PodcastResult.links), copied here
+     *  when the chain is done so the routine's row says it: article links tried, how many could not be looked up,
+     *  and DEGRADED (at least 3 tried, none looked up). */
+    links?: { tried: number; couldNotCheck: number; degraded: boolean };
     modelDownSince?: string;
     /** Round 5 (B1): the gmail-pull body this day's chain was started with
      *  (a cron/L14 body, else the canonical CHAIN_HEAD_BODY); a retry or a
@@ -142,6 +146,10 @@ export interface PodcastResult {
    *  failure). model-down: gave up waiting for the model. error: anything else. */
   outcome: "produced" | "nothing-to-do" | "model-down" | "error";
   detail?: string;
+  /** rw-link-lookup-repair: the night's link check: article links the research boundary answered for, how many of them
+   *  could not be looked up (no name-lookup service answered), and whether that makes the night DEGRADED (at least 3
+   *  tried, none looked up). Absent on a result written before this field or by a run that tried no link. */
+  links?: { tried: number; couldNotCheck: number; degraded: boolean };
 }
 
 const LOCK_STALE_MS = 120_000;

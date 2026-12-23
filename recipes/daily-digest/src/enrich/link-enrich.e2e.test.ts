@@ -269,3 +269,64 @@ Deno.test({
     }
   },
 });
+
+// ── review 1, B1 (rw-link-lookup-repair): a failed link is sent again by the same night's gap dive ─────────────────
+// The real link-enrich.ts and the REAL boundary (formDerivedRequest) behind a stub door whose resolver fails on its first
+// lookup and answers on its second (or never answers). The mail's sentence about the failed link is read with the page
+// that the dive then opened: it must not say that the link is not tried again, or that nothing was researched.
+import { formDerivedRequest } from "../../../../integrations/research-service/boundary.ts";
+import { LookupUnavailable } from "../../../../integrations/research-service/intake-fetch.ts";
+import { HtmlRenderer } from "../renderers/html.ts";
+
+async function diveNight(recovers: boolean) {
+  const t = await setup("up", ["done"]);
+  let lookups = 0, opened = 0;
+  const asked: string[] = [];
+  const door = stubServer(async (req, path) => {
+    if (req.method === "POST" && path === "/research/derived") {
+      const b = await req.json();
+      const v = await formDerivedRequest({ kind: "gmail", ...b.item }, b.purpose, {
+        propose: () => Promise.resolve([]), identity: () => Promise.resolve([]),
+        resolve: () => { lookups++; return lookups === 1 || !recovers ? Promise.reject(new LookupUnavailable()) : Promise.resolve(["93.184.216.34"]); },
+        fetchPublic: () => { opened++; return Promise.resolve({ title: "Community solar roofs cut winter bills", text: "Community solar roofs cut winter bills by 18 percent, a survey found." }); },
+      } as never);
+      asked.push(`${b.purpose}: ${v.ok ? "accepted" : (v as { refusal: string }).refusal}`);
+      return v.ok
+        ? Response.json({ job_id: "00000000-0000-0000-0000-000000000001", status: "queued" }, { status: 202 })
+        : Response.json({ refused: (v as { refusal: string }).refusal, handback_id: null, lookups: v.record.lookups ?? 0 });
+    }
+    if (req.method === "POST") { await req.text(); return Response.json({ delivered: 1 }); }
+    return Response.json({ id: "00000000-0000-0000-0000-000000000001", status: "done", result: { synthesis: "[SOURCED] Solar roofs cut bills by 18 percent [Source 1]\n[SOURCED] The survey covers one winter [Source 1]", reuse_claims: [] } });
+  });
+  t.gw.answer = (p: string) => p.includes('You triage "gap dives"') ? '[{"ref":0,"question":"How much do community solar roofs cut winter bills?"}]' : "VERDICT: KEEP\nok";
+  try {
+    const r = await runLinkEnrich({ gwUrl: t.gw.url, brainUrl: t.brain.url, researchUrl: door.url, gmailUrl: t.gmail.url, dir: t.dir, extraEnv: { GAP_DIVE_ENABLED: "1", GAP_DIVE_WAIT_MS: "15000" } });
+    const e = JSON.parse(await Deno.readTextFile(`${t.dir}/reports/podcast-brief-latest.json`));
+    const mail = new HtmlRenderer().render([{ kind: "podcast_brief", payload: e } as never], { generatedAt: "x" }).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    return { code: r.code, lookups, opened, asked, mail };
+  } finally { await t.close(); await door.close(); }
+}
+const FORBIDDEN = /not tried again|tried again by|by themselves|by itself|no article was researched|nothing was researched/i;
+Deno.test({
+  name: "B1: the lookup fails for the article and works for the same night's gap dive: the page is opened and researched, and the mail claims nothing that is then untrue",
+  sanitizeOps: false, sanitizeResources: false,
+  async fn() {
+    const n = await diveNight(true);
+    assertEquals([n.code, n.lookups, n.opened], [0, 2, 1], "the dive's lookup worked and the page was opened");
+    assertEquals(n.asked, ["digest-article: link_lookup_failed", "digest-gap: accepted"]);
+    assert(n.mail.includes("1 of 1 article link could not be checked when the digest tried them (no name lookup service gave a usable answer). Open or add the ones you still want."), n.mail);
+    assert(n.mail.includes("Solar roofs cut bills by 18 percent"), "the researched finding stands in the same mail");
+    assert(!FORBIDDEN.test(n.mail), n.mail);
+  },
+});
+Deno.test({
+  name: "B1: the lookup stays down: the failed link is an email-only item whose sentence says only that it was not opened when the digest tried it",
+  sanitizeOps: false, sanitizeResources: false,
+  async fn() {
+    const n = await diveNight(false);
+    assertEquals([n.code, n.opened], [0, 0]);
+    assertEquals(n.asked, ["digest-article: link_lookup_failed", "digest-gap: link_lookup_failed"]);
+    assert(n.mail.includes("the article was not opened (its address could not be checked when the digest tried it)."), n.mail);
+    assert(!FORBIDDEN.test(n.mail), n.mail);
+  },
+});

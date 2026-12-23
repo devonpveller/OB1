@@ -49,7 +49,7 @@ export interface DerivedRequest {
   boundary: { version: string; lexicon: string; verdict_id: string; evidence: Array<{ url: string; sha256: string }> };
 }
 
-export type Refusal = "no_owner" | "no_public_evidence" | "no_candidate_passed" | "identity_token" | "link_not_public" | "empty";
+export type Refusal = "no_owner" | "no_public_evidence" | "no_candidate_passed" | "identity_token" | "link_not_public" | "link_lookup_failed" | "empty";
 
 /** The gate record: hashes and codes only, never the personal text (it is what the hand-back's `verdict` holds). */
 export interface GateRecord {
@@ -65,6 +65,12 @@ export interface GateRecord {
   tried: number;
   codes: Array<GateCode | "ok">;
   links_dropped: number;
+  /** rw-link-lookup-repair: how many of the dropped links could not be looked up at all (no name-lookup service
+   *  answered): not a verdict on those links, they can be tried again. Absent = 0. */
+  lookup_failed?: number;
+  /** rw-link-lookup-repair (attempt 2, D2): how many names were really looked up (the resolver was asked). A link refused
+   *  before any lookup (an id or identity in its path, a private host, a non-canonical link) is not one. Absent = 0. */
+  lookups?: number;
 }
 
 export type BoundaryVerdict =
@@ -96,11 +102,33 @@ export const MAX_CANDIDATES = 3;
 /** round 2 (TF6): every address the link's host resolves to is public (judgeAddresses: IPv4 private / loopback /
  *  link-local / CGNAT / reserved, IPv6 outside global unicast, an empty answer - all refused). */
 export async function publicAddress(url: string, deps: Pick<BoundaryDeps, "resolve">): Promise<boolean> {
+  return (await lookupAddress(url, deps)) === "public";
+}
+
+/** rw-link-lookup-repair: the three outcomes of looking up a link's name. `lookup_failed` = the resolver gave no
+ *  usable answer (it threw: LookupUnavailable); it is NOT `not_public` (an answer was judged: private, mixed, empty,
+ *  no such name) and never `public`. The link is not opened for either of the last two; only the first can be retried. */
+export type AddressVerdict = "public" | "not_public" | "lookup_failed";
+export async function lookupAddress(url: string, deps: Pick<BoundaryDeps, "resolve">): Promise<AddressVerdict> {
   let host: string;
-  try { host = new URL(url).hostname.toLowerCase().replace(/\.+$/, ""); } catch { return false; }
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return judgeAddresses(host, [host]).ok;
-  const addrs = await deps.resolve(host).catch(() => [] as string[]);
-  return judgeAddresses(host, addrs).ok;
+  try { host = new URL(url).hostname.toLowerCase().replace(/\.+$/, ""); } catch { return "not_public"; }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return judgeAddresses(host, [host]).ok ? "public" : "not_public";
+  let addrs: string[];
+  try { addrs = await deps.resolve(host); } catch { return "lookup_failed"; }
+  return judgeAddresses(host, addrs).ok ? "public" : "not_public";
+}
+
+/** The run-time re-check of a link a run is about to use (index.ts, the derived run's seeds): use it only when its name
+ *  still resolves to public addresses only. A lookup that failed is not "public" (fail closed) and says so. */
+export async function recheckLink(url: string, deps: Pick<BoundaryDeps, "resolve">): Promise<{ use: true } | { use: false; why: "lookup_failed" | "not_public" }> {
+  const v = await lookupAddress(url, deps);
+  return v === "public" ? { use: true } : { use: false, why: v };
+}
+
+/** Why no public page was gathered: a lookup that failed for any link is its own reason (try again later), else the
+ *  caller's `otherwise` (the link was not public, or there was no link). */
+function noPageRefusal(record: GateRecord, otherwise: Refusal): Refusal {
+  return (record.lookup_failed ?? 0) > 0 ? "link_lookup_failed" : otherwise;
 }
 
 export async function sha256Hex(s: string): Promise<string> {
@@ -151,20 +179,28 @@ async function prepare(item: PersonalItem, purpose: Purpose, deps: BoundaryDeps)
   const pages: PublicPage[] = [];
   const finalOf = new Map<string, string>();   // rwr-research-sources attempt 2: link -> where it led
   const seen = new Set<string>();
+  let asked = 0; // names really looked up (the resolver was asked)
+  const counting = { ...deps, resolve: (h: string) => { asked++; return deps.resolve(h); } };
   for (const l of rawLinks) {
     const c = canonicalLink(l);
     if (!("url" in c) || seen.has(c.url)) { if (!("url" in c)) record.links_dropped++; continue; }
     seen.add(c.url);
     if (pages.length >= MAX_LINKS || linkPathRefusal(c.url, baseDeny)) { record.links_dropped++; continue; }
-    if (!(await publicAddress(c.url, deps))) { record.links_dropped++; continue; }
+    const look = await lookupAddress(c.url, counting);
+    if (look !== "public") {
+      record.links_dropped++;
+      if (look === "lookup_failed") record.lookup_failed = (record.lookup_failed ?? 0) + 1;
+      continue;
+    }
     const got = await deps.fetchPublic(c.url).catch(() => null);
     if (!got || !String(got.text ?? "").trim()) { record.links_dropped++; continue; }
     const title = String(got.title ?? ""), text = String(got.text ?? "");
     pages.push({ url: c.url, title, text, sha256: await sha256Hex(`${title}\n${text}`) });
     if (got.finalUrl && got.finalUrl !== c.url) finalOf.set(c.url, String(got.finalUrl));
   }
+  if (asked) record.lookups = asked;
   record.evidence = pages.map((p) => ({ url: p.url, sha256: p.sha256 }));
-  if (purpose === "digest-article" && !pages.length) return refuse(rawLinks.length ? "link_not_public" : "no_public_evidence");
+  if (purpose === "digest-article" && !pages.length) return refuse(rawLinks.length ? noPageRefusal(record, "link_not_public") : "no_public_evidence");
 
   const deny = denySet({ ownerSub: owner, identity, fields, links: rawLinks, publicLinks: pages.map((p) => p.url), id: item.id });
   return { ok: true, p: { lex, record, pages, finalOf, deny, ev: { pages }, personal: Object.values(fields), purpose } };
@@ -215,7 +251,7 @@ export async function formDerivedRequest(item: PersonalItem, purpose: Purpose, d
     const t = templateQuestion(pg.title, deny);
     if (t) candidates.push({ q: t.question, topic: t.topic, by: "template" });
   }
-  if (!candidates.length) return refusalVerdict(record, pages.length ? "no_candidate_passed" : "no_public_evidence", null);
+  if (!candidates.length) return refusalVerdict(record, pages.length ? "no_candidate_passed" : noPageRefusal(record, "no_public_evidence"), null);
 
   let best: OwnerView | null = null;
   for (const cand of candidates) {
@@ -362,7 +398,7 @@ export async function formIdeaResearch(item: PersonalItem, deps: BoundaryDeps, c
   }
   if (out.length) return { kind: "derived", verdicts: out, record: out[0].record, tally };
   // 3. nothing shareable: the private run (the record says why, in codes only)
-  p.record.refusal = p.pages.length || p.record.tried ? "no_candidate_passed" : "no_public_evidence";
+  p.record.refusal = p.pages.length || p.record.tried ? "no_candidate_passed" : noPageRefusal(p.record, "no_public_evidence");
   return { kind: "private", question: privateQuestion(item), record: p.record, verdict_id: await sha256Hex(canonicalJson(p.record)), tally };
 }
 

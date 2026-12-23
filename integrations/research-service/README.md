@@ -83,8 +83,21 @@ reserved address, no internal-looking name); redirects are followed by hand, eve
 `{ok, content_type, title, text | bytes_b64, final_url, redirects, egress}` for a web page (`web_article`), a PDF
 (`pdf`: the bytes, which the workbench extracts) or a YouTube video (`youtube_transcript`: the watch page's caption
 track), or a fixed code (`refused_target`, `unsupported_type`, `type_mismatch`, `too_large`, `no_transcript`,
-`empty_extract`, `upstream_status`, `network`, `timeout`, `too_many_redirects`) - never the page's own text.
+`empty_extract`, `upstream_status`, `network`, `timeout`, `too_many_redirects`, `lookup_failed`) - never the page's own text.
 `INTAKE_FETCH_TIMEOUT_MS` (30000) and `INTAKE_FETCH_MAX_BYTES` (20 MiB) bound it. Nothing is stored here.
+
+**The name lookup (rw-link-lookup-repair).** Before a link is opened - an added link, a digest article, an idea's
+evidence, a run-time re-check - its name is looked up by DNS-over-HTTPS, every request through the same proxy-bound
+fetch (nothing goes out any other way). `INTAKE_DOH_URLS` (compose: `RESEARCH_INTAKE_DOH_URLS`) is an ORDERED list of
+https URLs, default `https://cloudflare-dns.com/dns-query,https://dns.mullvad.net/dns-query`. The next service is asked
+only when the one before gave no usable answer (a timeout, a connection error, a status other than 200, an unreadable
+reply, SERVFAIL). A valid answer is final and is never asked again elsewhere: addresses, any non-public address among
+them, an empty answer, "no such name". The whole lookup stays within 8 seconds (the time left is divided among the
+services still to ask); A and AAAA are asked in parallel. A name with any non-public address is refused, and when no
+service answers the link is not opened - and that is its own outcome, not "not public": the intake fetch answers
+`lookup_failed` (503), the boundary refuses a digest article as `link_lookup_failed` (`link_not_public` stays for a
+judged answer), and the gate record counts them (`lookup_failed`). The service keeps no verdict on the link, so a later try asks again (the digest's gap dive of the same night does, and may succeed); the digest's mail says only what is known when it counts: that the links could not be checked when the digest tried them, and that the person can open or add the ones still wanted. The old `INTAKE_DOH_URL` is not read (ignored with a start-up warning); entries other than `https://` are dropped. The
+service logs at most one line a minute for it, with no name in it.
 
 **The academic class (P5a).** A job whose contract names `sources.classes: ["academic"]` allows PubMed / NCBI
 (`ncbi.nlm.nih.gov`, `pubmed.gov`) besides the class's earlier domains, and its searches ask the search gateway

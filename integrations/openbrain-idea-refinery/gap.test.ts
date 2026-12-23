@@ -2,7 +2,7 @@
 // through the research service's request boundary (POST /research/derived), never from the raw reply.
 //   deno test --allow-read gap.test.ts      (no network, no database)
 import {
-  doorRequest, GAP_REPHRASE, GAP_STARTED, LANDED_HEAD, GAP_UNAVAILABLE, type GapDeps, type GapInput, runGapResearch, threadSourceLinks,
+  doorRequest, GAP_LINKS_UNCHECKED, GAP_REPHRASE, GAP_STARTED, LANDED_HEAD, GAP_UNAVAILABLE, type GapDeps, type GapInput, runGapResearch, threadSourceLinks,
 } from "./gap.ts";
 
 function assert(c: unknown, m = "assertion failed"): asserts c {
@@ -53,6 +53,14 @@ Deno.test("a boundary refusal starts no job and gets the same private rephrase",
   eq(log.polled.length, 0, "nothing polled");
   eq(log.posts, [GAP_REPHRASE]);
   eq(log.delivered.length, 0);
+});
+
+Deno.test("rw-link-lookup-repair: a refusal because a link's address could not be looked up is not a rephrase: one retry notice, nothing started", async () => {
+  const { d, log } = fake({ door: (b) => { log.door.push(b); return Promise.resolve({ refused: "link_lookup_failed" }); } });
+  eq(await runGapResearch(d, input), "unavailable");
+  eq(log.posts, [GAP_LINKS_UNCHECKED]);
+  assert(!GAP_LINKS_UNCHECKED.includes("rephrase") && !/public|private/.test(GAP_LINKS_UNCHECKED), "no verdict on the link, no request to reword");
+  eq(log.polled.length + log.delivered.length, 0);
 });
 
 Deno.test("a door that cannot be reached posts one retry notice and starts nothing", async () => {
