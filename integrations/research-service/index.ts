@@ -1726,7 +1726,7 @@ Deno.serve({ port: PORT }, async (req) => {
       const twin = ref ? await startedBefore(c, caller.name, ref) : null;
       if (twin) {
         await c.queryObject("COMMIT");
-        return Response.json({ job_id: twin.id, status: twin.status, repeated: true, callback_armed: Boolean(callback && OWUI_BASE_URL && OWUI_API_KEY) }, { status: 202 });
+        return Response.json({ job_id: twin.id, status: twin.status, repeated: true, starts_once: true, callback_armed: Boolean(callback && OWUI_BASE_URL && OWUI_API_KEY) }, { status: 202 });
       }
       const r = await c.queryObject<{ id: string }>(
         `INSERT INTO research_jobs (status, origin, query, thread_id, options, caller, origin_claimed, inlet_ref, request_kind)
@@ -1757,6 +1757,7 @@ Deno.serve({ port: PORT }, async (req) => {
     return Response.json({
       job_id: jobId,
       status: "queued",
+      ...(ref ? { starts_once: true } : {}),
       ...(deadlineAt ? { deadline_at: deadlineAt } : {}),
       callback_armed: Boolean(callback && OWUI_BASE_URL && OWUI_API_KEY),
     }, { status: 202 });

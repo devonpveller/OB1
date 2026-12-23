@@ -125,8 +125,9 @@ for `categories=general,science` - the category the scholarly engines answer (se
 ### Job trees (research-workbench P4a)
 
 - `POST /research` and the steer below take an optional `request_ref` (32 to 64 hex characters the caller makes for one start,
-  `start-ref.ts`): the same start sent again within 7 days answers the first one's job or branch and writes nothing. It is kept in
-  `research_jobs.options`; without it nothing changes.
+  `start-ref.ts`): the same start sent again while that run waits or works, or within 15 minutes of its start when it ended well, answers
+  that job or branch (`repeated: true`, `status`) and writes nothing; after a failed or cancelled run it starts a new one. It is kept
+  in `research_jobs.options`; without it nothing changes.
 - `POST /research/jobs/:id/steer` `{step_id, text, contract?, context_snapshot?}` -> 201: a child job
   rooted at the named stage step (`s1`, `s2`, ... from the job's stage events), queued in the
   research-branch lane while the parent keeps running (its status is untouched). The child's anchor
