@@ -9,7 +9,6 @@ export type Mode = "on" | "off" | "header" | "unknown"; // workbench sign-in, fr
 export type Proof =
   | { kind: "deno"; file: string; name: string }     // `Deno.test(<name>` is declared in this file (relative to OB1/docker; "root:" = the repo root)
   | { kind: "py"; file: string; name: string }       // `def <name>(` is declared in this file
-  | { kind: "sql"; file: string; has: string }       // a read-only SQL check script that holds this assertion text
   | { kind: "text"; file: string; has: string }      // a configuration file that holds this exact line
   | { kind: "vitest"; file: string; name: string }   // `it("<name>` or `describe("<name>` in an app test file ("app:" = relative to the app)
   | { kind: "env"; file: string; service: string; key: string; equals: string }       // a compose service's environment value, parsed
@@ -150,7 +149,7 @@ export const STANCE: { where: string; uses: Sentence; priv: Sentence | Sentence[
 // The row after the table. It is a statement about how the stack is wired, not a setting: nothing here can be switched, and it says so (no lock, no "always").
 export const WIRED = {
   label: "The models are behind the model gateway on this server",
-  s: S("wired-help", "The models this workbench uses are reached through the model gateway on this server, which has no route to the internet.\nThis is how the stack is wired, not a setting you can change.", [...GW_INTERNAL, CHAT_ALIAS]),
+  s: S("wired-help", "The language models this workbench uses are reached through the model gateway on this server, which has no route to the internet.\nThis is how the stack is wired, not a setting you can change.", [...GW_INTERNAL, CHAT_ALIAS]),
   chip: "Not a setting",
 };
 

@@ -46,7 +46,7 @@ function Row({ row, stored, children, help, id }: { row: Setting | undefined; st
   );
 }
 
-export function Appearance({ rows, onRow, who, onStale, children }: { rows: Setting[]; onRow: (r: Setting) => void; who: () => Who; onStale: () => void; children?: React.ReactNode }) {
+export function Appearance({ rows, onRow, onState, who, onStale, children }: { rows: Setting[]; onRow: (r: Setting) => void; onState?: (key: string, kind: string) => void; who: () => Who; onStale: () => void; children?: React.ReactNode }) {
   const ap = useAppearance();
   const gid = useId();
   const [name, setName] = useState("");
@@ -82,24 +82,26 @@ export function Appearance({ rows, onRow, who, onStale, children }: { rows: Sett
     const w = who();
     const mine = appearanceEpoch();
     const { guard, stale } = click(w);
+    const R = "appearance.reset"; // what the pane head reads: saving, refused or neither (review 1, B2)
+    onState?.(R, "saving");
     const first = await guardedWrite(w, who, () => resetToWorkbenchDefault(guard));
-    if (first.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
-    if (first.kind === "other" || mine !== appearanceEpoch()) { stale(); return; }
+    if (first.kind === "unknown") { onState?.(R, "error"); setGuardMsg(NOT_CONFIRMED); return; }
+    if (first.kind === "other" || mine !== appearanceEpoch()) { onState?.(R, "idle"); stale(); return; }
     // the look reset was refused or partly failed (false): the store has already said why, once (snap.error); the start screen stays as it is
-    if (!first.value) return;
+    if (!first.value) { onState?.(R, "error"); return; }
     if (startRow && !startRow.is_default) {
       const second = await guardedWrite(w, who, () => resetSetting(startRow, w.subject));
-      if (second.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
-      if (second.kind === "other" || mine !== appearanceEpoch()) { stale(); return; } // answered for the earlier person: nothing of it is merged into the next one's list
-      if (second.value.ok) onRow(second.value.row);
+      if (second.kind === "unknown") { onState?.(R, "error"); setGuardMsg(NOT_CONFIRMED); return; }
+      if (second.kind === "other" || mine !== appearanceEpoch()) { onState?.(R, "idle"); stale(); return; } // answered for the earlier person: nothing of it is merged into the next one's list
+      if (second.value.ok) onRow(second.value.row); else { onState?.(R, "error"); return; }
     }
+    onState?.(R, "idle");
   });
   const save = () => void run(async () => { const r = await saveTheme(name, click(who()).guard); if (r.ok) setName(""); });
   const mean = (list: readonly { id: string; means: string }[], id: string) => list.find((x) => x.id === id)?.means;
 
   return (
     <div data-testid="appearance" className="appearance">
-      <p className="meta">How the workbench looks for you. The screens themselves have a fixed layout.</p>
 
       <div className="box ap-preview-box">
         <div className="ap-preview" data-testid="ap-preview" aria-label="Preview of your choices" role="group">

@@ -1,7 +1,7 @@
 // Settings > Account and sign-in (rwr-set-account-privacy). Read-only: Authentik owns the sign-in, the session, MFA and the sign-out (the workbench
 // README, "Sign-in (Authentik forward-auth)"), so this pane shows what the app knows about the person (name and role, from GET /workbench/auth/me)
 // and says where the rest is done. It never shows another person's name: an answer about someone else (or a page with nobody on it) shows a sentence
-// that names nobody. Nothing is written here, so there is nothing to lock; the one button is drawn disabled, with its reason beside it.
+// that names nobody. Nothing is written here, so there is nothing to lock.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FailureCard, words } from "../../components/failure";
 import { readAccount, type AccountRead } from "./account-data";

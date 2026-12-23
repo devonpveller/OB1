@@ -113,7 +113,7 @@ export function yoursNav(yours: Section[]): NavEntry[] {
 const BLURB: Record<string, string> = {
   [ACCOUNT_ID]: "Who you are to the workbench. When sign-in is on, it is through your Authentik account.",
   [PRIVACY_ID]: "What happens to anything personal.",
-  "user-research": "How your research runs start. You can change any of these on a single run. The limits every run obeys are admin settings.",
+  "user-research": "How your research runs start. The limits every run obeys are admin settings.",
   "user-library": "Recently viewed is the row of things you just looked at in the Library: temporary, not the same as Saved. (The trail is something else: the history of changes, in What’s shifting.)",
   [ATTENTION_ID]: "Off until you switch it on. It counts your activity per topic: counts and minutes only. It is kept with your account, and no model reads it.",
   "user-digest": "Your radios, episodes and discussions. Who speaks, how they think and how they sound live in Cast and voices.",

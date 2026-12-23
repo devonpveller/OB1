@@ -6,16 +6,17 @@
 // the frame already holds and written through the frame's own versioned save (saveSetting): nothing is kept in the browser.
 // `who` reads which person this screen is for right now (turn, state epoch, subject): the save asks whoami first and is judged again after the
 // await (rwr-settings-guards-r2), so an earlier person's save is never sent for the next person and never writes into, or shows in, the next person's list.
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { guardedWrite, NOT_CONFIRMED, saveSetting, show, TAG_LABEL, type Setting, type Who } from "./settings-data";
 
 type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
 
 const MAIL_NOTE = "Needs a mail service";
 
-function Row({ row, onRow, onStale, who }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; who: () => Who }) {
+function Row({ row, onRow, onState, onStale, who }: { row: Setting; onRow: (r: Setting) => void; onState?: (key: string, kind: string) => void; onStale: () => void; who: () => Who }) {
   const id = useId();
   const [status, setStatus] = useState<Status>({ kind: "idle" });
+  useEffect(() => { onState?.(row.key, status.kind); }, [status.kind]); // eslint-disable-line react-hooks/exhaustive-deps
   const busyRef = useRef(false); // a second click before the first save's render finds the switch still enabled
   // what the server says is stored (else its default), exactly: a value that is not a boolean is not "on"
   const effective = row.is_default ? row.default : row.value;
@@ -93,7 +94,7 @@ function Row({ row, onRow, onStale, who }: { row: Setting; onRow: (r: Setting) =
   );
 }
 
-export function Notifications({ rows, onRow, onStale, who }: { rows: Setting[]; onRow: (r: Setting) => void; onStale: () => void; who: () => Who }) {
+export function Notifications({ rows, onRow, onState, onStale, who }: { rows: Setting[]; onRow: (r: Setting) => void; onState?: (key: string, kind: string) => void; onStale: () => void; who: () => Who }) {
   return (
     <div data-testid="notifications">
       <p className="meta">
@@ -101,7 +102,7 @@ export function Notifications({ rows, onRow, onStale, who }: { rows: Setting[]; 
         Sign-in from a new device is reserved and always on, but it is not detected yet: this server does not track sign-in devices, so no such alert is sent today. Email is not available yet: no mail is sent.
       </p>
       {rows.map((r) => (
-        <Row key={r.key} row={r} onRow={onRow} onStale={onStale} who={who} />
+        <Row key={r.key} row={r} onRow={onRow} onState={onState} onStale={onStale} who={who} />
       ))}
     </div>
   );

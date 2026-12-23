@@ -28,7 +28,6 @@
 .settings .pane-body { padding: 4px 22px 18px; min-width: 0; }
 .settings .pane-blurb { padding: 10px 0 4px; font-size: 12px; }
 .settings .btn.sm { height: 30px; padding: 0 10px; font-size: 12px; }
-.settings .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
 
 /* Account and Privacy panes: the canvas's value text, note, stance box, cards, table and lock chip */
 .settings .acct-val { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
