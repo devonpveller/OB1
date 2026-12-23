@@ -76,7 +76,7 @@ async function overflow(label) {
   const o = JSON.parse(await ev(`(()=>{const m=document.querySelector('main');const mr=m.getBoundingClientRect();const bad=[];
     for(const e of m.querySelectorAll('*')){const b=e.getBoundingClientRect();if(b.width===0&&b.height===0)continue;
       if(b.right>mr.right+1&&getComputedStyle(e).position!=='fixed')bad.push((e.getAttribute('data-testid')||e.className||e.tagName)+':'+Math.round(b.right-mr.right));
-      else if(e.scrollWidth>e.clientWidth+1&&e.clientWidth>0&&e.tagName!=='INPUT'&&e.tagName!=='TEXTAREA')bad.push('inner:'+(e.getAttribute('data-testid')||e.className||e.tagName)+':'+(e.scrollWidth-e.clientWidth));}
+      else if(e.scrollWidth>e.clientWidth+1&&e.clientWidth>0&&e.tagName!=='INPUT'&&e.tagName!=='TEXTAREA'){const er=e.getBoundingClientRect();const w=[...e.querySelectorAll('*')].find((c)=>c.getBoundingClientRect().right>er.right+1);bad.push('inner:'+(e.getAttribute('data-testid')||e.className||e.tagName)+':'+(e.scrollWidth-e.clientWidth)+(w?' <- '+(w.getAttribute('data-testid')||w.className||w.tagName)+' '+(w.textContent||'').trim().slice(0,24):''));}}
     return JSON.stringify({main:m.scrollWidth-m.clientWidth,doc:document.documentElement.scrollWidth-document.documentElement.clientWidth,bad:bad.slice(0,6)})})()`));
   ok(o.main <= 0 && o.doc <= 0 && o.bad.length === 0, `${label}: nothing overflows inside main at ${await ev("innerWidth")} px ${JSON.stringify(o)}`);
 }
@@ -166,15 +166,43 @@ async function menusCheck(state) {
     await ev(`document.activeElement&&document.activeElement.blur&&0`); await key("Escape");
     cells += 4;
     if (!r) { bad.push(`${aria} @${width} ${variant}: no panel`); return; }
-    if (width >= 761) { if (Math.abs(r.pl - r.bl) > 1.5 || Math.abs(r.pt - (r.bb + 4)) > 1.5 || r.pos !== "absolute") bad.push(`${aria} @${width} ${variant}: panel at ${Math.round(r.pl)},${Math.round(r.pt)} for a button at ${Math.round(r.bl)},${Math.round(r.bb)} (${r.pos}, offsetParent ${r.off})`); }
+    if (width >= 761) { const shifted = r.bl + r.pw > r.vw - 8 + 1.5; if (r.pos !== "absolute" || Math.abs(r.pt - (r.bb + 4)) > 1.5 || (!shifted && Math.abs(r.pl - r.bl) > 1.5) || (shifted && (r.pr > r.vw - 8 + 1.5 || r.pl < 7))) bad.push(`${aria} @${width} ${variant}: panel at ${Math.round(r.pl)},${Math.round(r.pt)} for a button at ${Math.round(r.bl)},${Math.round(r.bb)} (${r.pos}, offsetParent ${r.off})`); }
     else if (r.pt < r.bb - 1 || r.pl < 0 || r.pr > r.vw + 1) bad.push(`${aria} @${width} ${variant}: panel at ${Math.round(r.pl)},${Math.round(r.pt)} to ${Math.round(r.pr)} for a button ending at ${Math.round(r.bb)} (${r.pos})`);
     if (r.pr > r.vw + 1) bad.push(`${aria} @${width} ${variant}: past the right edge (${Math.round(r.pr)} of ${r.vw})`);
   };
   for (const a of labels) for (const v of ["center", "bottom", "top"]) await probe(a, 1440, v);
+  // every width from 360 to 1600 px in steps of 40 (the menu stays inside the window and at its button; in the flow under 761 px)
+  for (let w = 360; w <= 1600; w += 40) { await viewport(w, 900); await sleep(120); for (const a of labels) await probe(a, w, "center"); }
   await viewport(400, 800); await sleep(250);
   for (const a of labels) for (const v of ["center", "bottom"]) await probe(a, 400, v);
   await viewport(1440, 900); await sleep(250);
-  ok(bad.length === 0 && (labels.length > 0 || state === "teams"), `menus ${state}: ${labels.length} menus, every panel sits at its button (1440 and 400 px, centered / near the bottom / near the top): ${cells} cells, ${bad.length} wrong` + (bad.length ? "\n  " + bad.join("\n  ") : ""));
+  ok(bad.length === 0 && (labels.length > 0 || state === "teams"), `menus ${state}: ${labels.length} menus, every panel sits at its button (1440 and 400 px: centered / near the bottom / near the top; and every width 360 to 1600 px in steps of 40): ${cells} cells, ${bad.length} wrong` + (bad.length ? "\n  " + bad.join("\n  ") : ""));
+}
+
+// ---- the SAME measuring function (measure-cells.js, written by the tester of attempt 2) run on the canvas (canvas-cells.json) and on the build: every cell must be
+// equal except the named leftovers (each with its reason). Colours, words, hints, gaps and type all count.
+const MEASURE_CELLS = readFileSync(new URL("./measure-cells.js", import.meta.url), "utf8");
+const CANVAS_CELLS = JSON.parse(readFileSync(new URL("./canvas-cells.json", import.meta.url), "utf8"));
+const LEFTOVER = [
+  [/^row labels, in order$/, "rows the canvas has that are not built: Pitch, Model that writes their lines, A seat for you, and its Notes from last episode (named in the anchor)"],
+  [/^heading line: texts$/, "the audition chip and the canvas's own names; the words of the heading are checked in their own test (role tag, Untested, Made by you)"],
+  [/^grounded row height$/, "the Unlink button (not built, named in the anchor) makes the canvas's row taller"],
+  [/^menu button caret/, "the add-a-presenter menu of Teams (not built, named in the anchor)"],
+  [/^member row height$/, "the form column is narrower (the page keeps its own frame), so the row wraps"],
+  [/^box words /, "the canvas draws the check mark as text inside the box; the build draws it as the box's own mark"],
+];
+let cellsEqual = 0, cellsAll = 0;
+async function cellsCheck(state) {
+  const B = JSON.parse(await ev(MEASURE_CELLS)), C = CANVAS_CELLS[state];
+  const diff = [], left = [];
+  for (const k of Object.keys(C)) {
+    cellsAll++;
+    if (String(C[k]) === String(B[k])) { cellsEqual++; continue; }
+    const lo = LEFTOVER.find(([re]) => re.test(k));
+    (lo ? left : diff).push(`${k}: canvas ${String(C[k]).slice(0, 80)} / build ${String(B[k]).slice(0, 80)}` + (lo ? `   [${lo[1]}]` : ""));
+  }
+  ok(diff.length === 0, `same measuring function, canvas and build: ${state}: ${Object.keys(C).length} cells, ${Object.keys(C).length - diff.length - left.length} equal, ${left.length} named leftovers, ${diff.length} differ` + (diff.length ? "\n  " + diff.join("\n  ") : ""));
+  console.log(`INFO leftovers ${state}: ${left.length}`); for (const l of left) console.log("INFO   " + l);
 }
 
 // ---- 1. alice: the lists, only her own rows, the editor of the first presenter, no console problems, the door
@@ -393,6 +421,8 @@ await go("/cast"); await clickRow("ALPHA Morgan"); await waitFor(`document.query
 ok(JSON.stringify(await read("[data-testid=focus-chip] .chip-t")) === JSON.stringify(["my own, thing"]), "focus: after a reload it is still ONE chip");
 await tableCheck("presenters");
 await menusCheck("presenters");
+await cellsCheck("presenters");
+for (const w of [800, 1000]) { await viewport(w, 900); await sleep(300); await overflow("presenter at " + w + " px"); await shot("voices-presenter-" + w); await viewport(1440, 900); await sleep(200); }
 // round 3: the canvas's rows, measured in Chrome on the canvas file (vpr2/canvas-voices.mjs) and asserted on the build
 {
   const grid = await css(`document.querySelector('[data-testid=grounded]')`, ["display", "grid-template-columns", "column-gap", "padding-top", "padding-bottom", "border-bottom-width"]);
@@ -455,6 +485,8 @@ await viewport(1440, 900); await sleep(200);
 await tab("teams"); await clickRow("ALPHA Morning team"); await sleep(200); await shot("voices-teams-1440");
 await tableCheck("teams");
 await menusCheck("teams");
+await cellsCheck("teams");
+await clickRow("ALPHA " + "Unbroken" + "x".repeat(200)); await sleep(300); await shot("voices-team-long-1440"); for (const w of [800, 1000]) { await viewport(w, 900); await sleep(300); await overflow("a team with a 200-character name at " + w + " px"); await shot("voices-team-long-" + w); } await viewport(1440, 900); await sleep(200); await clickRow("ALPHA Morning team"); await sleep(200);
 {
   const mem = await css(`document.querySelector('[data-testid=team-order] li.mem:not(.you)')`, ["padding-top", "padding-left", "border-top-left-radius", "border-top-width", "column-gap", "font-size"]);
   ok(mem["padding-top"] === "8px" && mem["padding-left"] === "10px" && mem["border-top-left-radius"] === "8px" && mem["border-top-width"] === "1px" && mem["column-gap"] === "10px", `canvas .mem: padding 8px 10px, 1px border, 8px radius, gap 10px ${JSON.stringify(mem)}`);
@@ -471,6 +503,8 @@ ok((await menuText("Segments")) === "3 segments" && (await menuText("Language"))
 ok(/local-large|The server/.test(await menuText("Model that writes the script")), `formats: the script model is a menu, not a box (${await menuText("Model that writes the script")})`);
 await tableCheck("formats");
 await menusCheck("formats");
+await cellsCheck("formats");
+for (const w of [800, 1000]) { await viewport(w, 900); await sleep(300); await overflow("format at " + w + " px"); await shot("voices-format-" + w); await viewport(1440, 900); await sleep(200); }
 await shot("voices-formats-1440", "[data-testid=pick-segments]");
 {
   const cb = await css(`document.querySelector('.uses input.cb')`, ["width", "height", "border-top-width", "border-top-left-radius"]);

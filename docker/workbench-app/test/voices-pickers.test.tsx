@@ -21,6 +21,7 @@ let who: Who = "alice";
 let ids: Record<string, string> = {};
 let hooks: { whoami?: () => void; before?: (method: string, url: string) => void; after?: (method: string, url: string) => void; whoamiAs?: () => Who | "down" | "out" | undefined } = {};
 const sent: { method: string; url: string; body: Record<string, unknown> }[] = [];
+let holdGets = false; const heldGets: (() => void)[] = [];
 let fetchHold = false; const held: (() => void)[] = []; const releaseHeld = () => held.splice(0).forEach((f) => f());
 const LONG = "A very long role that goes on and on ".repeat(12).slice(0, 480); // within the server's 500
 
@@ -47,6 +48,7 @@ function stub() {
       if (w === "out") return new Response("{}", { status: 401 });
       return new Response(JSON.stringify(fake.handle("GET", u, undefined, w ?? who).body), { status: 200 });
     }
+    if (method === "GET" && holdGets) await new Promise<void>((r) => heldGets.push(r));
     if (method !== "GET") { sent.push({ method, url: u, body }); hooks.before?.(method, u); }
     if (method !== "GET" && fetchHold) await new Promise<void>((r) => held.push(r));
     const a = fake.handle(method, u, body, who);
@@ -725,7 +727,8 @@ describe("round 3: the canvas's rows, hints, prompt choice, member rows, default
     expect(screen.getByTestId("sample-play").textContent).toBe("▶ Preview"); // the canvas's playLabel
     await tab("formats"); await pick("Brief");
     expect(hintOf("Briefing")).toBe("The instructions every episode in this format starts from.");
-    expect(hintOf("Use it for")).toBe("Leave all off to use it for anything.");
+    expect(hintOf("Use it for")).toBeNull(); // the canvas has none: the sentence is the group's tooltip
+    expect(screen.getByRole("group", { name: "Use it for" }).getAttribute("title")).toBe("Leave all off to use it for anything.");
     expect(hintOf("Segments")).toBe(SEGMENTS_HINT);
     await tab("teams"); await pick("Crew");
     expect(hintOf("Who's in it, in speaking order")).toMatch(/Up to 25 presenters/);
@@ -778,7 +781,7 @@ describe("round 3: the canvas's rows, hints, prompt choice, member rows, default
     fireEvent.click(screen.getByRole("button", { name: "Take out Mara" }));
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
-    expect(bodies()).toEqual([{ name: "Crew", description: "", members: [[...fake.t.presenters.values()].find((p) => p.name === "Dev")!.id], user_seat: 1 }]);
+    expect(bodies()).toEqual([{ members: [[...fake.t.presenters.values()].find((p) => p.name === "Dev")!.id], user_seat: 1 }]);
   });
   it("Make it my default is a button (pressed state), writes is_default true with Save as the box did, and the Use it for boxes write the same use_for in registry order", async () => {
     withAll();
@@ -924,7 +927,8 @@ describe("round 4: the shared styles reach their elements, the search finds what
       segPick("Tone", "Sharp"); choose("Voice", "Emma");
       slowPatch(true);
       fireEvent.click(screen.getByTestId("save"));
-      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/Your edits are still here, unsaved/), { timeout: 3000 });
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      expect(screen.getByTestId("draft-note").textContent).toMatch(/the voice may or may not have been saved/);
       await new Promise((r) => setTimeout(r, 800)); // the late answer lands and the lists are read again
       expect(menuBtn("Voice").textContent).toContain("Emma"); // not back to the old voice
       expect(segOn("Tone")).toEqual(["Sharp"]);
@@ -944,7 +948,7 @@ describe("round 4: the shared styles reach their elements, the search finds what
     hooks.before = (m, u) => { if (m === "PATCH" && /\/voices\//.test(u)) fake.t.voices.delete(fake.t.presenters.get(ids.p).voice_id); };
     fireEvent.click(screen.getByTestId("save"));
     await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/voice was not changed/));
-    expect(screen.getByTestId("form-error").textContent).toMatch(/Your voice choice is still here/);
+    expect(screen.getByTestId("draft-note").textContent).toMatch(/One change not saved yet \(the voice\)/); // the sentence comes from the same state Save uses
     expect(menuBtn("Voice").textContent).toContain("Emma");
   });
   it("text typed while a save is out is kept, also after a normal answer (presenter, team and format)", async () => {
@@ -1010,6 +1014,224 @@ describe("round 4: the shared styles reach their elements, the search finds what
   });
 });
 
+
+describe("round 5: the per-field draft on the screen", () => {
+  const slowPatch = (landed: boolean, ms = 600) => {
+    let first = true;
+    setFetcher(async (u, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
+      if (method !== "GET") { sent.push({ method, url: u, body }); requestLog(); }
+      const isIt = method === "PATCH" && /\/presenters\//.test(u) && first;
+      if (isIt) { first = false; if (!landed) return new Promise<Response>(() => {}); const a = fake.handle(method, u, body, who); return new Promise<Response>((r) => setTimeout(() => r(new Response(JSON.stringify(a.body), { status: a.status })), ms)); }
+      const a = fake.handle(method, u, body, who);
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    });
+  };
+  const holdReads = () => { holdGets = true; };
+  const releaseReads = () => { holdGets = false; heldGets.splice(0).forEach((f) => f()); };
+  const tone = () => (screen.getByTestId("save") as HTMLButtonElement);
+  it("E1: a saved Tone is not turned back when the person types before the lists are read again", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, {}) }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Tone", "Calm");
+    holdReads();
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ tone: "Calm" }]);
+    fireEvent.change(screen.getByLabelText("Backstory"), { target: { value: "new story" } }); // typed before any re-read
+    expect(segOn("Tone")).toEqual(["Calm"]);
+    fireEvent.click(tone());
+    await waitFor(() => expect(bodies().length).toBe(2));
+    expect(bodies()[1]).toEqual({ backstory: "new story" }); // never tone ""
+    releaseReads();
+    await waitFor(() => expect(fake.t.presenters.get(ids.p)).toMatchObject({ tone: "Calm", backstory: "new story" }));
+  });
+  it("E2: a change made on another device is shown after a re-read and never written back", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", backstory: "old story", voice_id: fake.seed.voice(A, {}), last_episode_notes: "a note", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Tone", "Sharp");
+    fake.t.presenters.get(ids.p).backstory = "story from the other device";
+    fireEvent.click(screen.getByTestId("last-episode-clear")); // a re-read of the lists
+    await waitFor(() => expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("story from the other device"));
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ tone: "Sharp" }]);
+  });
+  it("a field changed here and elsewhere is flagged beside the field and held back until the person chooses; both choices work", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", backstory: "old story", voice_id: fake.seed.voice(A, {}), last_episode_notes: "a note", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }); }); stub();
+    await open(); await pick("Solo");
+    fireEvent.change(screen.getByLabelText("Backstory"), { target: { value: "my story" } });
+    fake.t.presenters.get(ids.p).backstory = "their story";
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    const note = await screen.findByTestId("conflict-backstory");
+    expect(note.textContent).toMatch(/Changed on another device to .their story./);
+    expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("my story");
+    await waitFor(() => expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true)); // nothing else to save: the conflicted field is held back
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("keep-mine-backstory"));
+    expect(screen.queryByTestId("conflict-backstory")).toBeNull();
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(bodies()).toEqual([{ backstory: "my story" }]);
+  });
+  it("Use theirs puts the other device's text in and sends nothing", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", backstory: "old story", voice_id: fake.seed.voice(A, {}), last_episode_notes: "a note", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }); }); stub();
+    await open(); await pick("Solo");
+    fireEvent.change(screen.getByLabelText("Backstory"), { target: { value: "my story" } });
+    fake.t.presenters.get(ids.p).backstory = "their story";
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await screen.findByTestId("conflict-backstory");
+    fireEvent.click(screen.getByTestId("use-theirs-backstory"));
+    expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("their story");
+    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
+    expect(sent.filter((x) => x.method === "PATCH" && Object.keys(x.body).includes("backstory"))).toEqual([]);
+  });
+  it("E6: text typed while a NEW presenter is being created is still there in its own editor, and only it is saved next", async () => {
+    seed(); stub();
+    await open(0);
+    fireEvent.click(screen.getByTestId("new"));
+    type("Name", "Brand new");
+    fetchHold = true;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(held.length).toBe(1)); // the create is out
+    fireEvent.change(screen.getByLabelText("Personality"), { target: { value: "typed during the create" } });
+    fetchHold = false; releaseHeld();
+    await screen.findByTestId("saved");
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Brand new"));
+    await waitFor(() => expect((screen.getByLabelText("Personality") as HTMLTextAreaElement).value).toBe("typed during the create"));
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies().length).toBe(1));
+    expect(bodies()[0]).toEqual({ personality: "typed during the create" });
+  });
+  it("E7: after a late save that DID land, no sentence says the edits are unsaved and Save is off", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, {}) }); }); stub();
+      await open(); await pick("Solo");
+      segPick("Tone", "Sharp");
+      slowPatch(true);
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      await waitFor(() => expect(screen.queryByTestId("draft-note")).toBeNull()); // the re-read showed it landed
+      expect(document.body.textContent).not.toMatch(/still here, unsaved/);
+      expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
+      expect(segOn("Tone")).toEqual(["Sharp"]);
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("U5: a re-read refreshes an untouched form (the change made elsewhere is shown)", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", tone: "Calm", voice_id: fake.seed.voice(A, {}), last_episode_notes: "a note", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }); }); stub();
+    await open(); await pick("Solo");
+    fake.t.presenters.get(ids.p).tone = "Lively";
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await waitFor(() => expect(segOn("Tone")).toEqual(["Lively"]));
+  });
+  it("U2 / U3: a retry of an existing presenter's shared-link save makes a link with the CHANGED voice, and with the changed speed (never reuses the first one)", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seed((A) => { const v = fake.seed.voice(A, { voice: "af_bella", speed: 1 }); ids.sam = fake.seed.presenter(A, { name: "Sam", voice_id: v }); fake.seed.presenter(A, { name: "Alex", voice_id: v }); }); stub();
+      await open(2); await pick("Sam");
+      choose("Voice", "Emma");
+      slowPatch(false); // the presenter write never answers and never lands
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      choose("Voice", "Michael"); // changed after the timeout
+      fireEvent.click(screen.getByTestId("save"));
+      await screen.findByTestId("saved");
+      expect(fake.t.voices.get(fake.t.presenters.get(ids.sam).voice_id)).toMatchObject({ voice: "am_michael" });
+      expect(writes().filter((w) => w === "POST /voices").length).toBe(2);
+    } finally { Object.assign(GUARD_MS, was); }
+    const was2 = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      cleanup(); clearRequestLog(); sent.length = 0; resetState();
+      seed((A) => { const v = fake.seed.voice(A, { voice: "af_bella", speed: 1 }); ids.sam = fake.seed.presenter(A, { name: "Sam", voice_id: v }); fake.seed.presenter(A, { name: "Alex", voice_id: v }); }); stub();
+      await open(2); await pick("Sam");
+      choose("Voice", "Emma"); segPick("Speed", "0.8×");
+      slowPatch(false);
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      segPick("Speed", "1.25×");
+      fireEvent.click(screen.getByTestId("save"));
+      await screen.findByTestId("saved");
+      expect(fake.t.voices.get(fake.t.presenters.get(ids.sam).voice_id)).toMatchObject({ voice: "bf_emma", speed: 1.25 });
+    } finally { Object.assign(GUARD_MS, was2); }
+  });
+  it("U4: a retry of a NEW presenter after the speed was changed makes a link with the new speed", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seed(); stub();
+      await open(0);
+      fireEvent.click(screen.getByTestId("new")); type("Name", "Speedy");
+      let first = true;
+      setFetcher(async (u, init) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
+        if (method !== "GET") sent.push({ method, url: u, body });
+        if (method === "POST" && u.endsWith("/presenters") && first) { first = false; return new Promise<Response>(() => {}); }
+        const a = fake.handle(method, u, body, who);
+        return new Response(JSON.stringify(a.body), { status: a.status });
+      });
+      segPick("Speed", "0.8×");
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      segPick("Speed", "1.25×");
+      fireEvent.click(screen.getByTestId("save"));
+      await screen.findByTestId("saved");
+      const mine = [...fake.t.presenters.values()].find((p) => p.name === "Speedy")!;
+      expect(fake.t.voices.get(mine.voice_id)).toMatchObject({ speed: 1.25 });
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+  it("U11: a failed voice write keeps both the voice and the speed chosen, and the sentence lists them", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, { voice: "bm_george", speed: 1 }) }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Tone", "Sharp"); choose("Voice", "Emma"); segPick("Speed", "1.25×");
+    hooks.before = (m, u) => { if (m === "PATCH" && /\/voices\//.test(u)) fake.t.voices.delete(fake.t.presenters.get(ids.p).voice_id); };
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/voice was not changed/));
+    expect(menuBtn("Voice").textContent).toContain("Emma");
+    expect(segOn("Speed")).toEqual(["1.25×"]);
+    expect(screen.getByTestId("draft-note").textContent).toMatch(/2 changes not saved yet \((the voice, the speed|the speed, the voice)\)/);
+  });
+  it("U19: 'your default' is shown only on the default format", async () => {
+    seed((A) => { const p = fake.seed.presenter(A, { name: "P", voice_id: fake.seed.voice(A, {}) }); const t = fake.seed.team(A, { name: "Crew", members: [p], user_seat: 0 }); ids.f1 = fake.seed.format(A, { name: "First", team_id: t, is_default: true }); ids.f2 = fake.seed.format(A, { name: "Second", team_id: t }); }); stub();
+    await open(); await tab("formats");
+    await pick("First"); expect(screen.getByTestId("your-default")).toBeTruthy();
+    await pick("Second"); expect(screen.queryByTestId("your-default")).toBeNull();
+  });
+  it("after a save that changed the voice has been answered, Save works again for the next edit and sends only that edit", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, { voice: "bm_george", speed: 1 }) }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Tone", "Sharp"); choose("Voice", "Emma");
+    holdReads();
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    fireEvent.change(screen.getByLabelText("Backstory"), { target: { value: "next edit" } });
+    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false); // not stuck on "a save is out" before any read
+    expect(menuBtn("Voice").textContent).toContain("Emma");
+    clearRequestLog(); sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(bodies().length).toBe(1));
+    expect(bodies()[0]).toEqual({ backstory: "next edit" });
+    releaseReads();
+  });
+  it("Escape while an input method is composing neither closes the focus menu nor drops the text; a plain Escape closes it", async () => {
+    seed((A) => { fake.seed.presenter(A, { name: "P", voice_id: fake.seed.voice(A, {}) }); }); stub();
+    await open(); await pick("P");
+    fireEvent.click(screen.getByTestId("pick-focus-add"));
+    fireEvent.change(screen.getByTestId("choice-filter"), { target: { value: "にほ" } });
+    fireEvent.keyDown(screen.getByTestId("choice-panel"), { key: "Escape", isComposing: true });
+    fireEvent.keyDown(screen.getByTestId("choice-panel"), { key: "Escape", keyCode: 229 });
+    expect(screen.getByTestId("choice-panel")).toBeTruthy();
+    expect((screen.getByTestId("choice-filter") as HTMLInputElement).value).toBe("にほ");
+    fireEvent.keyDown(screen.getByTestId("choice-panel"), { key: "Escape" });
+    expect(screen.queryByTestId("choice-panel")).toBeNull();
+  });
+});
+
 describe("no private title or value reaches the title, storage or the console; no native select anywhere in the screen's sources", () => {
   it("a planted private name is not in document.title or any storage after opening and saving", async () => {
     const MARK = "PRIVATE-PLANT-77aa";
@@ -1028,7 +1250,7 @@ describe("no private title or value reaches the title, storage or the console; n
   });
   it("source scan: no <select>, <datalist>, listbox or option role in the Cast and voices screen or the two new components", () => {
     const files = [...readdirSync("src/screens/voices").map((f) => `src/screens/voices/${f}`), "src/components/Segmented.tsx", "src/components/ChoiceMenu.tsx"].filter((f) => /\.(ts|tsx)$/.test(f));
-    expect(files.length).toBe(4);
+    expect(files.length).toBe(5);
     for (const f of files) {
       const src = readFileSync(f, "utf8");
       expect(src, f).not.toMatch(/<select|<datalist|role=["']?(listbox|option|combobox)|aria-activedescendant/i);

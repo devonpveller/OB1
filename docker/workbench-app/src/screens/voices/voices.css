@@ -21,7 +21,7 @@
 .voices .vform h2 { margin: 0; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
 .voices .untested-pill { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-text); }
 /* the canvas's .f: the label in a 220px column, the control beside it, a rule under each row; one column at phone width */
-.voices .f { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 4px 16px; align-items: start; padding: 11px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.voices .f { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 4px 16px; align-items: start; padding: 11px 0; border-bottom: 1px solid light-dark(#ece9e1, var(--line)); min-width: 0; }
 .voices .f.f-sub { border-bottom: 0; padding-top: 0; margin-top: -6px; }
 .voices .fl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 6px; min-width: 0; font-size: 14px; line-height: 20.3px; font-weight: 500; }
 .voices .f-label { font-weight: 500; font-size: 14px; line-height: 20.3px; overflow-wrap: anywhere; }
@@ -33,13 +33,13 @@
 .voices .vprompt { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
 .voices .vprompt-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .voices .vprompt-top .btn { margin-left: auto; }
-.voices .vprompt textarea { font: inherit; font-size: 13px; line-height: 18.85px; color: var(--fg); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 8px 10px; width: 100%; min-height: 104px; box-sizing: border-box; resize: vertical; }
+.voices .vprompt textarea { font: inherit; font-size: 13px; line-height: 18.85px; color: light-dark(#000, var(--fg)); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 8px 10px; width: 100%; min-height: 104px; box-sizing: border-box; resize: vertical; }
 .voices .gr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 0; font-size: 13px; min-width: 0; }
 .voices .gr .gr-t { overflow-wrap: anywhere; min-width: 0; }
 .voices .tag { font-family: var(--font-mono); font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
 .voices .tag.t-priv { border-color: var(--line-strong); }
-.voices .tag.t-on { border-color: var(--amber-line); color: var(--amber-text); background: var(--amber-soft); }
-.voices .order li.mem { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 0; }
+.voices .tag.t-on { border-color: light-dark(#e3c28f, var(--amber-line)); color: light-dark(#8a4b00, var(--amber-text)); background: light-dark(#fbf4e8, var(--amber-soft)); }
+.voices .order li.mem { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; background: var(--panel-2); border: 1px solid light-dark(#ece9e1, var(--line)); border-radius: 8px; margin-bottom: 0; }
 .voices .order li.mem.you { background: var(--accent-soft); border-color: var(--accent); }
 .voices .order li.mem .seat-name { font-weight: 600; }
 .voices .uses { display: flex; flex-direction: column; gap: 6px; }
@@ -50,7 +50,7 @@
 .voices input.cb:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .voices .btn.sm { height: 30px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
 .voices .vfoot .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
-.voices .f input[type="text"], .voices .f input[type="number"], .voices .f textarea { font: inherit; font-size: 13px; color: var(--fg); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 10px; width: 100%; min-width: 0; box-sizing: border-box; }
+.voices .f input[type="text"], .voices .f input[type="number"], .voices .f textarea { font: inherit; font-size: 13px; color: light-dark(#000, var(--fg)); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 10px; width: 100%; min-width: 0; box-sizing: border-box; }
 .voices .f-ctl > input[type="text"], .voices .f-ctl > input[type="number"] { width: 320px; max-width: 100%; height: 32px; align-self: flex-start; }
 .voices .f textarea { resize: vertical; padding: 8px 10px; min-height: 62px; line-height: 18.85px; }
 .voices fieldset.radios { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
@@ -64,9 +64,9 @@
 .voices .order { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .voices .order li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
 .voices .order li.you { background: var(--accent-soft); border-color: var(--accent); }
-.voices .seat-no { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.voices .seat-no { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); width: 18px; flex: none; }
 .voices .seat-name { font-weight: 500; overflow-wrap: anywhere; }
-.voices .seat-btns { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+.voices .seat-btns { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px; }
 .voices .addlist { flex-direction: row !important; flex-wrap: wrap; }
 .voices .vfoot { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; }
 .voices .vfoot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -91,10 +91,31 @@
 /* The fixed-set pickers (rwr-voices-pickers-r2). The segmented set is the canvas's .seg / .sg: ONE joined group, 1px border, 8px radius, 12.5px text,
    the chosen one a solid accent fill; the radios inside are visually hidden but are the tab stop and take the arrow keys, so the focus ring is drawn on
    the segment (:focus-within). The menu is the canvas's .dd / .menu / .mh / .mi. Wraps everywhere, so nothing is wider than the screen at 400 px. */
-.voices .vvoice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; max-width: 100%; }
-.voices .vpitch { margin: 0; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.voices .vvoice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; max-width: 100%; }
+.voices .vpitch { margin: 0; padding: 8px 0; border-bottom: 1px solid light-dark(#ece9e1, var(--line)); }
 .voices .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
 .voices .chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--sunken); border: 1px solid var(--line); display: inline-flex; gap: 6px; align-items: center; max-width: 100%; min-width: 0; }
 .voices .chip .chip-t { overflow-wrap: anywhere; min-width: 0; }
 .voices .chips .dd { min-width: 170px; }
-.voices .chip button { border: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 0 2px; font-size: 14px; line-height: 1; }
+.voices .chip button { border: 0; border-radius: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 0; font-size: 12px; line-height: 14px; }
+
+.voices .btn.sm.add { height: auto; min-height: 30px; padding-top: 5px; padding-bottom: 5px; white-space: normal; overflow-wrap: anywhere; text-align: left; line-height: 1.3; }
+.voices .addlist li { min-width: 0; max-width: 100%; }
+/* Delete: the canvas's outline button (text #9a3412, border #c2410c), at the right */
+.voices .btn.danger-line { color: light-dark(#9a3412, var(--danger)); border-color: light-dark(#c2410c, var(--danger)); background: var(--panel); }
+.voices .btn.danger-line:hover { background: light-dark(#fdf0e9, var(--danger-soft)); }
+/* Make it my default: the canvas draws it as a plain button whether or not it is on (the state is in the heading tag and the sentence under Save) */
+.voices .vfoot .btn[aria-pressed="true"] { background: var(--panel); border-color: var(--line-strong); color: var(--fg); }
+/* the check box: the canvas's own type on the box */
+.voices input.cb { font-size: 12px; font-weight: 700; color: #fff; }
+.voices .gr .tag { margin: 0; }
+.voices .f-ctl > .btn.sm { align-self: flex-start; }
+.voices .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 8px; padding: 6px 10px; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+
+/* between phone and desktop width the list sits above the form, so the form has the whole width and nothing in it is wider than the screen */
+@media (max-width: 1100px) {
+  .voices .vgrid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .voices .f { grid-template-columns: minmax(0, 160px) minmax(0, 1fr); } /* the label column is narrower, so a 240 px menu button fits beside it */
+}

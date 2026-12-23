@@ -18,7 +18,7 @@
 // Spoken: the button is "<label>: <chosen text>" (it contains its visible text); the panel is a named group; the filter box is named; a
 // visible status line says how many rows match, or that nothing does, or what Enter will add (role=status, announced as it changes).
 // A saved value that is not one of the choices is the first row ("Saved value") and the button's text, so it is kept as it is.
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import "./choice-controls.css";
 
 // the one normal form text is compared in (filtering, exact match): a no-break space is a space, runs of white space are one, composed and decomposed
@@ -62,6 +62,7 @@ export function ChoiceMenu({ label, value, choices, onPick, disabled = false, te
   const root = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const filterBox = useRef<HTMLInputElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const panelId = useId();
   const odd = triggerText === undefined && value !== "" && !choices.some((c) => c.v === value);
   const all = useMemo<MenuChoice[]>(
@@ -91,6 +92,22 @@ export function ChoiceMenu({ label, value, choices, onPick, disabled = false, te
     setOpen(true); setAt(i);
     requestAnimationFrame(() => { (hasFilter ? filterBox.current : itemsRef.current[i])?.focus(); });
   };
+  // the panel opens under its button; when that would run past the right edge of the window (a window between phone and desktop width), it is moved
+  // left by exactly the overflow, and again whenever the window is resized while it is open. At phone width it is in the flow and is left alone.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const p = panel.current; if (!p) return;
+      p.style.marginLeft = "";
+      if (getComputedStyle(p).position !== "absolute") return;
+      const r = p.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+      const over = r.right - (vw - 8);
+      if (over > 0) p.style.marginLeft = -Math.min(over, Math.max(0, r.left - 8)) + "px";
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open, menuWidth]);
   // a click or focus outside closes the panel (the person went elsewhere): focus stays where they put it
   useEffect(() => {
     if (!open) return;
@@ -104,7 +121,9 @@ export function ChoiceMenu({ label, value, choices, onPick, disabled = false, te
   const pick = (c: MenuChoice) => { onPick(c.v); close(true); };
   const add = () => { if (!canAdd) return; onPick(typed); close(true); };
   const onKeys = (e: KeyboardEvent) => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); return; }
+    // Escape (and Enter) that an input method sends while it is composing belongs to the composition: it must not close the menu or drop the text
+    const composing = (e.nativeEvent as unknown as { isComposing?: boolean }).isComposing || (e.nativeEvent as unknown as { keyCode?: number }).keyCode === 229;
+    if (e.key === "Escape") { if (composing) return; e.preventDefault(); e.stopPropagation(); close(true); return; }
     if (e.key === "Tab") { close(false); return; }
     const inBox = (e.target as HTMLElement) === filterBox.current;
     if (e.key === "Enter" && inBox) {
@@ -138,7 +157,7 @@ export function ChoiceMenu({ label, value, choices, onPick, disabled = false, te
         <span className="dd-t">{shownText}</span><span className="caret" aria-hidden="true">{"▼"}</span>
       </button>
       {open && (
-        <div className="menu" id={panelId} style={menuWidth ? { width: menuWidth } : undefined} role="group" aria-label={`${label} choices`} data-testid="choice-panel" onKeyDown={onKeys}>
+        <div className="menu" ref={panel} id={panelId} style={menuWidth ? { width: menuWidth } : undefined} role="group" aria-label={`${label} choices`} data-testid="choice-panel" onKeyDown={onKeys}>
           {hasFilter && (
             <input ref={filterBox} type="text" className="menu-q" aria-label={custom ? `${filterHint} (${label})` : `Filter ${label}`} placeholder={filterHint} value={q} data-testid="choice-filter"
               autoComplete="off" onChange={(e) => { setQ(e.target.value); setAt(0); }} />
