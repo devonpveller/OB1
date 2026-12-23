@@ -187,7 +187,7 @@ describe("the strip and the pane head", () => {
       "user-privacy": "What happens to anything personal.",
       "user-research": "How your research runs start. You can change any of these on a single run. The limits every run obeys are admin settings.",
       "user-library": "Recently viewed is the row of things you just looked at in the Library: temporary, not the same as Saved. (The trail is something else: the history of changes, in What’s shifting.)",
-      "user-attention-tracking": "Off until you switch it on. It counts your activity per topic: counts and minutes only. It is private to you, and no model reads it.",
+      "user-attention-tracking": "Off until you switch it on. It counts your activity per topic: counts and minutes only. It is kept with your account, and no model reads it.",
       "user-digest": "Your radios, episodes and discussions. Who speaks, how they think and how they sound live in Cast and voices.",
       "user-ui": "How the workbench looks for you. The screens themselves have a fixed layout.",
       "user-notify": "The kinds of thing that can get your attention. Most kinds can be switched on or off in the workbench; one says it is always on.",
@@ -399,17 +399,17 @@ describe("Privacy defaults", () => {
     },
   } as const;
   const FIXED = {
-    "stance-card-shared": "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the claims in the Library. Research you run privately is not part of it.",
-    "stance-card-cloud": "Items marked for the cloud can be read by cloud tools such as Claude Code and ChatGPT through the cloud gateway, which puts that filter on every read. A second gateway gives Claude Code sessions agent memory. The models this workbench itself uses are reached through the gateway on this server, which has no route to the internet.",
+    "stance-card-shared": "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research you run privately is not part of it.",
+    "stance-card-cloud": "Items marked for the cloud can be read by cloud tools such as Claude Code and ChatGPT through the cloud gateway, which puts that filter on every read. A second gateway gives Claude Code sessions agent memory. The models this workbench itself uses are reached through the model gateway on this server, the one door to the models; it has no route to the internet.",
   } as const;
   const ROWS: Record<string, [string, string]> = {
-    Chat: ["A model reached through the gateway on this server; the chat refuses any other address.", "Private text in a room goes only to that address."],
-    Research: ["Models on this server for planning and writing. Web searches go through the private search gateway; pages are fetched through the VPN proxy, as shipped.", "Text you select and send with Research this is queued as the question, and its first words can become web searches. A question from an idea is de-personalised first; when that cannot be done, the idea is researched as a private run."],
-    Podcasts: ["Scripts are written by models reached through the gateway on this server.", "Not stated here."],
-    "Embeddings and search": ["Embeddings come from the embedding model reached through the gateway on this server.", ""],
-    Insights: ["Computed from your activity counts.", "No code that calls a model reads those counts; a test scans all of OB1 for it."],
+    Chat: ["A model reached through the model gateway on this server; the chat refuses any other address.", "The text of a chat, private or not, is sent to that model. Finding related items also uses the embedding model below."],
+    Research: ["Models on this server for planning and writing. Web searches go through the private search gateway and pages are fetched through the VPN proxy, unless whoever runs this server has changed that.", "Text you select and send with Research this becomes the research question. A model turns it into web searches; if that fails, its first words are searched as they are. A question from an idea is de-personalised first but can keep topic words. When that cannot be done, the idea is researched privately, without the web."],
+    Podcasts: ["Scripts are written by models reached through the model gateway on this server.", "Not covered on this page yet."],
+    "Embeddings and search": ["Embeddings come from the embedding model reached through the model gateway on this server.", ""],
+    Insights: ["Computed from your activity counts.", "No code that calls a model reads those counts."],
   };
-  const WIRED = "The models this workbench uses are reached through the gateway on this server, which has no route to the internet. This is how the stack is wired, not a setting you can change.";
+  const WIRED = "The models this workbench uses are reached through the model gateway on this server, which has no route to the internet. This is how the stack is wired, not a setting you can change.";
   const YOUR_DATA = "Your data lists the kinds of thing an export holds and your past exports, and lets you make a copy. It does not list each item, and it is not everything of yours yet.";
 
   it("the stance: the title, three cards (Private, Shared, Can reach a cloud provider) and the table with five rows", async () => {
@@ -431,7 +431,7 @@ describe("Privacy defaults", () => {
       expect(cells[1].textContent, where + " private").toBe(where === "Embeddings and search" ? WORDS.on["embed-priv"] : priv);
     }
     expect(screen.getByTestId("locked-local").querySelector(".meta")!.textContent).toBe(WIRED);
-    expect(screen.getByTestId("locked-local").querySelector(".s-label")!.textContent).toBe("The models are behind the gateway on this server");
+    expect(screen.getByTestId("locked-local").querySelector(".s-label")!.textContent).toBe("The models are behind the model gateway on this server");
     expect(screen.getByTestId("lock-chip").textContent!.trim()).toBe("Not a setting");
     expect(screen.getByTestId("private-items").querySelector(".meta")!.textContent).toBe(YOUR_DATA);
     expect(screen.getByTestId("see-your-data").textContent).toBe("Open Your data");

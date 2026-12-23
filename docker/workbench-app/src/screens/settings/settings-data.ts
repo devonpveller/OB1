@@ -115,7 +115,7 @@ const BLURB: Record<string, string> = {
   [PRIVACY_ID]: "What happens to anything personal.",
   "user-research": "How your research runs start. You can change any of these on a single run. The limits every run obeys are admin settings.",
   "user-library": "Recently viewed is the row of things you just looked at in the Library: temporary, not the same as Saved. (The trail is something else: the history of changes, in What’s shifting.)",
-  [ATTENTION_ID]: "Off until you switch it on. It counts your activity per topic: counts and minutes only. It is private to you, and no model reads it.",
+  [ATTENTION_ID]: "Off until you switch it on. It counts your activity per topic: counts and minutes only. It is kept with your account, and no model reads it.",
   "user-digest": "Your radios, episodes and discussions. Who speaks, how they think and how they sound live in Cast and voices.",
   "user-ui": "How the workbench looks for you. The screens themselves have a fixed layout.",
   "user-notify": "The kinds of thing that can get your attention. Most kinds can be switched on or off in the workbench; one says it is always on.",
