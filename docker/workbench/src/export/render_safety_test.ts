@@ -10,13 +10,13 @@
 //   ADV-5   a character no installed face covers is refused BEFORE Typst runs (no 200 with boxes);
 //           emoji render with the emoji face
 import { assert, assertEquals, assertMatch, assertRejects } from "jsr:@std/assert@1";
-import { type FormatDef, render, type RenderInput, type StyleDef } from "./render.ts";
+import { type FormatDef, pathInsideDir, render, type RenderInput, type StyleDef } from "./render.ts";
 import { fxEntries } from "./registry_fixtures.ts";
 import { pdfFonts, pdfPageSize, pdfText } from "./pdf_tools.ts";
 import { docxXml } from "./zip_read.ts";
 import { fixtureId, fixtureRefs } from "./test_fixtures.ts";
 
-const CSL_DIR = new URL("../../csl", import.meta.url).pathname;
+const CSL_DIR = decodeURIComponent(new URL("../../csl", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
 const fmt = (k: string) => ({ key: k, ...fxEntries("export_formats").find((e) => e.key === k)!.definition }) as FormatDef;
 const style = (k: string) => ({ key: k, ...fxEntries("citation_styles").find((e) => e.key === k)!.definition }) as StyleDef;
 const input = (md: string, f: string, extra: Partial<RenderInput> = {}): RenderInput =>
@@ -148,4 +148,22 @@ Deno.test("ADV-5: a character no installed face covers is refused before Typst r
   const emoji = (await render(input(`# E\n\nEmoji 😀 and 🎉 with CJK 中文, Hebrew שלום and Arabic سلام ${cite1}.\n`, "pdf"))).bytes;
   const fonts = await pdfFonts(emoji);
   assert(fonts.some((f) => /Emoji/i.test(f)), `an emoji face is embedded: ${fonts.join(", ")}`);
+});
+
+// ADV-4b containment: the real path of the style file must be inside the style directory's real path.
+// Pure (the OS is a parameter), so every case runs on every host. A backslash is a separator on Windows
+// only; on Linux it is a file-name character and must never make a path look inside.
+Deno.test("ADV-4b: pathInsideDir - inside, outside, a same-prefix sibling, the Linux backslash name, Windows inside and outside", () => {
+  const cases: [string, string, string, string, boolean][] = [
+    ["linux inside", "/app/csl/ieee.csl", "/app/csl", "linux", true],
+    ["linux dir with a trailing slash", "/app/csl/ieee.csl", "/app/csl/", "linux", true],
+    ["linux outside", "/app/other/ieee.csl", "/app/csl", "linux", false],
+    ["linux sibling with the same prefix", "/app/csl-evil/x.csl", "/app/csl", "linux", false],
+    ["linux file named with a backslash, in /app", "/app/csl\\evil.csl", "/app/csl", "linux", false],
+    ["windows inside", "C:\\work\\csl\\ieee.csl", "C:\\work\\csl", "windows", true],
+    ["windows outside", "C:\\work\\other\\ieee.csl", "C:\\work\\csl", "windows", false],
+    ["windows sibling with the same prefix", "C:\\work\\csl-evil\\x.csl", "C:\\work\\csl", "windows", false],
+    ["windows file named in the parent", "C:\\work\\csl.csl", "C:\\work\\csl", "windows", false],
+  ];
+  for (const [what, real, dir, os, want] of cases) assertEquals(pathInsideDir(real, dir, os), want, what);
 });

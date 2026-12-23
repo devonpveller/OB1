@@ -25,8 +25,8 @@ import { PdfDocument, PdfName } from "./pdf_read.ts";
 import { zipEntries } from "./zip_read.ts";
 import { noiseJpeg, pngWithText, screenshotPng } from "./image_fixtures.ts";
 
-const CSL_DIR = new URL("../../csl", import.meta.url).pathname;
-const DENO_JSON = new URL("../../deno.json", import.meta.url).pathname;
+const CSL_DIR = decodeURIComponent(new URL("../../csl", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
+const DENO_JSON = decodeURIComponent(new URL("../../deno.json", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
 // the tester's synthetic pair (test-attempt5-2026-10-19.md); the reviewer measured with it
 const KEY = "Vb7KxzNq9M2Lc8Rw4Ts6Hp1Gd5Yf0Ja3";
 const MAIL = "t5b.relay-ops@exemplar.invalid";
@@ -258,7 +258,8 @@ console.log(JSON.stringify({ ms: performance.now() - t0, mb: hwm() - before, ver
   const o = await new Deno.Command(Deno.execPath(), { args: ["run", "-A", "--config", DENO_JSON, script], stdout: "piped", stderr: "piped" }).output();
   const out = new TextDecoder().decode(o.stdout).trim();
   assert(o.code === 0 && out, `the measuring process failed: ${new TextDecoder().decode(o.stderr).slice(0, 600)}`);
-  return JSON.parse(out.split("\n").pop()!) as { ms: number; mb: number; verdict: string };
+  const m = JSON.parse(out.split("\n").pop()!) as { ms: number; mb: number | null; verdict: string };
+  return { ...m, mb: m.mb ?? NaN }; // JSON has no NaN: a host without /proc sends null
 }
 
 Deno.test("A7-3: a note with a 1.5 MB PNG and a 2.5 MB JPEG, resolver configured, exports to DOCX and PDF with 200; the verification takes <= 10 s and <= 300 MB", async () => {
