@@ -126,7 +126,7 @@
   .chat .chat-head-actions { justify-content: flex-start; }
   .chat .chat-body { flex-direction: column; flex: none; min-height: 0; }
   .chat .used { order: -1; width: auto; max-width: 100%; }
-  .chat .used-scroll { max-height: 420px; flex: none; }
+  .chat .used-scroll { max-height: 360px; flex: none; } /* the footer now sits below the region: 60 px less keeps the whole panel within 75% of a 800 px screen */
   .chat .used-toggle { display: inline-flex; align-items: center; margin-left: 8px; }
   .chat .used-collapsed .used-body { display: none; }
   .chat .chat-talk { padding: 12px; }
