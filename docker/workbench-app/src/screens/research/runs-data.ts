@@ -35,8 +35,8 @@ function rowOf(r: any): RunRow {
 }
 
 // the caller's runs (every state group and the archived ones: the screen filters and groups them) and the server's counts
-export async function readRuns(): Promise<{ runs: RunRow[]; counts: Counts }> {
-  const { data } = await api("GET", BASE + "?view=all&limit=1000");
+export async function readRuns(signal?: AbortSignal): Promise<{ runs: RunRow[]; counts: Counts }> {
+  const { data } = await api("GET", BASE + "?view=all&limit=1000", undefined, signal ? { signal } : {});
   if (!data || !Array.isArray(data.runs) || !data.counts || typeof data.counts !== "object") throw new Error("unexpected answer: no runs");
   const c = data.counts;
   return {

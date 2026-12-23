@@ -15,6 +15,9 @@
 .dtl .dtl-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--dtl-line); border-radius: 8px; background: var(--panel); }
 .dtl .dtl-link { flex: 1 1 0%; min-width: 0; color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
 .dtl a.dtl-link:hover .dtl-a { text-decoration: underline; }
+.dtl .dtl-ilink { color: var(--fg); text-decoration: none; }
+.dtl .dtl-ilink:hover { text-decoration: underline; }
+.dtl .dtl-b a { color: inherit; text-decoration: underline; }
 .dtl .dtl-a { font-weight: 500; }
 .dtl .dtl-b { display: block; }
 .dtl .pill { font-size: 10px; padding: 2px 6px; flex: none; }

@@ -29,8 +29,8 @@ const isRow = (v: any): v is VersionRow => !!v && Number.isInteger(v.version) &&
 
 const q = (path: string) => `path=${encodeURIComponent(path)}`;
 
-export async function readVersions(path: string, before: number | null = null): Promise<VersionPage> {
-  const { data } = await api<any>("GET", `/workbench/documents/versions?${q(path)}&limit=${PAGE}${before == null ? "" : `&before=${before}`}`);
+export async function readVersions(path: string, before: number | null = null, signal?: AbortSignal): Promise<VersionPage> {
+  const { data } = await api<any>("GET", `/workbench/documents/versions?${q(path)}&limit=${PAGE}${before == null ? "" : `&before=${before}`}`, undefined, signal ? { signal } : {});
   if (!data || !Array.isArray(data.versions) || !data.versions.every(isRow) || !Number.isInteger(data.total)) throw new Error("unexpected answer");
   return {
     current: Number.isInteger(data.current_version) ? data.current_version : null,

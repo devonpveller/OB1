@@ -156,12 +156,16 @@ await sleep(300);
   // the words of the lines whose text the canvas fixes (the fixture is the canvas's own numbers)
   const first = (id) => ev(`document.querySelector('[data-testid=${id}] .dtl-a')?.textContent ?? null`);
   const second = (id) => ev(`document.querySelector('[data-testid=${id}] .dtl-b')?.textContent ?? null`);
-  const WORDS = [["dtl-pending-changes", "2 changes to review", "opens History › Changes, then Review"], ["dtl-pending-refs", "3 references queued", "opens References › To place"], ["dtl-gaps", "4 gaps open in Coverage", null], ["dtl-changes", "2 changes open", "opens History › Changes"], ["dtl-idea", "Idea: Plan the CPU upgrade", null]];
+  const WORDS = [["dtl-pending-changes", "2 changes to review", "opens History › Changes, then Review"], ["dtl-pending-refs", "3 references queued", "opens References › To place"], ["dtl-gaps", "4 gaps open in Coverage", null], ["dtl-changes", "2 changes open", "opens History › Changes"]];
   const wrong = [];
   for (const [id, a, b] of WORDS) { const ga = await first(id), gb = await second(id); if (ga !== a) wrong.push(`${id} "${ga}" (canvas "${a}")`); if (b && gb !== b) wrong.push(`${id} second line "${gb}" (canvas "${b}")`); }
   ok(wrong.length === 0, "D1 the lines the canvas words are worded as the canvas words them" + (wrong.length ? ": " + wrong.join(" | ") : ""));
+  // the Links box is ONE box with the canvas's words (D10): the idea, then "folder Hardware · move it from Documents"
+  ok((await text("dtl-idea")) === "Idea: Plan the CPU upgrade" && (await text("dtl-folder")) === "folder Hardware · move it from Documents" && (await ev(`document.querySelectorAll('[data-testid=dtl-sec-links] .dtl-item').length`)) === 1, `D1 Links is one box worded as the canvas words it: "${await text("dtl-idea")}" / "${await text("dtl-folder")}"`);
+  ok(/^1 research run · 2 branches so far/.test((await first("dtl-active-run-" + RUN1)) ?? ""), `D1 the run line starts as the canvas's does ("1 research run · ..."): ${await first("dtl-active-run-" + RUN1)}`);
+  ok(!/opens Library/.test((await text("dtl-topics")) ?? "") && (await second("dtl-topics")) === "and nearby: Cooling and thermals", `D1 the topics line has no added words: "${await text("dtl-topics")}"`);
   const order = JSON.stringify(bar.__order);
-  ok(/dtl-active-run.*dtl-pending-changes.*dtl-pending-refs.*dtl-cites.*dtl-gaps.*dtl-changes.*dtl-runs.*dtl-text.*dtl-topics.*dtl-idea.*dtl-folder/.test(order), `D1 the lines come in the canvas's order: ${order}`);
+  ok(/dtl-active-run.*dtl-pending-changes.*dtl-pending-refs.*dtl-cites.*dtl-gaps.*dtl-changes.*dtl-runs.*dtl-text.*dtl-topics.*dtl-links/.test(order), `D1 the lines come in the canvas's order: ${order}`);
 }
 // operator amend 2026-12-22: no podcast line, no empty row where it was, no podcast read
 ok(!/podcast/i.test(await text("details")) && !(await exists("dtl-active-podcasts")) && !(await exists("dtl-podcasts")) && !(await ev(`!!document.querySelector('[data-testid=details] a[href="/podcasts"]')`)), "D1 no podcast line anywhere in Details (Status: active and Content)");
@@ -202,10 +206,10 @@ for (const [name, body, [q, g, c]] of SIZE) {
     await viewport(w, 900);
     await reset(); await detailsUp(q, g, c); await fx(body);
     await openDetails(); await quiet(); await sleep(300);
-    const runsN = body.runs.length, out = body.runs.filter((r) => r.state === "running" || r.state === "queued").length;
+    const runsN = body.runs.length, running = body.runs.filter((r) => r.state === "running").length, waiting = body.runs.filter((r) => r.state === "queued").length, out = running + waiting;
     const t = { runs: await text("dtl-runs"), none: await exists("dtl-active-none"), more: await text("dtl-active-runs-more"), listed: await ev(`document.querySelectorAll('[data-testid^=dtl-active-run-][data-testid$=-badge]').length`), tmore: await text("dtl-topics-more"), idea: await exists("dtl-idea"), cites: await text("dtl-cites"), pc: await text("dtl-pending-changes"), gaps: await text("dtl-gaps") };
     const want = [];
-    if (!(t.runs ?? "").includes(`${runsN} research run${runsN === 1 ? "" : "s"} · ${out} running`)) want.push(`runs line ${JSON.stringify(t.runs)} for ${runsN}/${out}`);
+    if (!(runsN === 0 ? /^No research runs found/.test(t.runs ?? "") : (t.runs ?? "").includes(`${runsN} research run${runsN === 1 ? "" : "s"} · ${running} running${waiting ? ` · ${waiting} waiting` : ""}`))) want.push(`runs line ${JSON.stringify(t.runs)} for ${runsN}/${out}`);
     if (out === 0 && !t.none) want.push("no 'nothing is running' line");
     if (out > 0 && t.none) want.push("'nothing is running' with runs out");
     if (t.listed !== Math.min(out, 3)) want.push(`listed ${t.listed}, want ${Math.min(out, 3)}`);
@@ -324,7 +328,7 @@ for (const r of READS) {
   ok((await text("dtl-idea"))?.includes("The idea this document came from") && !(await exists("dtl-idea-failed")), `D5b: the idea's own 404 is named without a title: ${await text("dtl-idea")}`);
 }
 
-// ---- D6. active things change while the panel is open: read again at the app's pace, only while a run is out, only while the tool is open
+// ---- D6. active things change while the panel is open: the runs are read again at the app's pace (a run started elsewhere must be noticed), only while the tool is open and the page visible
 {
   await reset(); await detailsUp(3, 4, 2);
   const r0 = await fx({ runs: [{ state: "running", branches: 2 }] });
@@ -339,7 +343,7 @@ for (const r of READS) {
   const n2 = await runReads();
   await sleep(26000);
   const n3 = await runReads();
-  ok(n3 === n2, `D6: nothing is out: no more reads (${n2} -> ${n3})`);
+  ok(n3 - n2 >= 1 && n3 - n2 <= 2, `D6: nothing is out: still one read per 20 s, never a tight loop (${n2} -> ${n3} in 26 s)`);
   await reset(); await detailsUp(3, 4, 2);
   await fx({ runs: [{ state: "running", branches: 2 }] });
   await openDetails(); await quiet();
@@ -362,6 +366,80 @@ for (const r of READS) {
   await go(H(CPU) + "?tool=details"); await sleep(1200);
   ok(!(await ev("document.body.textContent")).includes(MARK) && !(await exists("details")), "D7: another person reaching the same address sees none of it (and no Details of a document that is not theirs)");
   await setMode("alice");
+}
+
+// ---- D9. what the real server lists (attempt 1, D1/D5/D6): a run made by "Research this" has document null in the list and is found through the sessions;
+// a queued run is not "running"; two references to one source are one source; a run started elsewhere is noticed; "Research this" here is noticed at once
+{
+  await reset(); await detailsUp(3, 4, 2);
+  await fx({ runs: [{ state: "running", from: "this", question: "Selected text run" }, { state: "queued", from: "dialog", question: "Waits" }], records: [{ source: "s1" }, { source: "s1" }, { source: "s2", origin: "added" }] });
+  await openDetails(); await quiet(); await sleep(300);
+  const runsLine = (await text("dtl-runs")) ?? "";
+  ok(/Selected text run/.test((await text("dtl-sec-active")) ?? "") && /2 research runs · 1 running · 1 waiting/.test(runsLine), `D9 a Research-this run (document null in the list) is found, a queued run is 'waiting' not 'running': ${runsLine}`);
+  const cites = (await text("dtl-cites")) ?? "";
+  ok(/^2 citations, 3 queued/.test(cites) && /2 sources \(1 attached without a citation\)/.test(cites), `D9 two references to one source are two citations from one source: ${cites}`);
+  // the run list the page reads says document null for the Research-this run (the lab's server model is the server's own rule)
+  const listed = await (await fetch("http://stub:9000/workbench/contract/research/runs?view=all&limit=1000")).json();
+  ok(listed.runs.some((r) => r.document === null && /Selected text run/.test(r.question)), "D9 the stub lists the Research-this run with document null (as the real server does)");
+}
+{ // a run started elsewhere, with none out: noticed at the app's pace while the tool is open
+  await reset(); await detailsUp(3, 4, 2); await fx({ runs: [] });
+  await openDetails(); await quiet(); await sleep(300);
+  ok(await exists("dtl-active-none"), "D9 nothing out: the 'none' line");
+  await fx({ addRuns: [{ state: "running", from: "this", question: "Started in another tab" }] });
+  ok(await until(`/Started in another tab/.test(document.querySelector('[data-testid=dtl-sec-active]')?.textContent||'')`, 190), "D9 a run started elsewhere is noticed within a poll (20 s) while the tool is open");
+}
+{ // "Research this" on this page: noticed at once
+  await reset(); await detailsUp(3, 4, 2); await fx({ runs: [] });
+  await openDetails(); await quiet(); await sleep(300);
+  await ev(`(()=>{const c=document.querySelector('[data-testid=doc-editor] .cm-content'); c.focus(); const s=getSelection(); s.selectAllChildren(c.querySelector('.cm-line'));})()`); await sleep(300);
+  await click("[data-testid=research-this]");
+  ok(await until(`!document.querySelector('[data-testid=dtl-active-none]') && !!document.querySelector('[data-testid^=dtl-active-run-]')`, 40), "D9 'Research this' on this page: the run is on Details within seconds, without waiting for a poll");
+}
+
+// ---- D10. typing and saving with Details open (attempt 1, D3): words follow the text, versions follow the Save
+{
+  await reset(); await detailsUp(0, 0, 0);
+  await openDetails(); await quiet(); await sleep(300);
+  const before = (await text("dtl-text")) ?? "";
+  await typeAtEnd(" one two three four five six seven eight nine ten");
+  await click("[data-testid=doc-save]");
+  ok(await until(`document.querySelector('[data-testid=doc-version]')?.dataset.save==='saved'`, 60), "D10 saved");
+  const nWords = (t) => Number(/^(\d+) words/.exec(t)[1]), nVers = (t) => Number(/ (\d+) versions?/.exec(t)[1]);
+  ok(await until(`/^18 words/.test(document.querySelector('[data-testid=dtl-text]')?.textContent||'')`, 40), `D10 the words follow the text: "${before.slice(0, 40)}" then "${(await text("dtl-text"))?.slice(0, 60)}"`);
+  const after = (await text("dtl-text")) ?? "";
+  ok(await until(`/ 2 versions/.test(document.querySelector('[data-testid=dtl-text]')?.textContent||'')`, 60) && nWords(after) > nWords(before), `D10 the versions follow the Save without Read again: "${before.slice(0, 80)}" then "${(await text("dtl-text"))?.slice(0, 90)}"`);
+}
+
+// ---- D11. reads that hang cannot hold saving back (attempt 1, D4): the limit aborts the request, so the connections come back
+{
+  await plantAll(Object.fromEntries(READS.map((r) => [r, "hang"])));
+  await nav(H(CPU) + "?tool=details");
+  ok(await until(`[...document.querySelectorAll('[data-testid$=-failed]')].length>=5`, 170), "D11 eight reads hang: the 'no answer' cards are up after the limit");
+  await until(`!!document.querySelector('[data-testid=doc-editor] .cm-content')`, 40);
+  await typeAtEnd(" saved while the reads hang");
+  const t0 = Date.now();
+  await click("[data-testid=doc-save]");
+  const saved = await until(`document.querySelector('[data-testid=doc-version]')?.dataset.save==='saved'`, 100);
+  ok(saved && Date.now() - t0 < 15000, `D11 Save works with the reads' cards up (${Date.now() - t0} ms; attempt 1: not within 31 s)`);
+  await fx({ fault: {} });
+}
+
+// ---- D12. focus after Retry (attempt 1, D7): keyboard focus goes to the section heading, never to the page
+{
+  await plantAll({ snaps: "500" });
+  await openDetails(); await quiet(200); await sleep(300);
+  await ev(`[...document.querySelectorAll('[data-testid=dtl-snaps-failed] button')].find(b=>/Retry/.test(b.textContent)).focus()`);
+  await fx({ fault: {} });
+  await key("Enter"); await sleep(1500);
+  const f = await ev(`(()=>{const a=document.activeElement;return JSON.stringify({tag:a?.tagName,id:a?.id||'',inDetails:!!document.querySelector('[data-testid=details]')?.contains(a)})})()`);
+  ok(JSON.parse(f).inDetails && !!JSON.parse(f).id, `D12 Enter on Retry: focus stays in the panel, on the section heading: ${f}`);
+  await plantAll({ snaps: "500" });
+  await openDetails(); await quiet(200); await sleep(300);
+  await ev(`[...document.querySelectorAll('[data-testid=dtl-snaps-failed] button')].find(b=>/Retry/.test(b.textContent)).focus()`);
+  await key("Enter"); await sleep(2000); // fails again
+  const g = await ev(`(()=>{const a=document.activeElement;return JSON.stringify({tag:a?.tagName,inDetails:!!document.querySelector('[data-testid=details]')?.contains(a)})})()`);
+  ok(JSON.parse(g).inDetails, `D12 a Retry that fails again keeps the focus in the panel: ${g}`);
 }
 
 // ---- D8. no native select or datalist; nothing on the console but the lab's own noise

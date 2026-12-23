@@ -9,7 +9,7 @@ import { createFake, PEOPLE } from "./docs-fake.mjs";
 import { createGapsFake } from "./gaps-fake.mjs";
 import { createChangesFake } from "./changes-fake.mjs";
 import { createVersionsFake } from "./versions-fake.mjs";
-import { createRunsFake } from "./runs-fake.mjs";
+import { createServerModel } from "./details-server-model.mjs";
 import { createFake as createIdeasFake } from "./ideas-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
@@ -31,7 +31,8 @@ const queueRows = (n) => Array.from({ length: n }, (_, i) => ({ id: `9e${String(
 // (runs-fake.mjs, the rules of routes/research_runs.ts), the idea by ideas-fake.mjs, the topics by gaps-fake.mjs (plantHubs / plantPage). The driver
 // plants them with POST /__fx and breaks any of the eight reads with a fault: { <name>: "500" | "404" | "drop" | "hang" | "slow:<ms>" } (a hang
 // never answers, a drop closes the connection). With nothing planted the runs list is empty, as the real server's is for a person with no research.
-const runsFake = createRunsFake();
+const server = createServerModel(); // runs, sessions and references as the SERVER answers them (details-server-model.mjs, pinned by test/details-server-drift.test.ts)
+let records = null;  // planted reference records for the CPU document (null: the gaps fake's empty list)
 const ideasFake = createIdeasFake();
 let fx = { fault: {}, refinery: null, planted: false };
 const FAULT_OF = (p) => p === "/workbench/documents/references" ? "refs" : p === "/workbench/documents/versions" ? "versions" : p === "/workbench/documents/snapshots" ? "snaps"
@@ -56,18 +57,20 @@ http.createServer((req, res) => {
       const db = fake.db();
       return json({ docs: [...db.docs].map(([path, d]) => ({ path, owner: d.owner, title: d.title, history: d.history, raw: d.raw ?? null })), trail: db.trail, research: db.research });
     }
-    if (p === "/__reset") { fake.reset(); gaps.reset(); vers.reset(); chg.reset(); runsFake.state.runs.length = 0; ideasFake.ideas.clear(); fx = { fault: {}, refinery: null, planted: false }; queued = null; log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { fake.reset(); gaps.reset(); vers.reset(); chg.reset(); server.m.jobs.length = 0; records = null; ideasFake.ideas.clear(); fx = { fault: {}, refinery: null, planted: false }; queued = null; log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
     if (p === "/__fx" && req.method === "POST") {
       // { runs: [{ question, state: running|queued|done|error, branches, document?, archived?, owner?: alice|bob }], idea: { title } | null, topics: [titles], near: [titles], fault: {...} }
       let o = {};
       try { o = raw ? JSON.parse(raw) : {}; } catch { return json({ error: "bad json" }, 400); }
       if (o.fault) fx.fault = o.fault;
       if (o.runs) {
-        runsFake.state.runs.length = 0;
-        o.runs.forEach((r, i) => runsFake.addRun({ owner: PEOPLE[r.owner ?? "alice"].sub, question: r.question ?? `Question ${i + 1}?`, document: r.document === undefined ? CPU_PATH : r.document, status: r.state ?? "running",
-          created: Date.now() - (i + 1) * 60_000, archivedBy: r.archived ? [PEOPLE[r.owner ?? "alice"].sub] : [], nodes: Array.from({ length: r.branches ?? 0 }, (_, k) => ({ kind: "steer", status: r.state === "running" ? "running" : "done", query: `branch ${k}` })) }));
+        server.m.jobs.length = 0;
+        // { state: running|queued|done|error, from: "this" (Research this: inlet_ref, document null in the runs list) | "dialog" (Start dialog: the list names the document) | "elsewhere", branches, question, archived, parent }
+        o.runs.forEach((r, i) => server.addJob({ owner: PEOPLE[r.owner ?? "alice"].sub, question: r.question ?? `Question ${i + 1}?`, status: r.state ?? "running", from: r.from ?? "dialog", path: r.document === undefined ? CPU_PATH : r.document ?? "documents/none.md", branches: r.branches ?? 0, parent: r.parent ?? null, archived: !!r.archived, created: Date.now() - (i + 1) * 60_000 }));
       }
-      if (o.finish) for (const id of o.finish) runsFake.finish(id);
+      if (o.addRuns) o.addRuns.forEach((r, i) => server.addJob({ owner: PEOPLE.alice.sub, question: r.question ?? `Added ${i}?`, status: r.state ?? "running", from: r.from ?? "this", path: CPU_PATH, branches: r.branches ?? 0 }));
+      if (o.records) records = o.records;
+      if (o.finish) for (const id of o.finish) { const j = server.m.jobs.find((x) => x.id === id); if (j) j.status = "done"; }
       if (o.idea !== undefined) {
         ideasFake.ideas.clear();
         if (o.idea) { const id = ideasFake.addIdea("u-alice", { title: o.idea.title, summary: "s", status: "promoted", document: { path: CPU_PATH, title: "CPU" } }); fx.refinery = id; } else fx.refinery = null;
@@ -77,7 +80,7 @@ http.createServer((req, res) => {
         if (o.near) o.topics.forEach((_, i) => o.near.forEach((n, k) => { gaps.plantPage({ id: `content/near-${i}-${k}`, title: n, links: [`content/topic-${i}`] }); }));
         o.topics.forEach((t, i) => gaps.plantPage({ id: `content/topic-${i}`, title: t, links: [] }));
       }
-      return json({ ok: true, ids: runsFake.state.runs.map((r) => r.id), idea: fx.refinery });
+      return json({ ok: true, ids: server.m.jobs.map((r) => r.id), idea: fx.refinery });
     }
     const pl = /^\/__plant\/(\d+)\/(\d+)\/(\d+)$/.exec(p);
     if (pl) {
@@ -142,7 +145,12 @@ http.createServer((req, res) => {
     if (req.method === "GET" && p === "/workbench/export/about") return json({ styles: [{ key: "ieee", title: "IEEE", default: true }, { key: "apa", title: "APA", default: false }] });
     if (req.method === "GET" && p === "/workbench/exports") return json({ exports: [] });
     { const vr = vers.handle(mode, req.method, req.url, body); if (vr) return json(vr.body, vr.status); }
-    if (req.method === "GET" && p.startsWith("/workbench/contract/research/runs")) { const rr = runsFake.handle("GET", req.url, undefined, me.sub); if (rr) return json(rr.body, rr.status); }
+    if (req.method === "GET" && p === "/workbench/contract/research/runs") { const lim = Math.min(1000, Number(u.searchParams.get("limit") ?? 200) || 200); return json(server.runsList(me.sub, lim)); }
+    // the document's sessions: what repo/trust.ts documentCoverage answers (the gaps fake serves the hubs; the sessions are the model's)
+    if (req.method === "GET" && p === "/workbench/contract/documents/coverage") { const g0 = gaps.handle(me, req.method, req.url, body); if (g0 && g0.status === 200) return json({ ...g0.body, sessions: server.coverageSessions(me.sub, u.searchParams.get("path"), null) }); }
+    if (req.method === "GET" && p === "/workbench/documents/references" && records && u.searchParams.get("path") === CPU_PATH && mode === "alice") return json(server.referenceRows(records));
+    // "Research this" / "Research these": the fake queues it, and the server writes a job with an inlet_ref and no hand-back (documents/refinery.ts queueResearch)
+    if (req.method === "POST" && p === "/workbench/documents/research") { const rr = fake.handle(mode, req.method, req.url, body); if (rr && rr.status === 202) server.addJob({ owner: me.sub, question: String(body.query ?? ""), status: "running", from: "this", path: String(body.path ?? CPU_PATH) }); if (rr) return json(rr.body, rr.status); }
     if (req.method === "GET" && /^\/workbench\/contract\/ideas\/[^/]+$/.test(p)) { const ir = ideasFake.handle("GET", req.url, undefined, mode); if (ir) return json(ir.body, ir.status); }
     if (req.method === "GET" && p === "/workbench/documents/state" && fx.refinery && mode === "alice" && u.searchParams.get("path") === CPU_PATH) { const sr = fake.handle(mode, req.method, req.url, body); if (sr && sr.status === 200) return json({ ...sr.body, carries_idea: true, refinery: { id: fx.refinery, status: "promoted", archived: false } }); }
     const gapsRoute = p.startsWith("/workbench/contract/gaps") || p === "/workbench/contract/neighbours" || p === "/workbench/contract/documents/coverage" || p === "/workbench/contract/documents/pending-refs"
