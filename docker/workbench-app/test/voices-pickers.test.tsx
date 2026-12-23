@@ -2128,6 +2128,59 @@ describe("round 9 (review 1): a lost answer is not a refusal; a delete that fini
       expect(screen.getByTestId("save").textContent).toBe("Create");
     } finally { Object.assign(GUARD_MS, was); }
   });
+  const withNotes = () => seedAll((A) => { Object.assign([...fake.t.presenters.values()].find((x) => x.owner_sub === A && x.name === "Alex"), { last_episode_notes: "old notes", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }); });
+  it("N1 clear the notes from last episode: the write landed, the answer was lost: the sentence shows, and goes when the lists have been read again ('None yet.')", async () => {
+    withNotes(); stub();
+    await open(); await pick("Alex");
+    lossy("PATCH", /\/presenters\//, 502);
+    holdReads();
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await waitFor(() => expect(screen.getByTestId("last-episode-error").textContent).toMatch(/may still have been saved/));
+    releaseReads();
+    await waitFor(() => expect(screen.queryByTestId("last-episode-error")).toBeNull());
+    expect(screen.getByTestId("last-episode-empty")).toBeTruthy();
+  });
+  it("N1 the same when the write did NOT land: the sentence goes when the lists have been read again, and the notes are still shown", async () => {
+    withNotes(); stub();
+    await open(); await pick("Alex");
+    lossy("PATCH", /\/presenters\//, 502, false);
+    holdReads();
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await waitFor(() => expect(screen.getByTestId("last-episode-error").textContent).toMatch(/may still have been saved/));
+    releaseReads();
+    await waitFor(() => expect(screen.queryByTestId("last-episode-error")).toBeNull());
+    expect(screen.getByTestId("last-episode-text").textContent).toMatch(/old notes/);
+  });
+  const failAfterCreate = () => { hooks.after = (m, u) => { if (m === "POST" && /\/presenters$/.test(u)) fake.state.failList = true; }; };
+  const createZed = async () => {
+    await open();
+    fireEvent.click(screen.getByTestId("new")); type("Name", "Zed");
+    fireEvent.click(screen.getByTestId("save"));
+    type("Backstory", "typed during the create"); // before the answer comes
+    await waitFor(() => expect(screen.getByTestId("opening-failed")).toBeTruthy());
+  };
+  it("N2 a create is answered and the lists cannot be read after it: it says so and offers Try again; another row can be opened, and the words typed during the create are still there when the new row is opened", async () => {
+    seedAll(); failAfterCreate(); stub();
+    await createZed();
+    expect(screen.getByTestId("opening-failed").textContent).toMatch(/was saved, but the lists could not be read afterwards/);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    await pick("Alex"); // the person goes elsewhere: nothing is stuck
+    fake.state.failList = false;
+    type("Name", "Alex 2"); fireEvent.click(screen.getByTestId("save")); await screen.findByTestId("saved"); // a save reads the lists again
+    await waitFor(() => expect(rowNames()).toContain("Zed"));
+    await pick("Zed");
+    expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("typed during the create");
+  });
+  it("N2 Try again: a read that fails again says so again; when it works the new row opens with the words typed during the create", async () => {
+    seedAll(); failAfterCreate(); stub();
+    await createZed();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" })); await flush();
+    expect(screen.getByTestId("opening-failed")).toBeTruthy(); // the list still cannot be read
+    fake.state.failList = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Zed"));
+    expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("typed during the create");
+  });
 });
 
 describe("no private title or value reaches the title, storage or the console; no native select anywhere in the screen's sources", () => {

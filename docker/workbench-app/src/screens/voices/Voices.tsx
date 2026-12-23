@@ -30,7 +30,7 @@ type Tab = "presenters" | "teams" | "formats";
 const TABS: { key: Tab; label: string; one: string }[] = [
   { key: "presenters", label: "Presenters", one: "presenter" }, { key: "teams", label: "Teams", one: "team" }, { key: "formats", label: "Formats", one: "format" },
 ];
-type Load<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: Listed<T>; at: number };
+type Load<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: Listed<T>; at: number; failed?: number }; // failed: the stamp of the newest RE-read that failed
 // One counter for the whole screen. A read takes its stamp when it STARTS, a confirmed write when it is CONFIRMED: a row whose stamp is lower than
 // what a form already knows is older than that and is dropped (draft-model.ts).
 let stampN = 0;
@@ -63,7 +63,7 @@ function useList<T>(read: () => Promise<Listed<T>>): [Load<T>, () => void] {
     const at = stamp();
     read().then(
       (data) => { if (live.current && at > newest.current) { newest.current = at; setS({ state: "ok", data, at }); } },
-      () => { if (live.current) setS((x) => (x.state === "ok" ? x : { state: "failed" })); },
+      () => { if (live.current) setS((x) => (x.state === "ok" ? { ...x, failed: Math.max(x.failed ?? 0, at) } : { state: "failed" })); },
     );
   }, [read]);
   useEffect(() => { live.current = true; go(); return () => { live.current = false; }; }, [go]);
@@ -166,9 +166,10 @@ function VoicesScreen({ subject }: { subject: string }) {
   const one = TABS.find((t) => t.key === tab)!.one;
 
   const [flash, setFlash] = useState<string | null>(null); // the row just saved: its editor opens with the "Saved" line
-  const choose = (id: string | null) => { setConfirming(null); setFlash(null); carryRef.current = null; setSel(id); };
+  // the words carried to a row that was just made are kept while that row is not in the list yet (or when it is the row chosen), so a failed read does not lose them
+  const choose = (id: string | null) => { setConfirming(null); setFlash(null); const c = carryRef.current; if (c && id !== c.id && rows.some((r) => r.id === c.id)) carryRef.current = null; setSel(id); };
   const carryRef = useRef<{ id: string; mine: Vals } | null>(null); // what was typed while a NEW row was being created follows it to its own editor
-  const onSaved = (id: string, carry?: Vals) => { setConfirming(null); setFlash(id); carryRef.current = carry && Object.keys(carry).length ? { id, mine: carry } : null; setSel(id); setOpening({ id, at: stamp() }); reload(); };
+  const onSaved = (id: string, carry?: Vals) => { setConfirming(null); setFlash(id); if (carry) carryRef.current = Object.keys(carry).length ? { id, mine: carry } : null; /* a save of another row leaves the words that wait for a row not yet in the list */ setSel(id); setOpening({ id, at: stamp() }); reload(); };
   const onGone = () => { setConfirming(null); setFlash(null); setSel(null); reload(); };
   const pRow = ctx.presenters.find((p) => p.id === openId), tRow = ctx.teams.find((t) => t.id === openId), fRow = ctx.formats.find((f) => f.id === openId);
   // a row just made is opened once the lists have been read again (until then there is nothing to open)
@@ -230,7 +231,9 @@ function VoicesScreen({ subject }: { subject: string }) {
             </nav>
             <div className="vedit">
               {cur.state === "ok" && openId === null && <p className="meta">Pick one from the list, or make a new {one}.</p>}
-              {cur.state === "ok" && waiting && <p className="meta" role="status">Opening...</p>}
+              {cur.state === "ok" && waiting && (opening && (cur.failed ?? 0) > opening.at
+                ? <p className="meta" role="status" data-testid="opening-failed">It was saved, but the lists could not be read afterwards, so it is not shown yet. <button type="button" onClick={() => reload()}>Try again</button></p>
+                : <p className="meta" role="status">Opening...</p>)}
               {cur.state === "ok" && openId !== null && !waiting && tab === "presenters" && (
                 <PresenterEditor carry={carryRef.current?.id === openId ? carryRef.current.mine : undefined} key={"p:" + openId + ":" + (openId === "new" ? nonce : "")} row={pRow ?? null} ctx={ctx} flash={flash === openId}
                   confirming={confirming} setConfirming={setConfirming} onSaved={onSaved} onGone={onGone} />
@@ -383,6 +386,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   const [lastGone, setLastGone] = useState(false); // the notes from last episode were cleared here (the list is read again meanwhile)
   const [lastBusy, setLastBusy] = useState(false);
   const [lastError, setLastError] = useState("");
+  const [lastLate, setLastLate] = useState<number | null>(null); // the stamp of a clear whose outcome is not known: its line goes when a read that started after it has come in
   const busy = useRef(false);
   const madeVoice = useRef<{ id: string; voice: string; speed: number } | null>(null);
   const live = useRef(true);
@@ -390,11 +394,11 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   const edit = (p: Partial<PD>) => { fm.edit(p as Vals); setSaved(false); setError(""); };
   async function clearLast() {
     if (!row || lastBusy) return;
-    setLastBusy(true); setLastError("");
+    setLastBusy(true); setLastError(""); setLastLate(null);
     const r = await ctx.guard(() => clearLastEpisodeNotes(row.id));
     if (!live.current) return;
     setLastBusy(false);
-    if (!r.ok) { setLastError(r.message); return; }
+    if (!r.ok) { setLastError(r.message); setLastLate(r.message === WHO_WORDS.late ? lateAt : null); return; }
     setLastGone(true);
     ctx.reload();
   }
@@ -600,7 +604,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
           ) : (
             <span className="meta" data-testid="last-episode-empty">None yet. They are written after an episode this presenter takes part in.</span>
           )}
-          {lastError && <span className="note-err" role="alert" data-testid="last-episode-error">{lastError}</span>}
+          {lastError && !(lastLate !== null && ctx.at.presenters > lastLate) && <span className="note-err" role="alert" data-testid="last-episode-error">{lastError}</span>}
         </div>
       )}
 
