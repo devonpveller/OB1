@@ -1204,6 +1204,7 @@ describe("round 6: one model, no conflict handling (an act of the person is an e
   const holdSave = async () => { fetchHold = true; fireEvent.click(screen.getByTestId("save")); await waitFor(() => expect(held.length).toBe(1)); };
   const releaseSave = () => { fetchHold = false; releaseHeld(); };
   const note = () => screen.queryByTestId("draft-note")?.textContent ?? "";
+  const flush = async () => { await act(async () => { for (let i = 0; i < 8; i++) await new Promise<void>((r) => setImmediate(r)); }); }; // lets answers that are already on their way be taken in: no number of milliseconds
   const NOTE = { last_episode_notes: "a note", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }; // a presenter with this has a button that makes the lists be read again
 
   it("F1 presenter, a choice: Calm, Sharp saved, Calm put back while the save is out: the screen keeps Calm, says it is not saved, and Save sends Calm", async () => {
@@ -1359,7 +1360,7 @@ describe("round 6: one model, no conflict handling (an act of the person is an e
     await waitFor(() => expect(fake.t.presenters.get(ids.p).tone).toBe("Sharp"));
     await waitFor(() => expect(screen.getByTestId("saved")).toBeTruthy());
     first.forEach((f) => f()); // the old read arrives after the confirmation
-    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    await flush();
     expect(segOn("Tone")).toEqual(["Sharp"]);
     expect(note()).toBe("");
     expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
@@ -1376,6 +1377,49 @@ describe("round 6: one model, no conflict handling (an act of the person is an e
     expect(note()).toMatch(/One change not saved yet \(the default\)/);
     await pick("Second");
     expect(screen.queryByTestId("save-hint")).toBeNull();
+  });
+  it("a list read that started earlier and arrives after a newer one does not put the older rows back", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: fake.seed.voice(A, {}), ...NOTE }); }); stub();
+    await open(); await pick("Solo");
+    holdReads();
+    fireEvent.click(screen.getByTestId("last-episode-clear")); // a read starts: it holds the rows as they are now (Solo)
+    await waitFor(() => expect(heldGets.length).toBeGreaterThan(0));
+    const older = heldGets.splice(0);
+    holdGets = false; // the reads after it are not held
+    type("Name", "Renamed");
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    const rowNames = () => screen.getAllByTestId("row").map((r) => r.querySelector(".row-name")!.textContent);
+    await waitFor(() => expect(rowNames()).toEqual(["Renamed"])); // the save read the lists again
+    older.forEach((f) => f()); // the older read arrives last
+    await flush();
+    expect(rowNames()).toEqual(["Renamed"]);
+  });
+  it("a save of the voice alone does not put back what an earlier answer showed before the lists were read again", async () => {
+    seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", tone: "Calm", voice_id: fake.seed.voice(A, { voice: "bm_george", speed: 1 }) }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Tone", "Sharp");
+    holdReads(); // the lists are not read again for now
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    choose("Voice", "Emma");
+    sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(sent.map((x) => x.method + " " + x.url.replace("/workbench/contract/cast", ""))).toEqual([expect.stringMatching(/^PATCH \/voices\//)]));
+    await waitFor(() => expect(screen.getByTestId("saved")).toBeTruthy());
+    expect(segOn("Tone")).toEqual(["Sharp"]); // the answer of the first save still stands
+    expect(note()).toBe("");
+    releaseReads();
+  });
+  it("changing only the speed sends only the speed", async () => {
+    seed((A) => { ids.v = fake.seed.voice(A, { voice: "bm_george", speed: 1 }); ids.p = fake.seed.presenter(A, { name: "Solo", voice_id: ids.v }); }); stub();
+    await open(); await pick("Solo");
+    segPick("Speed", "1.25\u00D7");
+    sent.length = 0;
+    fireEvent.click(screen.getByTestId("save"));
+    await screen.findByTestId("saved");
+    expect(sent.map((x) => x.body)).toEqual([{ speed: 1.25 }]);
+    expect(fake.t.voices.get(ids.v)).toMatchObject({ voice: "bm_george", speed: 1.25 });
   });
   it("survivors: text typed while a NEW team or a NEW format is created follows it to its own editor, and only it is saved next", async () => {
     seed((A) => { fake.seed.presenter(A, { name: "Alex", voice_id: fake.seed.voice(A, {}) }); }); stub();

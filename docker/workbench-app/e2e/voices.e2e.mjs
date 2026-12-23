@@ -205,6 +205,40 @@ async function cellsCheck(state) {
   console.log(`INFO leftovers ${state}: ${left.length}`); for (const l of left) console.log("INFO   " + l);
 }
 
+// ---- the second set of cells (measure-cells-b.js, the tester's own choice of cells in test 3: distances, menus open, the own-prompt state, type families),
+// the same code on the canvas (canvas-cells-b.json, measured by him) and on the build
+const MEASURE_B = readFileSync(new URL("./measure-cells-b.js", import.meta.url), "utf8");
+const CANVAS_B = JSON.parse(readFileSync(new URL("./canvas-cells-b.json", import.meta.url), "utf8"));
+const LEFTOVER_B = [
+  [/^Save cursor$/, "the canvas draws Save enabled; with nothing changed the build's Save is off, and a disabled button shows the not-allowed cursor"],
+  [/^Speaking style chosen row /, "the stored speaking style of the lab's presenter is not on the list, so no row is the chosen one (the chosen row's look is the same rule as the other menus'; unit-tested)"],
+  [/^Segments menu note /, "no minutes under the counts: the operator answered that segments are topics, not minutes"],
+  [/^menu button /, "Teams has no menu button (the add-a-presenter menu is not built, named in the anchor)"],
+  [/^arrow button width$/, "32.25 against 32.06: the width of the arrow glyph in the lab's font (sub-pixel)"],
+];
+let cellsBAll = 0, cellsBEqual = 0;
+async function cellsCheckB(state) {
+  const B = JSON.parse(await ev(MEASURE_B)), C = CANVAS_B[state];
+  const diff = [], left = [];
+  for (const k of Object.keys(C)) {
+    cellsBAll++;
+    if (String(C[k]) === String(B[k])) { cellsBEqual++; continue; }
+    const lo = LEFTOVER_B.find(([re]) => re.test(k));
+    (lo ? left : diff).push(`${k}: canvas ${String(C[k]).slice(0, 60)} / build ${String(B[k]).slice(0, 60)}` + (lo ? `   [${lo[1]}]` : ""));
+  }
+  ok(diff.length === 0, `second set of cells, canvas and build: ${state}: ${Object.keys(C).length} cells, ${Object.keys(C).length - diff.length - left.length} equal, ${left.length} named leftovers, ${diff.length} differ` + (diff.length ? "\n  " + diff.join("\n  ") : ""));
+  console.log(`INFO leftovers (second set) ${state}: ${left.length}`); for (const l of left) console.log("INFO   " + l);
+}
+// no control sticks out of its own column, at every width round the two breakpoints (761 and 1101) and the widths the form changes at
+async function columns(label) {
+  for (const w of [761, 770, 777, 790, 800, 830, 860, 1000, 1100, 1101, 1105, 1110, 1120, 1150, 1180, 1200, 1250, 1440]) {
+    await viewport(w, 900); await sleep(120);
+    const bad = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=editor] .f-ctl')].flatMap((c)=>{const cr=c.getBoundingClientRect();return [...c.querySelectorAll('button.dd, .seg, input[type=text], textarea')].filter((e)=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().right>cr.right+0.5).map((e)=>(e.getAttribute('aria-label')||e.className||e.tagName)+':'+Math.round(e.getBoundingClientRect().right-cr.right))}))`));
+    ok(bad.length === 0, `${label} at ${w} px: no control sticks out of its column ${JSON.stringify(bad.slice(0, 6))}`);
+  }
+  await viewport(1440, 900); await sleep(200);
+}
+
 // ---- 1. alice: the lists, only her own rows, the editor of the first presenter, no console problems, the door
 await scheme("light"); await setMode("alice"); await go("/cast");
 ok((await ev(`document.querySelector('h1')?.textContent`)) === "Cast and voices" && (await ev(`document.title`)) === "Cast and voices - Research workbench", "the screen opens with its heading and a title that names no presenter");
@@ -422,6 +456,8 @@ ok(JSON.stringify(await read("[data-testid=focus-chip] .chip-t")) === JSON.strin
 await tableCheck("presenters");
 await menusCheck("presenters");
 await cellsCheck("presenters");
+await cellsCheckB("presenters");
+await columns("presenter");
 for (const w of [800, 1000]) { await viewport(w, 900); await sleep(300); await overflow("presenter at " + w + " px"); await shot("voices-presenter-" + w); await viewport(1440, 900); await sleep(200); }
 // round 3: the canvas's rows, measured in Chrome on the canvas file (vpr2/canvas-voices.mjs) and asserted on the build
 {
@@ -486,6 +522,8 @@ await tab("teams"); await clickRow("ALPHA Morning team"); await sleep(200); awai
 await tableCheck("teams");
 await menusCheck("teams");
 await cellsCheck("teams");
+await cellsCheckB("teams");
+await columns("team");
 await clickRow("ALPHA " + "Unbroken" + "x".repeat(200)); await sleep(300); await shot("voices-team-long-1440"); for (const w of [800, 1000]) { await viewport(w, 900); await sleep(300); await overflow("a team with a 200-character name at " + w + " px"); await shot("voices-team-long-" + w); } await viewport(1440, 900); await sleep(200); await clickRow("ALPHA Morning team"); await sleep(200);
 {
   const mem = await css(`document.querySelector('[data-testid=team-order] li.mem:not(.you)')`, ["padding-top", "padding-left", "border-top-left-radius", "border-top-width", "column-gap", "font-size"]);
@@ -504,6 +542,8 @@ ok(/local-large|The server/.test(await menuText("Model that writes the script"))
 await tableCheck("formats");
 await menusCheck("formats");
 await cellsCheck("formats");
+await cellsCheckB("formats");
+await columns("format");
 for (const w of [800, 1000]) { await viewport(w, 900); await sleep(300); await overflow("format at " + w + " px"); await shot("voices-format-" + w); await viewport(1440, 900); await sleep(200); }
 await shot("voices-formats-1440", "[data-testid=pick-segments]");
 {

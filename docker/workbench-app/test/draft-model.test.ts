@@ -308,4 +308,23 @@ describe("the sequences that failed in test 3", () => {
     const g = make({ name: "N", text: "" }, 6, editsOf(f));
     expect(sendable(g)).toEqual({ text: "typed during" });
   });
+  it("an answered retry settles the 'may or may not' note: editing the field again does not bring it back", () => {
+    let f = make(base, 1);
+    f = edit(f, { tone: "Sharp" });
+    f = unknownOutcome(begin(f)!.form, 5);
+    expect(note(f)).toMatch(/may or may not/);
+    f = begin(f)!.form; // Save sends it again
+    f = confirm(f, ["tone"], { tone: "Sharp", text: "story" }, 9);
+    f = edit(f, { tone: "Lively" });
+    expect(note(f)).toMatch(/One change not saved yet/);
+    expect(note(f)).not.toMatch(/may or may not/);
+  });
+  it("while a save is out nothing is said to be unsaved (the save is the answer)", () => {
+    let f = make(base, 1);
+    f = edit(f, { tone: "Sharp" });
+    expect(note(f)).toMatch(/One change not saved yet/);
+    f = begin(f)!.form;
+    expect(status(f).saving).toBe(true);
+    expect(note(f)).toBe("");
+  });
 });
