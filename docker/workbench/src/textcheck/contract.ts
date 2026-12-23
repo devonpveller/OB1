@@ -1,5 +1,5 @@
 // THE TEXT CHECK'S CONTRACT (rw-research-text-check): what is looked for, with the neutral word it becomes, and what is not.
-// contract_test.ts runs every example below, so this file cannot say more than the rules do.
+// textcheck_test.ts runs every example below, so this file cannot say more than the rules do.
 import type { Kind } from "./find.ts";
 
 export interface Covered { word: string; examples: string[] }
