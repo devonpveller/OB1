@@ -249,7 +249,8 @@ const STEPS = 1500;
 // The kinds of outage: down (refused), silent (hangs; answered late on return), silentDead (hangs; the old sockets never settle), chaos (answers, failures and
 // hangs in any order), silentThenDown (hangs, then refuses: failed probes for longer than the pool has slots), flap (hangs and refusals alternating).
 // Run alone against 14 named mutants (q01 q02 q10 q18 q20 q21 q24 q27 q28 r18 r19 s05 P5 P7) and the 99 mechanical ones of test 4; not against every mutant that ever
-// survived (q19, n24 and the notes are caught only by the named cap tests or by the old-sockets test below):
+// survived: q19 and n24 are caught only by the named cap test and by the old-sockets test below, and some of the survivors listed in the findings are caught
+// by nothing (equivalent changes and notes):
 // findings, round 5.
 // ===================================================================================================================================================
 // What the stories really reached, summed over the seeds: asserted after the run (round 6, test 5: six of the tester's twelve ways of emptying the model left it green).

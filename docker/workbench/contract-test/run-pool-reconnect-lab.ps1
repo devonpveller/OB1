@@ -33,6 +33,7 @@ param(
   [int]$BurstRuns = 3,
   [int]$InflightCycles = 8,
   [int]$SilentSeconds = 60,
+  [int]$StartDownSeconds = 30,
   [switch]$Trace,
   [string]$Label = 'run',
   [string]$Out = (Join-Path $env:TEMP 'pool-reconnect-lab-out'),
@@ -185,10 +186,50 @@ try {
   if ($Trace) { $wbArgs += @('-e', 'DB_POOL_TRACE=1') }
   foreach ($ov in $Overlay) { $kv = $ov -split '=', 2; $wbArgs += @('-v', "$($kv[0]):/app/src/$($kv[1]):ro") }
   $wbArgs += @($wbTag, 'deno', 'run', '--allow-net', '--allow-env', '--allow-read', '--allow-write', '--allow-run', 'src/main.ts')
+  $startDown = $Phases -contains 'startdown'
+  if ($startDown) {
+    Say '[S0] the workbench will START while the database is down; interrupted work is seeded first'
+    $seed = "insert into public.import_jobs (status) values ('embedding'); insert into public.upload_sessions (owner_sub, actor_sub, filename, size, sha256, state) values ('o', 'a', 'f.txt', 1, repeat('0', 64), 'finishing');"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $seed
+    Check ($script:rc -eq 0) 'seeded: one import job in "embedding", one upload session "finishing"'
+    $null = Dk stop -t 10 $db
+  }
   $o = Lab-Docker 120 $wbArgs
   if ($script:rc -ne 0) { Fail "workbench did not start: $o"; throw 'wb' }
   $script:made.containers += $wbc
 
+  if ($startDown) {
+    Say "[S] the database stays down for $StartDownSeconds s while the workbench starts"
+    $t0 = Now; $unh = $false; $listenedEarly = $false
+    while ((Secs $t0) -lt $StartDownSeconds) {
+      Start-Sleep -Seconds 3
+      $null = Lab-Docker 20 @('exec', $wbc, 'deno', 'eval', "try{await fetch('http://localhost:8000/health');Deno.exit(0)}catch{Deno.exit(1)}")
+      if ($script:rc -eq 0) { $listenedEarly = $true }
+      if ((Health-State) -eq 'unhealthy') { $unh = $true }
+    }
+    Check (-not $listenedEarly) 'while the database is down nothing listens (no request can see an interrupted job before the sweep)'
+    Check ($unh) 'and the container reads unhealthy meanwhile (not healthy: nobody listens)'
+    $lg = (Dk logs $wbc) -join "`n"
+    Check ($lg -match 'the database does not answer: waiting for it before the start-up clean-up') 'the log says the workbench is waiting for the database'
+    Check (([regex]::Matches($lg, 'the database does not answer')).Count -eq 1) 'and says it once'
+    Check ((Dk inspect --format '{{.RestartCount}} {{.State.Running}}' $wbc).Trim() -eq '0 true') 'the container was not restarted while it waited'
+    Say '[S2] the database comes back'
+    $null = Dk start $db
+    Check (Wait-DbReady) 'the lab database is ready again'
+    $t1 = Now; $served = $false
+    while ((Secs $t1) -lt 40) { $p = Probe; if ($p.db -eq $true) { $served = $true; break }; Start-Sleep -Seconds 1 }
+    Check $served "the workbench listens and answers db:true within 40 s of the database ($(Secs $t1) s)"
+    $lg = (Dk logs $wbc) -join "`n"
+    Check ($lg -match 'the database answered after') 'the log says the database answered'
+    Check ($lg -match '\[intake\] 1 job\(s\) interrupted by the restart marked failed') 'the clean-up of interrupted imports ran once'
+    Check ($lg -match '\[uploads\] 1 finish\(es\) interrupted by the restart reopened') 'the recovery of interrupted uploads ran once'
+    Check ($lg -notmatch 'the start-up sweep failed|the start-up recovery failed') 'neither start-up step failed'
+    $nj = (Dk exec $db psql -U postgres -d openbrain -X -A -t -c "select count(*) from public.import_jobs where status = 'failed'").Trim()
+    $nu = (Dk exec $db psql -U postgres -d openbrain -X -A -t -c "select count(*) from public.upload_sessions where state = 'open'").Trim()
+    Check ($nj -eq '1' -and $nu -eq '1') "the interrupted import is failed ($nj) and the interrupted upload is reopened ($nu): Retry / Cancel are offered again"
+    Check ((Dk inspect --format '{{.RestartCount}}' $wbc).Trim() -eq '0') 'the container was never restarted'
+  }
+  if (-not $startDown) {
   Say '[A] baseline'
   $up = $false
   for ($i = 0; $i -lt 60; $i++) { $p = Probe; if (Probe-Ok $p) { $up = $true; break }; Start-Sleep -Seconds 2 }
@@ -320,6 +361,7 @@ try {
   $wbStart2 = (Dk inspect --format '{{.State.StartedAt}}' $wbc).Trim()
   $rcount = (Dk inspect --format '{{.RestartCount}}' $wbc).Trim()
   Check ($wbStart -eq $wbStart2 -and $rcount -eq "0") "the workbench container was never restarted (StartedAt unchanged, RestartCount $rcount)"
+  }
 } finally {
   Say '[E] teardown'
   if ($Trace) { [System.IO.File]::WriteAllText((Join-Path $Out "pool-reconnect-$Label-wb.log"), ((Dk logs $wbc) | Out-String)) }

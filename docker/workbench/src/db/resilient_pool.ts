@@ -15,8 +15,10 @@
 // not in the library. A permit counter of `size` admits at most `size` borrowers and connect attempts at a time, so a generation (which has
 // `size` slots) never has a caller waiting inside it: no caller can ever be stranded on a retired generation. A caller that cannot get a
 // permit, or whose connect attempt does not answer, is rejected after `connectBoundMs` (CONNECT_BOUND_MS): connect() has a named upper
-// bound, so no queue waits for ever for a reason nobody foresaw. A client that arrives after its caller gave up is closed and released,
-// never leaked.
+// bound, so no caller waits for ever for a PERMIT or for a CONNECTION made by this pool. It does not bound a statement already sent on a connection
+// that stays open (rw-db-query-timeout), nor a connect the driver makes by itself inside a statement: pool.ts builds the library Pool with
+// `connection.attempts: 0`, so the driver never reconnects inside a statement (review 1, B1). A client that arrives after its caller gave up is
+// closed and released, never leaked.
 // Whenever a client reports a connection-level failure (a FATAL/PANIC from the server, or anything the server did not answer), or a
 // connect fails or times out, the generation is RETIRED: its idle clients are closed, its borrowed ones are closed when they come back, and
 // the next connect() builds a fresh generation. A statement error the server answered (severity ERROR, whatever its code) keeps its connection.
