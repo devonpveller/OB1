@@ -307,10 +307,26 @@ for (const r of READS) {
   await axe("D5 all eight reads failed");
   await shot("details-all-failed");
   await plantAll(Object.fromEntries(READS.map((r) => [r, "hang"])));
+  await stub("/__hung", "POST");
   const t0 = Date.now();
   await nav(H(CPU) + "?tool=details");
-  ok(await until(`[...document.querySelectorAll('[data-testid$=-failed]')].length===6 && [...document.querySelectorAll('[data-testid$=-failed]')].every(e=>e.getAttribute('data-class')==='noanswer')`, 160), `D5 none answers (eight hangs): after the deadline six 'no answer' cards (${Date.now() - t0} ms)`);
-  ok(!(await ev(`!!document.querySelector('[data-testid=details] [data-testid$=-loading]')`)), "D5 none answers: no spinner left");
+  // the rule (not a measured number): at most 3 reads out at once, first come first served; the 12 s limit counts from the moment a read is SENT, so cards
+  // come in waves of 3; a section whose read has not been sent says "Reading ..." and never "did not answer"; nothing is left reading after the last wave
+  let early = 0, over = 0, blamedWaiting = 0, nCards = 0;
+  for (let k = 0; k < 160 && nCards < 6; k++) {
+    await sleep(250);
+    const waited = Date.now() - t0;
+    const st = await ev(`(() => { const f = [...document.querySelectorAll('[data-testid$=-failed]')]; const l = document.querySelectorAll('[data-testid=details] [data-testid$=-loading]').length; return { n: f.length, noanswer: f.filter(e => e.getAttribute('data-class') === 'noanswer').length, loading: l }; })()`);
+    nCards = st.n;
+    if (waited < 11000 && st.n > 0) early++;
+    if (st.n > 3 * Math.ceil(waited / 12000)) over++;
+    if (st.n !== st.noanswer) blamedWaiting++;
+  }
+  ok(early === 0, "D5 none answers (eight hangs): no card before the first request's 12 s limit, so a read that waits is not blamed");
+  ok(over === 0, "D5 none answers: cards come at most 3 per 12 s (the reads go out 3 at a time)");
+  ok(blamedWaiting === 0, "D5 none answers: every card says 'no answer'");
+  ok(nCards === 6 && (await stub("/__hung")).max <= 3, `D5 none answers: in the end six 'no answer' cards, and never more than 3 hanging requests out at once (${JSON.stringify(await stub("/__hung"))})`);
+  ok(await quiet(20), "D5 none answers: no spinner or 'Reading ...' left");
   await axe("D5 nothing answers");
 }
 { // a mix: citations 500, versions slow, runs hang, topics 404, state dropped
