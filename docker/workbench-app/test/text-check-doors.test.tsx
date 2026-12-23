@@ -22,7 +22,7 @@ let mode: Mode = "ok";
 let sent: { method: string; url: string; body: any }[] = [];
 let docs: any, gaps: any, chat: any, ids: Record<string, string>;
 let late: () => void = () => {}; // lets a check that never answered answer after all
-let whoami: "same" | "other" | "out" | "500" = "same";
+let whoami: "same" | "other" | "out" | "500" | "never" = "same";
 // what the next starts are answered with, before the fake back end hears of them (null: let it answer)
 let startAnswer: (() => Response | Promise<Response>) | null = null;
 const NOW = Date.now();
@@ -31,7 +31,7 @@ function checkAnswer(body: any): Response | Promise<Response> {
   if (mode === "500") return new Response(JSON.stringify({ error: "internal" }), { status: 500 });
   if (mode === "422") return new Response(JSON.stringify({ error: "the text could not be checked", code: "text_not_checked" }), { status: 422 });
   if (mode === "dropped") return Promise.reject(new TypeError("Failed to fetch"));
-  if (mode === "never") return new Promise((r) => { late = () => r(new Response(JSON.stringify({ items: body.texts.map(() => ({ parts: [] })) }), { status: 200 })); });
+  if (mode === "never") return new Promise((r) => { late = () => { mode = "ok"; r(checkAnswer(body)); }; });
   if (mode === "garbage") return new Response(JSON.stringify({ items: null }), { status: 200 });
   return new Response(JSON.stringify({
     items: body.texts.map((t: string) => ({
@@ -46,7 +46,7 @@ function stub(chatScreen: boolean) {
     const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
     if (method !== "GET") sent.push({ method, url: path, body });
     if (path === "/workbench/text-check") return checkAnswer(body);
-    if (path === "/workbench/workspace/whoami" && whoami !== "same") return whoami === "500" ? j({ error: "internal" }, 500) : whoami === "out" ? j({ error: "sign in" }, 401) : j({ subject_sub: "sub-bob-someone-else", actor_sub: "sub-bob-someone-else", name: "Bob" });
+    if (path === "/workbench/workspace/whoami" && whoami !== "same") return whoami === "never" ? new Promise<Response>(() => {}) : whoami === "500" ? j({ error: "internal" }, 500) : whoami === "out" ? j({ error: "sign in" }, 401) : j({ subject_sub: "sub-bob-someone-else", actor_sub: "sub-bob-someone-else", name: "Bob" });
     if (method === "POST" && startAnswer && DOORS.some((d) => d.url.test(path))) return startAnswer();
     if (chatScreen) { const a = chat.handle(method, u, body, "alice"); return j(a.body, a.status); }
     const me = PEOPLE.alice;
@@ -277,6 +277,20 @@ for (const d of DOORS) {
       await settle();
       expect([sent.filter((x) => JSON.stringify(x.body ?? "").includes("Elm Street")), win()]).toEqual([[], null]);
     });
+    it("while a start is out, more clicks do nothing: with a window and without", async () => {
+      startAnswer = () => new Promise<Response>(() => {});
+      const b = await d.go(CLEAN);
+      fireEvent.click(b);
+      await waitFor(() => expect(starts().length).toBe(1));
+      fireEvent.click(b); await settle();
+      expect(starts().length).toBe(1);
+      cleanup(); sent = [];
+      await opened();
+      fireEvent.click(screen.getByTestId("tc-start"));
+      await waitFor(() => expect(starts().length).toBe(1));
+      fireEvent.click(screen.getByTestId("tc-start")); await settle();
+      expect(starts().length).toBe(1);
+    });
     it("a lost Start after a failed check: the window no longer says that nothing has started", async () => {
       const b = await d.go(CLEAN);
       mode = "500"; fireEvent.click(b);
@@ -311,12 +325,17 @@ for (const d of DOORS) {
       await settle();
       expect(starts()).toEqual([]);
       cleanup(); sent = [];
-      fireEvent.click(await (mode = "never", d.go(CLEAN)));
-      await settle();
-      act(() => { resetState(); });
-      late(); // a clean answer for the person who is gone
-      await settle();
-      expect([starts().length, win()]).toEqual([0, null]);
+      for (const text of [CLEAN, DIRTY]) { // an answer for the person who is gone: it neither starts nor opens
+        const b = await d.go(text);
+        mode = "never"; sent = [];
+        fireEvent.click(b);
+        await waitFor(() => expect(sent.some((x) => x.url === "/workbench/text-check")).toBe(true));
+        act(() => { resetState(); });
+        await act(async () => { late(); });
+        await settle();
+        expect([starts().length, win()]).toEqual([0, null]);
+        cleanup();
+      }
     });
     it("leaving the page with the window open closes it and starts nothing", async () => {
       await opened();
@@ -326,6 +345,17 @@ for (const d of DOORS) {
     });
   });
 }
+
+describe("who is signed in, never answered", () => {
+  it("counts as not sure: nothing starts, the window keeps the text", async () => {
+    fireEvent.click(await DOORS[0].go(DIRTY));
+    await screen.findByTestId("tc-window");
+    whoami = "never";
+    fireEvent.click(screen.getByTestId("tc-start"));
+    await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toMatch(/could not confirm that you are still/), { timeout: 7500 });
+    expect(sent.filter((x) => DOORS[0].url.test(x.url))).toEqual([]);
+  });
+});
 
 describe("the ticked gaps", () => {
   it("each gap has its own box; a start sends every gap's words under its id, the list keeps the gaps", async () => {

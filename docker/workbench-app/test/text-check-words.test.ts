@@ -70,6 +70,9 @@ describe("the text in the window", () => {
     expect(inside.rows.map((r) => r.state)).toEqual(["changed", "out", "out"]);
     expect(toggle(inside, inside.rows[0].id)).toBe(inside);
     expect(inside.text.slice(inside.rows[1].start, inside.rows[1].end)).toBe("an address");
+    const end = d.rows[0].end; // an n typed right behind "a person" is not a letter of the word
+    const behind = typed(d, d.text.slice(0, end) + "n" + d.text.slice(end), end + 1);
+    expect([behind.rows[0].state, behind.text.slice(behind.rows[0].start, behind.rows[0].end)]).toEqual(["out", "a person"]);
     expect(typed(d, "", 0)).toMatchObject({ text: "", rows: [{ state: "changed" }, { state: "changed" }, { state: "changed" }] });
   });
   it("random typing, deleting, pasting, putting back: every row that is not changed stands exactly on its words, and the drawing is the text", () => {
@@ -93,6 +96,8 @@ describe("the text in the window", () => {
     expect(d.text).toBe(`${head} an address`);
     expect(toggle(d, d.rows[0].id).text).toBe(`${head} 14 Elm Street`);
     expect(draftOf(head + "y".repeat(40), [], RESEARCH_CAP).text.length).toBe(1000);
+    const after = `${head}${"y".repeat(40)} 14 Elm Street`; // starts behind the cut: neither the detail nor the words before it are shown
+    expect(draftOf(after, partsOf(after), RESEARCH_CAP)).toEqual({ text: after.slice(0, 1000), rows: [] });
     expect(cutText("a".repeat(999) + "\u{1F600}", 1000)).toBe("a".repeat(999));
   });
   it("one reference for the same words, another for other words or after an answer", () => {
