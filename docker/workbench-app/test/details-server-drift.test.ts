@@ -3,10 +3,12 @@
 // database rows these fragments produce: journal/evidence/rwr-doc-details-fid/test1/db.sql (the app's SQL run on a disposable Postgres by the
 // tester, attempt 1): a "Research this" run has document = null, a Start-dialog run names the document.
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServerModel } from "../e2e/details-server-model.mjs";
 
 const SRV = "../workbench/src/";
+// the server sources are beside the app in the repo, not inside the image build context: there the two server-reading groups are skipped (the suite on the host runs them)
+const have = existsSync(SRV + "contracts/repo/research_runs.ts") && existsSync(SRV + "contracts/repo/trust.ts");
 const read = (p: string) => readFileSync(SRV + p, "utf8");
 const keysOfSchema = (src: string, name: string): string[] => {
   const i = src.indexOf(`export const ${name} = z.object({`);
@@ -15,7 +17,7 @@ const keysOfSchema = (src: string, name: string): string[] => {
   return [...body.matchAll(/^\s{2}([a-z_]+):/gm)].map((m) => m[1]);
 };
 
-describe("the model's rows have the server's fields", () => {
+describe.skipIf(!have)("the model's rows have the server's fields", () => {
   const model = createServerModel();
   model.addJob({ from: "dialog", path: "documents/k-a/x.md" });
   const run = model.runsList("u-alice").runs[0];
@@ -34,7 +36,7 @@ describe("the model's rows have the server's fields", () => {
   });
 });
 
-describe("what the model relies on is still what the server says", () => {
+describe.skipIf(!have)("what the model relies on is still what the server says", () => {
   it("the runs list: roots only, and the document comes only from a hand-back (never from an inlet_ref)", () => {
     const sql = read("contracts/repo/research_runs.ts");
     expect(sql).toContain("WHERE j.parent_job_id IS NULL");
@@ -75,7 +77,7 @@ describe("the model reproduces the tester's rows (db.sql, attempt 1)", () => {
     const runs = m.runsList("u-alice").runs;
     expect(runs.find((r: any) => r.id === a.id).document).toBeNull();
     expect(runs.find((r: any) => r.id === b.id).document).toBe("documents/k-a/Hardware/cpu.md");
-    expect(m.coverageSessions("u-alice", "documents/k-a/Hardware/cpu.md").map((s) => s.id)).toEqual([a.id]);
+    expect(m.coverageSessions("u-alice", "documents/k-a/Hardware/cpu.md").map((s: any) => s.id)).toEqual([a.id]);
     // moved: the document is now at another path; neither read finds either run
     expect(m.coverageSessions("u-alice", "documents/k-a/Moved/cpu.md")).toEqual([]);
   });

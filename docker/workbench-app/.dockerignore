@@ -1,6 +1,9 @@
 node_modules
 dist
 e2e
+# the server model the Details tests answer from (test/details-world.tsx, test/details-server-drift.test.ts)
+!e2e/details-server-model.mjs
+!e2e/details-server-model.d.mts
 # the shared fake ideas back end is used by the vitest suite too (test/ideas.test.tsx)
 !e2e/ideas-fake.mjs
 !e2e/ideas-fake.d.mts
