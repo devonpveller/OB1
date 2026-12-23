@@ -8,7 +8,8 @@ function Use-ObWorkbenchRole([string]$appPw) {
   . (Join-Path $PSScriptRoot 'run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   $has = ((Dk exec $db psql -U postgres -d openbrain -X -A -t -c "SELECT to_regrole('ob_workbench') IS NOT NULL") | Out-String).Trim()
   if ($has -ne 't') { return @{ role = 'ob_app_memory'; pw = $appPw } }
-  $wbPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
+  # registered at birth (lab-secrets.ps1) when the runner has the helper; a runner without it keeps its own plain generation
+  $wbPw = if (Get-Command New-LabSecret -CommandType Function -ErrorAction SilentlyContinue) { New-LabSecret 'DB_PASSWORD (ob_workbench)' 24 } else { -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }) }
   $null = Dk cp (Join-Path $dockerDir 'init-owner-private-view.sql') "${db}:/tmp/i480.sql"
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/i480.sql
   $rc1 = $script:rc

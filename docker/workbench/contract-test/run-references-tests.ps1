@@ -84,19 +84,23 @@ $dockerDir = Split-Path -Parent $wb                  # .../OB1/docker
 $ob1 = Split-Path -Parent $dockerDir                 # .../OB1
 $repo = Split-Path -Parent $ob1                      # the ai-stack checkout (for the smoke script)
 $rand = -join ((48..57 + 97..102) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
+# rw-lab-mask-wbrole: every generated secret is made by New-LabSecret (generated AND registered in one call); the ob_workbench role password
+# comes from Use-ObWorkbenchRole, which registers it the same way (and Protect-LabText also reads $script:wbRole[*].pw)
+. (Join-Path $PSScriptRoot 'lab-secrets.ps1')
 $net = "rwp2a-net-$rand"
 $dbA = "rwp2a-dba-$rand"; $dbB = "rwp2a-dbb-$rand"; $dbC = "rwp2a-dbc-$rand"
-$resName = "rwp2a-res-$rand"; $extName = "rwp2a-ext-$rand"; $fsKey = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+$resName = "rwp2a-res-$rand"; $extName = "rwp2a-ext-$rand"; $fsKey = New-LabSecret 'RESEARCH_FILE_SCORER_KEY' 32 hex
 $wbName = "rwp2a-wb-$rand"; $embName = "rwp2a-embed-$rand"; $baseName = "rwp2a-wbbase-$rand"; $postName = "rwp2a-wbpost-$rand"
 $short = ($Id -replace '^wt-', '')
 $tag = "openbrain-workbench:wt-$short"
 $testTag = "openbrain-workbench:wt-$short-test"
 $baseTag = "openbrain-workbench:wt-$short-base"
 $dreddTag = "rw-dredd:wt-$short"
-$pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
-$appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
-$key = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+$pw = New-LabSecret 'POSTGRES_PASSWORD' 24
+$appPw = New-LabSecret 'DB_PASSWORD (ob_app_memory)' 24
+$key = New-LabSecret 'WORKBENCH_KEY' 32 hex
 if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "rwp2a-evidence-$rand" }
+Add-LabLogDir $Evidence   # the directory the evidence gate publishes the logs to: the end-of-run scan must be able to see a canary there
 # The evidence gate: logs and client outputs are staged HERE; -Evidence is not touched until the end.
 $evStage = Join-Path $env:TEMP "rwp2a-evstage-$rand"
 New-Item -ItemType Directory -Force $evStage | Out-Null
@@ -116,21 +120,16 @@ function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')  # rw-lab-engine-retry
 function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
+# (the ob_workbench role's password is not listed: Protect-LabText reads it from $script:wbRole[*].pw, so a role made later is masked too)
 # rw-lab-scan-drift fix round 2: the evidence gate drops every log over its cap (dredd.log, the smoke and migration outputs), so a failed run
 # could not be diagnosed. Every saved log and every smoke output is ALSO written, whole, to a directory BESIDE -Evidence ("<Evidence>-full-logs"), with this
-# run's secrets masked. It is not published and not gated: it is for the person debugging a red. Engine snapshots (images, containers) at each step go there too.
+# run's secrets masked (lab-secrets.ps1: by value for every generated secret incl. the ob_workbench role passwords, by shape for the rest; scanned at the end). It is not published and not gated: it is for the person debugging a red. Engine snapshots (images, containers) at each step go there too.
 $fullDir = ($Evidence.TrimEnd([char]92, '/')) + '-full-logs'
 New-Item -ItemType Directory -Force $fullDir | Out-Null
-function Save-Full([string]$name, [string]$text) {
-  try {
-    $t = [string]$text
-    foreach ($sec in @($pw, $appPw, $key, $fsKey)) { if ($sec) { $t = $t.Replace($sec, '***') } }
-    [System.IO.File]::AppendAllText((Join-Path $fullDir $name), $t + "`n", (New-Object System.Text.UTF8Encoding $false))
-  } catch { }
-}
+function Save-Full([string]$name, [string]$text) { Write-LabFullLog $fullDir $name $text }
 function Save([string]$name, [string]$text) {
   # into the STAGING directory; Publish-Evidence copies it to -Evidence after the guard
-  [System.IO.File]::WriteAllText((Join-Path $evStage $name), $text, (New-Object System.Text.UTF8Encoding $false))
+  Write-LabLog $evStage $name $text
   Save-Full $name $text
 }
 # A snapshot of what the engine holds that is ours, written to the full-log directory at the steps where a vanished image or container would show.
@@ -411,11 +410,11 @@ try {
     $gen = Join-Path $wb 'src\contracts\generated'
     $o = Dk run --rm --label $label --network $net -v "${gen}:/spec:ro" -v "${ct}:/ct:ro" $dreddTag `
       /spec/openapi.json "http://${wbName}:8000" --header "X-Brain-Key: $key" --hookfiles=/ct/dredd-hooks.js
-    Save 'dredd.log' ($o -replace $key, '***')
+    Save 'dredd.log' $o
     $clean = $o -replace '\x1b\[[0-9;]*m', ''
     # rw-lab-scan-drift: the evidence gate drops dredd.log (over its cap), so name every failing or errored transaction in the run output
     $dFail = @($clean -split "`n" | Where-Object { $_ -match '^\s*(fail|error):' })
-    foreach ($l in $dFail) { Write-Host "        DREDD $($l.Trim())" }
+    foreach ($l in $dFail) { Write-Host (Protect-LabText "        DREDD $($l.Trim())") }
     $dm = ([regex]'complete: (\d+) passing, (\d+) failing, (\d+) errors, (\d+) skipped, (\d+) total').Match($clean)
     $ops = 0
     $docJson = Get-Content -Raw (Join-Path $gen 'openapi.json') | ConvertFrom-Json
@@ -526,7 +525,7 @@ SELECT count(*),
   Check ($script:rc -eq 0) "post-change capture: $o"
   $o = Client @('compare', '/ev/capture-pre-change.json', '/ev/capture-post-change.json')
   Save 'compare-pre-post.log' $o
-  Write-Host ($o -split "`n" | ForEach-Object { "        $_" } | Out-String).TrimEnd()
+  Write-Host (Protect-LabText ($o -split "`n" | ForEach-Object { "        $_" } | Out-String)).TrimEnd()
   # (P6a, rw-p6a-resolve: the export is captured, not compared - its rendering is citeproc now;
   # the numbers are compared by the unit and integration tests, the export by run-export-tests.ps1)
   Check ($script:rc -eq 0) 'note-refs: pre-change == post-change for every note'
@@ -536,7 +535,7 @@ SELECT count(*),
   Check ($o.Trim() -eq '200') "every one of the 200 sources has a revision 3 ($($o.Trim()))"
   $o = Client @('diffcheck', "http://${postName}:8000", $twoHundred, '/ev/diffcheck-network-log.json') @('RUNS=5', 'EXPECT=200', "SENTINEL=$sentinel")
   Save 'diffcheck.log' $o
-  Write-Host ($o -split "`n" | ForEach-Object { "        $_" } | Out-String).TrimEnd()
+  Write-Host (Protect-LabText ($o -split "`n" | ForEach-Object { "        $_" } | Out-String)).TrimEnd()
   Check ($script:rc -eq 0) 'diffCheck over 200 references: 5 runs, each < 200 ms, all out of date, no chunk text in the network log'
   $logText = [System.IO.File]::ReadAllText((Join-Path $evStage 'diffcheck-network-log.json'))
   Check (-not $logText.Contains($sentinel) -and -not $logText.Contains('Quoted span')) 'the recorded network log carries no chunk text'
@@ -678,6 +677,9 @@ SELECT count(*),
   # the smoke captures were published (or withheld) by the gate above; only now is their directory removed
   if ($made.smokeDir) { Remove-Item $made.smokeDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
+# rw-lab-mask-wbrole: the end-of-run secret scan over every log the run wrote; a hit fails the run
+Write-Host '[10] secret scan'
+$null = Assert-LabLogsClean @($fullDir, $Evidence)
 Write-Host "evidence: $Evidence"
 Write-Host "full logs (not gated, not published): $fullDir"
 if ($script:fail) { Write-Host "$($script:fail) check(s) FAILED"; exit 1 }
