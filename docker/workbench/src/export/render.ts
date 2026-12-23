@@ -220,10 +220,7 @@ async function runPandoc(args: string[], cwd: string, timeoutMs: number): Promis
   const fonts = Deno.env.get("TYPST_FONT_PATHS");
   if (fonts) env.TYPST_FONT_PATHS = fonts;
   const child = new Deno.Command("setsid", { args: [PANDOC, ...args], cwd, clearEnv: true, env, stdin: "null", stdout: "piped", stderr: "piped" }).spawn();
-  const cpu = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
-  try {
-    await new Deno.Command("prlimit", { args: ["--pid", String(child.pid), `--cpu=${cpu}:${cpu}`], stdin: "null", stdout: "null", stderr: "null" }).output();
-  } catch { /* no prlimit outside the image: the wall clock still bounds the run */ }
+  // the clock starts with the process: on a busy host the limit below takes its time
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -233,6 +230,10 @@ async function runPandoc(args: string[], cwd: string, timeoutMs: number): Promis
       } catch { /* gone */ }
     }
   }, timeoutMs);
+  const cpu = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
+  try {
+    await new Deno.Command("prlimit", { args: ["--pid", String(child.pid), `--cpu=${cpu}:${cpu}`], stdin: "null", stdout: "null", stderr: "null" }).output();
+  } catch { /* no prlimit outside the image: the wall clock still bounds the run */ }
   try {
     const { code, stderr } = await child.output();
     return { code, stderr: new TextDecoder().decode(stderr), timedOut };
@@ -331,6 +332,7 @@ async function onlyPrepared(dir: string, read: { code: number; stderr: string },
     if ((await Deno.stat(`${dir}/tree.json`)).size > MAX_TREE_BYTES) throw new Error("the parsed form is too large");
     found = await inWorker<string | null>({ tree: `${dir}/tree.json`, prepared }, ms);
   } catch (e) {
+    if (e instanceof TooComplex) throw e; // the time ran out (inWorker)
     throw refused("its images could not be checked", String((e as Error)?.message ?? e));
   }
   if (found !== null) throw refused("it has an image that is not one of its own", `not prepared: ${found}`);
@@ -417,8 +419,14 @@ export async function render(i: RenderInput): Promise<RenderOutput> {
       const until = performance.now() + timeoutMs; // reading the text and converting it, together
       await Deno.writeTextFile(`${dir}/in.md`, markdown);
       const read = await runPandoc([...PANDOC_RTS, ...treeArgs(dir, INPUT_FORMAT)], dir, timeoutMs);
-      if (!read.timedOut) await onlyPrepared(dir, read, prepared, Math.max(1, until - performance.now()));
-      const { code, stderr: err, timedOut } = read.timedOut ? read : await runPandoc(args, dir, Math.max(1, until - performance.now()));
+      let late = read.timedOut;
+      try {
+        if (!late) await onlyPrepared(dir, read, prepared, Math.max(1, until - performance.now()));
+      } catch (e) {
+        if (!(e instanceof TooComplex)) throw e;
+        late = true;
+      }
+      const { code, stderr: err, timedOut } = late ? { ...read, timedOut: true } : await runPandoc(args, dir, Math.max(1, until - performance.now()));
       if (timedOut) {
         throw new RenderFailed(`the document could not be converted within ${Math.round(timeoutMs / 1000)} s (pandoc was stopped)`, err.slice(0, 2000), "too-complex", { limit: "pandoc's time", max: timeoutMs });
       }

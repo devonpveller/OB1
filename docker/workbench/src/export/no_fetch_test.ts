@@ -333,6 +333,17 @@ Deno.test("NF-3 (the second layer): an image the cleaning did not make is refuse
     const t0 = performance.now(), e = await failure(render(input("Text.\n", "docx", { timeoutMs: 1000 })));
     assertEquals([e.code, performance.now() - t0 < 10_000, await Deno.readTextFile(`${dir}/steps`)], ["too-complex", true, "read\n"]);
   });
+  // late in reading the answer (100 MB of it), and with a slow limit program on a busy host: said to be late, too
+  await withPandoc(`if [ $STEP = read ]; then ${tree}; ln $D/big $T; exit 0; fi`, async (dir) => {
+    await new Deno.Command("sh", { args: ["-c", `{ printf '{"pandoc-api-version":[1],"meta":{},"blocks":['; yes '"x",' | head -n 25000000; printf '"x"]}'; } > ${dir}/big`] }).output();
+    const e = await failure(render(input("Text.\n", "docx", { timeoutMs: 700 })));
+    assertEquals([e.code, e.message, await Deno.readTextFile(`${dir}/steps`)], ["too-complex", "the document could not be converted within 1 s (pandoc was stopped)", "read\n"]);
+  });
+  await withPandoc("[ $STEP = read ] && sleep 1", async (dir) => {
+    await Deno.writeTextFile(`${dir}/prlimit`, "#!/bin/sh\nsleep 3\n");
+    await Deno.chmod(`${dir}/prlimit`, 0o755);
+    assertEquals([(await failure(render(input("Text.\n", "docx", { timeoutMs: 700 })))).code, await Deno.readTextFile(`${dir}/steps`)], ["too-complex", "read\n"]);
+  });
   // both runs together have the one time limit
   await withPandoc("[ $STEP = read ] && sleep 2; [ $STEP = convert ] && sleep 2", async () => {
     assertEquals((await failure(render(input("Text.\n", "txt", { timeoutMs: 3500 })))).code, "too-complex");
