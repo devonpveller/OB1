@@ -283,6 +283,9 @@ Deno.test("a street ends where it is complete: a title or a name after it is not
     ["14 Elm Street\nDr Halvorsen\n0117 496 0123", ["address 14 Elm Street", "name Dr Halvorsen", "phone 0117 496 0123"]], ["14 Elm Street, Dr Halvorsen", ["address 14 Elm Street", "name Dr Halvorsen"]], ["12 Mill St. Dr. Maren Halvorsen", ["address 12 Mill St", "name Dr. Maren Halvorsen"]],
     ["14 Elm Street\nMaren St. John", ["address 14 Elm Street", "name Maren St. John"]], ["14 Elm Street Maren Hill-Jones", ["address 14 Elm Street", "name Maren Hill-Jones"]], ["12 rue des Lilas\nDr. Maren Halvorsen", ["address 12 rue des Lilas", "name Dr. Maren Halvorsen"]],
     ["12 rue des Lilas Dr Halvorsen", ["address 12 rue des Lilas", "name Dr Halvorsen"]],
+    ["14 Elm Street\nChurch Road is loud", ["address 14 Elm Street"]], ["It is at 14 Elm Street. Station Road is loud.", ["address 14 Elm Street"]], ["12 Old St. Mary's Road", ["address 12 Old St. Mary's Road"]],
+    // is "4477 Aoife Hill" a house? Nobody can tell, so no half of the name stays
+    ["Call 555-010-4477 Aoife Hill O'Rourke", ["address 555-010-4477 Aoife Hill O'Rourke"]],
     // and the streets that have such a word stay whole
     ["Is 12 Mill Dr damp?", ["address 12 Mill Dr"]], ["Is it at 12 Mill Dr.", ["address 12 Mill Dr"]], ["12 Mill Dr.\nBristol", ["address 12 Mill Dr"]], ["12 Mill Dr, Bristol", ["address 12 Mill Dr"]], ["Dr. Mill Str. 12", ["address Dr. Mill Str. 12"]], ["12 St. Mary's Road", ["address 12 St. Mary's Road"]],
     ["14 Old St Mary's Court", ["address 14 Old St Mary's Court"]], ["14 Court Road", ["address 14 Court Road"]], ["9 Hill Drive NW", ["address 9 Hill Drive NW"]], ["14 Elm St Apt 4B", ["address 14 Elm St Apt 4B"]], ["14 Park Avenue Gardens", ["address 14 Park Avenue Gardens"]],
