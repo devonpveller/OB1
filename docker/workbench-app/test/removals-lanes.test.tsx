@@ -321,6 +321,8 @@ describe("the lifecycle table: events x read outcomes (fake timers)", () => {
       ["502", () => Promise.resolve(j({ error: "bad gateway" }, 502))],
       ["503", () => Promise.resolve(j({ error: "busy" }, 503))],
       ["429", () => Promise.resolve(j({ error: "slow down" }, 429))],
+      ["400", () => Promise.resolve(j({ error: "bad request" }, 400))],
+      ["408", () => Promise.resolve(j({ error: "request timeout" }, 408))],
       ["a dropped connection", () => Promise.reject(new TypeError("Failed to fetch"))],
       ["no answer at all", () => new Promise<Response>(() => {})],
       ["a 200 answer without erased_by_you", (id) => Promise.resolve(j({ id, lifted_at: null, may_lift: true }))],
@@ -402,6 +404,14 @@ describe("the lifecycle table: events x read outcomes (fake timers)", () => {
       t2lift = false;
       await refresh(answer);
       expect(lifts()).toBe("t1:card-lift pane-lift | t2:not-yours | t3:not-yours"); // the administrator lost the right: the NEW answer says so
+    }, 30_000);
+    it("a 200 answer that names the author but has no may_lift grants no Lift: no button, and the 'not yours' line", async () => {
+      build(7); addErased("t2", 31); addErased("t3", 32); stub();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      tombHandler = (id) => Promise.resolve(j({ id, lifted_at: null, erased_by_you: id !== "t2" }));
+      window.history.pushState({}, "", "/removals"); render(<App />); await loaded();
+      expect(observe()).toEqual({ loading: false, mine: 5, equal: true, erased: KNOWN });
+      expect(lifts()).toBe("t1:not-yours | t2:not-yours | t3:not-yours");
     }, 30_000);
   });
 });
