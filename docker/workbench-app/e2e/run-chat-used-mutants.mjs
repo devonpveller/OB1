@@ -1,8 +1,10 @@
 // Runs the mutants of chat-used-mutants.json (rwr-chat-used-panel): each edits one file of src/, runs test/chat-used.test.tsx and must go RED.
 //   node e2e/run-chat-used-mutants.mjs [id ...]      from OB1/docker/workbench-app. Exit 1 if any mutant stays green.
 // Every file is put back after each mutant and again on exit; each vitest run has a hard time limit (a hang is a failure of the run, never a pass).
+// rw-mutant-runner-align: judged by scripts/mutant-verdict.mjs from vitest's json report, after a baseline run of the unmutated tree (the baseline must be green and
+// every mutant run must run as many tests as it did): a crash, a suite that did not load, a time-out or a different test count is an error, never a kill.
 import { readFileSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { judge, baselineProblem, vitestJson, refuseIfNoneSelected, redBaselineNote } from "../scripts/mutant-verdict.mjs";
 
 const cfg = JSON.parse(readFileSync("e2e/chat-used-mutants.json", "utf8"));
 const only = process.argv.slice(2);
@@ -10,9 +12,17 @@ const originals = new Map();
 const restore = () => { for (const [f, t] of originals) writeFileSync(f, t); };
 process.on("exit", restore);
 process.on("SIGINT", () => { restore(); process.exit(130); });
+const tests = cfg.tests.split(/\s+/).filter(Boolean);
+const run = () => vitestJson(tests, process.cwd(), 600000, ["--testTimeout", "8000"]);
+const chosen = cfg.mutants.filter((m) => !only.length || only.includes(m.id));
+refuseIfNoneSelected(chosen.length, "run-chat-used-mutants.mjs");
+const base = run();
+const problem = baselineProblem(base.exit, base.timedOut, base.report);
+if (problem) { console.log(`REFUSED: ${problem}; stop`); console.log(base.text.slice(-2000)); redBaselineNote(process.cwd()); process.exit(2); }
+const baselineRan = base.report.ran, baselineInc = base.report.incomplete;
+console.log(`baseline: green, ${baselineRan} test(s) ran`);
 let alive = 0;
-for (const m of cfg.mutants) {
-  if (only.length && !only.includes(m.id)) continue;
+for (const m of chosen) {
   const edits = [{ file: m.file, find: m.find, replace: m.replace }, ...(m.also || [])];
   let bad = false;
   for (const e of edits) {
@@ -22,14 +32,12 @@ for (const m of cfg.mutants) {
     writeFileSync(e.file, parts[0] + e.replace + parts[1]);
   }
   if (bad) { restore(); alive++; continue; }
-  const r = spawnSync("npx", ["vitest", "run", "--maxWorkers=2", cfg.tests, "--testTimeout", "8000", "--bail", "1"], { encoding: "utf8", shell: true, timeout: 240000 });
+  const r = run();
   restore();
-  const out = (r.stdout || "") + (r.stderr || "");
-  const red = /Tests\s+.*\d+ failed/.test(out.replace(/\x1b\[[0-9;]*m/g, "")) || r.status === 1;
-  const names = [...out.replace(/\x1b\[[0-9;]*m/g, "").matchAll(/^\s*(?:×|FAIL)\s+(.*)$/gm)].map((x) => x[1].slice(0, 110)).slice(0, 2);
-  const timedOut = r.error && r.error.code === "ETIMEDOUT";
-  if (timedOut) { console.log(`HUNG  ${m.id}: the run hit its time limit (not a pass)`); alive++; continue; }
-  console.log(`${red ? "RED  " : "GREEN"} ${m.id}: ${m.why}${red ? " -> " + names.join(" | ") : " (SURVIVED)"}`);
+  const verdict = judge(r.exit, r.timedOut, r.report, baselineRan, "", baselineInc);
+  if (verdict === "error") { console.log(`ERROR ${m.id}: the run broke, hit its time limit, a suite did not load, or its test count differs from the baseline (exit ${r.exit}${r.timedOut ? ", timed out" : ""}); not a kill`); alive++; continue; }
+  const red = verdict === "killed";
+  console.log(`${red ? "RED  " : "GREEN"} ${m.id}: ${m.why}${red ? " -> " + r.report.failed.slice(0, 2).map((x) => String(x).slice(0, 110)).join(" | ") : " (SURVIVED)"}`);
   if (!red) alive++;
 }
 restore();

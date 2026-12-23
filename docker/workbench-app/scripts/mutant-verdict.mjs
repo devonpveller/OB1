@@ -92,10 +92,10 @@ export function runWithReport(cmd, args, { cwd, parse, reportPath, timeoutMs = 6
 }
 
 // vitest run <files> with a json report in a temp file
-export function vitestJson(files, cwd, timeoutMs = 600000) {
+export function vitestJson(files, cwd, timeoutMs = 600000, extra = []) {
   const d = mkdtempSync(join(tmpdir(), "mutant-vitest-")); const reportPath = join(d, "report.json");
   const bin = join(cwd, "node_modules", "vitest", "vitest.mjs");
-  try { return runWithReport(process.execPath, [bin, "run", ...files, "--reporter=json", `--outputFile=${reportPath}`], { cwd, parse: parseVitestJson, reportPath, timeoutMs }); }
+  try { return runWithReport(process.execPath, [bin, "run", ...files, ...extra, "--reporter=json", `--outputFile=${reportPath}`], { cwd, parse: parseVitestJson, reportPath, timeoutMs }); }
   finally { rmSync(d, { recursive: true, force: true }); }
 }
 
