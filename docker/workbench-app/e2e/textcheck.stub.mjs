@@ -33,7 +33,8 @@ function reset() {
   docs.db().docs.get(CPU).raw = `---\ntitle: "Heating"\n---\n${DOC}`;
   gaps = createGapsFake({ ownsDocument: (w, p) => docs.db().docs.get(p)?.owner === w.sub, isListed: (_w, p) => docs.db().docs.has(p) });
   gaps.reset();
-  for (const text of GAPS) gaps.plantGap(PEOPLE.alice, { path: CPU, text });
+  const at = new Date().toISOString(); // one time for all: the list then keeps this order, also when the clock ticks in between
+  for (const text of GAPS) gaps.plantGap(PEOPLE.alice, { path: CPU, text, created_at: at });
   chat = createChatFake(); ids = plant(chat);
   const room = chat.rooms.get(ids.rSession);
   chat.addEntry(room, "user", "What do the reports say about the cost and the noise?");

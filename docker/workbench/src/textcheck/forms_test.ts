@@ -265,7 +265,8 @@ Deno.test("contact lines: two to five details in every order, with commas, line 
 });
 Deno.test("contact lines: a phone number after a street keeps its kind, and the town stays", () => {
   for (const [t, want] of [["14 Elm Street, 0117 496 0123", ["address 14 Elm Street", "phone 0117 496 0123"]], ["14 Elm Street, Bristol, tel 01174 960123", ["address 14 Elm Street", "phone 01174 960123"]],
-    ["14 Elm Street, Newton Abbot, TQ12 1AA", ["address 14 Elm Street", "postcode TQ12 1AA"]], ["14 Elm Street, Springfield 62704", ["address 14 Elm Street", "postcode 62704"]], ["Unsere Adresse: Lindenstraße 12", ["address Lindenstraße 12"]], ["Lindenstraße 12, 0221 4567890", ["address Lindenstraße 12", "phone 0221 4567890"]]] as const) {
+    ["14 Elm Street, Newton Abbot, TQ12 1AA", ["address 14 Elm Street", "postcode TQ12 1AA"]], ["14 Elm Street, Springfield 62704", ["address 14 Elm Street", "postcode 62704"]], ["Unsere Adresse: Lindenstraße 12", ["address Lindenstraße 12"]], ["Is postcode 0117 496 0123 right?", ["phone 0117 496 0123"]],
+    ["01174 96012 14 Elm Street", ["phone 01174 96012", "address 14 Elm Street"]], ["My neighbour Maren Lindenweg 3 complains", ["name Maren", "address Lindenweg 3"]], ["Lindenstraße 12, 0221 4567890", ["address Lindenstraße 12", "phone 0221 4567890"]]] as const) {
     assertEquals(find(t).map((p) => `${p.kind} ${t.slice(p.start, p.end)}`), [...want], t);
   }
 });

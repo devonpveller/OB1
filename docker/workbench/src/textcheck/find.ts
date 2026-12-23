@@ -500,9 +500,8 @@ export function find(text: string, o: Opts = {}): Part[] {
     const t = sentence(a);
     if (FIRST.test(t) || !/ /.test(m[1]) && CARE.test(t)) nameAt(a, m[0], false, true);
   });
-  // two or more name words beside another private detail: in the same sentence, or on a line of its own above or below it, as in a
-  // contact block or on an envelope. After an address two such words are its town, unless a third kind of detail stands there too or one of the
-  // words is in no dictionary
+  // two or more name words beside another private detail: in the same sentence, or over one line break, as in a contact block or on
+  // an envelope. Words that are all in the dictionary are no name (the town after an address: "Newton Abbot")
   const near = got.filter((p) => p.kind !== "name");
   const lineOf = (i: number) => s.lastIndexOf("\n", i - 1) + 1;
   if (near.length) each(FULL_NAME, (m, a) => {
@@ -519,8 +518,6 @@ export function find(text: string, o: Opts = {}): Part[] {
       if (gap === null || /(?<!\b(?:geb|tel|addr|no|nr|str|st|ph|mob|b))[.?!]\s/i.test(gap)) continue;
       // over a line break: the name ends its line and the detail is on the next one, or the name has the line below the detail to itself
       if (/\n/.test(gap) && !(p.start >= b ? /^\W{0,3}\n{1,2}[^\n]{0,20}$/.test(gap) : alone && /^[^\n]{0,4}\n{1,2}[^\n]{0,20}$/.test(gap))) continue;
-      if (a >= p.end && (p.kind === "address" || p.kind === "postcode") && /^[\s,]*$/.test(gap) && run.split(/\s+/).every(known) &&
-        !near.some((q) => q.kind !== "address" && q.kind !== "postcode" && Math.min(Math.abs(q.start - b), Math.abs(a - q.end)) <= 60)) return;
       nameAt(a, run, true); return;
     }
   });
