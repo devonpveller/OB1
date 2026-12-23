@@ -9,7 +9,7 @@ import { describePart, knownOf, baseOf } from "../src/screens/review/inline-diff
 import { rng, doc, edit, partsOf } from "./inline-diff-gen";
 
 const aux = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll("[data-aux]").forEach((x) => x.remove()); return c.textContent ?? ""; };
-const hiddenOf = (el: Element) => [...el.querySelectorAll(".rev-eol")].map((x) => x.textContent).join("").replace(/\r/g, "");   // a CRLF counts as one break
+const hiddenOf = (el: Element) => [...el.querySelectorAll(".rev-eol")].map((x) => x.textContent).join("");   // exact: a pair may hide only breaks that are the SAME characters on both sides
 const marks = (el: Element) => [...el.querySelectorAll(".rev-vis")].map((x) => x.getAttribute("data-show")).join("");
 const all = (c: Element, k: "del" | "ins") => [...c.querySelectorAll(`[data-seg=${k}]`)];
 const marksOf = (c: Element, k: "del" | "ins") => all(c, k).map(marks).join("");
@@ -17,7 +17,8 @@ const textOf = (c: Element, k: "del" | "ins") => all(c, k).map(aux).join("");
 // the text of a block without its marks and without the hidden (matched) breaks: what a person reads as plain text; its leading and trailing line breaks
 const plainEnds = (el: Element): [string, string] => {
   const c = el.cloneNode(true) as Element;
-  c.querySelectorAll("[data-aux], .rev-vis, .rev-eol").forEach((x) => x.remove());
+  c.querySelectorAll("[data-aux], .rev-eol").forEach((x) => x.remove());
+  c.querySelectorAll(".rev-vis").forEach((x) => x.replaceWith("@"));   // a mark is something in the line, so a break before it is not at the end
   const t = c.textContent ?? "";
   return [/^\n*/.exec(t)![0], /\n*$/.exec(t)![0]];
 };
@@ -113,6 +114,47 @@ describe("every line break or space that is a difference is drawn (the tester's 
   });
 });
 
+describe("a changed line ending is drawn: a pair hides breaks only when they are the SAME characters on both sides", () => {
+  const CR = "␍";
+  const BR = "↵";
+  it("a line ending changed from CRLF to LF, the text the same: the red and the green line differ by a carriage return mark", () => {
+    const { container } = drawn("Windows line.\r\n", "Windows line.\n");
+    expect(marksOf(container, "del")).toBe(CR + BR);
+    expect(marksOf(container, "ins")).toBe(BR);
+    expect(hiddenOf(container.querySelector("del")!) + hiddenOf(container.querySelector("ins")!)).toBe("");
+    const v = describePart({ index: 0, line: 5, oldText: "Windows line.\r\n", newText: "Windows line.\n", before: "x\n", after: "y\n" }, knownOf([], null));
+    expect(v.what, "the true caption").toBe("changes spacing or line breaks only");
+    check(container, "crlf to lf");
+  });
+  it("a carriage return has a mark of its own, named on hovering, that a line break does not have", () => {
+    const { container } = drawn("a\r\n", "a\n");
+    const cr = [...container.querySelectorAll(".rev-vis")].find((m) => m.getAttribute("data-show") === CR)!;
+    expect(cr.getAttribute("title")).toBe("carriage return");
+    expect(cr.classList.contains("rev-br"), "it is not a break mark").toBe(false);
+  });
+  it("a word changed and its carriage return lost: the lost return is drawn", () => {
+    const { container } = drawn("Old words.\r\n", "New text\n");
+    expect(marksOf(container, "del")).toBe(CR + BR);
+    expect(marksOf(container, "ins")).toBe(BR);
+    check(container, "word and ending");
+  });
+  it("the same ending on both sides is matched and takes no room (a table line is one unit with its ending)", () => {
+    const { container } = drawn("| a |\r\n", "| b |\r\n");
+    expect(hiddenOf(container.querySelector("del")!)).toBe("\r\n");
+    expect(hiddenOf(container.querySelector("ins")!)).toBe("\r\n");
+    expect(marks(container)).toBe("");
+    check(container, "same crlf");
+  });
+  it("LF to CRLF in a whole file: every line shows the changed ending", () => {
+    const lines = Array.from({ length: 6 }, (_, i) => "Line " + i + " of the file.");
+    const { container } = drawn(lines.join("\n") + "\n", lines.join("\r\n") + "\r\n");
+    expect(all(container, "del")).toHaveLength(6);
+    expect(marksOf(container, "ins")).toBe((CR + BR).repeat(6));
+    expect(marksOf(container, "del")).toBe(BR.repeat(6));
+    check(container, "whole file");
+  });
+});
+
 describe("property: for every generated change every difference in line breaks is drawn", () => {
   it("600 generated changes, every part drawn by the component", () => {
     let n = 0;
@@ -124,6 +166,8 @@ describe("property: for every generated change every difference in line breaks i
       // extra shapes that moved line breaks next to changed words
       if (r.chance(0.5)) proposed = proposed.replace(/([A-Za-z])\n/, r.pick(["$1\n\n", "$1\n\n\n", "$1"]));
       if (r.chance(0.2)) proposed = proposed.replace(/\n\n/, "\n");
+      // line endings changed on purpose: some lines LF to CRLF or back
+      if (r.chance(0.3)) proposed = proposed.replace(/\r?\n/g, () => (r.chance(0.5) ? "\r\n" : "\n"));
       if (proposed === base) continue;
       const ps = partsOf(base, proposed);
       const k = knownOf(ps, baseOf(ps, base));

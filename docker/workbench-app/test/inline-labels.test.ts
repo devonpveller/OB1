@@ -79,6 +79,8 @@ const ROWS: Row[] = [
   { name: "a horizontal rule", from: "First para.\n", to: "First para.\n\n---\n", where: `${S} Power` },
   { name: "text inside an HTML comment", from: "## hidden heading", to: "## hidden heading two", where: `${S} Setext` },
   { name: "an unclosed fence swallows what follows", from: "First para.\n", to: "First para.\n\n```\n", where: "near line 8" },
+  { name: "an unclosed HTML comment swallows what follows (L7: comments are blocks of the parse)", from: "First para.\n", to: "First para.\n\n<!--\n", where: "near line 8" },
+  { name: "a closed HTML comment added is one block: the section, no position", from: "First para.\n", to: "First para.\n\n<!-- a note -->\n", where: `${S} Power` },
   { name: "a paragraph cut in two by a heading", from: "Third para\nwrapped over two lines.", to: "Third para\n\n## New\n\nwrapped over two lines.", where: `${S} Cooling` },
   { name: "two paragraphs reworded in one part", from: "Second para [3].\n\nThird para", to: "Second para [3], new.\n\nThird para, new.", where: `${S} Cooling` },
   { name: "two sentences added (the paragraph is reworded; no sentence is claimed)", from: "First para.", to: "First para. One more here. And another here.", where: `${S} Power · ¶1` },

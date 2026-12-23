@@ -20,19 +20,19 @@ function Text({ t, spaces, lead = false }: { t: string; spaces: boolean; lead?: 
 // small inline marks at the end (start) of its last (first) line (`rev-br`: a mark that takes no line of its own, so no empty coloured line and an ordinary part keeps
 // its height). In a struck/inserted PAIR the line breaks both sides end with are matched, not a difference: they take no room and stay in the text (`rev-eol`); every
 // extra one is a mark. A block of nothing but line breaks is drawn whole, as marks.
-// line breaks are counted as units: a LF or a CRLF is one
-const units = (t: string) => (t.match(/\n/g) ?? []).length;
-const trailingBreaks = (segs: Seg[] | null, needText = true): number => {
-  if (!segs) return 0;
+// A line break is one unit: an LF or a CRLF, as written. Two breaks are the SAME only when they are the same characters: a CRLF against an LF is a difference.
+const unitsOf = (t: string): string[] => t.match(/\r?\n/g) ?? [];
+const trailingBreaks = (segs: Seg[] | null, needText = true): string[] => {
+  if (!segs) return [];
   const all = segs.map((s) => s.t).join("");
   const m = /(?:\r?\n)+$/.exec(all);
-  return m && (!needText || /\S/.test(all.slice(0, all.length - m[0].length))) ? units(m[0]) : 0;
+  return m && (!needText || /\S/.test(all.slice(0, all.length - m[0].length))) ? unitsOf(m[0]) : [];
 };
-const leadingBreaks = (segs: Seg[] | null): number => {
-  if (!segs) return 0;
+const leadingBreaks = (segs: Seg[] | null): string[] => {
+  if (!segs) return [];
   const all = segs.map((s) => s.t).join("");
   const m = /^(?:\r?\n)+/.exec(all);
-  return m && /\S/.test(all.slice(m[0].length)) ? units(m[0]) : 0;
+  return m && /\S/.test(all.slice(m[0].length)) ? unitsOf(m[0]) : [];
 };
 // the segments without their last (or first) `n` line breaks
 function cutBreaks(segs: Seg[], n: number, fromStart = false): [Seg[], string] {
@@ -96,14 +96,16 @@ function Ins({ segs, emph, lead, hide, mark, head, paired }: SideProps) {
 function RowView({ r }: { r: Row }) {
   if (r.k === "same") return <span className="rev-isame" data-seg="same" data-blank={isBlank(r.t) ? "" : undefined}><Text t={r.t} spaces={false} lead={r.lead} /></span>;
   const both = !!r.del && !!r.ins;
-  // a pair counts every trailing break (a side of nothing but breaks too: the ones both sides end with are matched); a lone block only after some text
+  // a pair counts every trailing break (a side of nothing but breaks too); a lone block only after some text
   const td = trailingBreaks(r.del, !both);
   const ti = trailingBreaks(r.ins, !both);
-  const h = both ? Math.min(td, ti) : 0;          // matched in a pair: not a difference, takes no room
+  // matched in a pair, so not a difference and taking no room: only the breaks that are the SAME characters on both sides, counted from the end
+  let h = 0;
+  if (both) while (h < td.length && h < ti.length && td[td.length - 1 - h] === ti[ti.length - 1 - h]) h++;
   return (
     <>
-      {r.del && <Del segs={r.del} emph={r.emph} lead={r.leadDel} hide={h} mark={td - h} head={both ? 0 : leadingBreaks(r.del)} paired={both} />}
-      {r.ins && <Ins segs={r.ins} emph={r.emph} lead={r.leadIns} hide={h} mark={ti - h} head={both ? 0 : leadingBreaks(r.ins)} paired={both} />}
+      {r.del && <Del segs={r.del} emph={r.emph} lead={r.leadDel} hide={h} mark={td.length - h} head={both ? 0 : leadingBreaks(r.del).length} paired={both} />}
+      {r.ins && <Ins segs={r.ins} emph={r.emph} lead={r.leadIns} hide={h} mark={ti.length - h} head={both ? 0 : leadingBreaks(r.ins).length} paired={both} />}
     </>
   );
 }

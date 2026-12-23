@@ -45,6 +45,12 @@ describe("the caption: a table of shapes", () => {
       expect(v.what).toBe(want);
     });
   }
+  it("every line ending of a long file changed (LF to CRLF): the true caption, however long", () => {
+    const l = Array.from({ length: 300 }, (_, i) => "Line " + i + " of the file is a sentence that is long enough to matter.");
+    const t0 = performance.now();
+    expect(cap(l.join("\n") + "\n", l.join("\r\n") + "\r\n")).toBe("changes spacing or line breaks only");
+    expect(performance.now() - t0, "ms").toBeLessThan(1500);
+  });
   it("a part shown raw is captioned from its two texts", () => {
     expect(captionOfTexts("", "a", "", "a")).toBe("adds text");
     expect(captionOfTexts("a", "", "a", "")).toBe("removes text");

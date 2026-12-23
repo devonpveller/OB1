@@ -42,13 +42,31 @@ function changedChars(a: string[], b: string[]): string[] | null {
   return out;
 }
 
+// Two texts that are equal once the blanks and invisible characters are taken out differ only in the GAPS between their kept characters. Compare gap by gap (each is
+// short, so the table is tiny however long the text): the characters that one gap has and the other has not. null when a gap is too large to compare.
+const STRIP1 = new RegExp(`[${INVIS}]`, "u");
+function changedInGaps(a: string, b: string): string[] | null {
+  const split = (t: string) => { const gaps: string[] = [""]; for (const c of Array.from(t)) { if (STRIP1.test(c)) gaps[gaps.length - 1] += c; else gaps.push(""); } return gaps; };
+  const ga = split(a);
+  const gb = split(b);
+  if (ga.length !== gb.length) return null;
+  const out: string[] = [];
+  for (let i = 0; i < ga.length; i++) {
+    if (ga[i] === gb[i]) continue;
+    const ch = changedChars(Array.from(ga[i]), Array.from(gb[i]));
+    if (!ch) return null;
+    out.push(...ch);
+  }
+  return out;
+}
+
 // The statement each caption makes is checked on the right thing:
 //   "adds text" / "removes text" / "changes text": about what is DRAWN struck and inserted (nothing struck / nothing inserted / both);
 //   "changes spacing or line breaks only" / "changes hidden characters only": about the WHOLE part, its old text against its new text. They are equal once the blanks (or the
 //   invisible characters) are taken out, and the characters that differ are all of that kind. A sentence moved to another line is NOT this: the whole texts differ in order.
 export function captionOfTexts(oldAll: string, newAll: string, struck: string, inserted: string): Caption {
   if (oldAll !== newAll && strip(oldAll) === strip(newAll)) {
-    const ch = changedChars(Array.from(oldAll), Array.from(newAll));
+    const ch = changedInGaps(oldAll, newAll);
     if (ch && ch.length > 0) {
       if (ch.every(plainBlank)) return "changes spacing or line breaks only";
       if (!ch.some(plainBlank)) return "changes hidden characters only";
