@@ -14,6 +14,7 @@
 //   A3-5  limits: size, bracket depth, tree depth, list depth (422 too-complex, fast); pandoc's
 //         wall clock (stopped, with its children)
 //   A3-6  a style symlink and a style outside the directory; a writer the verification cannot read
+import { vaultImages } from "./images.ts";
 import { assert, assertEquals, assertMatch, assertRejects } from "jsr:@std/assert@1";
 import { type FormatDef, prepareDocument, render, RenderFailed, type RenderInput, type StyleDef } from "./render.ts";
 import { fxEntries } from "./registry_fixtures.ts";
@@ -317,15 +318,11 @@ Deno.test("A3-5: pandoc's wall clock: a render past its time is stopped with eve
   assertEquals(pandocs().filter((p) => !before.includes(p)), [], "no pandoc or typst process is left");
 });
 function pandocs(): number[] {
-  const out: number[] = [];
-  for (const e of Deno.readDirSync("/proc")) {
-    if (!/^\d+$/.test(e.name)) continue;
-    try {
-      const comm = Deno.readTextFileSync(`/proc/${e.name}/comm`).trim();
-      if (comm === "pandoc" || comm === "typst") out.push(Number(e.name));
-    } catch { /* gone */ }
-  }
-  return out;
+  // by a program: Deno itself refuses /proc/<pid> without --allow-all, and this list was always empty in the gate
+  const o = new Deno.Command("sh", { args: ["-c", 'for p in /proc/[0-9]*; do echo "${p#/proc/} $(cat $p/comm 2>/dev/null)"; done'], stdout: "piped", stderr: "null" }).outputSync();
+  const all = new TextDecoder().decode(o.stdout).trim().split("\n").map((l) => l.split(" "));
+  assert(all.some(([, comm]) => comm === "deno"), "the processes can be seen");
+  return all.filter(([, comm]) => comm === "pandoc" || comm === "typst").map(([pid]) => Number(pid));
 }
 
 // ── A3-6: the style file and the writer ──────────────────────────────────────────────────────────
@@ -381,7 +378,7 @@ Deno.test("A3-13: an image path outside the resource path, a hidden or non-image
     const body = "![ok](img/ok.png) ![p](../../../../../../etc/passwd) ![q](/etc/hostname) ![e](/proc/self/environ) " +
       "![g](.git/config) ![t](%2e%2e/%2e%2e/etc/passwd) ![n](notes.txt) ![s](img/../notes.txt) ![r](http://img.example.invalid/a.png)";
     for (const f of ["docx", "pdf"]) {
-      const out = await render(input(doc(body), f, { resourcePath: dir }));
+      const out = await render(input(doc(body), f, { images: vaultImages(dir, "", () => Promise.resolve(true)) }));
       assert(!/Could not fetch|fetch resource/i.test(out.stderr), `${f}: pandoc tried to fetch: ${out.stderr.slice(0, 300)}`);
       assert(!/root:x:0|NOT-AN-IMAGE-A3/.test(new TextDecoder("latin1").decode(out.bytes)), `${f}: a local file was embedded`);
       if (f === "docx") {

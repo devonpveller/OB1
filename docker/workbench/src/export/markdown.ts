@@ -46,6 +46,7 @@ import { math } from "micromark-extension-math";
 import { mathFromMarkdown, mathToMarkdown } from "mdast-util-math";
 import { defang, noColonRuns, UNSAFE_SCHEME_TEXT } from "./schemes.ts";
 import { decodeEntities } from "./credentials.ts";
+import { INLINE_IMAGE } from "./pandoc_read.ts";
 
 // deno-lint-ignore no-explicit-any
 export type MdNode = { type: string; children?: MdNode[]; value?: string; url?: string; title?: string | null; alt?: string | null; [k: string]: any };
@@ -70,6 +71,7 @@ export function serialiseMarkdown(tree: MdNode): string {
     unsafe: [
       { character: "@", inConstruct: "phrasing", notInConstruct: [...NOT_TEXT] },
       { character: "{", inConstruct: "phrasing", notInConstruct: [...NOT_TEXT] },
+      { character: "$", inConstruct: "phrasing", notInConstruct: [...NOT_TEXT] }, // (the library leaves some, and two of them are maths)
       { character: "}", inConstruct: "phrasing", notInConstruct: [...NOT_TEXT] },
       { atBreak: true, character: ":" }, // a line of colons would open a fenced div for a reader with fenced_divs on
     ],
@@ -281,6 +283,7 @@ export interface Cleaned {
   markers: Map<string, string>; // marker text in the serialised markdown -> `[@key]`
   text: string[]; // every string the document will draw: text, code, math, alt, link titles
   dropped: { links: number; images: number; html: number; attributes: number };
+  images: PlannedImage[]; // the note's own images, once each
 }
 
 // The text of an HTML block: comments and the elements whose content is not text (script, style,
@@ -298,9 +301,16 @@ export function htmlText(html: string): string {
 const toText = (n: MdNode): string =>
   n.type === "text" || n.type === "inlineCode" || n.type === "inlineMath" ? n.value ?? "" : n.type === "image" ? n.alt ?? "" : (n.children ?? []).map(toText).join("");
 
+// What becomes of the note's own (local) images. `embeds`: the format draws them, so each is given a name of our own,
+// the copy's name in the scratch directory (images.ts); else its target stays. `leaveOut`: those that could not be
+// read for this person - their alt text stands in their place.
+export interface ImagePlan { embeds: boolean; leaveOut: string[] }
+export interface PlannedImage { src: string; name: string }
+
 // Clean the parsed note. `src` is the exact string that was parsed (positions index it), `links`
 // the wikilinks its tokens stand for, `token` the token pattern.
-export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: RegExp, markerOf: (i: number) => string): Cleaned {
+export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: RegExp, markerOf: (i: number) => string, plan: ImagePlan = { embeds: false, leaveOut: [] }): Cleaned {
+  const images = new Map<string, string>();
   const dropped = { links: 0, images: 0, html: 0, attributes: 0 };
   const cited: string[] = [];
   const markers = new Map<string, string>();
@@ -363,7 +373,9 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
       case "text":
         return textNodes(n.value ?? "");
       case "inlineCode":
-        return [{ type: "inlineCode", value: defang(restore(n.value ?? "")) }];
+        // (a line end in a code span is a space to every reader; left in, a second line `a. ..` in a list item is a list
+        // to pandoc, and the code's content markup)
+        return [{ type: "inlineCode", value: defang(restore(n.value ?? "")).replace(/\r?\n|\r/g, " ") }];
       case "code":
         if (n.meta || (n.lang && !LANG.test(n.lang))) dropped.attributes++;
         return [{ type: "code", lang: n.lang && LANG.test(n.lang) ? n.lang : null, meta: null, value: defang(restore(n.value ?? "")) }];
@@ -371,7 +383,12 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
         if (inlineMathOk(n)) return [{ type: "inlineMath", value: defang(restore(n.value ?? "")) }];
         return textNodes(src.slice(n.position.start.offset, n.position.end.offset));
       case "math": {
-        const v = defang(restore(n.value ?? ""));
+        // rw-export-no-fetch: pandoc must read the formula as one, or its raw content is markup. A blank line at its end
+        // parts it from its closing `$$` (removed), and a first line like `: x`, `~ x` or `---` makes `$$` a term, a
+        // heading or a table's head: an empty group, which draws nothing, is put before it. NOT handled: a blank FIRST
+        // line; what it lets through, the check before the conversion (pandoc_read.ts) refuses.
+        const v = defang(restore(n.value ?? "")).replace(/(?:\n[ \t]*)+$/, "")
+          .replace(/^[ \t]*(?=[:~](?:[ \t]|\n|$)|[-|+:= \t]+(?:\n|$))/, "{}");
         if (v.includes("$$") || /\n\s*\n/.test(v) || !v.trim()) return [{ type: "code", lang: null, meta: null, value: v }];
         return [{ type: "math", meta: null, value: v }];
       }
@@ -379,7 +396,8 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
       case "imageReference": {
         const def = n.type === "imageReference" ? defs.get(n.identifier) : { url: restore(n.url ?? ""), title: n.title ? restore(n.title) : null };
         const alt = defang(restore(n.alt ?? ""));
-        const kind = def ? imageSource(def.url) : null;
+        let kind = def ? imageSource(def.url) : null;
+        if ((kind === "data" && !INLINE_IMAGE.test(def!.url)) || (kind === "local" && plan.leaveOut.includes(def!.url))) kind = null;
         if (kind === "remote") { // pandoc would FETCH it from the workbench: a link instead, never a request
           dropped.images++;
           return [{ type: "link", url: def!.url, title: def!.title ? defang(def!.title) : null, children: [{ type: "text", value: textSafe(alt || def!.url) }] }];
@@ -388,7 +406,10 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
           dropped.images++;
           return alt ? [{ type: "text", value: textSafe(alt) }] : [];
         }
-        return [{ type: "image", url: def.url, title: def.title ? defang(def.title) : null, alt }];
+        if (kind === "local" && !images.has(def.url)) {
+          images.set(def.url, plan.embeds ? `ob-image-${images.size + 1}.${/[^.]+$/.exec(def.url)![0].toLowerCase()}` : def.url);
+        }
+        return [{ type: "image", url: images.get(def.url) ?? def.url, title: def.title ? defang(def.title) : null, alt }];
       }
       case "link":
       case "linkReference": {
@@ -457,7 +478,80 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
     for (const k of n.children ?? []) gather(k);
   };
   gather(root);
-  return { tree: root, cited, markers, text: text.map((t) => [...markers.keys()].reduce((s, m) => s.replaceAll(m, ""), t)), dropped };
+  return { tree: root, cited, markers, text: text.map((t) => [...markers.keys()].reduce((s, m) => s.replaceAll(m, ""), t)), dropped, images: [...images].map(([src, name]) => ({ src, name })) };
+}
+
+// ── superscripts ───────────────────────────────────────────────────────────────────────────────
+// pandoc's reader parses what stands between two carets TWICE (measured, 3.11; no other construct does it), so there the
+// escapes are undone and escaped text is markup again: `x^!\[a\](http://host/x.png)^` was an IMAGE, which pandoc
+// fetched and embedded (rw-export-no-fetch); `^\[a\](..)^` a link, and so on. So, in the cleaned tree, a pair of
+// carets pandoc would read as a superscript stays one - with its text's escapes written so that they outlive both
+// parses, or as it is where nothing in it is escaped - and every other caret is escaped.
+//
+// AND EVERY BACKSLASH OF THE TEXT IS WRITTEN AS TWO, whatever follows it. An escape is right only if the character
+// before it cannot turn it round: after a single backslash the `\^` written for a caret is an escaped backslash and
+// a LIVE caret. The serialiser doubles a backslash only where it sees punctuation after it, and it does not see what
+// a mark, a citation or the next node will become; doubled always, a run of them is even and nothing after it is
+// touched. pandoc reads two as one, so the text is the same.
+//
+// Each of these characters is carried through the serialiser by a MARK: one symbol the note does not contain, a
+// symbol because the characters are punctuation themselves (beside an emphasis the serialiser writes a LETTER as an
+// entity), and one, so that a table's rows keep their length.
+const IN_SUPER = "\\`*_[]{}<>$@&!~#"; // what an escape is written for, or what would start markup without one
+function unused(tree: MdNode, n: number): string[] {
+  const has = new Set(JSON.stringify(tree)), out: string[] = [];
+  for (const [from, to] of [[0x2e00, 0x2e5d], [0x2800, 0x28ff], [0x2300, 0x23ff], [0x2500, 0x25ff]]) {
+    for (let c = from; c <= to && out.length < n; c++) {
+      const x = String.fromCharCode(c);
+      if (/[\p{P}\p{S}]/u.test(x) && !has.has(x)) out.push(x);
+    }
+  }
+  if (out.length < n) throw new TooComplex("the number of different rare symbols", has.size, has.size - 1);
+  return out;
+}
+// Marks the tree; the function it returns puts the marks' text into the serialised markdown.
+export function carryCarets(tree: MdNode): (s: string) => string {
+  const [slash, keep, literal, ...supers] = unused(tree, 3 + IN_SUPER.length);
+  const three = "\\\\\\"; // an escaped escape: the first parse leaves `\x`, the second x
+  const back = new Map([[slash, "\\\\"], [keep, "^"], [literal, "\\^"]]);
+  [...IN_SUPER].forEach((c, i) => back.set(supers[i], three + c));
+  const inSuper = (s: string) => [...s].map((c) => IN_SUPER.includes(c) ? supers[IN_SUPER.indexOf(c)] : c).join("");
+  // the siblings between two carets, written: nothing in it may depend on an escape or an entity
+  const plain = (kids: MdNode[]) => {
+    const w = serialiseMarkdown({ type: "root", children: [{ type: "paragraph", children: kids }] }).replace(/\n$/, "")
+      .replace(/\\&(?!#?[A-Za-z0-9]+;)/g, "&"); // (an address's `&` that begins no entity)
+    return w !== "" && !/[\\\s^]|&#?[A-Za-z0-9]+;/.test(w);
+  };
+  const walk = (n: MdNode) => {
+    const kids = n.children ?? [];
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i];
+      if (k.type === "image" && k.alt) k.alt = k.alt.replaceAll("^", literal);
+      if (k.type !== "text" || !k.value?.includes("^")) continue;
+      // within one text
+      k.value = k.value.replace(/\^([^\s^]+)\^/g, (_m, x) => keep + inSuper(x) + keep);
+      // from this text's last caret over whole nodes to a later text's first
+      const at = k.value.lastIndexOf("^");
+      const j = at < 0 ? -1 : kids.findIndex((x, q) => q > i && x.type === "text" && !!x.value?.includes("^"));
+      if (j > i) {
+        const head = k.value.slice(at + 1), z = kids[j].value!, to = z.indexOf("^");
+        const between = [{ type: "text", value: head }, ...kids.slice(i + 1, j), { type: "text", value: z.slice(0, to) }].filter((x) => x.type !== "text" || x.value);
+        if (plain(between)) {
+          k.value = k.value.slice(0, at) + keep + head;
+          kids[j].value = z.slice(0, to) + keep + z.slice(to + 1);
+        }
+      }
+      k.value = k.value.replaceAll("^", literal);
+    }
+    for (const k of kids) walk(k);
+    for (const k of kids) {
+      if (k.type === "text") k.value = k.value!.replaceAll("\\", slash);
+      if (k.type === "image" && k.alt) k.alt = k.alt.replaceAll("\\", slash);
+    }
+  };
+  walk(tree);
+  const marks = new RegExp(`[${[...back.keys()].join("")}]`, "g");
+  return (s) => s.replace(marks, (m) => back.get(m)!);
 }
 
 // ── the output check (the MD export, read back by the same parser) ───────────────────────────────

@@ -362,8 +362,10 @@ export class OutOfTime extends OverBudget {
     super("its time budget ran out");
   }
 }
+// a deadline that has been REACHED is out of time (rw-budget-worker-deadline: >=, so a budget of 0 ms is spent
+// before the first decoding on any clock resolution)
 const checkTime = (deadline: number) => {
-  if (deadline !== Infinity && performance.now() > deadline) throw new OutOfTime();
+  if (deadline !== Infinity && performance.now() >= deadline) throw new OutOfTime();
 };
 
 // Every view of `s`: the raw text and every decoding of it within the depths above. `deadline`

@@ -10,9 +10,11 @@
 import http from "node:http";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
 import { createGapsFake } from "./gaps-fake.mjs";
+import { createChangesFake } from "./changes-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
 const fake = createFake();
+const chg = createChangesFake({ docs: fake }); // the document screen reads its changes at open (routes/documents_changes.ts GET /changes): served from the first request
 const gaps = createGapsFake({ ownsDocument: (w, p) => fake.db().docs.get(p)?.owner === w.sub, isListed: (_w, p) => fake.db().docs.has(p) });
 const CPU = "documents/k-a/Hardware/cpu.md";
 const BRAVO = "documents/k-b/bravo.md";
@@ -47,7 +49,7 @@ http.createServer((req, res) => {
       const db = fake.db();
       return json({ docs: [...db.docs].map(([path, d]) => ({ path, owner: d.owner, title: d.title, history: d.history, raw: d.raw ?? null })), trail: db.trail, research: db.research, gaps: gaps.rows(), runs });
     }
-    if (p === "/__reset") { fake.reset(); plant(); runs = []; log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { fake.reset(); chg.reset(); plant(); runs = []; log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
     let fm = /^\/__finish\/(\d+)$/.exec(p);
     if (fm) { const job = runs[Number(fm[1]) - 1]; const covers = u.searchParams.get("cover") === "1" ? gaps.rows().filter((g) => g.job_id === job).map((g) => g.id) : []; gaps.finishRun(job, { covers }); return json({ job, covers }); }
     fm = /^\/__queue\/(\w+)$/.exec(p);
@@ -83,6 +85,7 @@ http.createServer((req, res) => {
       && !/^application\/json/.test(req.headers["content-type"] || "")) return json({ error: "this route takes application/json" }, 415);
     // the gaps routes take JSON only when they carry a body (routes/gaps.ts jsonBody)
     if (p.startsWith("/workbench/contract/gaps") && ["POST", "PATCH"].includes(req.method) && !/^application\/json/.test(req.headers["content-type"] || "")) return json({ error: "invalid request: the body must be a JSON object" }, 400);
+    if (p.startsWith("/workbench/documents/changes")) { const cr = chg.handle(mode, req.method, req.url); if (cr) return json(cr.body, cr.status); }
     const gr = gaps.handle(me, req.method, req.url, body);
     if (gr) {
       if (req.method === "POST" && p === "/workbench/contract/gaps/research" && gr.status === 202) runs.push(gr.body.job_id);

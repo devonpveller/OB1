@@ -10,6 +10,7 @@
 //         the key in its text is refused 503 `credential` in every format, the body naming the kind
 //   A7-4  more views than the cap, or a part over the budget: 503 `verification-budget` (not
 //         `credential`) at the verifier and at the route, the body naming no secret material
+import { vaultImages } from "./images.ts";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { createExporter, type ExporterDeps, guardBody } from "./exporter.ts";
 import { createResolver, type ResolverConfig } from "./resolver.ts";
@@ -72,7 +73,7 @@ function world(vault: string, note: string, render_?: ExporterDeps["render"]) {
   const deps: ExporterDeps = {
     reg: { entries: (r: string) => Promise.resolve(fxEntries(r)) },
     resolver: createResolver(cfg, { fetch, buildClient: () => CLIENT, log: () => {} }),
-    cslDir: CSL_DIR, vaultDir: vault,
+    cslDir: CSL_DIR, vaultDir: vault, mayReadImage: () => Promise.resolve(true),
     readNote: (rel: string) => Promise.resolve(rel === "notes/t/n.md" ? note : null),
     loadRefs: () => Promise.resolve(refs()),
     cache: (rid, identifier, csl, via) => {
@@ -136,14 +137,14 @@ Deno.test("A7-1: the part classifier - a raster in word/media, a PDF image or fo
 Deno.test("A7-1 (real outputs): in the illustrated note's DOCX and PDF the two images (and the PDF's fonts) are media; every XML part and content stream is text", async () => {
   const vault = await vaultWithImages();
   try {
-    const docx = await render(input(illustrated(), "docx", { resourcePath: `${vault}/notes/t`, verify: false }));
+    const docx = await render(input(illustrated(), "docx", { images: vaultImages(`${vault}/notes/t`, "", () => Promise.resolve(true)), verify: false }));
     const parts = await zipEntries(docx.bytes);
     const cls = [...parts].map(([name, bytes]) => [name, partClass({ in: "docx", name, bytes })]);
     const media = cls.filter(([, c]) => c === "media").map(([n]) => n);
     assertEquals(media.length, 2, `two media parts: ${JSON.stringify(cls)}`);
     assert(media.every((n) => /^word\/media\//.test(n)), JSON.stringify(media));
     assert(cls.filter(([n]) => /\.(xml|rels)$/.test(n)).every(([, c]) => c === "text"), JSON.stringify(cls));
-    const pdf = await render(input(illustrated(), "pdf", { resourcePath: `${vault}/notes/t`, verify: false }));
+    const pdf = await render(input(illustrated(), "pdf", { images: vaultImages(`${vault}/notes/t`, "", () => Promise.resolve(true)), verify: false }));
     const doc = await PdfDocument.read(pdf.bytes);
     const fontFiles = new Set<number>();
     for (const o of doc.objects.values()) {
@@ -189,8 +190,16 @@ Deno.test("A7-2: out of time, or a text over the size budget, is 503 verificatio
   assertEquals(s.code, "verification-budget", s.message);
   assert(/2000 characters long; one text may be 1000/.test(s.message) && namesNoSecret(s.message), s.message);
   // the budget counts only the checks' own time: idle time between them is not spent
-  const b = new Budget(400);
-  await new Promise((r) => setTimeout(r, 600));
+  // rw-a7-2-cold-budget: each check starts a cold judge worker whose spawn and module load the budget counts
+  // (about 150-200 ms on the Windows host, more under load), so a fixed 400 ms left two checks within jitter of
+  // the limit (5 of 50 runs red). The headroom is scaled to a MEASURED cold check (a roomy budget), and the idle
+  // time is always longer than the whole budget: charging the idle time still fails the first check.
+  const c0 = performance.now();
+  await verifyText("A plain paragraph.", SECRETS, "txt", new Budget(15_000));
+  const cold = performance.now() - c0;
+  const ms = Math.min(2000, Math.max(400, Math.ceil(6 * cold))); // capped: a check made seconds slower must still fail
+  const b = new Budget(ms);
+  await new Promise((r) => setTimeout(r, ms + 200));
   await verifyText("A plain paragraph.", SECRETS, "txt", b);
   await verifyText("Another plain paragraph.", SECRETS, "txt", b);
 });
@@ -223,7 +232,7 @@ Deno.test("A7-2: a media part is still judged raw and as base64 - a real PNG car
   try {
     for (const payload of [KEY, btoa(KEY), btoa(`x${MAIL}`)]) {
       await Deno.writeFile(`${vault}/k.png`, pngWithText(PNG_1PX, "Comment", payload));
-      const out = await render(input(`# K\n\nBody [[source/${fixtureId(1)}|s]].\n\n![k](k.png)\n`, "docx", { resourcePath: vault, verify: false }));
+      const out = await render(input(`# K\n\nBody [[source/${fixtureId(1)}|s]].\n\n![k](k.png)\n`, "docx", { images: vaultImages(vault, "", () => Promise.resolve(true)), verify: false }));
       const e = await rejection(() => verifyDocx(out.bytes, SECRETS));
       assertEquals(e.code, "credential", `${payload.slice(0, 6)}: ${e.message}`);
       assert(/word\/media\//.test(e.message) && namesNoSecret(e.message), e.message);
@@ -361,7 +370,7 @@ Deno.test("A7-3 (verifiers): verifyDocx and verifyPdf judge the illustrated outp
   const vault = await vaultWithImages();
   try {
     for (const [f, v] of [["docx", verifyDocx], ["pdf", verifyPdf]] as const) {
-      const out = await render(input(illustrated(), f, { resourcePath: `${vault}/notes/t`, verify: false }));
+      const out = await render(input(illustrated(), f, { images: vaultImages(`${vault}/notes/t`, "", () => Promise.resolve(true)), verify: false }));
       const t0 = performance.now();
       await v(out.bytes, SECRETS);
       console.log(`A7-3 (verifiers): ${f} ${out.bytes.length} B judged clean in ${(performance.now() - t0).toFixed(0)} ms (in-process)`);

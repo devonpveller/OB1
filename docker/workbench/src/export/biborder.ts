@@ -8,7 +8,7 @@
 // order of the `ref-<key>` entries it printed. pandoc runs as a SEPARATE PROCESS over files (D9), with a
 // clean environment and a wall clock, exactly as for the export; nothing is read back into pandoc.
 import { renderSafeCsl } from "./csl.ts";
-import { type RefItem, type StyleDef, verifiedStyle } from "./render.ts";
+import { NO_NETWORK, type RefItem, type StyleDef, verifiedStyle } from "./render.ts";
 
 export async function bibliographyOrder(refs: RefItem[], style: StyleDef, cslDir: string, timeoutMs = 30_000): Promise<RefItem[]> {
   if (refs.length < 2) return refs;
@@ -30,9 +30,9 @@ export async function bibliographyEntries(refs: RefItem[], style: StyleDef, cslD
     await Deno.writeTextFile(`${dir}/references.json`, JSON.stringify(refs.map((r) => ({ ...renderSafeCsl(r.csl), id: r.key }))));
     await Deno.writeTextFile(`${dir}/in.md`, "---\nnocite: |\n  @*\n---\n");
     const child = new Deno.Command("pandoc", {
-      args: ["+RTS", "-N1", "-M1g", "-RTS", "--from", "markdown", "--to", "html", "--citeproc", "--csl", `${dir}/${style.file}`,
+      args: ["+RTS", "-N1", "-M1g", "-RTS", "--sandbox", "--from", "markdown", "--to", "html", "--citeproc", "--csl", `${dir}/${style.file}`,
         "--bibliography", `${dir}/references.json`, "--output", `${dir}/out.html`, `${dir}/in.md`],
-      cwd: dir, clearEnv: true, env: { PATH: Deno.env.get("PATH") ?? "/usr/local/bin:/usr/bin:/bin", HOME: dir, LANG: "C.UTF-8" },
+      cwd: dir, clearEnv: true, env: { PATH: Deno.env.get("PATH") ?? "/usr/local/bin:/usr/bin:/bin", HOME: dir, LANG: "C.UTF-8", ...NO_NETWORK },
       stdin: "null", stdout: "null", stderr: "piped",
     }).spawn();
     const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, timeoutMs);

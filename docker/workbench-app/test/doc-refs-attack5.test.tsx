@@ -120,7 +120,7 @@ const failFlight = async (prep: () => void) => {
 };
 const pasteTok = () => /The board fits it\.(\[@ref:[0-9a-f-]{36}\])/.exec(text())![1];
 
-const searchFor = (term: string) => { fireEvent.change(screen.getByTestId("find-q"), { target: { value: term } }); fireEvent.click(screen.getByTestId("find-go")); };
+const searchFor = (term: string) => { fireEvent.click(screen.getByTestId("dtab-find")); fireEvent.change(screen.getByTestId("find-q"), { target: { value: term } }); fireEvent.click(screen.getByTestId("find-go")); };
 const sent = (re: RegExp, method = "POST") => bodies.filter((b) => b.method === method && re.test(b.url));
 // n more cites in alice's queue for the document (claim cites with distinct quotes), oldest first; `at` puts a source cite at that index
 const plant = (n: number, extra?: { at: number; source: string }) => {

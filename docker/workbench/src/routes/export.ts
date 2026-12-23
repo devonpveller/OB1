@@ -11,7 +11,7 @@
 // `path` is the full vault-relative path, validated by the shared no-`../` validator.
 import { Hono } from "hono";
 import { config } from "../config.ts";
-import { ownedPathParam } from "../documents/ownership.ts";
+import { mayReadImage, ownedPathParam } from "../documents/ownership.ts";
 import { identityOf } from "../middleware/identity.ts";
 import { pool } from "../db/pool.ts";
 import { poolDb } from "../contracts/db.ts";
@@ -37,6 +37,8 @@ const exportApp = createExporter({
   resolver: createResolver(resolverConfigFromEnv()),
   cslDir: Deno.env.get("EXPORT_CSL_DIR") || new URL("../../csl", import.meta.url).pathname,
   vaultDir: config.vault.gitDir,
+  // rw-export-no-fetch: a note's images are read by the same rules as the rest of the vault
+  mayReadImage: async (c, rel) => await mayReadImage(db, rel, await identityOf(c)),
   // research-workbench P2b: a user document (documents/) is exported from its file, its grammar
   // rewritten to the export's citations, at the pins it holds
   readNote: async (rel) => {

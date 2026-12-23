@@ -207,8 +207,12 @@ describe("acceptance 2: To place - Place at cursor", () => {
   });
 });
 
+// rwr-doc-tools-panel: the search lives under its own tool now (Find sources), moved out from the bottom of References
+async function toFind() { fireEvent.click(screen.getByTestId("dtab-find")); await waitFor(() => expect(screen.getByTestId("find-q")).toBeTruthy()); }
+
 describe("acceptance 3: Find sources never lists a source the document already cites", () => {
   const find = async (q: string) => {
+    await toFind();
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: q } });
     fireEvent.click(screen.getByTestId("find-go"));
     await waitFor(() => expect(screen.getByTestId("find-results")).toBeTruthy());
@@ -235,10 +239,11 @@ describe("acceptance 3: Find sources never lists a source the document already c
     await openRefs();
     await find("unrated");
     fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
-    await waitFor(() => expect(queued().length).toBe(3));
-    const post = sent(/\/workbench\/contract\/documents\/pending-refs$/)[0];
+    const post = await waitFor(() => { const x = sent(/\/workbench\/contract\/documents\/pending-refs$/)[0]; expect(x).toBeTruthy(); return x; });
     expect(post.body).toEqual({ path: CPU, source_id: S_BARE, added_from: "find" });
     await waitFor(() => expect(screen.getByTestId(`find-row-${S_BARE}`).textContent).toMatch(/waiting/i));
+    fireEvent.click(screen.getByTestId("dtab-references")); // the queue is in References, not under the search (rwr-doc-tools-panel)
+    await waitFor(() => expect(queued().length).toBe(3));
     // it is NOT cited yet: no reference record exists for it until it is placed
     await waitFor(() => expect(cited().length).toBe(4));
   });
@@ -248,10 +253,12 @@ describe("acceptance 3: Find sources never lists a source the document already c
     fake.handle("alice", "POST", "/workbench/contract/documents/pending-refs", { path: CPU, source_id: S_BARE, added_from: "chat" });
     fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
     await waitFor(() => expect(screen.getByTestId(`find-row-${S_BARE}`).textContent).toMatch(/waiting/i));
+    fireEvent.click(screen.getByTestId("dtab-references"));
     await waitFor(() => expect(queued().length).toBe(3));
   });
   it("one letter is not a search: it asks for more and sends nothing", async () => {
     await openRefs();
+    await toFind();
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: "a" } });
     fireEvent.click(screen.getByTestId("find-go"));
     await waitFor(() => expect(screen.getByTestId("find-hint").textContent).toMatch(/two letters/i));
@@ -259,7 +266,9 @@ describe("acceptance 3: Find sources never lists a source the document already c
   });
   it("no match says so", async () => {
     await openRefs();
+    await toFind();
     await waitFor(() => expect(screen.getByTestId("find-q")).toBeTruthy());
+    await toFind();
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: "zzzzzz" } });
     fireEvent.click(screen.getByTestId("find-go"));
     await waitFor(() => expect(screen.getByTestId("find-none")).toBeTruthy());
@@ -381,6 +390,7 @@ describe("acceptance 4: a title opens the source at its section (the side drawer
   });
   it("a Find sources title opens its source", async () => {
     await openRefs();
+    await toFind();
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: "unrated" } });
     fireEvent.click(screen.getByTestId("find-go"));
     fireEvent.click(await screen.findByTestId(`find-title-${S_BARE}`));
@@ -439,6 +449,7 @@ describe("two identities, and a change of person without a reload", () => {
   });
   it("alice never sees bob's held source: not in Find sources, not by its id", async () => {
     await openRefs();
+    await toFind();
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: "secret held" } });
     fireEvent.click(screen.getByTestId("find-go"));
     await waitFor(() => expect(screen.getByTestId("find-none")).toBeTruthy());
@@ -459,7 +470,6 @@ describe("two identities, and a change of person without a reload", () => {
     const ui = (subject: string) => <ToastProvider><DocumentScreen {...route()} subject={subject} /></ToastProvider>;
     const r = render(ui("u-alice"));
     await waitFor(() => expect(screen.getByTestId("cited-list")).toBeTruthy());
-    fireEvent.change(screen.getByTestId("find-q"), { target: { value: "ALPHA-DRAFT" } });
     fireEvent.click(screen.getByTestId(`cited-remove-${REF_COOL}`));
     await waitFor(() => expect(screen.getByTestId(`confirm-${REF_COOL}`)).toBeTruthy());
     who = "bob";
@@ -470,6 +480,23 @@ describe("two identities, and a change of person without a reload", () => {
     expect(document.body.innerHTML).not.toMatch(/ALPHA/);
     expect(bodies.slice(n).some((b) => /ALPHA-DRAFT/.test(JSON.stringify(b.body ?? "") + b.url))).toBe(false);
     expect(bodies.slice(n).filter((b) => b.method === "DELETE")).toEqual([]);
+  });
+  it("when the person changes without a reload, the search draft in Find sources is gone too (the draft is its own tool now)", async () => {
+    window.history.pushState({}, "", href(CPU));
+    const route = () => ({ route: parseRoute(window.location.pathname), params: { ref: uid(CPU) }, whoAnswered: true });
+    const ui = (subject: string) => <ToastProvider><DocumentScreen {...route()} subject={subject} /></ToastProvider>;
+    const r = render(ui("u-alice"));
+    await waitFor(() => expect(screen.getByTestId("cited-list")).toBeTruthy());
+    await toFind();
+    fireEvent.change(screen.getByTestId("find-q"), { target: { value: "ALPHA-DRAFT" } });
+    expect((screen.getByTestId("find-q") as HTMLInputElement).value).toBe("ALPHA-DRAFT");
+    who = "bob";
+    const n = bodies.length;
+    act(() => resetState());
+    r.rerender(ui("u-bob"));
+    await waitFor(() => expect(screen.getByTestId("doc-gone")).toBeTruthy());
+    expect(document.body.innerHTML).not.toMatch(/ALPHA/);
+    expect(bodies.slice(n).some((b) => /ALPHA-DRAFT/.test(JSON.stringify(b.body ?? "") + b.url))).toBe(false);
   });
   it("after a SILENT change of person, Place at cursor sends nothing", async () => {
     await openRefs();
@@ -483,16 +510,24 @@ describe("two identities, and a change of person without a reload", () => {
     await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/could not confirm that you are still the person/i));
     expect(fake.state().pending.has(row.id)).toBe(true);
   });
-  it("after a SILENT change of person, Add to references, Remove and Move the pin each send nothing", async () => {
+  it("after a SILENT change of person, Add to references (Find sources) sends nothing", async () => {
     await openRefs();
+    await toFind();
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: "unrated" } });
     fireEvent.click(screen.getByTestId("find-go"));
     const add = await screen.findByTestId(`find-add-${S_BARE}`);
+    who = "bob";
+    const n = bodies.length;
+    fireEvent.click(add);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(bodies.slice(n).filter((b) => b.method !== "GET" && !/whoami/.test(b.url))).toEqual([]);
+  });
+  it("after a SILENT change of person, Remove and Move the pin (References) each send nothing", async () => {
+    await openRefs();
     fireEvent.click(screen.getByTestId(`repin-${REF_SOCKET}`));
     const move = await screen.findByTestId(`repin-move-${REF_SOCKET}`);
     who = "bob";
     const n = bodies.length;
-    fireEvent.click(add);
     fireEvent.click(move);
     await new Promise((r) => setTimeout(r, 200));
     fireEvent.click(screen.getByTestId(`cited-remove-${REF_COOL}`));
@@ -505,10 +540,15 @@ describe("two identities, and a change of person without a reload", () => {
 describe("house rules", () => {
   it("nothing is kept in the browser and no private title is in the page title", async () => {
     await openRefs();
+    await toFind();
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: "unrated" } });
     fireEvent.click(screen.getByTestId("find-go"));
     await screen.findByTestId("find-results");
-    fireEvent.click(screen.getByTestId(`repin-${REF_SOCKET}`));
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+    expect(document.title).not.toMatch(/ALPHA|Socket|Cooling/);
+    fireEvent.click(screen.getByTestId("dtab-references"));
+    fireEvent.click(await screen.findByTestId(`repin-${REF_SOCKET}`));
     await screen.findByTestId(`repin-view-${REF_SOCKET}`);
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
@@ -529,9 +569,11 @@ describe("house rules", () => {
     expect(css).toMatch(/\.refs-title[^{]*\{[^}]*overflow-wrap:\s*anywhere/);
     expect(css).toMatch(/\.refs-row[^{]*\{[^}]*min-width:\s*0/);
   });
-  it("only the References tab changed in the shared tab bar: the other tabs are still placeholders", async () => {
+  it("Refine is gone from the tool list (rwr-doc-tools-panel): no tab, no 'not built yet' panel", async () => {
     await openDoc();
-    fireEvent.click(screen.getByTestId("dtab-refine"));
-    await waitFor(() => expect(screen.getByTestId("dpanel-refine").textContent).toMatch(/Refine is not built yet/));
+    await waitFor(() => expect(screen.getByTestId("dtab-references")).toBeTruthy());
+    expect(screen.queryByTestId("dtab-refine")).toBeNull();
+    expect(screen.queryByTestId("dpanel-refine")).toBeNull();
+    expect(screen.getByTestId("in-this-doc").textContent).not.toMatch(/not built yet/);
   });
 });

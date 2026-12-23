@@ -477,7 +477,7 @@ describe("guards the attempt-1 mutants slipped through", () => {
 describe("proposed changes", () => {
   // rwr-history-changes replaced the pin "no request, no section" knowingly: the list is read and shown now (test/history-changes.test.tsx
   // holds the acceptance cases). What stays pinned here: with none planted the tab says so, and it reads only the existing list route.
-  it("the tab reads the open changes through the existing list route only, and with none it says so (no number on the tab)", async () => {
+  it("the tab reads the open changes through the existing list route only, and with none it says so (the tab reads '0 changes')", async () => {
     plantThree();
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
@@ -485,7 +485,7 @@ describe("proposed changes", () => {
     const asked = bodies.filter((b) => /documents\/changes|document_changes/.test(b.url));
     expect(asked.length).toBeGreaterThan(0);
     expect(asked.every((b) => b.method === "GET" && b.url.startsWith("/workbench/documents/changes?"))).toBe(true);
-    expect(screen.queryByTestId("dbadge-history")).toBeNull();
+    expect(screen.getByTestId("dbadge-history").textContent).toBe("0"); // rwr-doc-tools-panel: zero is a number on the list ("0 changes", as the canvas)
   });
 });
 

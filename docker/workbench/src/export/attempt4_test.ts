@@ -11,6 +11,7 @@
 //   A4-N4           a relative link or an anchor is rendered as its text in every format (200); a
 //                   typed `<mailto:...>` holding the configured mailto is refused 503 credential
 //   A4-N7           C0/C1 control characters: 422 `glyphs` before Typst, the code points named
+import { vaultImages } from "./images.ts";
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { createExporter, type ExporterDeps } from "./exporter.ts";
 import { createResolver, type ResolverConfig } from "./resolver.ts";
@@ -239,10 +240,10 @@ Deno.test("A4-N3: an image path with a `..` or a hidden segment is never embedde
     await Deno.writeFile(`${dir}/vault/.hidden/x.png`, PNG_1PX); // a hidden directory inside it
     await Deno.writeFile(`${dir}/vault/img/ok.png`, PNG_1PX);
     const body = "![up](../x.png) ![hid](.hidden/x.png) ![ok](img/ok.png)";
-    const out = await render(input(doc(body), "docx", { resourcePath: `${dir}/vault` }));
+    const out = await render(input(doc(body), "docx", { images: vaultImages(`${dir}/vault`, "", () => Promise.resolve(true)) }));
     const xml = await docxXml(out.bytes);
     assertEquals([...xml.matchAll(/Target="media\/[^"]+"/g)].length, 1, "exactly one embedded image: img/ok.png");
-    await render(input(doc(body), "pdf", { resourcePath: `${dir}/vault` })); // and the PDF renders
+    await render(input(doc(body), "pdf", { images: vaultImages(`${dir}/vault`, "", () => Promise.resolve(true)) })); // and the PDF renders
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

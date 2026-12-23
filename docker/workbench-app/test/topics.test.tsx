@@ -167,7 +167,7 @@ describe("adding an inter-topic gap that already exists shows the existing gap a
     // and Coverage lists it
     fireEvent.click(screen.getByTestId("dtab-coverage"));
     await waitFor(() => expect(screen.getByTestId("cov-mine").textContent).toContain(PAIR));
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1 open"));
   });
   it("a text already on the Coverage list is shown as that gap and nothing is sent (even worded with other case and marks)", async () => {
     plant();

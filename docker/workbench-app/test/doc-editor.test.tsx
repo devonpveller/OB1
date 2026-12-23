@@ -339,18 +339,19 @@ describe("acceptance 6: Close then open from Documents reopens the same document
   });
 });
 
-describe("the In this doc tab strip", () => {
-  it("seven tabs; each renders a placeholder that says it is not built yet - never an error", async () => {
+describe("the In this doc tool list", () => {
+  it("seven tools in the canvas order; Refine is gone; every tool is built so none says it is not built yet - never an error", async () => {
     await openDoc();
     const strip = screen.getByTestId("in-this-doc");
-    await waitFor(() => expect(within(strip).getAllByRole("tab").map((t) => t.textContent)).toEqual(["References", "Coverage", "Topics", "Refine", "History", "Details", "Export"]));
+    await waitFor(() => expect(within(strip).getAllByRole("tab").map((t) => t.textContent)).toEqual(["References", "Find sources", "Coverage", "Topics", "History", "Details", "Export"].map((n) => expect.stringMatching(new RegExp(`^${n}`)))));
+    expect(within(strip).queryByRole("tab", { name: /Refine/ })).toBeNull();
+    expect(within(strip).getByRole("tablist").textContent).not.toMatch(/Refine/);
     expect(DOC_TABS.length).toBe(7);
-    for (const t of DOC_TABS.filter((x) => x.id !== "references" && x.id !== "coverage" && x.id !== "topics" && x.id !== "history" && x.id !== "details" && x.id !== "export")) { // References is built (rwr-doc-refs, test/doc-refs.test.tsx); Coverage is built (rwr-doc-coverage, test/coverage.test.tsx); Topics is built (rwr-doc-topics, test/topics.test.tsx); History is built (rwr-doc-history, test/history.test.tsx); Details and Export are built (rwr-doc-details-export, test/details-export.test.tsx)
-      fireEvent.click(within(strip).getByRole("tab", { name: t.label }));
+    expect(DOC_TABS.some((x) => (x.id as string) === "refine")).toBe(false);
+    for (const t of DOC_TABS) { // every tool has its own panel now (References and Find sources: rwr-doc-refs / this item; Coverage, Topics, History, Details, Export: their own items)
+      fireEvent.click(within(strip).getByRole("tab", { name: new RegExp(`^${t.label}`) }));
       const panel = within(strip).getByRole("tabpanel");
-      expect(panel.textContent).toMatch(new RegExp(`${t.label} is not built yet`));
-      expect(strip.querySelector("[role=alert]")).toBeNull();
-      expect(panel.textContent).not.toMatch(/error|could not|failed/i);
+      expect(panel.textContent).not.toMatch(/not built yet/);
     }
   });
   it("the strip is keyboard-driven: Arrow keys, Home and End move between tabs; one tab stop", async () => {

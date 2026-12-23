@@ -3,13 +3,16 @@
 // file, no process. What it guarantees is described in markdown.ts; render.ts runs it in the worker.
 import { EXPORT_LINK_RE, splitFrontmatter } from "../contracts/logic/citations.ts";
 import { renderSafeCsl } from "./csl.ts";
-import { checkSourceLimits, checkTreeLimits, cleanTree, DEFAULT_LIMITS, type Limits, parseMarkdown, serialiseMarkdown, type Wikilink } from "./markdown.ts";
+import { carryCarets, checkSourceLimits, checkTreeLimits, cleanTree, DEFAULT_LIMITS, type Limits, parseMarkdown, type PlannedImage, serialiseMarkdown, type Wikilink } from "./markdown.ts";
 import { defang } from "./schemes.ts";
 import type { FormatDef, RefItem } from "./render.ts";
 
 // A body link the numbering does not know (an id that is not a uuid, on a page that is not a
 // holder): never rendered as text, the export refuses it.
 export class UnnumberedCitation extends Error {}
+
+// The formats that DRAW an image and so need its bytes; markdown and plain text only name it.
+export const embedsImages = (f: FormatDef) => !/^(markdown|plain)([+-]|$)/.test(f.pandoc_to);
 
 export const citeKey = (citedRef: string) => `src-${citedRef.toLowerCase()}`;
 
@@ -37,6 +40,7 @@ export interface Prepared {
   cited: string[]; // keys cited in the body, first appearance
   nocite: string[]; // numbered keys the body does not cite (the added references), by number
   text: string[]; // what the document draws (the glyph check): the parsed text, the title, the references
+  images: PlannedImage[]; // the note's own images: the target as written, and the name pandoc is given
   dropped: { links: number; images: number; html: number; attributes: number };
 }
 
@@ -55,7 +59,7 @@ const nonce = () => [...crypto.getRandomValues(new Uint8Array(10))].map((b) => S
 // cited in the body are `nocite`d in number order, so citeproc's order (first citation, then nocite)
 // is the holder order. Throws TooComplex past a limit, UnnumberedCitation for a source link the
 // numbering does not know.
-export function prepareDocument(md: string, refs: RefItem[], format: FormatDef, limits: Limits = DEFAULT_LIMITS): Prepared {
+export function prepareDocument(md: string, refs: RefItem[], format: FormatDef, limits: Limits = DEFAULT_LIMITS, leaveOut: string[] = []): Prepared {
   const { fm, body } = splitFrontmatter(md);
   checkSourceLimits(body, limits);
   const byId = new Map(refs.map((r) => [r.key, r]));
@@ -72,8 +76,9 @@ export function prepareDocument(md: string, refs: RefItem[], format: FormatDef, 
     .replace(/\[\[([^\]]+)\]\]/g, (full, t) => tok({ original: full, text: String(t).split("/").pop() || String(t) }));
   const tree = parseMarkdown(src);
   checkTreeLimits(tree, limits);
-  const c = cleanTree(tree, src, links, new RegExp(`zwl${n}q(\\d+)z`, "g"), (i) => `zwc${n}q${i}z`);
-  let out = serialiseMarkdown(c.tree);
+  const c = cleanTree(tree, src, links, new RegExp(`zwl${n}q(\\d+)z`, "g"), (i) => `zwc${n}q${i}z`, { embeds: embedsImages(format), leaveOut });
+  const restore = carryCarets(c.tree); // (c.text, what is drawn, was taken before)
+  let out = restore(serialiseMarkdown(c.tree));
   for (const [marker, cite] of c.markers) out = out.replaceAll(marker, cite);
   const cited = c.cited;
   const nocite = refs.filter((r) => !cited.includes(r.key)).sort((a, b) => a.number - b.number).map((r) => r.key);
@@ -89,7 +94,7 @@ export function prepareDocument(md: string, refs: RefItem[], format: FormatDef, 
   };
   const references = [...refs].sort((a, b) => a.number - b.number).map((r) => ({ ...renderSafeCsl(r.csl), id: r.key }));
   return {
-    markdown: out, metadata, references, title, cited, nocite, dropped: c.dropped,
+    markdown: out, metadata, references, title, cited, nocite, dropped: c.dropped, images: c.images,
     text: [...c.text, shownTitle ?? "", "References", ...references.flatMap((r) => strings(r))],
   };
 }
