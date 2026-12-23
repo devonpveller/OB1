@@ -81,7 +81,7 @@ export type SaveOutcome =
   | { kind: "saved"; id: string }
   | { kind: "gone" }     // missing and not-yours are ONE answer
   | { kind: "full" }
-  | { kind: "failed" };
+  | { kind: "failed"; status?: number }; // status: what the server answered, when it did (a panel that adds, saves or flags tells a refusal from a lost answer by it)
 
 export async function saveItem(item: SavedRef, how: SavedKind): Promise<SaveOutcome> {
   const as = attentionSubject();
@@ -97,7 +97,7 @@ export async function saveItem(item: SavedRef, how: SavedKind): Promise<SaveOutc
       if (e.status === 404) return { kind: "gone" };
       if (e.status === 409) return { kind: "full" };
     }
-    return { kind: "failed" };
+    return { kind: "failed", ...(e instanceof ApiError ? { status: e.status } : {}) };
   }
 }
 

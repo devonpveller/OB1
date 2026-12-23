@@ -6,14 +6,11 @@
 //   GET  /workbench/rooms/:id                  the chat: its subject (title, private), citations_go_to, scope, chat state, entries
 //   POST /workbench/rooms/:id/chat {text}      ask; the question and the answer are written together (201 {entries})
 // The answer actions (each one calls one existing route, named beside it):
-//   Add to references        POST contract/documents/pending-refs {path, source_id, added_from}   (library-data addToPlace)
 //   Use this: steer          GET contract/research/runs/:id (next steering point), POST contract/sessions/:id/steer {step_id, text}
 //   Save as a revision       POST ideas/:id/edit {summary}                                          (ideas-data revise)
-//   Add both sources         POST contract/documents/pending-refs, once per cited source
 // A refusal is ONE thing here: a 404 (missing, someone else's, or refused for this identity: the server answers them the same) and a
 // 403 are both "refused", never an empty chat; the wording is the app's own, never the server's text.
 import { api, ApiError } from "../../lib/api";
-import { addToPlace, type AddOutcome } from "../library/library-data";
 import { readRun, steerRun } from "../research/runs-data";
 import { revise } from "../ideas/ideas-data";
 import { readState } from "../documents/docs-data";
@@ -21,7 +18,7 @@ import { readState } from "../documents/docs-data";
 export type Kind = "idea" | "session" | "document" | "library" | "choice" | "source";
 export const KINDS: Kind[] = ["idea", "session", "document", "library", "choice", "source"];
 export const KIND_WORD: Record<Kind, string> = {
-  idea: "Idea", session: "Research run", document: "Document", library: "Library", choice: "Choice", source: "Source",
+  idea: "Idea", session: "Research run", document: "Document", library: "Whole library", choice: "Choice", source: "Source",
 };
 export const MAX_QUESTION = 4000; // rooms/repo.ts MAX_QUESTION
 export const LIST_CAP = 100;      // rooms/repo.ts listRooms' own cap
@@ -35,7 +32,7 @@ export type RoomRow = { id: string; kind: Kind; subjectId: string; goesTo: { kin
 export type Subject = {
   kind: Kind; id: string | null; title: string; private: boolean; gone: boolean; path: string | null; status: string | null; shared: boolean | null;
 };
-export type Cite = { n: number; sourceId: string; kind: string; held: boolean; private: boolean };
+export type Cite = { n: number; sourceId: string; kind: string; held: boolean; private: boolean; chunk: number };
 export type Entry = { id: string; seq: number; kind: "user" | "assistant" | "dossier"; body: string; cites: Cite[]; local: string | null; at: string };
 export type Room = {
   id: string; kind: Kind; scopeOn: boolean; scopeCount: number; goesTo: { kind: string; id: string | null };
@@ -72,6 +69,7 @@ export function parseCites(ctx: unknown): Cite[] {
   if (!Array.isArray(ctx)) return [];
   return ctx.map((c: any, i: number) => ({
     n: i + 1, sourceId: str(c?.source_id), kind: str(c?.kind) || "source", held: c?.held === true, private: c?.private === true || c?.held === true,
+    chunk: Number.isInteger(c?.chunk) && c.chunk >= 0 ? c.chunk : 0,
   }));
 }
 
@@ -151,58 +149,75 @@ export async function readSourceTitle(id: string): Promise<string | null> {
 export function canSee(room: Room): string {
   const s = room.scopeOn ? `only the ${room.scopeCount} source${room.scopeCount === 1 ? "" : "s"} you listed` : "the whole shared library";
   switch (room.kind) {
-    case "document": return "this document's text and the references it holds, nothing else";
+    case "document": return "the document text and the references it holds";
     case "library": return room.scopeOn
       ? `${s}, and nothing private`
       : "the shared library, plus your own private sources and thoughts (only you)";
-    case "choice": return "the run, the choice it raised and its options, nothing else";
+    case "choice": return "the run, the choice that is waiting, and what each option would change";
     case "source": return "this one source, nothing else";
-    case "idea": return s;
+    // the server also reads the idea's own held sources (rooms/context.ts: the refinery's held sources join the library), unless the person listed sources
+    case "idea": return room.scopeOn ? s : "the whole shared library, plus this idea's own held sources (only you)";
     default: return s;
   }
 }
-export function goesToText(room: Room): string {
-  switch (room.goesTo.kind) {
-    case "idea": return "this idea";
-    case "session": return "this research run";
-    case "run": return "this research run (an answer used as a steer lands here)";
-    case "document": return "this document";
-    case "source": return "this source";
-    default: return "nowhere until you pick a document (Add to references asks which)";
+// The ONE fact about "the document this chat goes to", read by the header and by the "Used in this chat" panel (used-say.ts), so the two cannot
+// disagree about it: where a chat is bound to a document, an idea has one, or neither (a library, run, choice or source chat has none of its own).
+export type IdeaDocState = "loading" | "failed" | "gone" | { path: string; title: string } | null;
+export type DocFact =
+  | { kind: "none" }                                              // nothing of its own: where a reference goes is asked, Coverage goes to a locked document
+  | { kind: "loading" }                                           // an idea's document is being looked up
+  | { kind: "unreadable" }                                        // the idea's document could not be read
+  | { kind: "gone"; whose: "document" | "idea" | "idea-document" } // the chat's document, the idea itself, or the idea's document is no longer there
+  | { kind: "present"; path: string; title: string };
+export function docFact(room: Room, ideaDoc: IdeaDocState, vanished: boolean): DocFact {
+  if (room.kind === "document") {
+    if (room.subject.gone || !room.subject.path || vanished) return { kind: "gone", whose: "document" };
+    return { kind: "present", path: room.subject.path, title: room.subject.title };
+  }
+  if (room.kind === "idea") {
+    if (ideaDoc === "gone") return { kind: "gone", whose: "idea" };
+    if (ideaDoc === "loading") return { kind: "loading" };
+    if (ideaDoc === "failed") return { kind: "unreadable" };
+    if (vanished) return { kind: "gone", whose: "idea-document" };
+    return ideaDoc ? { kind: "present", path: ideaDoc.path, title: ideaDoc.title } : { kind: "none" };
+  }
+  return { kind: "none" };
+}
+export type GoesCtx = { lockedTitle?: string | null; doc: DocFact };
+// The canvas's words (Chat.dc.html) where they are true in this build. Where they are not, the true ones stay (findings, "Header wording").
+export function goesToText(room: Room, ctx: GoesCtx): string {
+  const asks = "asks which document when you add a reference";
+  const d = ctx.doc;
+  switch (room.kind) {
+    case "document": return d.kind === "gone" ? "nowhere: this chat's document is no longer available" : room.subject.title ? room.subject.title + " (this document)" : "this document";
+    case "library": return ctx.lockedTitle ? `asks which document; your locked one (${ctx.lockedTitle}) is chosen for you` : "asks which document";
+    case "idea":
+      switch (d.kind) {
+        case "present": return `${d.title} (the idea's document)`;
+        case "loading": return "looking up the idea's document";
+        case "unreadable": return `${asks} (the idea's document could not be read)`;
+        case "gone": return d.whose === "idea" ? "nowhere: this idea is no longer available" : "nowhere: the idea's document is no longer available";
+        default: return asks;
+      }
+    case "choice": return "this research run (an answer used as a steer lands here); Add to references asks which document";
+    default: return asks; // a research run, a source
   }
 }
 // the screen the chat's subject lives on; null = nowhere to go back to
 export function backTo(room: Room): { to: string; label: string } | null {
   const id = room.subject.id;
   switch (room.kind) {
-    case "idea": return { to: "/ideas", label: "Back to Ideas" };
+    case "idea": return { to: id ? "/ideas?idea=" + enc(id) : "/ideas", label: "Back to the idea" };
     case "session": case "choice": return id ? { to: "/research?run=" + enc(id), label: "Back to the run" } : null;
     case "document": return id ? { to: "/documents/d/" + enc(id), label: "Back to the document" } : null;
-    case "source": return id ? { to: "/library?source=" + enc(id) + "&from=chat", label: "Back to the source" } : null;
-    default: return { to: "/library", label: "Back to the Library" };
+    case "source": return id ? { to: "/library?source=" + enc(id) + "&from=chat", label: "Open the source" } : null;
+    default: return { to: "/library", label: "Open in the library" };
   }
 }
 
 // ── answer actions ──
-// The cited sources an answer may put into a document: shared sources only (a document, a thought, a private or held source is not
-// citable here: the server would refuse it, and a private title must not travel into a document).
-export const addable = (cites: Cite[]): Cite[] => {
-  const seen = new Set<string>();
-  return cites.filter((c) => (c.kind === "source" || c.kind === "reference") && !c.private && c.sourceId && !seen.has(c.sourceId) && !!seen.add(c.sourceId));
-};
-export type AddResult = { added: number; already: number; failed: number; stopped: AddOutcome | null };
-export async function addSources(path: string, ids: string[]): Promise<AddResult> {
-  const out: AddResult = { added: 0, already: 0, failed: 0, stopped: null };
-  for (const id of ids) {
-    const o = await addToPlace(path, { kind: "source", id }, "chat");
-    if (o === "added") out.added++;
-    else if (o === "already") out.already++;
-    else if (o === "no-document") { out.stopped = o; break; }
-    else out.failed++;
-  }
-  return out;
-}
-
+// What is added to references, to Coverage, saved or flagged is no longer an answer action: the "Used in this chat" panel (UsedPanel.tsx,
+// used-data.ts) does it for the ticked rows. What stays here is what only an answer can do: steer a run, save an answer as a revision.
 export type SteerRead = { ok: true; stepId: string } | { ok: false; why: "gone" | "no-point" | "cannot" | "failed" };
 export async function steerPoint(runId: string): Promise<SteerRead> {
   try {

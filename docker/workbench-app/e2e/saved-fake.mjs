@@ -160,6 +160,11 @@ export function createSavedFake({ now = () => Date.now() } = {}) {
   return {
     handle, reset,
     rows: () => rows,
+    // rwr-chat-used-panel: a shared source or claim another fake planted (the Chat lab's own universe), so a save of it is not "no such item"
+    plant: (kind, id, o = {}) => {
+      if (kind === "source") sources.set(id.toLowerCase(), { title: o.title ?? "planted source", url: null, lifecycle: "active", reason: null, tags: [] });
+      if (kind === "claim") claims.set(id.toLowerCase(), { text: o.title ?? "planted claim", status: "active", thread: null, private_to: null });
+    },
     // plants a later change under a saved item: the source is hidden / erased after it was saved
     hide: (id, reason = "wrong source") => { const s = sources.get(id); if (s) { s.lifecycle = "suppressed"; s.reason = reason; } },
     erase: (id, reason = "debunked") => { sources.delete(id); tombs.set(id, reason); },

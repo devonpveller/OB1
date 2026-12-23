@@ -34,6 +34,16 @@
   --lock-btn: #9a5f05;
   --plum: #7d3a72;
   --report-blue: #2a5fa0;
+  --kind-run-bg: #e6edf3; /* the Chat kind chips (canvas v116 Chat.dc.html k-run / k-choice / k-src; k-all, k-doc and k-idea reuse the accent, amber and sunken tokens) */
+  --kind-run-fg: #2f4d66;
+  --kind-choice-bg: #f3e3f0;
+  --kind-choice-fg: #6d2a63;
+  --kind-src-bg: #e9f0e3;
+  --kind-src-fg: #3d5a24;
+  --note-bg: #f3f8f7; /* Chat panel: the confirmation note, the document question and the footer rule (canvas v116 Chat.dc.html) */
+  --note-line: #a9d3cf;
+  --ask-bg: #fffaf1;
+  --line-soft: #ece9e1;
   --scrim: rgba(0, 0, 0, 0.45);
   --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -71,6 +81,16 @@
     --lock-btn: #7a4a00;
     --plum: #c98bbd;
     --report-blue: #7fa8e0;
+    --kind-run-bg: #1b2a36;
+    --kind-run-fg: #a9c6de;
+    --kind-choice-bg: #2f1b2b;
+    --kind-choice-fg: #e2b4d9;
+    --kind-src-bg: #1f2b17;
+    --kind-src-fg: #b7d39a;
+    --note-bg: #14282a;
+    --note-line: #2f5a58;
+    --ask-bg: #2a2010;
+    --line-soft: #252d31;
     --scrim: rgba(0, 0, 0, 0.6);
     color-scheme: dark;
   }
@@ -106,6 +126,16 @@
   --lock-btn: #7a4a00;
   --plum: #c98bbd;
   --report-blue: #7fa8e0;
+    --kind-run-bg: #1b2a36;
+  --kind-run-fg: #a9c6de;
+  --kind-choice-bg: #2f1b2b;
+  --kind-choice-fg: #e2b4d9;
+  --kind-src-bg: #1f2b17;
+  --kind-src-fg: #b7d39a;
+  --note-bg: #14282a;
+  --note-line: #2f5a58;
+  --ask-bg: #2a2010;
+  --line-soft: #252d31;
   --scrim: rgba(0, 0, 0, 0.6);
   color-scheme: dark;
 }

@@ -18,4 +18,5 @@ export function createSavedFake(opts?: { now?: () => number }): {
   hide(id: string, reason?: string): void;
   erase(id: string, reason?: string): void;
   retractClaim(id: string): void;
+  plant(kind: "source" | "claim", id: string, o?: { title?: string }): void;
 };

@@ -81,6 +81,7 @@ export function createFlagsFake({ ownsDocument, admins = [], now = () => Date.no
   let seq = 0;
   let adminSubs = new Set(admins);
   const planted = new Set(); // extra existing source ids
+  const extra = { source: new Set(), claim: new Set(), reference: new Set() }; // rwr-chat-used-panel: items another fake planted (the Chat lab's own universe)
   const itemsSnapshot = () => JSON.stringify(ITEMS);
   const flagId = () => `f1a90000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
   const shape = (r, withOwner) => ({
@@ -92,6 +93,7 @@ export function createFlagsFake({ ownsDocument, admins = [], now = () => Date.no
   const invalid = (message) => ({ status: 400, body: { error: "invalid request", detail: { issues: [{ message }] } } });
   const unreg = (registry, value) => ({ status: 422, body: { error: `'${value}' is not a registered ${registry}`, detail: { registry, value } } });
   const exists = (kind, id, sub) => {
+    if (extra[kind]?.has(id)) return true;
     const t = ITEMS[kind]?.find((x) => x.id === id);
     if (!t) return false;
     return !(kind === "reference" && t.heldBy && t.heldBy !== sub);
@@ -176,6 +178,7 @@ export function createFlagsFake({ ownsDocument, admins = [], now = () => Date.no
     rows: () => rows,
     setAdmins(subs) { adminSubs = new Set(subs); },
     plantSource(id) { planted.add(id); },
+    plantItem(kind, id) { extra[kind]?.add(id); if (kind === "source") planted.add(id); },
     itemsSnapshot,
   };
 }
