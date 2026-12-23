@@ -382,41 +382,43 @@ describe("Account: reads that fail, or never answer", () => {
 });
 
 describe("Privacy defaults", () => {
+  // a cell is short lines, each its own list item (a screen reader reads a list): the lines of a cell joined by a newline; a plain cell is its text
+  const L = (el: Element | null): string => { const li = Array.from(el?.querySelectorAll("ul.lines > li") ?? []); return li.length ? li.map((x) => x.textContent).join("\n") : (el?.textContent ?? ""); };
   const goPrivacy = async () => { await open(); fireEvent.click(screen.getByRole("button", { name: "Privacy defaults" })); await screen.findByTestId("privacy"); };
   const signIn = async (v: string) => { await waitFor(() => expect(screen.getByTestId("privacy").getAttribute("data-signin")).toBe(v)); };
   // THE EXACT WORDS, copied here on purpose: a sentence changed in privacy-data.ts without this file (and the findings table) is a red test.
   const YOURS = "Items that are yours: your documents, what you bring in from your own accounts, and research from an idea that ran privately.";
   const WORDS = {
     on: {
-      "stance-card-private": YOURS + " Other signed-in people are not shown them. An admin can act as you after giving a reason, and each request made that way is logged.",
+      "stance-card-private": YOURS + "\nOther signed-in people are not shown them. An admin can act as you after giving a reason, and each request made that way is logged.",
       "embed-priv": "With sign-in on, searches over your own items are scoped to you.",
     },
     off: {
-      "stance-card-private": YOURS + " Workbench sign-in is off, so everyone who opens this workbench is treated as the same person and sees the same things.",
+      "stance-card-private": YOURS + "\nWorkbench sign-in is off, so everyone who opens this workbench is treated as the same person and sees the same things.",
       "embed-priv": "Sign-in is off, so searches are not scoped by person.",
     },
     header: {
-      "stance-card-private": YOURS + " Workbench sign-in is off and who you are comes from a header set in front of the workbench, so whether other people are shown them depends on that.",
+      "stance-card-private": YOURS + "\nWorkbench sign-in is off and who you are comes from a header set in front of the workbench, so whether other people are shown them depends on that.",
       "embed-priv": "Sign-in is off and who you are comes from a header, so whether searches are scoped to you depends on that.",
     },
     unknown: {
-      "stance-card-private": YOURS + " Whether other people are shown them depends on sign-in, and whether it is on could not be read here.",
+      "stance-card-private": YOURS + "\nWhether other people are shown them depends on sign-in, and whether it is on could not be read here.",
       "embed-priv": "Whether searches are scoped to you depends on sign-in, which could not be read here.",
     },
   } as const;
   const FIXED = {
     "stance-card-shared": "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research from an idea that ran privately is not part of it.",
-    "stance-card-cloud": "Items marked for the cloud can be read by cloud tools connected to this server, such as Claude Code or ChatGPT. Workbench items without that mark are not given to them. No screen in this workbench lets you set that mark yet. The workbench's own models are reached through one door on this server, the model gateway. It has no route to the internet.",
+    "stance-card-cloud": "Items marked for the cloud can be read by cloud tools connected to this server, such as Claude Code or ChatGPT.\nWorkbench items without that mark are not given to them.\nNo screen in this workbench lets you set that mark yet.\nThe workbench's own models are reached through one door on this server, the model gateway. It has no route to the internet.",
   } as const;
   const SEARCH = "Search (embeddings)";
   const ROWS: Record<string, [string, string]> = {
     Chat: ["A model on this server; the chat refuses any other address.", "The text of a chat, private or not, is sent to that model. Finding related items uses the search model below."],
-    Research: ["Models on this server for planning and writing. Web searches and page visits go out through this server's own search service and a VPN, unless whoever runs this server has changed that.", "Research you start with Start research, or from an idea, goes through a check first: its question is checked for names, email addresses, phone numbers, addresses and the like, and only a question that passes is used (its topic words can stay; Start research shows you the question first, and an idea's public links are fetched before the check). Anything else you send to research from here, such as selected text, the ticked gaps in Coverage or words you steer a run with, becomes the research question as it is. A model turns it into web searches; if that fails, its first words are searched as they are. If an idea's question cannot pass, the research runs privately, without the web. A report goes to the shared library, except for a private run of an idea and research on a document tied to an idea, which stay yours alone. Your question is private: five or more words in a row copied from it are held back from what is shared."],
+    Research: ["Models on this server for planning and writing. Web searches and page visits go out through this server's own search service and a VPN, unless whoever runs this server has changed that.", "Start research and ideas: The question is checked first for names, email addresses, phone numbers, addresses and the like. Only a question that passes is used. Its topic words can stay.\nEverything else you send: Anything else you send to research, such as selected text, ticked gaps or words you steer a run with, becomes the question as it is.\nThen: A model turns the question into web searches. If that fails, its first words are searched as they are.\nAn idea that cannot pass: An idea that cannot pass the check is researched privately, without the web. Public links in an idea are opened before the check.\nWho sees the report: Everyone who uses this workbench, except for a private run of an idea and research on a document tied to an idea. Those stay yours alone.\nFive or more words in a row copied from your question are held back from what is shared."],
     Podcasts: ["Scripts are written by a model on this server.", "Not covered on this page yet."],
     [SEARCH]: ["To find related items, text is turned into numbers by a model on this server.", ""],
     Insights: ["Computed by queries on this server: how often you worked on a topic and for how long, and counts of your documents, ideas, saved items, research runs and inlets.", "No code that calls a model reads any of it."],
   };
-  const WIRED = "The models this workbench uses are reached through the model gateway on this server, which has no route to the internet. This is how the stack is wired, not a setting you can change.";
+  const WIRED = "The models this workbench uses are reached through the model gateway on this server, which has no route to the internet.\nThis is how the stack is wired, not a setting you can change.";
   const YOUR_DATA = "Your data lists the kinds of thing an export holds and your past exports, and lets you make a copy. It does not list each item, and not all of your data is included yet.";
 
   it("the stance: the title, three cards (Private, Shared, Can reach a cloud provider) and the table with five rows", async () => {
@@ -431,50 +433,52 @@ describe("Privacy defaults", () => {
   it("EXACT WORDS with sign-in on: every sentence of the pane is exactly this (a changed, added or dropped word is red)", async () => {
     await goPrivacy();
     await signIn("on");
-    for (const [id, t] of Object.entries({ ...FIXED, "stance-card-private": WORDS.on["stance-card-private"] })) expect(screen.getByTestId(id).querySelector(".cell-t")!.textContent, id).toBe(t);
+    for (const [id, t] of Object.entries({ ...FIXED, "stance-card-private": WORDS.on["stance-card-private"] })) expect(L(screen.getByTestId(id).querySelector(".cell-t")), id).toBe(t);
     for (const [where, [uses, priv]] of Object.entries(ROWS)) {
       const cells = screen.getByTestId("stance-row-" + where).querySelectorAll("td");
-      expect(cells[0].textContent, where + " uses").toBe(uses);
-      expect(cells[1].textContent, where + " private").toBe(where === SEARCH ? WORDS.on["embed-priv"] : priv);
+      expect(L(cells[0]), where + " uses").toBe(uses);
+      expect(L(cells[1]), where + " private").toBe(where === SEARCH ? WORDS.on["embed-priv"] : priv);
     }
-    expect(screen.getByTestId("locked-local").querySelector(".meta")!.textContent).toBe(WIRED);
+    expect(L(screen.getByTestId("locked-local").querySelector(".meta"))).toBe(WIRED);
     expect(screen.getByTestId("locked-local").querySelector(".s-label")!.textContent).toBe("The models are behind the model gateway on this server");
     expect(screen.getByTestId("lock-chip").textContent!.trim()).toBe("Not a setting");
     expect(screen.getByTestId("lock-chip").querySelector("svg, img")).toBeNull(); // no lock icon: nothing here is locked, it is not a setting
     expect(screen.getByTestId("private-items").querySelector(".meta")!.textContent).toBe(YOUR_DATA);
     expect(screen.getByTestId("see-your-data").textContent).toBe("Open Your data");
     // the pane holds nothing else: its whole text is the title, the three cards' tags and texts, the table, and the two rows
-    expect(screen.getByTestId("privacy").querySelectorAll("p").length).toBe(2);
+    expect(screen.getByTestId("privacy").querySelectorAll("p").length).toBe(1); // only the Your data line is a paragraph; every other cell is a list of short lines
+    expect(screen.getByTestId("stance-row-Research").querySelectorAll("ul.lines > li").length).toBe(6);
+    expect(screen.getByTestId("stance-card-cloud").querySelectorAll("ul.lines > li").length).toBe(4);
   });
   it("sign-in OFF: the sentences that need sign-in change, as the Account pane does (no 'only you', no act-as, no 'scoped to you')", async () => {
     meImpl = () => json(meBody("default", { name: "Operator" }));
     await goPrivacy();
     await signIn("off");
-    expect(screen.getByTestId("stance-card-private").querySelector(".cell-t")!.textContent).toBe(WORDS.off["stance-card-private"]);
-    expect(screen.getByTestId("stance-row-Search (embeddings)").querySelectorAll("td")[1].textContent).toBe(WORDS.off["embed-priv"]);
+    expect(L(screen.getByTestId("stance-card-private").querySelector(".cell-t"))).toBe(WORDS.off["stance-card-private"]);
+    expect(L(screen.getByTestId("stance-row-Search (embeddings)").querySelectorAll("td")[1])).toBe(WORDS.off["embed-priv"]);
     expect(screen.getByTestId("privacy").textContent).not.toMatch(/act as you|not shown them|scoped to you/);
   });
   it("sign-in OFF with a header naming the person: its own sentences (the same-person claim would be false)", async () => {
     meImpl = () => json(meBody("header", { kind: "header" }));
     await goPrivacy();
     await signIn("header");
-    expect(screen.getByTestId("stance-card-private").querySelector(".cell-t")!.textContent).toBe(WORDS.header["stance-card-private"]);
-    expect(screen.getByTestId("stance-row-" + SEARCH).querySelectorAll("td")[1].textContent).toBe(WORDS.header["embed-priv"]);
+    expect(L(screen.getByTestId("stance-card-private").querySelector(".cell-t"))).toBe(WORDS.header["stance-card-private"]);
+    expect(L(screen.getByTestId("stance-row-" + SEARCH).querySelectorAll("td")[1])).toBe(WORDS.header["embed-priv"]);
     expect(screen.getByTestId("privacy").textContent).not.toMatch(/same person|sees the same/);
   });
   it("sign-in UNKNOWN (the read fails): the same sentences say it could not be read, and promise nothing", async () => {
     meImpl = () => json({ error: "boom" }, 500);
     await goPrivacy();
     await signIn("unknown");
-    expect(screen.getByTestId("stance-card-private").querySelector(".cell-t")!.textContent).toBe(WORDS.unknown["stance-card-private"]);
-    expect(screen.getByTestId("stance-row-Search (embeddings)").querySelectorAll("td")[1].textContent).toBe(WORDS.unknown["embed-priv"]);
+    expect(L(screen.getByTestId("stance-card-private").querySelector(".cell-t"))).toBe(WORDS.unknown["stance-card-private"]);
+    expect(L(screen.getByTestId("stance-row-Search (embeddings)").querySelectorAll("td")[1])).toBe(WORDS.unknown["embed-priv"]);
   });
   it("while the sign-in read is out the sentences that depend on it say they are checking (never a guess)", async () => {
     meImpl = () => new Promise<Response>(() => {});
     await goPrivacy();
     expect(screen.getByTestId("privacy").getAttribute("data-signin")).toBe("loading");
-    expect(screen.getByTestId("stance-card-private").querySelector(".cell-t")!.textContent).toBe("Checking whether sign-in is on...");
-    expect(screen.getByTestId("stance-card-shared").querySelector(".cell-t")!.textContent).toBe(FIXED["stance-card-shared"]);
+    expect(L(screen.getByTestId("stance-card-private").querySelector(".cell-t"))).toBe("Checking whether sign-in is on...");
+    expect(L(screen.getByTestId("stance-card-shared").querySelector(".cell-t"))).toBe(FIXED["stance-card-shared"]);
   });
   it("the Privacy pane's own sign-in read drops an earlier person's or an earlier read's late answer (the epoch and the turn)", async () => {
     let release: (r: Response) => void = () => {};
@@ -605,7 +609,7 @@ describe("EVERY STRING the item shows is an approved one (tooltips and spoken te
     // a string kept on the list after its sentence is gone would let it come back unseen: the list and the data must agree
     const fromData: string[] = [];
     const modes = ["on", "off", "header", "unknown"] as const;
-    for (const s of allSentences()) for (const m of modes) fromData.push(textOf(s, m));
+    for (const s of allSentences()) { for (const m of modes) fromData.push(...textOf(s, m).split(String.fromCharCode(10))); if (s.lead) fromData.push(s.lead); }
     for (const c of CARDS) fromData.push(c.title);
     for (const l of LEGEND) fromData.push(l.label, l.short, "[title] " + l.means);
     for (const t of fromData) expect(APPROVED, t).toContain(t.startsWith("[title]") ? t : t);

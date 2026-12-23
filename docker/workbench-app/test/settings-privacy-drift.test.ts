@@ -93,7 +93,7 @@ const modes: Mode[] = ["on", "off", "header", "unknown"];
 describe("the stance is only what a test of the behaviour backs", () => {
   it("every sentence has a proof (a sentence that claims nothing is the only exception)", () => {
     const all = allSentences();
-    expect(all.length).toBe(15);
+    expect(all.length).toBe(20);
     for (const s of all) if (!NO_PROOF_NEEDED.has(s.id)) expect(s.proof.length, s.id).toBeGreaterThan(0);
   });
   it.skipIf(!have)("every proof holds: the named test is declared, the named check holds its assertion, each configuration is as the sentence says", () => {

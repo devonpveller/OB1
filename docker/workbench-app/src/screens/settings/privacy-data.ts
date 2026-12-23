@@ -44,23 +44,24 @@ const NO_MODEL_CALL = "fe" + "tch\\(|embed|llama|chatCall|openai|completion";
 const RS = "root:OB1/integrations/research-service/";
 const ATTENTION = "workbench/src/contracts/attention_test.ts";
 
-export type Sentence = { id: string; text: string | Record<Mode, string>; proof: Proof[] };
-const S = (id: string, text: Sentence["text"], proof: Proof[]): Sentence => ({ id, text, proof });
+// `lead` is a short bold lead for a line of a list; a text with line breaks ("\n") is shown as separate lines (a list for a screen reader): no cell is a paragraph of more than about 40 words
+export type Sentence = { id: string; text: string | Record<Mode, string>; proof: Proof[]; lead?: string };
+const S = (id: string, text: Sentence["text"], proof: Proof[], lead?: string): Sentence => ({ id, text, proof, ...(lead ? { lead } : {}) });
 
 // "Items that are yours" is said four ways: what holds depends on sign-in.
 const YOURS = "Items that are yours: your documents, what you bring in from your own accounts, and research from an idea that ran privately.";
 export const CARDS: { id: "private" | "shared" | "cloud"; tag: "only_you" | "on_server" | "cloud"; title: string; s: Sentence }[] = [
   { id: "private", tag: "only_you", title: "Private", s: S("card-private", {
-    on: `${YOURS} Other signed-in people are not shown them. An admin can act as you after giving a reason, and each request made that way is logged.`,
-    off: `${YOURS} Workbench sign-in is off, so everyone who opens this workbench is treated as the same person and sees the same things.`,
-    header: `${YOURS} Workbench sign-in is off and who you are comes from a header set in front of the workbench, so whether other people are shown them depends on that.`,
-    unknown: `${YOURS} Whether other people are shown them depends on sign-in, and whether it is on could not be read here.`,
+    on: `${YOURS}\nOther signed-in people are not shown them. An admin can act as you after giving a reason, and each request made that way is logged.`,
+    off: `${YOURS}\nWorkbench sign-in is off, so everyone who opens this workbench is treated as the same person and sees the same things.`,
+    header: `${YOURS}\nWorkbench sign-in is off and who you are comes from a header set in front of the workbench, so whether other people are shown them depends on that.`,
+    unknown: `${YOURS}\nWhether other people are shown them depends on sign-in, and whether it is on could not be read here.`,
   }, [C1, C3, C5, ...OWNER_VIEW, SIGNIN_OFF_VIEW, REPORT_RULE]) },
   { id: "shared", tag: "on_server", title: "Shared", s: S("card-shared",
     "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research from an idea that ran privately is not part of it.",
     [C1, REPORT_RULE]) },
   { id: "cloud", tag: "cloud", title: "Can reach a cloud provider", s: S("card-cloud",
-    "Items marked for the cloud can be read by cloud tools connected to this server, such as Claude Code or ChatGPT. Workbench items without that mark are not given to them. No screen in this workbench lets you set that mark yet. The workbench's own models are reached through one door on this server, the model gateway. It has no route to the internet.",
+    "Items marked for the cloud can be read by cloud tools connected to this server, such as Claude Code or ChatGPT.\nWorkbench items without that mark are not given to them.\nNo screen in this workbench lets you set that mark yet.\nThe workbench's own models are reached through one door on this server, the model gateway. It has no route to the internet.",
     [
       { kind: "py", file: "root:openbrain-gateway/test_openbrain_gateway_contract_tools.py", name: "test_a_contract_call_carries_the_forced_cloud_filter" },
       { kind: "py", file: "root:openbrain-gateway/test_openbrain_gateway_contract_tools.py", name: "test_every_cloud_door_contract_tool_carries_metadata_filter" },
@@ -72,7 +73,7 @@ export const CARDS: { id: "private" | "shared" | "cloud"; tag: "only_you" | "on_
     ]) },
 ];
 
-export const STANCE: { where: string; uses: Sentence; priv: Sentence }[] = [
+export const STANCE: { where: string; uses: Sentence; priv: Sentence | Sentence[] }[] = [
   { where: "Chat",
     uses: S("chat-uses", "A model on this server; the chat refuses any other address.", [CHAT_HOST, CHAT_ALIAS, ...GW_INTERNAL]),
     priv: S("chat-priv", "The text of a chat, private or not, is sent to that model. Finding related items uses the search model below.", [CHAT_HOST, CHAT_SENDS, CTX_EMBEDS]) },
@@ -84,22 +85,34 @@ export const STANCE: { where: string; uses: Sentence; priv: Sentence }[] = [
       { kind: "text", file: "root:search/searxng/settings.yml", has: "      - http://vpn:8888" }, // the search service's own engine queries leave through the VPN proxy
       ...GW_INTERNAL,
     ]),
-    priv: S("research-priv", "Research you start with Start research, or from an idea, goes through a check first: its question is checked for names, email addresses, phone numbers, addresses and the like, and only a question that passes is used (its topic words can stay; Start research shows you the question first, and an idea's public links are fetched before the check). Anything else you send to research from here, such as selected text, the ticked gaps in Coverage or words you steer a run with, becomes the research question as it is. A model turns it into web searches; if that fails, its first words are searched as they are. If an idea's question cannot pass, the research runs privately, without the web. A report goes to the shared library, except for a private run of an idea and research on a document tied to an idea, which stay yours alone. Your question is private: five or more words in a row copied from it are held back from what is shared.", [
-      { kind: "vitest", file: "app:test/doc-editor.test.tsx", name: "is off with nothing selected; with a selection it queues the document's own research route with the selected words" },
-      { kind: "deno", file: "workbench/src/contracts/research_start_test.ts", name: "preview creates no job, no row, and never calls the start door (asserted)" },
-      { kind: "deno", file: "workbench/src/contracts/research_start_test.ts", name: "a planted marker in the question, document, idea and passages never leaves the item's own fields" },
-      { kind: "deno", file: RS + "harness-query.test.ts", name: "the model decomposes the question: its own queries are searched" },
-      { kind: "deno", file: RS + "harness-query.test.ts", name: "the model cannot decompose the question: the first words of the selected text are searched on the web" },
-      { kind: "deno", file: RS + "boundary-topics.test.ts", name: "topicGate REFUSES: sentences, 4-grams of the note, names, emails, phones, addresses, handles, URL paths, numbers, deny tokens, invented words" },
-      { kind: "deno", file: RS + "boundary-topics.test.ts", name: "topicGate: the owner's own short topic phrases pass with the relaxation" },
-      { kind: "deno", file: RS + "boundary-topics.test.ts", name: "step 2: a model question that fails the gate falls back to the frame question about the topic (still gated)" },
-      { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, HOSTILE model, no link (rw-idea-topics-first): no topic passes -> the PRIVATE run, in one transaction; NO derived job; nothing of the idea in the ver" },
-      { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, HOSTILE proposer, a public link: the template decides; the derived insert carries NO marker in any column" },
-      { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, honest proposer: a public question is accepted; an edit during forming (settle=false) rolls the job back" },
-      REPORT_RULE,
-      { kind: "deno", file: RS + "prompt-private.test.ts", name: "promptSpans / withoutPromptSpans: 5+ consecutive prompt words, any case and punctuation" },
-      { kind: "deno", file: RS + "prompt-private.test.ts", name: "no shared-table write of the run carries a prompt span (the staging session names the run)" },
-    ]) },
+    priv: [
+      S("research-priv-checked", "The question is checked first for names, email addresses, phone numbers, addresses and the like. Only a question that passes is used. Its topic words can stay.", [
+        { kind: "deno", file: "workbench/src/contracts/research_start_test.ts", name: "preview creates no job, no row, and never calls the start door (asserted)" },
+        { kind: "deno", file: "workbench/src/contracts/research_start_test.ts", name: "a planted marker in the question, document, idea and passages never leaves the item's own fields" },
+        { kind: "deno", file: RS + "boundary-topics.test.ts", name: "topicGate REFUSES: sentences, 4-grams of the note, names, emails, phones, addresses, handles, URL paths, numbers, deny tokens, invented words" },
+        { kind: "deno", file: RS + "boundary-topics.test.ts", name: "topicGate: the owner's own short topic phrases pass with the relaxation" },
+        { kind: "deno", file: RS + "boundary-topics.test.ts", name: "step 2: a model question that fails the gate falls back to the frame question about the topic (still gated)" },
+      ], "Start research and ideas:"),
+      S("research-priv-asis", "Anything else you send to research, such as selected text, ticked gaps or words you steer a run with, becomes the question as it is.", [
+        { kind: "vitest", file: "app:test/doc-editor.test.tsx", name: "is off with nothing selected; with a selection it queues the document's own research route with the selected words" },
+      ], "Everything else you send:"),
+      S("research-priv-then", "A model turns the question into web searches. If that fails, its first words are searched as they are.", [
+        { kind: "deno", file: RS + "harness-query.test.ts", name: "the model decomposes the question: its own queries are searched" },
+        { kind: "deno", file: RS + "harness-query.test.ts", name: "the model cannot decompose the question: the first words of the selected text are searched on the web" },
+      ], "Then:"),
+      S("research-priv-idea", "An idea that cannot pass the check is researched privately, without the web. Public links in an idea are opened before the check.", [
+        { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, HOSTILE model, no link (rw-idea-topics-first): no topic passes -> the PRIVATE run, in one transaction; NO derived job; nothing of the idea in the ver" },
+        { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, HOSTILE proposer, a public link: the template decides; the derived insert carries NO marker in any column" },
+        { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, honest proposer: a public question is accepted; an edit during forming (settle=false) rolls the job back" },
+      ], "An idea that cannot pass:"),
+      S("research-priv-report", "Everyone who uses this workbench, except for a private run of an idea and research on a document tied to an idea. Those stay yours alone.", [
+        REPORT_RULE,
+      ], "Who sees the report:"),
+      S("research-priv-held", "Five or more words in a row copied from your question are held back from what is shared.", [
+        { kind: "deno", file: RS + "prompt-private.test.ts", name: "promptSpans / withoutPromptSpans: 5+ consecutive prompt words, any case and punctuation" },
+        { kind: "deno", file: RS + "prompt-private.test.ts", name: "no shared-table write of the run carries a prompt span (the staging session names the run)" },
+      ]),
+    ] },
   { where: "Podcasts",
     uses: S("podcasts-uses", "Scripts are written by a model on this server.", [
       { kind: "env", file: "docker-compose.scheduled.yml", service: "openbrain-podcast", key: "CHAT_API_BASE", equals: "http://llama-cpp:8080/v1" }, ...GW_INTERNAL,
@@ -131,7 +144,7 @@ export const STANCE: { where: string; uses: Sentence; priv: Sentence }[] = [
 // The row after the table. It is a statement about how the stack is wired, not a setting: nothing here can be switched, and it says so (no lock, no "always").
 export const WIRED = {
   label: "The models are behind the model gateway on this server",
-  s: S("wired-help", "The models this workbench uses are reached through the model gateway on this server, which has no route to the internet. This is how the stack is wired, not a setting you can change.", [...GW_INTERNAL, CHAT_ALIAS]),
+  s: S("wired-help", "The models this workbench uses are reached through the model gateway on this server, which has no route to the internet.\nThis is how the stack is wired, not a setting you can change.", [...GW_INTERNAL, CHAT_ALIAS]),
   chip: "Not a setting",
 };
 
@@ -147,7 +160,7 @@ export const LEAD = null; // no lead sentence: "Everything runs on this server" 
 
 /** every sentence of the pane, for the drift test and the exact-words test */
 export function allSentences(): Sentence[] {
-  return [...CARDS.map((c) => c.s), ...STANCE.flatMap((r) => [r.uses, r.priv]), WIRED.s, YOUR_DATA.s];
+  return [...CARDS.map((c) => c.s), ...STANCE.flatMap((r) => [r.uses, ...(Array.isArray(r.priv) ? r.priv : [r.priv])]), WIRED.s, YOUR_DATA.s];
 }
 export const textOf = (s: Sentence, m: Mode): string => (typeof s.text === "string" ? s.text : s.text[m]);
 
