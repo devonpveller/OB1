@@ -48,7 +48,8 @@ const go = async (path) => {
   await sleep(250);
 };
 // screenshots for the "matches the artboard" case: written only when the lab mounts a writable /shots (run-voices-e2e.ps1 -ShotsDir)
-const shot = async (name, at) => { if (!existsSync(SHOTS)) return; if (at) await ev(`document.querySelector(${JSON.stringify(at)})?.scrollIntoView({block:"center"})`); await sleep(300); const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(`${SHOTS}/${name}.png`, Buffer.from(r.result.data, "base64")); };
+// a shot of one thing is the window as it is after scrolling to it (with captureBeyondViewport the picture at 1440 px was the page top, not the thing)
+const shot = async (name, at) => { if (!existsSync(SHOTS)) return; if (at) await ev(`document.querySelector(${JSON.stringify(at)})?.scrollIntoView({block:"center"})`); await sleep(300); const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: !at }); writeFileSync(`${SHOTS}/${name}.png`, Buffer.from(r.result.data, "base64")); };
 const click = (sel) => ev(`document.querySelector(${JSON.stringify(sel)}).click()`);
 // a trusted click (a real mouse event): playing audio needs a user gesture
 async function realClick(sel) {
@@ -214,6 +215,7 @@ const LEFTOVER_B = [
   [/^Speaking style chosen row /, "the stored speaking style of the lab's presenter is not on the list, so no row is the chosen one (the chosen row's look is the same rule as the other menus'; unit-tested)"],
   [/^Segments menu note /, "no minutes under the counts: the operator answered that segments are topics, not minutes"],
   [/^menu button /, "Teams has no menu button (the add-a-presenter menu is not built, named in the anchor)"],
+  [/^Take out words$/, "the lab has moved the seat in this team by now (an earlier step of the lab), so its first member row is You, which has no Take out button; the canvas's first row is a presenter. The word on the button is checked in the unit tests and on the other rows"],
   [/^arrow button width$/, "32.25 against 32.06: the width of the arrow glyph in the lab's font (sub-pixel)"],
 ];
 let cellsBAll = 0, cellsBEqual = 0;
@@ -457,6 +459,14 @@ await tableCheck("presenters");
 await menusCheck("presenters");
 await cellsCheck("presenters");
 await cellsCheckB("presenters");
+// the own-prompt state, looked at as well as measured: the box is 104 px high and the profile rows stay on screen
+await ev(`document.querySelector('[data-testid=prompt-toggle]').click()`); await sleep(300);
+{
+  const own = JSON.parse(await ev(`JSON.stringify({h: document.querySelector('textarea[aria-label="System prompt, your own"]').getBoundingClientRect().height, rows: ['Role in a discussion','Personality','Backstory','Focus and field','Stance','Tone','Speaking style'].filter((l)=>[...document.querySelectorAll('[data-testid=editor] .f-label')].some((e)=>e.textContent.trim()===l)).length})`));
+  ok(own.h === 104 && own.rows === 7, `the own-prompt state: the box is 104 px high and the seven profile rows stay on screen ${JSON.stringify(own)}`);
+  await shot("voices-presenter-own-prompt-1440", "textarea[aria-label='System prompt, your own']");
+}
+await ev(`document.querySelector('[data-testid=prompt-toggle]').click()`); await sleep(300);
 await columns("presenter");
 for (const w of [800, 1000]) { await viewport(w, 900); await sleep(300); await overflow("presenter at " + w + " px"); await shot("voices-presenter-" + w); await viewport(1440, 900); await sleep(200); }
 // round 3: the canvas's rows, measured in Chrome on the canvas file (vpr2/canvas-voices.mjs) and asserted on the build
