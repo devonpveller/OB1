@@ -105,9 +105,9 @@ export function status(f: Form): Status {
   return { canSave: f.out === null && keys(sendable(f)).length > 0, saving: f.out !== null, unsaved, unknown: keys(f.unknown).filter((k) => k in f.edits) };
 }
 /** the sentence about what is still open, from the same state Save uses (empty = nothing to say) */
-export function note(f: Form, name: (k: string) => string = (k) => k): string {
+export function note(f: Form, name: (k: string) => string = (k) => k, verb = "Save"): string {
   const s = status(f);
-  if (s.unknown.length) return `No answer came in time, so ${s.unknown.map(name).join(", ")} may or may not have been saved. The lists are read again; anything that did not land stays here, and Save sends it again.`;
+  if (s.unknown.length) return `No answer came in time, so ${s.unknown.map(name).join(", ")} may or may not have been saved. The lists are read again; anything that did not land stays here, and ${verb} sends it again.`;
   if (s.unsaved.length && !s.saving) return `${s.unsaved.length === 1 ? "One change" : s.unsaved.length + " changes"} not saved yet (${s.unsaved.map(name).join(", ")}).`;
   return "";
 }

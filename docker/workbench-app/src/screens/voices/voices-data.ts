@@ -175,10 +175,17 @@ export const readTeams = () => list("teams", "teams", mapTeam);
 export const readFormats = () => list("formats", "formats", mapFormat);
 
 // ---- writes. Each answers one plain sentence; a refusal never speaks of anyone else.
-export type Result<T = undefined> = { ok: true; message: string; row?: T } | { ok: false; message: string; notAvailable?: boolean };
+export type Result<T = undefined> = { ok: true; message: string; row?: T } | { ok: false; message: string; notAvailable?: boolean; unknown?: true };
+// What every write of this screen says when its outcome is not known: no answer in time, a dropped connection, or a 5xx (the app's own forwarder answers
+// 502/503/504 when the workbench goes away during a request, and a 5xx of the workbench's own can come after the write). The screen reads the lists again.
+export const LATE_WORDS = "The server did not answer in time, and the change may still have been saved. The lists are being read again: look there before you try again.";
 
-function refusal(e: unknown, fallback: string): { ok: false; message: string; notAvailable?: boolean } {
-  if (e instanceof ApiError) {
+// ONE decision for every write (create, update, delete, links, seat, default): it is REFUSED only when the workbench itself answered 4xx (or the app's own
+// door refused the address, status 0: nothing was sent). A thrown error that is not an ApiError (a dropped connection) and any 5xx are UNKNOWN: the write may
+// have happened, so the screen takes the time-out path (stamp, read the lists, keep the edits).
+function refusal(e: unknown, fallback: string): { ok: false; message: string; notAvailable?: boolean; unknown?: true } {
+  if (!(e instanceof ApiError) || e.status >= 500) return { ok: false, message: LATE_WORDS, unknown: true };
+  {
     const msg = str((e.body as any)?.error);
     if (e.status === 404) return { ok: false, message: "That is not available any more.", notAvailable: true };
     if (e.status === 409) return { ok: false, message: msg ? cap(msg) : "That is not possible right now." };

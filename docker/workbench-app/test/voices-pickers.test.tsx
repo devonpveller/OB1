@@ -1900,6 +1900,236 @@ describe("round 6: one model, no conflict handling (an act of the person is an e
   });
 });
 
+describe("round 9 (review 1): a lost answer is not a refusal; a delete that finishes after the person has moved on moves nothing", () => {
+  type K = "presenters" | "teams" | "formats";
+  const line = () => screen.queryByTestId("form-error")?.textContent ?? "";
+  const note = () => screen.queryByTestId("draft-note")?.textContent ?? "";
+  const creates = (kind: K) => sent.filter((x) => x.method === "POST" && x.url.endsWith("/" + kind)).length;
+  // The first write matching `method` + `re` is made by the fake (`applied`) or not at all, and its answer is lost: a dropped connection, or 502 / 504 (the
+  // app's own forwarder answers these when the workbench goes away during a request).
+  const lossy = (method: string, re: RegExp, how: "drop" | 502 | 504, applied = true) => {
+    let first = true;
+    setFetcher(async (u, init) => {
+      const m = (init?.method ?? "GET").toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (m === "GET") { const a = fake.handle(m, u, body, who); if (holdGets && u !== "/workbench/workspace/whoami") await new Promise<void>((r) => heldGets.push(r)); return new Response(JSON.stringify(a.body), { status: a.status }); }
+      sent.push({ method: m, url: u, body }); requestLog();
+      if (m === method && re.test(u) && first) {
+        first = false;
+        if (applied) fake.handle(m, u, body, who);
+        if (how === "drop") throw new TypeError("Failed to fetch");
+        return new Response("bad gateway", { status: how });
+      }
+      const a = fake.handle(m, u, body, who);
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    });
+  };
+  const seedAll = (extra?: (A: string) => void) => seed((A) => {
+    const p = fake.seed.presenter(A, { name: "Alex", tone: "Calm", voice_id: fake.seed.voice(A, {}) });
+    ids.team = fake.seed.team(A, { name: "Crew", members: [p], user_seat: 0 });
+    ids.fmt = fake.seed.format(A, { name: "Fmt", team_id: ids.team });
+    extra?.(A);
+  });
+  const fill = async (kind: K) => {
+    if (kind !== "presenters") await tab(kind);
+    fireEvent.click(screen.getByTestId("new"));
+    type("Name", "Fresh");
+    if (kind === "presenters") segPick("Tone", "Sharp");
+    if (kind === "teams") fireEvent.click(screen.getByRole("button", { name: "Add Alex" }));
+    if (kind === "formats") choose("Team", "Crew");
+  };
+
+  for (const kind of ["presenters", "teams", "formats"] as K[]) for (const how of ["drop", 502] as const) {
+    it(`B1 ${kind}: the create landed and its answer was lost (${how}): it says it may have been saved, reads the list, and opens the row; a second create is never made`, async () => {
+      seedAll(); stub();
+      await open();
+      await fill(kind);
+      lossy("POST", new RegExp("/" + kind + "$"), how);
+      holdReads();
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+      expect(note()).toMatch(/may or may not have been saved/);
+      expect(note()).toMatch(/Create sends it again/); // the button of a new row is called Create
+      expect(note()).not.toMatch(/not saved yet/);
+      expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(false);
+      releaseReads();
+      await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Fresh"), { timeout: 3000 });
+      expect(creates(kind)).toBe(1);
+      expect([...fake.t[kind].values()].filter((r) => r.name === "Fresh").length).toBe(1);
+    });
+  }
+  for (const how of ["drop", 502, 504] as const) {
+    it(`B1 update: the save landed and its answer was lost (${how}): "may or may not", then the lists settle it (the line goes, nothing is left unsaved)`, async () => {
+      seedAll(); stub();
+      await open(); await pick("Alex");
+      segPick("Tone", "Sharp");
+      lossy("PATCH", /\/presenters\//, how);
+      holdReads();
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+      expect(line()).not.toMatch(/Could not save/);
+      expect(note()).toMatch(/may or may not have been saved/);
+      expect(note()).toMatch(/Save sends it again/);
+      releaseReads();
+      await waitFor(() => expect(screen.queryByTestId("form-error")).toBeNull(), { timeout: 3000 });
+      expect(note()).toBe("");
+      expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
+      expect([...fake.t.presenters.values()].find((p) => p.name === "Alex").tone).toBe("Sharp");
+    });
+  }
+  it("B1: a 4xx the workbench itself answers is still a refusal (a team name that is taken): said as refused, nothing 'may or may not'", async () => {
+    seedAll((A) => { fake.seed.team(A, { name: "Evening", members: [], user_seat: 0 }); }); stub();
+    await open(); await tab("teams"); await pick("Crew");
+    type("Name", "Evening");
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(line()).toMatch(/already taken/));
+    expect(note()).not.toMatch(/may or may not/);
+  });
+  it("B1: a delete whose answer was lost and which did not land: the line says so, and goes when the lists have been read again (the row is still there)", async () => {
+    seedAll(); stub();
+    await open(); await pick("Alex");
+    fireEvent.click(screen.getByTestId("delete"));
+    fireEvent.change(document.querySelector(".vfoot input") as HTMLInputElement, { target: { value: "delete" } });
+    lossy("DELETE", /\/presenters\//, 502, false);
+    holdReads();
+    fireEvent.click(screen.getByRole("button", { name: "Delete presenter" }));
+    await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+    releaseReads();
+    await waitFor(() => expect(screen.queryByTestId("form-error")).toBeNull(), { timeout: 3000 }); // "being read again" is no longer true
+    expect(fake.t.presenters.size).toBeGreaterThan(0);
+  });
+
+  const del = async (kindWord: string) => {
+    fireEvent.click(screen.getByTestId("delete"));
+    fireEvent.change(document.querySelector(".vfoot input") as HTMLInputElement, { target: { value: "delete" } });
+    fetchHold = true;
+    fireEvent.click(screen.getByRole("button", { name: "Delete " + kindWord }));
+    await flush();
+  };
+  const threePresenters = () => seed((A) => { for (const n of ["Ann", "Ben", "Cat"]) ids[n] = fake.seed.presenter(A, { name: n, voice_id: fake.seed.voice(A, {}) }); });
+  const rowNames = () => screen.queryAllByTestId("row").map((r) => r.querySelector(".row-name")!.textContent);
+  it("B2 presenter: the delete finishes after the person opened another presenter and typed: the screen does not move and the words stay; the list is read again", async () => {
+    threePresenters(); stub();
+    await open(3);
+    await pick("Cat"); await del("presenter");
+    await pick("Ben"); type("Backstory", "words I typed");
+    fetchHold = false; releaseHeld();
+    await waitFor(() => expect(rowNames()).toEqual(["Ann", "Ben"]));
+    expect(screen.getByTestId("editor-name").textContent).toBe("Ben");
+    expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toBe("words I typed");
+  });
+  it("B2 presenter: the delete finishes while a NEW team is typed on the Teams tab: the new team is still there", async () => {
+    threePresenters(); stub();
+    await open(3);
+    await pick("Cat"); await del("presenter");
+    await tab("teams"); fireEvent.click(screen.getByTestId("new")); type("Name", "My new team"); type("Description", "long words");
+    fetchHold = false; releaseHeld();
+    await waitFor(() => expect([...fake.t.presenters.values()].some((p) => p.name === "Cat")).toBe(false));
+    await flush();
+    expect(screen.getByTestId("editor-name").textContent).toBe("New team");
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("My new team");
+    expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("long words");
+  });
+  it("B2 team: the delete finishes after the person left: the deleted team is gone from the list and the screen did not move", async () => {
+    seed((A) => { const p = fake.seed.presenter(A, { name: "Ann", voice_id: fake.seed.voice(A, {}) }); fake.seed.team(A, { name: "T one", members: [p], user_seat: 0 }); ids.t2 = fake.seed.team(A, { name: "T two", members: [p], user_seat: 0 }); }); stub();
+    await open(); await tab("teams"); await pick("T two"); await del("team");
+    await pick("T one"); type("Description", "words in T one");
+    fetchHold = false; releaseHeld();
+    await waitFor(() => expect(rowNames()).toEqual(["T one"]));
+    expect(screen.getByTestId("editor-name").textContent).toBe("T one");
+    expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("words in T one");
+  });
+  it("B2 format: the delete finishes after the person left: the deleted format is gone from the list and the screen did not move", async () => {
+    seed((A) => { const p = fake.seed.presenter(A, { name: "Ann", voice_id: fake.seed.voice(A, {}) }); const t = fake.seed.team(A, { name: "Crew", members: [p], user_seat: 0 }); fake.seed.format(A, { name: "F one", team_id: t }); fake.seed.format(A, { name: "F two", team_id: t }); }); stub();
+    await open(); await tab("formats"); await pick("F two"); await del("format");
+    await pick("F one"); fireEvent.change(screen.getByLabelText("Briefing", { selector: "textarea" }), { target: { value: "words in F one" } });
+    fetchHold = false; releaseHeld();
+    await waitFor(() => expect(rowNames()).toEqual(["F one"]));
+    expect(screen.getByTestId("editor-name").textContent).toBe("F one");
+    expect((screen.getByLabelText("Briefing", { selector: "textarea" }) as HTMLTextAreaElement).value).toBe("words in F one");
+  });
+
+  it("sentence: only the voice was changed and the server refused it: no 'other changes are saved'", async () => {
+    seedAll(); hooks.before = (m, u) => { if (m === "PATCH" && /voices/.test(u)) fake.t.voices.get([...fake.t.presenters.values()].find((p) => p.name === "Alex").voice_id).owner_sub = "x"; };
+    stub();
+    await open(); await pick("Alex"); choose("Voice", "Emma"); fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(line()).toBe("The voice was not changed: That is not available any more."));
+  });
+  it("sentence: the presenter was saved, then the person was signed out before the voice: says what is true, not 'so nothing was saved'", async () => {
+    seedAll(); stub();
+    await open(); await pick("Alex"); segPick("Tone", "Sharp"); choose("Voice", "Emma");
+    let n = 0; hooks.whoamiAs = () => (++n >= 3 ? "out" : undefined); n = 1; // the first write is let through (one whoami read), the second finds nobody
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(line()).toBe("The other changes are saved, but the voice was not changed: you are signed out."));
+    expect(line()).not.toMatch(/nothing was saved/);
+  });
+  it("sentence: a person without presenters is not told that all of their presenters are in the team", async () => {
+    seed(); who = "nobody"; stub();
+    ui(); await waitFor(() => expect(screen.queryByTestId("voices-loading")).toBeNull());
+    await tab("teams"); fireEvent.click(screen.getByTestId("new"));
+    expect(document.querySelector(".vform")!.textContent).toMatch(/There are no presenters to add: you have none yet, or they could not be loaded\./);
+    expect(document.querySelector(".vform")!.textContent).not.toMatch(/All of your presenters are in this team/);
+  });
+  it("after a create the first row's editor is not shown: 'Opening...' until the lists have been read, then the new row", async () => {
+    seedAll(); stub();
+    await open();
+    fireEvent.click(screen.getByTestId("new")); type("Name", "Zed");
+    holdReads();
+    fireEvent.click(screen.getByTestId("save"));
+    await waitFor(() => expect(screen.queryByText("Opening...")).toBeTruthy());
+    expect(screen.queryByTestId("editor")).toBeNull(); // no editor of another row, in which typed words would be lost
+    releaseReads();
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Zed"));
+  });
+  for (const kind of ["presenters", "teams", "formats"] as K[]) {
+    it(`${kind}: Create pressed again after a lost answer, another row opened while the list is read: the answer does not move the screen, nothing is sent, the typed words stay`, async () => {
+      const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+      try {
+        seedAll((A) => { const p2 = fake.seed.presenter(A, { name: "Bea", voice_id: fake.seed.voice(A, {}) }); ids.team2 = fake.seed.team(A, { name: "Crew two", members: [p2], user_seat: 0 }); fake.seed.format(A, { name: "Fmt two", team_id: ids.team }); }); stub();
+        await open(2);
+        await fill(kind);
+        lossy("POST", new RegExp("/" + kind + "$"), 502, true);
+        holdReads();
+        fireEvent.click(screen.getByTestId("save"));
+        await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+        fireEvent.click(screen.getByTestId("save")); // Create again: the list is read first (held)
+        await waitFor(() => expect(heldGets.length).toBeGreaterThan(0));
+        const other = kind === "presenters" ? "Bea" : kind === "teams" ? "Crew two" : "Fmt two";
+        await pick(other);
+        const field = kind === "presenters" ? "Backstory" : kind === "teams" ? "Description" : "Briefing";
+        fireEvent.change(screen.getByLabelText(field, { selector: "textarea" }), { target: { value: "words in " + other } });
+        releaseReads(); await flush();
+        expect(screen.getByTestId("editor-name").textContent).toBe(other);
+        expect((screen.getByLabelText(field, { selector: "textarea" }) as HTMLTextAreaElement).value).toBe("words in " + other);
+        expect(creates(kind)).toBe(1);
+      } finally { Object.assign(GUARD_MS, was); }
+    });
+  }
+  it("the list read before a repeated Create has a time limit: the button says it is working, then the list 'could not be read' and nothing is sent", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seedAll(); stub();
+      await open();
+      await fill("presenters");
+      lossy("POST", /\/presenters$/, 502, false);
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(line()).toMatch(/may still have been saved/), { timeout: 3000 });
+      setFetcher(async (u, init) => {
+        const m = (init?.method ?? "GET").toUpperCase();
+        if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify(fake.handle("GET", u, undefined, who).body), { status: 200 });
+        if (m === "GET") return new Promise<Response>(() => {}); // the list never answers
+        sent.push({ method: m, url: u, body: undefined as never }); return new Response("{}", { status: 500 });
+      });
+      sent.length = 0;
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("save").textContent).toBe("Saving..."));
+      await waitFor(() => expect(line()).toMatch(/could not be read, so nothing was sent/), { timeout: 3000 });
+      expect(sent).toEqual([]);
+      expect(screen.getByTestId("save").textContent).toBe("Create");
+    } finally { Object.assign(GUARD_MS, was); }
+  });
+});
+
 describe("no private title or value reaches the title, storage or the console; no native select anywhere in the screen's sources", () => {
   it("a planted private name is not in document.title or any storage after opening and saving", async () => {
     const MARK = "PRIVATE-PLANT-77aa";

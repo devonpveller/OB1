@@ -19,7 +19,7 @@ import { ChoiceMenu } from "../../components/ChoiceMenu";
 import { Segmented } from "../../components/Segmented";
 import {
   clearLastEpisodeNotes, createFormat, createPresenter, createTeam, createVoice, DEFAULT_ROUTE, deleteFormat, deletePresenter, deleteTeam, deleteVoice, fetchSample, FORMAT_KINDS,
-  FORMAT_USES, FOCUS_CHOICES, KINDS_SHOWN, FOCUS_MAX, focusAdd, focusChips, focusKey, focusLeft, focusProblem, focusRemove, focusStore, usedFocuses, LANGUAGES, MAX_SEATS, modelChoices, readFormats, readPresenters, readTeams, readVoices, ROLES, SEGMENT_CHOICES, SEGMENTS_HINT,
+  FORMAT_USES, FOCUS_CHOICES, KINDS_SHOWN, FOCUS_MAX, focusAdd, focusChips, focusKey, focusLeft, focusProblem, focusRemove, focusStore, usedFocuses, LANGUAGES, MAX_SEATS, modelChoices, readFormats, readPresenters, readTeams, readVoices, LATE_WORDS, ROLES, SEGMENT_CHOICES, SEGMENTS_HINT,
   segmentsWord, SPEAKING_STYLES, SPEEDS, speedKey, speedWord, SPEED_MAX, SPEED_MIN, STANCES, TONES, updateFormat, updatePresenter, updateTeam, updateVoice, voiceChoices, voiceWords,
   type Format, type Listed, type Presenter, type PresenterFields, type Result, type Team, type Voice,
 } from "./voices-data";
@@ -81,12 +81,14 @@ export const WHO_WORDS = {
   out: "You are signed out, so nothing was saved. Sign in again, then try again.",
   unknown: "Could not check who is signed in, so nothing was saved. Try again.",
   moved: "The person signed in changed while this was saving, so its answer was dropped.",
-  late: "The server did not answer in time, and the change may still have been saved. The lists are being read again: look there before you try again.",
+  late: LATE_WORDS,
 };
 // Nothing waits for ever: the "who is signed in" read counts as unreadable after WHO_MS, and a write that has not answered after WRITE_MS says
 // so (its late answer, if one comes, is dropped: it is never shown as Saved). A test shortens both.
 // The voice link is made BEFORE the presenter is sent: when only that request got no answer, the presenter was never sent.
 export const VOICE_LATE = "The server did not answer in time when the voice was made, so nothing was sent and nothing was saved. Try again.";
+// the guard's refusals as the part of a sentence that follows "the voice was not changed: " (their own words end in "so nothing was saved")
+const WHO_SHORT = { other: "the person signed in changed.", out: "you are signed out.", unknown: "who is signed in could not be checked.", moved: "the person signed in changed while this was saving." };
 export const GUARD_MS = { who: 10000, write: 30000 };
 const NEVER = Symbol("no answer in time");
 function within<T>(p: Promise<T>, ms: number): Promise<T | typeof NEVER> {
@@ -102,7 +104,7 @@ export async function guarded<T>(subject: string, run: () => Promise<Result<T>>,
   if (st !== "same") return { ok: false, message: WHO_WORDS[st] };
   if (stateEpoch() !== epoch) return { ok: false, message: WHO_WORDS.other };
   const r = await within(run(), GUARD_MS.write);
-  if (r === NEVER) { try { onLate?.(); } catch { /* reading again is best effort */ } return { ok: false, message: WHO_WORDS.late }; }
+  if (r === NEVER || (!r.ok && r.unknown)) { try { onLate?.(); } catch { /* reading again is best effort */ } return { ok: false, message: WHO_WORDS.late, unknown: true }; } // no answer in time, a dropped connection, a 5xx: the outcome is not known
   if (stateEpoch() !== epoch) return { ok: false, message: WHO_WORDS.moved };
   return r;
 }
@@ -159,14 +161,14 @@ function VoicesScreen({ subject }: { subject: string }) {
     : tab === "teams"
       ? ctx.teams.map((t) => ({ id: t.id, name: t.name, meta: [`${t.members.length} presenter${t.members.length === 1 ? "" : "s"} and you`, t.formats.length ? `${t.formats.length} format${t.formats.length === 1 ? "" : "s"}` : "no formats"] }))
       : ctx.formats.map((f) => ({ id: f.id, name: f.name, meta: [FORMAT_KINDS.find((k) => k.key === f.kind)?.label ?? f.kind, f.isDefault ? "your default" : "", f.teamName].filter(Boolean) }));
-  const openId = sel === "new" ? "new" : sel && rows.some((r) => r.id === sel) ? sel : rows[0]?.id ?? null;
-  const total = cur.state === "ok" ? cur.data.total : 0;
+  const [opening, setOpening] = useState<{ id: string; at: number } | null>(null); // the row a create just made, until the lists have been read again
+  const openId = sel === "new" ? "new" : sel && (rows.some((r) => r.id === sel) || (opening?.id === sel && ctx.at[tab] <= opening.at)) ? sel : rows[0]?.id ?? null;
   const one = TABS.find((t) => t.key === tab)!.one;
 
   const [flash, setFlash] = useState<string | null>(null); // the row just saved: its editor opens with the "Saved" line
   const choose = (id: string | null) => { setConfirming(null); setFlash(null); carryRef.current = null; setSel(id); };
   const carryRef = useRef<{ id: string; mine: Vals } | null>(null); // what was typed while a NEW row was being created follows it to its own editor
-  const onSaved = (id: string, carry?: Vals) => { setConfirming(null); setFlash(id); carryRef.current = carry && Object.keys(carry).length ? { id, mine: carry } : null; setSel(id); reload(); };
+  const onSaved = (id: string, carry?: Vals) => { setConfirming(null); setFlash(id); carryRef.current = carry && Object.keys(carry).length ? { id, mine: carry } : null; setSel(id); setOpening({ id, at: stamp() }); reload(); };
   const onGone = () => { setConfirming(null); setFlash(null); setSel(null); reload(); };
   const pRow = ctx.presenters.find((p) => p.id === openId), tRow = ctx.teams.find((t) => t.id === openId), fRow = ctx.formats.find((f) => f.id === openId);
   // a row just made is opened once the lists have been read again (until then there is nothing to open)
@@ -241,7 +243,6 @@ function VoicesScreen({ subject }: { subject: string }) {
                 <FormatEditor carry={carryRef.current?.id === openId ? carryRef.current.mine : undefined} key={"f:" + openId + ":" + (openId === "new" ? nonce : "")} row={fRow ?? null} ctx={ctx} flash={flash === openId}
                   confirming={confirming} setConfirming={setConfirming} onSaved={onSaved} onGone={onGone} />
               )}
-              {total === 0 && cur.state === "ok" && openId === null && null}
             </div>
           </div>
         </>
@@ -362,17 +363,19 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   const [savedOnce, setSaved] = useState(flash);
   const saved = savedOnce && fm.st.unsaved.length === 0; // "Saved" is said only while nothing is left unsaved
   const [error, setError] = useState("");
-  // The "no answer in time" line is true while the fields of that save are still unknown. It goes when the state settles: a read that started after the
+  // The "no answer in time" line is true until the lists have been read again. It goes when the state settles: a read that started after the
   // timeout shows what landed (the model clears them), a newer save replaces the line, or the next act clears it.
-  const [lateSave, setLateSave] = useState(false);
+  const [late, setLate] = useState<number | null>(null);
   // a presenter's name need not be unique (the server has no such rule), so after a create without an answer the sentence says that creating it again can make a second one
-  const raise = (msg: string) => { setError(isNew && msg === WHO_WORDS.late ? msg + " Creating it again can make a second presenter: a presenter's name need not be unique." : msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
-  const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
+  const raise = (msg: string) => { setError(isNew && msg === WHO_WORDS.late ? msg + " Creating it again can make a second presenter: a presenter's name need not be unique." : msg); setLate(msg === WHO_WORDS.late ? lateAt : null); };
+  const errorShown = late !== null && !isNew && ctx.at.presenters > late && fm.st.unknown.length === 0 ? "" : error; // the line goes when a read that started after the time-out has come in
   const pend = usePending(ctx.presenters, ctx.at.presenters, fm, (r) => pdOf(r) as unknown as Vals, () => live.current, (id, c) => onSaved(id, c));
-  // pressing Create again after a create that got no answer: the lists are read first, because the row may be there (and for a presenter nothing refuses a second one)
+  // pressing Create again after a create that got no answer: the lists are read first (with a time limit, and the button says it is working), because the row may be there
   async function createdAlready(): Promise<boolean> {
     if (!pend.ref.current) return false;
-    const lst = await readPresenters().then((x) => x.rows, () => null);
+    setSaving(true);
+    const lst = await within(readPresenters(), GUARD_MS.write).then((x) => (x === NEVER ? null : x.rows), () => null);
+    if (live.current) setSaving(false);
     if (!live.current) return true; // the person opened another row meanwhile: nothing is sent and nothing moves
     if (!lst) { raise("The list could not be read, so nothing was sent. The create may or may not have been made: look at the list, then press Create again."); return true; }
     return pend.resolve(lst);
@@ -478,7 +481,12 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
     if (!isNew && !sharedLink && voiceKeys.length && link) {
       const u = await ctx.guard(() => updateVoice(link.id, { ...("voice" in send ? { voice: cur.voice } : {}), ...("speed" in send ? { speed } : {}) }));
       if (u.ok && u.row) fm.apply((f) => confirm(f, [...voiceKeys], { voice: u.row!.voice, speed: String(u.row!.speed) }, stamp()));
-      else { outcome(u); note = u.message === WHO_WORDS.late ? u.message : "The other changes are saved, but the voice was not changed: " + u.message; }
+      else {
+        outcome(u);
+        // only what is true: "the other changes are saved" only when there were other changes (the presenter was written), and the guard's own words say "nothing was saved"
+        const why = Object.entries(WHO_SHORT).find(([k]) => WHO_WORDS[k as keyof typeof WHO_SHORT] === u.message)?.[1] ?? u.message;
+        note = u.message === WHO_WORDS.late ? u.message : (wrote ? "The other changes are saved, but the voice was not changed: " : "The voice was not changed: ") + why;
+      }
     }
     if (!live.current) { ctx.reload(); return; } // the person left this row while the save was out: the lists are read again so the new value shows
     setSaving(false);
@@ -491,10 +499,11 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
     setConfirming(null);
     setSaving(true); setError("");
     const r = await ctx.guard(() => deletePresenter(row!.id));
-    if (!r.ok) { done(r.message); return; }
+    if (!r.ok) { if (live.current) done(r.message); else ctx.reload(); return; }
     // its own voice link goes with it, unless another presenter uses it (best effort: the presenter is already gone)
     if (link && link.usedBy.length === 1) await ctx.guard(() => deleteVoice(link.id));
-    if (live.current) setSaving(false);
+    if (!live.current) { ctx.reload(); return; } // the person has moved on: the lists are read again and nothing moves
+    setSaving(false);
     onGone();
   }
 
@@ -510,13 +519,11 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       {!isNew && <p className="meta">Untested: no practice run has been done with this presenter yet. The audition arrives in a later step.</p>}
       <Field label="Name" value={d.name} onChange={(v) => edit({ name: v })} max={120} />
 
-      {(
-        <>
+      <>
           <Pick label="Role in a discussion" hint="What they do when the team talks.">{(lid) => <Segmented labelledBy={lid} value={d.role} choices={ROLES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ role: v })} testId="pick-role" />}</Pick>
           <Field label="Personality" hint="How they come across." value={d.personality} onChange={(v) => edit({ personality: v })} area max={4000} />
           <Field label="Backstory" hint="Where their knowledge comes from." value={d.backstory} onChange={(v) => edit({ backstory: v })} area max={8000} />
-        </>
-      )}
+      </>
 
       {!isNew && (
         <div className="f" data-testid="grounded">
@@ -532,8 +539,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
           </div>
         </div>
       )}
-      {(
-        <>
+      <>
           <Pick label="Focus and field" hint="What they pay attention to.">{() => <FocusPick value={d.focus} used={usedFocuses(ctx.presenters)} onChange={(v) => edit({ focus: v })} />}</Pick>
           <Pick label="Stance">{(lid) => <Segmented labelledBy={lid} value={d.stance} choices={STANCES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ stance: v })} testId="pick-stance" />}</Pick>
           <Pick label="Tone">{(lid) => <Segmented labelledBy={lid} value={d.tone} choices={TONES.map((r) => ({ v: r, text: r }))} onPick={(v) => edit({ tone: v })} testId="pick-tone" />}</Pick>
@@ -541,10 +547,9 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
             <ChoiceMenu label="Speaking style" value={d.speakingStyle} testId="pick-style" choices={SPEAKING_STYLES.map((o) => ({ v: o.v, text: o.v, note: o.note }))}
               onPick={(v) => edit({ speakingStyle: v })} />
           )}</Pick>
-        </>
-      )}
+      </>
       <Pick label="Language">{() => <ChoiceMenu label="Language" value={d.language} testId="pick-language" choices={LANGUAGES.map((l) => ({ v: l, text: l }))} onPick={(v) => edit({ language: v })} />}</Pick>
-      <VoiceSection d={d} edit={edit} saved={base} voiceId={row?.voice.id ?? null} unsaved={voiceChanged} speedOk={speedOk} />
+      <VoiceSection d={d} edit={edit} voiceId={row?.voice.id ?? null} unsaved={voiceChanged} speedOk={speedOk} />
       <Pick label="System prompt" hint="What the model is told before writing their lines.">{() => (
         <div className="vprompt">
           <div className="vprompt-top">
@@ -600,7 +605,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       )}
 
 
-      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={errorShown} onSave={save} onDelete={remove} isNew={isNew}
+      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf, isNew ? "Create" : "Save")} canSave={canSave} saving={saving} saved={saved} error={errorShown} onSave={save} onDelete={remove} isNew={isNew}
         confirming={confirming} setConfirming={setConfirming} word="delete" what="presenter"
         hint={!speedOk ? undefined : d.name.trim() === "" && dirty ? "A presenter needs a name." : undefined} />
     </section>
@@ -647,7 +652,7 @@ function FocusPick({ value, used, onChange }: { value: string; used: string[]; o
   );
 }
 
-function VoiceSection({ d, edit, voiceId, unsaved, speedOk }: { d: PD; edit: (p: Partial<PD>) => void; saved: PD; voiceId: string | null; unsaved: boolean; speedOk: boolean }) {
+function VoiceSection({ d, edit, voiceId, unsaved, speedOk }: { d: PD; edit: (p: Partial<PD>) => void; voiceId: string | null; unsaved: boolean; speedOk: boolean }) {
   return (
     <div data-testid="voice-picker" className="vsec">
       <Pick label="Voice" hint="Made on this server (Kokoro).">{() => (
@@ -727,16 +732,18 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
   const [savedOnce, setSaved] = useState(flash);
   const saved = savedOnce && fm.st.unsaved.length === 0; // "Saved" is said only while nothing is left unsaved
   const [error, setError] = useState("");
-  // The "no answer in time" line is true while the fields of that save are still unknown. It goes when the state settles: a read that started after the
+  // The "no answer in time" line is true until the lists have been read again. It goes when the state settles: a read that started after the
   // timeout shows what landed (the model clears them), a newer save replaces the line, or the next act clears it.
-  const [lateSave, setLateSave] = useState(false);
-  const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
-  const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
+  const [late, setLate] = useState<number | null>(null);
+  const raise = (msg: string) => { setError(msg); setLate(msg === WHO_WORDS.late ? lateAt : null); };
+  const errorShown = late !== null && !isNew && ctx.at.teams > late && fm.st.unknown.length === 0 ? "" : error; // the line goes when a read that started after the time-out has come in
   const pend = usePending(ctx.teams, ctx.at.teams, fm, (r) => tdOf(r) as unknown as Vals, () => live.current, (id, c) => onSaved(id, c));
-  // pressing Create again after a create that got no answer: the lists are read first, because the row may be there (and for a presenter nothing refuses a second one)
+  // pressing Create again after a create that got no answer: the lists are read first (with a time limit, and the button says it is working), because the row may be there
   async function createdAlready(): Promise<boolean> {
     if (!pend.ref.current) return false;
-    const lst = await readTeams().then((x) => x.rows, () => null);
+    setSaving(true);
+    const lst = await within(readTeams(), GUARD_MS.write).then((x) => (x === NEVER ? null : x.rows), () => null);
+    if (live.current) setSaving(false);
     if (!live.current) return true; // the person opened another row meanwhile: nothing is sent and nothing moves
     if (!lst) { raise("The list could not be read, so nothing was sent. The create may or may not have been made: look at the list, then press Create again."); return true; }
     return pend.resolve(lst);
@@ -788,9 +795,9 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
   async function remove() {
     setConfirming(null); setSaving(true); setError("");
     const r = await ctx.guard(() => deleteTeam(row!.id));
-    if (!live.current) return;
+    if (!live.current) { ctx.reload(); return; } // the person has moved on: the lists are read again and nothing moves
     setSaving(false);
-    if (!r.ok) { setError(r.message); return; }
+    if (!r.ok) { raise(r.message); return; }
     onGone();
   }
 
@@ -831,14 +838,14 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
       <div className="f">
         <div className="fl"><span className="f-label">Add a presenter</span></div>
         <div className="f-ctl">
-          {free.length === 0 ? <span className="meta">All of your presenters are in this team.</span> : (
+          {free.length === 0 ? <span className="meta">{ctx.presenters.length === 0 ? "There are no presenters to add: you have none yet, or they could not be loaded." : "All of your presenters are in this team."}</span> : (
             <ul className="plain addlist">
               {free.map((p) => <li key={p.id}><button type="button" className="btn sm add" aria-label={`Add ${p.name}`} disabled={full} onClick={() => add(p.id)}>Add {p.name}</button></li>)}
             </ul>
           )}
         </div>
       </div>
-      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={errorShown} onSave={save} onDelete={remove} isNew={isNew}
+      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf, isNew ? "Create" : "Save")} canSave={canSave} saving={saving} saved={saved} error={errorShown} onSave={save} onDelete={remove} isNew={isNew}
         confirming={confirming} setConfirming={setConfirming} word="delete" what="team" hint={dirty && members.length < 1 ? "A team needs at least one presenter." : undefined} />
     </section>
   );
@@ -862,16 +869,18 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   const [savedOnce, setSaved] = useState(flash);
   const saved = savedOnce && fm.st.unsaved.length === 0; // "Saved" is said only while nothing is left unsaved
   const [error, setError] = useState("");
-  // The "no answer in time" line is true while the fields of that save are still unknown. It goes when the state settles: a read that started after the
+  // The "no answer in time" line is true until the lists have been read again. It goes when the state settles: a read that started after the
   // timeout shows what landed (the model clears them), a newer save replaces the line, or the next act clears it.
-  const [lateSave, setLateSave] = useState(false);
-  const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
-  const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
+  const [late, setLate] = useState<number | null>(null);
+  const raise = (msg: string) => { setError(msg); setLate(msg === WHO_WORDS.late ? lateAt : null); };
+  const errorShown = late !== null && !isNew && ctx.at.formats > late && fm.st.unknown.length === 0 ? "" : error; // the line goes when a read that started after the time-out has come in
   const pend = usePending(ctx.formats, ctx.at.formats, fm, (r) => fdOf(r) as unknown as Vals, () => live.current, (id, c) => onSaved(id, c));
-  // pressing Create again after a create that got no answer: the lists are read first, because the row may be there (and for a presenter nothing refuses a second one)
+  // pressing Create again after a create that got no answer: the lists are read first (with a time limit, and the button says it is working), because the row may be there
   async function createdAlready(): Promise<boolean> {
     if (!pend.ref.current) return false;
-    const lst = await readFormats().then((x) => x.rows, () => null);
+    setSaving(true);
+    const lst = await within(readFormats(), GUARD_MS.write).then((x) => (x === NEVER ? null : x.rows), () => null);
+    if (live.current) setSaving(false);
     if (!live.current) return true; // the person opened another row meanwhile: nothing is sent and nothing moves
     if (!lst) { raise("The list could not be read, so nothing was sent. The create may or may not have been made: look at the list, then press Create again."); return true; }
     return pend.resolve(lst);
@@ -916,9 +925,9 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   async function remove() {
     setConfirming(null); setSaving(true); setError("");
     const r = await ctx.guard(() => deleteFormat(row!.id));
-    if (!live.current) return;
+    if (!live.current) { ctx.reload(); return; } // the person has moved on: the lists are read again and nothing moves
     setSaving(false);
-    if (!r.ok) { setError(r.message); return; }
+    if (!r.ok) { raise(r.message); return; }
     onGone();
   }
 
@@ -954,7 +963,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
           ))}
         </div>
       )}</Pick>
-      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={errorShown} onSave={save} onDelete={remove} isNew={isNew}
+      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf, isNew ? "Create" : "Save")} canSave={canSave} saving={saving} saved={saved} error={errorShown} onSave={save} onDelete={remove} isNew={isNew}
         confirming={confirming} setConfirming={setConfirming} word="delete" what="format" hint={dirty && d.teamId === "" ? "Choose the team this format uses." : d.isDefault && fm.form.server.isDefault === true ? "This is your default format. The button turns that off." : undefined}
         extra={<button type="button" className="btn" data-testid="make-default" aria-pressed={d.isDefault} disabled={saving} onClick={() => edit({ isDefault: !d.isDefault })}>Make it my default</button>} />
     </section>
