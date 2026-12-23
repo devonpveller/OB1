@@ -892,6 +892,13 @@ Deno.test("RB-11: the read-back has one limit of its own, beside the credential 
   const l = await assertRejects(() => verifyMarkdown("plain\n", [], "md", new Budget(15_000, 1 << 20, 0)), OutputRejected);
   assertEquals(l.code, "verification-budget");
   assertMatch(l.message, /reading the file back .*did not finish; the limit for/);
+  // nothing left when pandoc's turn comes (our own reading took it): that is late, not clean
+  const session = sharedPool.open();
+  try {
+    assertMatch(JSON.stringify(await readBack(enc("plain\n"), () => 0, session)), /"late":"reading the file back with pandoc/);
+  } finally {
+    session.close();
+  }
   // ONE limit for the four together, not one each: they start at once and end at once; and what they take is not the budget's
   await withShim('case "$*" in *=markdown-*) sleep 1;; *=commonmark_x*) sleep 2;; *) exec sleep 600;; esac', async () => {
     const b = new Budget(15_000, 1 << 20, 3000), t0 = performance.now();
