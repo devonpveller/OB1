@@ -75,3 +75,6 @@ e2e
 !e2e/slot811-parse.mjs
 !e2e/slot811-parse.d.mts
 !e2e/slot811-rows.json
+# the text check and its rule at the three doors: imported by the docs, gaps, runs and chat fakes above and by test/text-check-words.test.ts (rw-research-text-check)
+!e2e/text-check-fake.mjs
+!e2e/text-check-fake.d.mts
