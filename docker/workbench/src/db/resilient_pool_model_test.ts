@@ -248,7 +248,8 @@ const STEPS = 1500;
 //     milliseconds"; that is a statement failure, not a refused connect, and is not asserted).
 // The kinds of outage: down (refused), silent (hangs; answered late on return), silentDead (hangs; the old sockets never settle), chaos (answers, failures and
 // hangs in any order), silentThenDown (hangs, then refuses: failed probes for longer than the pool has slots), flap (hangs and refusals alternating).
-// Run alone against every mutant that ever survived in this item (q01 q02 q10 q18 q20 q21 q24 q27 q28 r18 r19 s05 P5 P7) and the 99 mechanical ones of test 4:
+// Run alone against 14 named mutants (q01 q02 q10 q18 q20 q21 q24 q27 q28 r18 r19 s05 P5 P7) and the 99 mechanical ones of test 4; not against every mutant that ever
+// survived (q19, n24 and the notes are caught only by the named cap tests or by the old-sockets test below):
 // findings, round 5.
 // ===================================================================================================================================================
 type StoryKind = "down" | "silent" | "silentDead" | "chaos" | "silentThenDown" | "flap";
@@ -511,3 +512,47 @@ Deno.test("cap: only one probe at a time while capped, even when the interval ha
     restore();
   }
 });
+
+// D7 (test 5, mutant n24: the unanswered attempts kept as a NUMBER instead of a Set): sockets of an EARLIER outage settle during a later one and must not lift
+// its cap. From test5/lab/old_sockets_test.ts, on the virtual clock. The stories settle old sockets only at the moment the database returns; this does it later.
+for (const how of ["fail", "answer"] as const) {
+  Deno.test(`old sockets of an earlier outage that ${how} during a later one do not lift its cap (virtual clock)`, async () => {
+    install();
+    try {
+      const w = { up: false, calls: 0, pending: [] as { ok: () => void; no: () => void }[] };
+      const client = (): unknown => ({ queryObject: async () => ({}), queryArray: async () => ({}), end: async () => {}, release: () => {} });
+      const p = new ResilientPool((() => ({
+        connect: () => {
+          w.calls++;
+          if (w.up) return Promise.resolve(client());
+          return new Promise((ok, no) => w.pending.push({ ok: () => ok(client()), no: () => no(new Error("reset by peer")) }));
+        },
+      })) as never, 8, { connectBoundMs: 20, maxUnanswered: 3, probeIntervalMs: 1000 });
+      // one caller at a time; the virtual clock is advanced past its bound so a hung connect ends
+      const go = async () => {
+        const r = p.connect().then((c) => { (c as unknown as { release: () => void }).release(); return "ok"; }, (e: Error) => e.message);
+        await advance(25);
+        return await r;
+      };
+      for (let i = 0; i < 3; i++) await go(); // the first outage: capped, its sockets never settle
+      w.up = true;
+      await advance(1100); // the probe interval passes
+      const un = () => p.unanswered;
+      assert((await go()) === "ok" && un() === 0, "served again: the count is cleared");
+      const old = w.pending.splice(0);
+      w.up = false;
+      for (let i = 0; i < 3; i++) await go(); // the second outage: capped again
+      assert(un() === 3);
+      for (const o of old) how === "fail" ? o.no() : o.ok(); // NOW the old ones settle
+      await advance(5);
+      const n0 = w.calls;
+      for (let i = 0; i < 5; i++) assert(String(await go()).includes("not opening another"), "still capped");
+      assert(w.calls === n0, "no further socket");
+      assert(p.free === 8);
+      assert(un() === 3, "the count still holds this outage's attempts only");
+    } finally {
+      await advance(1000);
+      restore();
+    }
+  });
+}
