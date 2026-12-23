@@ -231,7 +231,7 @@ const savedBefore = (await stub("/__state")).saved;
 await click("[data-testid=act-save]");
 ok(await waitFor(`!!document.querySelector('[data-testid=used-failure]')`), "one row fails: the shared failure card appears");
 const card = await ev(`document.querySelector('[data-testid=used-failure]').innerText`);
-ok(/What happened:/.test(card) && /Can you fix it\?/.test(card) && /What happens next:/.test(card) && /not saved for reading/.test(card), `the card says what happened, whether you can fix it and what happens next: ${JSON.stringify(card.slice(0, 160))}`);
+ok(/What happened:/.test(card) && /Can you fix it\?/.test(card) && /What happens next:/.test(card) && /may or may not have been saved for reading/.test(card), `the card says what happened, whether you can fix it and what happens next: ${JSON.stringify(card.slice(0, 160))}`);
 ok((await ev(`document.querySelectorAll('[data-testid=used-tick][aria-checked=true]').length`)) === 1 && (await stub("/__state")).saved === savedBefore + 2, "the two that went through are un-ticked; the failed one is still ticked");
 ok(await ev(`(()=>{const c=document.querySelector('[data-testid=used-failure]'); const r=document.querySelector('[data-testid=used-scroll]'); const bar=r.offsetWidth-r.clientWidth; return Math.round(c.getBoundingClientRect().width)===310-bar && (bar===0 || r.scrollHeight>r.clientHeight)})()`), "the failure card fills the panel: 310 px as on the canvas, and 15 px less only when the panel really scrolls and shows a scrollbar");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} the panel with a failure card`); }
