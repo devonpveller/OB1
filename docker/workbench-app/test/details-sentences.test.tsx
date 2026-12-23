@@ -3,31 +3,30 @@
 // and `no` the NEAREST state where it is false. Each row is run both ways: in `yes` the line has the words, in `no` it does not. The table is also the
 // findings' table of sentences (findings/rwr-doc-details-fid.md, "Every sentence").
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { cleanup, waitFor } from "@testing-library/react";
+import { act, cleanup, waitFor } from "@testing-library/react";
 import { resetState } from "../src/lib/state";
 import { cov, hub, IDEA, install, makeWorld, mount, PATH, TEXT, type P, type World } from "./details-world";
 
 type Row = { s: string; where: string; re: RegExp; yes: (w: World, p: P) => void; no: (w: World, p: P) => void };
 const run = (w: World, o: Record<string, unknown> = {}) => w.model.addJob({ path: PATH, ...o });
 const RUNS_1000 = (w: World) => { const many = Array.from({ length: 1000 }, (_, i) => ({ id: `f${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`, question: "q", topic: null, document: null, status: "done", group: "done", branches: 0, created_at: "2026-12-01T00:00:00Z", finished_at: "2026-12-01T00:01:00Z", archived: false, archived_at: null })); w.model.runsList = () => ({ runs: many, counts: { running: 0, queued: 0, done: 1000, stopped: 0, archived: 0, total: 1000 } }); };
-const RUNS_999 = (w: World) => { RUNS_1000(w); const l = w.model.runsList("x"); l.runs.pop(); w.model.runsList = () => l; };
-const SESSIONS = (w: World, n: number) => { for (let i = 0; i < n; i++) run(w, { from: "this", status: "done", parent: "root" }); };
+const SESSIONS = (w: World, n: number) => { for (let i = 0; i < n; i++) run(w, { from: "this", status: "done" }); };
 
 export const SENTENCES: Row[] = [
   // ---- Status: active
-  { s: "no running or waiting research run found", where: "dtl-active-none", re: /No running or waiting research run found for this document/, yes: () => {}, no: (w) => { run(w); } },
-  { s: "...none line is not said while a session of the document is running that the list does not hold", where: "dtl-active-none", re: /No running or waiting/, yes: () => {}, no: (w) => { run(w, { parent: "root" }); } },
-  { s: "looked at: runs and sessions", where: "dtl-active-none", re: /Looked at: your research runs and this document's sessions\./, yes: () => {}, no: (w) => { w.mode.sessions = "500"; } },
-  { s: "the sessions could not be read", where: "dtl-active-none", re: /\(this document's sessions could not be read\)/, yes: (w) => { w.mode.sessions = "500"; }, no: () => {} },
-  { s: "the runs list holds only your newest 1000 runs", where: "dtl-active-none", re: /the runs list holds only your newest 1000 runs/, yes: RUNS_1000, no: RUNS_999 },
-  { s: "only the newest 50 sessions", where: "dtl-active-none", re: /only the newest 50 sessions/, yes: (w) => SESSIONS(w, 50), no: (w) => SESSIONS(w, 49) },
-  { s: "a run started before the document was moved is not found by either", where: "dtl-active-none", re: /not found by either: a runs-by-document read is missing/, yes: () => {}, no: (w) => { run(w); } },
   { s: "1 research run · N branches so far", where: "dtl-active-run-a0000000-0000-4000-8000-000000000001", re: /1 research run · 4 branches so far/, yes: (w) => { run(w, { branches: 4 }); }, no: (w) => { run(w, { branches: 4, status: "queued" }); } },
   { s: "1 research run · waiting to start", where: "dtl-active-run-a0000000-0000-4000-8000-000000000001", re: /1 research run · waiting to start/, yes: (w) => { run(w, { status: "queued" }); }, no: (w) => { run(w); } },
   { s: "pill: running", where: "dtl-active-run-a0000000-0000-4000-8000-000000000001-badge", re: /^running$/, yes: (w) => { run(w); }, no: (w) => { run(w, { status: "queued" }); } },
   { s: "pill: queued", where: "dtl-active-run-a0000000-0000-4000-8000-000000000001-badge", re: /^queued$/, yes: (w) => { run(w, { status: "queued" }); }, no: (w) => { run(w); } },
   { s: "N more research runs running or waiting", where: "dtl-active-runs-more", re: /^1 more research run running or waiting/, yes: (w) => { for (let i = 0; i < 4; i++) run(w); }, no: (w) => { for (let i = 0; i < 3; i++) run(w); } },
-  { s: "N research sessions of this document running or waiting", where: "dtl-active-unmatched", re: /^2 research sessions of this document running or waiting/, yes: (w) => { run(w, { parent: "r" }); run(w, { parent: "r" }); }, no: (w) => { run(w, { parent: "r", status: "done" }); } },
+  { s: "No research run is running or waiting for this document", where: "dtl-active-none", re: /^No research run is running or waiting for this document$/, yes: () => {}, no: (w) => { run(w); } },
+  { s: "...not said while the coverage read failed (the list is empty but half the answer is missing)", where: "dtl-active-none", re: /^No research run/, yes: () => {}, no: (w) => { w.mode.sessions = "500"; } },
+  { s: "...not said while the runs list is cut at 1000", where: "dtl-active-none", re: /^No research run/, yes: () => {}, no: RUNS_1000 },
+  { s: "...not said while a session is in no list (past the cut)", where: "dtl-active-none", re: /^No research run/, yes: () => {}, no: (w) => { run(w, { from: "this" }); w.model.runsList = () => ({ runs: [], counts: { running: 0, queued: 0, done: 0, stopped: 0, archived: 0, total: 0 } }); } },
+  { s: "Some research runs could not be read.", where: "dtl-runs-incomplete", re: /^Some research runs could not be read\./, yes: (w) => { w.mode.sessions = "500"; }, no: () => {} },
+  { s: "...also when the coverage read is cut at 50 sessions", where: "dtl-runs-incomplete", re: /^Some research runs could not be read\./, yes: (w) => SESSIONS(w, 50), no: (w) => SESSIONS(w, 49) },
+  { s: "...also when the runs list is cut at 1000 and a run is shown", where: "dtl-runs-incomplete", re: /could not be read/, yes: (w) => { run(w, { from: "dialog" }); RUNS_1000(w); }, no: (w) => { run(w, { from: "dialog" }); } },
+  { s: "an archived running run is shown as what it is", where: "dtl-active-run-a0000000-0000-4000-8000-000000000001-badge", re: /^running, archived$/, yes: (w) => { run(w, { archived: true }); }, no: (w) => { run(w); } },
   // ---- Status: pending
   { s: "N changes to review", where: "dtl-pending-changes", re: /^5 changes to review/, yes: (_, p) => { p.pending = 5; }, no: (_, p) => { p.pending = 0; } },
   { s: "Changes to review: not known yet", where: "dtl-pending-changes", re: /not known yet/, yes: (_, p) => { p.pending = null; }, no: (_, p) => { p.pending = 0; } },
@@ -48,8 +47,10 @@ export const SENTENCES: Row[] = [
   { s: "Changes not known yet", where: "dtl-changes", re: /^Changes not known yet/, yes: (_, p) => { p.pending = null; }, no: (_, p) => { p.pending = 0; } },
   { s: "N research runs · R running", where: "dtl-runs", re: /^2 research runs · 1 running(?! ·)/, yes: (w) => { run(w); run(w, { status: "done" }); }, no: (w) => { run(w); run(w, { status: "done" }); run(w, { status: "done" }); } },
   { s: "· W waiting", where: "dtl-runs", re: /· 1 waiting/, yes: (w) => { run(w); run(w, { status: "queued" }); }, no: (w) => { run(w); run(w, { status: "done" }); } },
-  { s: "No research runs found", where: "dtl-runs", re: /^No research runs found/, yes: () => {}, no: (w) => { run(w, { status: "done" }); } },
+  { s: "No research runs", where: "dtl-runs", re: /^No research runs(?!:)/, yes: () => {}, no: (w) => { run(w, { status: "done" }); } },
   { s: "Research runs: not known", where: "dtl-runs", re: /^Research runs: not known/, yes: (w) => { w.mode.runs = "500"; }, no: () => {} },
+  { s: "Research runs: not known is not said with a complete empty answer", where: "dtl-runs", re: /not known/, yes: (w) => { w.mode.runs = "500"; }, no: () => {} },
+  { s: "(Content) Some research runs could not be read.", where: "dtl-runs", re: /Some research runs could not be read\./, yes: (w) => { run(w, { from: "dialog" }); w.mode.sessions = "500"; }, no: (w) => { run(w, { from: "dialog" }); } },
   { s: "opens the running run in Research", where: "dtl-runs", re: /opens the running run in Research/, yes: (w) => { run(w); }, no: (w) => { run(w, { status: "queued" }); } },
   { s: "N words · M sections (the live text)", where: "dtl-text", re: /^3 words · 1 section/, yes: (_, p) => { p.getBody = () => "# A\n\nb c\n"; }, no: (_, p) => { p.getBody = () => TEXT; } },
   { s: "V versions", where: "dtl-text", re: /, 1 snapshot/, yes: (w) => { w.snaps = 1; }, no: (w) => { w.snaps = 2; } },
@@ -58,7 +59,6 @@ export const SENTENCES: Row[] = [
   { s: "the newest text is not saved as a version yet", where: "dtl-text", re: /the newest text is not saved as a version yet/, yes: (w) => { w.unsaved = true; }, no: (w) => { w.unsaved = false; } },
   // ---- Topics
   { s: "the topic names", where: "dtl-topics", re: /^Workstation hardware, Local inference performance/, yes: () => {}, no: (w) => { w.hubs = [hub("Other")]; } },
-  { s: "N topics, each from a single source", where: "dtl-topics", re: /^2 topics, each from a single source/, yes: (w) => { w.hubs = [hub("a1000000-0000-4000-8000-000000000001"), hub("a1000000-0000-4000-8000-000000000002")]; }, no: () => {} },
   { s: "and nearby: ...", where: "dtl-topics", re: /and nearby: Cooling and thermals/, yes: () => {}, no: (w) => { w.near = []; } },
   { s: "nearby topics could not be read", where: "dtl-topics", re: /nearby topics could not be read/, yes: (w) => { w.mode.near = "500"; }, no: (w) => { w.near = []; } },
   { s: "No topics yet", where: "dtl-topics-none", re: /^No topics yet/, yes: (w) => { w.hubs = []; }, no: () => {} },
@@ -90,6 +90,7 @@ const build = async (setup: (w: World, p: P) => void) => {
   mount(p);
   await waitFor(() => expect(document.querySelector("[data-testid=dtl-sec-links] .dtl-item, [data-testid=dtl-sec-links] [data-testid$=-failed]")).toBeTruthy(), { timeout: 4000 });
   await waitFor(() => expect(document.querySelector("[data-testid$=-loading]")).toBeNull(), { timeout: 4000 }).catch(() => {});
+  await act(async () => { await new Promise((r) => setTimeout(r, 150)); }); // the nearby topics come after the topics
 };
 const textOf = (id: string) => document.querySelector(`[data-testid="${id}"]`)?.textContent ?? null;
 

@@ -32,6 +32,10 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 export async function readHubs(path: string, signal?: AbortSignal): Promise<{ hubs: Hub[]; runs: string[] }> {
   const { data } = await api<any>("GET", `/workbench/contract/documents/coverage?path=${enc(path)}`, undefined, signal ? { signal } : {});
+  return hubsOf(data);
+}
+/** the hubs (and the session ids) of an answer of the coverage route; a wrong shape throws */
+export function hubsOf(data: any): { hubs: Hub[]; runs: string[] } {
   if (!data || !Array.isArray(data.hubs)) throw bad();
   const hubs: Hub[] = [];
   for (const h of data.hubs) {

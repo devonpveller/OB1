@@ -13,7 +13,7 @@
 //  10  people, titles, storage
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { DetailsTab } from "../src/screens/document-editor/DetailsTab";
 import { DEADLINE_MS, RUN_POLL_MS } from "../src/screens/document-editor/details-data";
 import { requestLog } from "../src/lib/api";
@@ -40,15 +40,15 @@ describe("1: the sections, at every size", () => {
     await settleAll();
     expect([...document.querySelectorAll("[data-testid=details] h3")].map((h) => h.textContent)).toEqual(["Status: active", "Status: pending", "Content", "Topics, from its sources", "Links"]);
   });
-  it("0 runs: the line says what was looked at; there is no podcast line anywhere, no empty row", async () => {
+  it("0 runs: 'nothing is running' is said once both reads are fresh and empty, in one short sentence; no podcast line, no empty row", async () => {
     mount();
     await settleAll();
-    expect(txt("dtl-active-none")).toContain("No running or waiting research run found for this document");
-    expect(txt("dtl-active-none")).toContain("Looked at: your research runs and this document's sessions");
+    expect(txt("dtl-active-none")).toBe("No research run is running or waiting for this document");
+    expect(has("dtl-runs-incomplete")).toBe(false);
     expect(has("dtl-active-podcasts") || has("dtl-podcasts")).toBe(false);
-    expect(screen.getByTestId("details").textContent).not.toMatch(/podcast|unavailable/i);
+    expect(screen.getByTestId("details").textContent).not.toMatch(/podcast|unavailable|Looked at|session|either|branch/i);
     expect(screen.getByTestId("dtl-sec-active").children).toHaveLength(2);
-    expect(txt("dtl-runs")).toContain("No research runs found");
+    expect(txt("dtl-runs")).toContain("No research runs");
   });
   it("1 running run: '1 research run · N branches so far', its question, a running pill, a link to that run", async () => {
     const r = addRun({ branches: 3 });
@@ -77,14 +77,32 @@ describe("1: the sections, at every size", () => {
     mount();
     await waitFor(() => expect(txt("dtl-runs")).toContain("3 research runs · 2 running · 1 waiting"));
   });
-  it("a finished, a stopped and an archived run are not 'active'; a run of an unrelated document is not shown", async () => {
+  it("a finished, a stopped and an archived FINISHED run are not 'active'; a run of an unrelated document is not shown", async () => {
     const q = addRun({ status: "queued" });
-    addRun({ status: "done" }); addRun({ status: "error" }); addRun({ archived: true });
+    addRun({ status: "done" }); addRun({ status: "error" }); addRun({ archived: true, status: "done" });
     addRun({ from: "dialog", path: "documents/k-a/other.md" }); addRun({ from: "elsewhere" });
     mount();
     await screen.findByTestId(`dtl-active-run-${q.id}`);
     expect(activeRuns()).toHaveLength(1);
-    expect(txt("dtl-runs")).toContain("3 research runs"); // the queued, the done and the stopped one of THIS document, not the archived or the other documents'
+    expect(txt("dtl-runs")).toContain("3 research runs"); // the queued, the done and the stopped one of THIS document
+    expect(document.body.textContent).not.toContain("documents/k-a/other.md");
+  });
+  it("an archived run that is still running is shown as what it is (E6): running, counted, marked archived", async () => {
+    const r = addRun({ archived: true, question: "archived but running" });
+    mount();
+    const row = await screen.findByTestId(`dtl-active-run-${r.id}`);
+    expect(txt(`dtl-active-run-${r.id}-badge`)).toBe("running, archived");
+    expect(row.textContent).toContain("archived but running");
+    expect(has("dtl-active-none")).toBe(false);
+    expect(txt("dtl-runs")).toContain("1 research run · 1 running");
+  });
+  it("a queued run with open branches is running, as the server says (groupOf)", async () => {
+    const r = addRun({ status: "queued", openBranches: 2, question: "queued root, running branches" });
+    mount();
+    await screen.findByTestId(`dtl-active-run-${r.id}`);
+    expect(txt(`dtl-active-run-${r.id}-badge`)).toBe("running");
+    expect(txt("dtl-runs")).toContain("1 research run · 1 running");
+    expect(txt("dtl-runs")).not.toContain("waiting");
   });
   it.each([[4, 2], [40, 12], [40, 0], [1000, 700]])("%i runs, %i running: the first 3 are listed (newest first) and the rest counted; the Content line counts all", async (n, out) => {
     for (let i = 0; i < n; i++) addRun({ from: "dialog", status: i < out ? "running" : "done", question: `Q ${i}` }); // dialog runs name the document in the runs list; the sessions read holds only the newest 50
@@ -132,17 +150,25 @@ describe("1: the sections, at every size", () => {
     await waitFor(() => expect(txt("dtl-text")).toContain("14 versions, 1 snapshot"));
     expect(txt("dtl-text")).toContain("7 words · 2 sections");
   });
-  it("two references to one source are 2 citations from 1 source (D6); a source cited and attached is one source", async () => {
+  it("two references to one source are 2 citations from 1 source (D6)", async () => {
     w.records = [{ source: "s1" }, { source: "s1" }];
     mount();
     await waitFor(() => expect(txt("dtl-cites")).toContain("2 citations, 3 queued"));
     expect(txt("dtl-cites")).toContain("1 source ·");
-    cleanup();
+    expect(txt("dtl-cites")).not.toContain("attached");
+  });
+  it("'attached without a citation' counts the sources attached and NOT cited: a source both cited and attached is not one (E5)", async () => {
     w.records = [{ source: "s1" }, { source: "s1", origin: "added" }, { source: "s2", origin: "added" }];
+    mount();
+    await waitFor(() => expect(txt("dtl-cites")).toContain("1 citation,"));
+    expect(txt("dtl-cites")).toContain("2 sources (1 attached without a citation)");
+    cleanup();
+    w.records = [{ source: "s1" }, { source: "s1", origin: "added" }];
     install(w);
     mount();
     await waitFor(() => expect(txt("dtl-cites")).toContain("1 citation,"));
-    expect(txt("dtl-cites")).toContain("2 sources (2 attached without a citation)");
+    expect(txt("dtl-cites")).toContain("1 source ·");
+    expect(txt("dtl-cites")).not.toContain("attached");
   });
   it("the canvas's own example: 6 citations from 5 sources", async () => {
     w.records = ["a", "b", "c", "d", "e", "e"].map((s) => ({ source: s }));
@@ -189,20 +215,34 @@ describe("1: the sections, at every size", () => {
     if (n === 0) { expect(txt("dtl-topics-none")).toContain("No topics yet"); return; }
     expect((txt("dtl-topics").match(/Topic number/g) ?? []).length).toBe(Math.min(n, 6));
     if (n > 6) expect(txt("dtl-topics-more")).toContain(`${n - 6} more topics`); else expect(has("dtl-topics-more")).toBe(false);
-    expect(txt("dtl-topics")).toContain("and nearby: Cooling and thermals");
+    await waitFor(() => expect(txt("dtl-topics")).toContain("and nearby: Cooling and thermals"));
     expect(txt("dtl-topics")).not.toMatch(/opens Library/);
     expect(screen.getByTestId("dtl-topics-go").getAttribute("href")).toBe("/library");
   });
-  it("topics with no nearby ones say nothing about nearby; a nearby read that failed says so", async () => {
+  it("topics with no nearby ones say nothing about nearby; a nearby read that failed says so, and the topics stay (E8)", async () => {
     w.near = [];
     mount();
     await settleAll();
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(screen.getByTestId("dtl-topics").querySelector(".dtl-b")).toBeNull();
     cleanup();
     w.near = [{ id: "content/c", title: "C", distance: 1 }]; w.mode.near = "500"; install(w);
     mount();
-    await settleAll();
+    await waitFor(() => expect(txt("dtl-topics")).toContain("nearby topics could not be read"));
+    expect(txt("dtl-topics")).toContain("Workstation hardware, Local inference performance");
+    expect(has("dtl-topics-failed")).toBe(false);
+  });
+  it("neighbours that never answer cost only 'and nearby': the topics are on screen at once and stay (E8)", async () => {
+    vi.useFakeTimers();
+    w.mode.near = "hang";
+    mount();
+    await fakeUntil(() => has("dtl-topics"));
+    expect(txt("dtl-topics")).toContain("Workstation hardware");
+    await tick(DEADLINE_MS + 500);
+    expect(txt("dtl-topics")).toContain("Workstation hardware, Local inference performance");
     expect(txt("dtl-topics")).toContain("nearby topics could not be read");
+    expect(has("dtl-topics-failed")).toBe(false);
+    expect(w.open).toBe(0);
   });
   it("a topic that is only an id is never shown as its id; it is counted", async () => {
     w.hubs = [hub("Real topic"), hub("a1000000-0000-4000-8000-000000000001")];
@@ -233,7 +273,8 @@ describe("1: the sections, at every size", () => {
   });
 });
 
-describe("2: the runs of a document: the runs list and the document's sessions, combined", () => {
+describe("2: the runs of a document: the runs list and the document's sessions, one model (details-runs.ts)", () => {
+  const INCOMPLETE = "Some research runs could not be read.";
   it("a run made by 'Research this' has document null in the runs list and is found through the sessions (D1)", async () => {
     const r = addRun({ from: "this", question: "Research this text" });
     expect(w.model.runsList("u-alice").runs[0].document).toBeNull(); // as the server lists it
@@ -242,68 +283,110 @@ describe("2: the runs of a document: the runs list and the document's sessions, 
     expect(row.textContent).toContain("Research this text · open the run");
     expect(has("dtl-active-none")).toBe(false);
     expect(txt("dtl-runs")).toContain("1 research run · 1 running");
+    expect(has("dtl-runs-incomplete")).toBe(false);
   });
   it("a run made by the Start dialog is found through the runs list; the two kinds together are two runs", async () => {
     addRun({ from: "this", question: "from the text" }); addRun({ from: "dialog", question: "from the dialog" });
     mount();
     await waitFor(() => expect(txt("dtl-runs")).toContain("2 research runs · 2 running"));
   });
-  it("a run in both reads (a dialog run of the document's own refinery) is counted ONCE", async () => {
-    addRun({ from: "dialog", refinery: "R1", question: "both" });
-    w.refineryOfDoc = "R1";
-    expect(w.model.coverageSessions("u-alice", PATH, "R1")).toHaveLength(1);
+  it("a session the runs list does not hold (past its cut): not 'none', and the one short sentence is said (E8)", async () => {
+    addRun({ from: "this" });
+    w.model.runsList = () => ({ runs: [], counts: { running: 0, queued: 0, done: 0, stopped: 0, archived: 0, total: 0 } });
     mount();
-    await waitFor(() => expect(txt("dtl-runs")).toContain("1 research run · 1 running"));
-    expect(activeRuns()).toHaveLength(1);
+    await screen.findByTestId("dtl-runs-incomplete");
+    expect(txt("dtl-runs-incomplete")).toContain(INCOMPLETE);
+    expect(has("dtl-active-none")).toBe(false);
+    expect(txt("dtl-runs")).toContain("Research runs: not known");
   });
-  it("a document that was moved: neither read finds its earlier runs, so the line does not claim there are none (D1, moved)", async () => {
-    addRun({ from: "this", path: "documents/k-a/Old/cpu.md" }); addRun({ from: "dialog", path: "documents/k-a/Old/cpu.md" });
+  it("branches never reach the sessions, so no sentence about them exists (E8)", async () => {
+    addRun({ from: "this", parent: "some-root" });
     mount();
     await settleAll();
-    expect(txt("dtl-active-none")).toContain("No running or waiting research run found");
-    expect(txt("dtl-active-none")).toContain("A run started before the document was moved is not found by either: a runs-by-document read is missing");
-    expect(txt("dtl-runs")).toContain("No research runs found"); // found, not 'there are none'
+    expect(w.model.coverageSessions("u-alice", PATH)).toEqual([]);
+    expect(has("dtl-active-none")).toBe(true);
+    expect(screen.getByTestId("details").textContent).not.toMatch(/branch(?!es so far)|session|either|runs-by-document/i);
   });
-  it("a running session that the runs list does not hold (a branch, or past its cut) is said, not hidden, and the 'nothing' line is not shown", async () => {
-    addRun({ from: "this", parent: "some-root", question: "a branch" });
-    mount();
-    await screen.findByTestId("dtl-active-unmatched");
-    expect(txt("dtl-active-unmatched")).toContain("1 research session of this document running or waiting");
-    expect(has("dtl-active-none")).toBe(false);
-  });
-  it("the sessions read failing: the runs list is still shown, and the line says the sessions could not be read", async () => {
+  it("the coverage read failing at the FIRST read: the runs of the list are shown, 'none' is not said, and the sentence is (E1)", async () => {
+    const r = addRun({ from: "dialog" });
     w.mode.sessions = "500";
     mount();
-    await settleAll();
-    expect(txt("dtl-active-none")).toContain("(this document's sessions could not be read)");
+    await screen.findByTestId(`dtl-active-run-${r.id}`);
+    await screen.findByTestId("dtl-runs-incomplete");
+    expect(txt("dtl-runs")).toContain(INCOMPLETE);
   });
-  it("a sessions read that never answers does not hold the runs back: after its own short limit the runs show and the line says so", async () => {
+  it("both reads answered, then the coverage read fails at the next poll: the run stays, marked incomplete, never 'none' (E1)", async () => {
+    vi.useFakeTimers();
+    const r = addRun({ from: "this", question: "My own run" });
+    mount();
+    await fakeUntil(() => has(`dtl-active-run-${r.id}`));
+    expect(has("dtl-runs-incomplete")).toBe(false);
+    w.mode.sessions = "500";
+    await tick(RUN_POLL_MS + 100);
+    await fakeUntil(() => has("dtl-runs-incomplete"));
+    expect(has(`dtl-active-run-${r.id}`)).toBe(true);
+    expect(has("dtl-active-none")).toBe(false);
+    expect(txt("dtl-runs")).not.toContain("No research runs");
+  });
+  it("a coverage read that takes longer than the old 4 s cut does not make the run disappear (E1)", async () => {
+    vi.useFakeTimers();
+    const r = addRun({ from: "this" });
+    mount();
+    await fakeUntil(() => has(`dtl-active-run-${r.id}`));
+    w.mode.sessions = "slow"; w.slowMs = 5000;
+    await tick(RUN_POLL_MS + 100);
+    await tick(6000);
+    expect(has(`dtl-active-run-${r.id}`)).toBe(true);
+    expect(has("dtl-active-none")).toBe(false);
+    expect(has("dtl-runs-incomplete")).toBe(false); // it answered: fresh again
+  });
+  it("a coverage read that never answers: the list's runs are on screen at once, and after the limit the sentence is said, never 'none'", async () => {
     vi.useFakeTimers();
     const r = addRun({ from: "dialog" });
     w.mode.sessions = "hang";
     mount();
-    await tick(3900);
-    expect(has(`dtl-active-run-${r.id}`)).toBe(false); // still waiting for the sessions
-    await tick(300);
     await fakeUntil(() => has(`dtl-active-run-${r.id}`));
-    expect(has("dtl-runs-failed")).toBe(false);
-    expect(w.aborted.sessions).toBeGreaterThan(0);
+    expect(has("dtl-runs-incomplete")).toBe(false); // still reading: nothing is said about what is missing yet
+    await tick(DEADLINE_MS + 200);
+    expect(has("dtl-runs-incomplete")).toBe(true);
+    expect(has(`dtl-active-run-${r.id}`)).toBe(true);
   });
-  it("the runs list cut at 1000 runs, or the sessions cut at 50, is said", async () => {
-    for (let i = 0; i < 4; i++) addRun({ status: "done" });
-    w.runsLimit = 4; // the server cuts at the limit it was asked for; the app asks for 1000: 1000 rows = cut
+  it("an incomplete answer is said whether or not runs are shown: unread sessions with runs shown; 50 sessions (cut) with 50 runs shown (E3)", async () => {
+    addRun({ from: "dialog" }); addRun({ from: "this" });
+    w.mode.sessions = "500";
+    mount();
+    await screen.findByTestId("dtl-runs-incomplete");
+    expect(txt("dtl-runs")).toContain(INCOMPLETE);
+    cleanup();
+    w.mode.sessions = "ok"; w.model.m.jobs.length = 0;
+    for (let i = 0; i < 60; i++) addRun({ from: "this", status: "done" });
+    install(w);
+    mount();
+    await waitFor(() => expect(txt("dtl-runs")).toContain("50 research runs"));
+    expect(has("dtl-runs-incomplete")).toBe(true);
+    expect(txt("dtl-runs")).toContain(INCOMPLETE);
+  });
+  it("the runs list cut at 1000 runs is said, with runs shown or not", async () => {
     const many = Array.from({ length: 1000 }, (_, i) => ({ id: `f${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`, question: "q", topic: null, document: null, status: "done", group: "done", branches: 0, created_at: "2026-12-01T00:00:00Z", finished_at: "2026-12-01T00:01:00Z", archived: false, archived_at: null }));
-    const orig = w.model.runsList;
     w.model.runsList = () => ({ runs: many, counts: { running: 0, queued: 0, done: 1000, stopped: 0, archived: 0, total: 1000 } });
     mount();
-    await settleAll();
-    expect(txt("dtl-active-none")).toContain("the runs list holds only your newest 1000 runs");
-    w.model.runsList = orig;
+    await screen.findByTestId("dtl-runs-incomplete");
+    expect(has("dtl-active-none")).toBe(false);
   });
-  it("an archived run found by a session is left out", async () => {
-    addRun({ from: "this", archived: true });
+  it("the runs list failing at the first read is its own card, and 'none' is not said", async () => {
+    w.mode.runs = "500";
     mount();
-    await settleAll();
+    await screen.findByTestId("dtl-runs-failed");
+    expect(has("dtl-active-none")).toBe(false);
+    expect(txt("dtl-runs")).toContain("Research runs: not known");
+  });
+  it("the Try again on the sentence reads both reads again and the sentence goes", async () => {
+    w.mode.sessions = "500";
+    mount();
+    const note = await screen.findByTestId("dtl-runs-incomplete");
+    w.mode.sessions = "ok";
+    fireEvent.click(within(note).getByRole("button", { name: /Try again/ }));
+    await waitFor(() => expect(has("dtl-runs-incomplete")).toBe(false));
     expect(has("dtl-active-none")).toBe(true);
   });
 });
@@ -405,29 +488,29 @@ describe("5: reads that fail or never answer: each one only for its own lines", 
     expect(txt("dtl-runs")).toContain("Research runs: not known");
   });
   it("a read that fails AFTER an answer keeps what was known, names the read, and shows no card and no zero", async () => {
-    const r = addRun();
+    w.records = [{ source: "s1" }];
     mount();
-    await screen.findByTestId(`dtl-active-run-${r.id}`);
-    w.mode.runs = "500";
+    await waitFor(() => expect(txt("dtl-cites")).toContain("1 citation"));
+    w.mode.refs = "500";
     fireEvent.click(screen.getByTestId("dtl-refresh"));
-    const note = await screen.findByTestId("dtl-runs-stale");
-    expect(note.textContent).toContain("Research runs of this document: this could not be read again");
-    expect(has(`dtl-active-run-${r.id}`)).toBe(true);
-    expect(has("dtl-runs-failed")).toBe(false);
-    expect(txt("dtl-runs")).toContain("1 research run · 1 running");
-    w.mode.runs = "ok"; w.model.m.jobs.length = 0;
-    fireEvent.click(within(screen.getByTestId("dtl-runs-stale")).getByText("Try again"));
-    await waitFor(() => expect(has("dtl-runs-stale")).toBe(false));
-    expect(has(`dtl-active-run-${r.id}`)).toBe(false);
+    const note = await screen.findByTestId("dtl-sources-stale");
+    expect(note.textContent).toContain("Citations of this document: this could not be read again");
+    expect(txt("dtl-cites")).toContain("1 citation, 3 queued");
+    expect(has("dtl-sources-failed")).toBe(false);
+    w.mode.refs = "ok"; w.records = [{ source: "s1" }, { source: "s2" }];
+    fireEvent.click(within(screen.getByTestId("dtl-sources-stale")).getByText("Try again"));
+    await waitFor(() => expect(has("dtl-sources-stale")).toBe(false));
+    expect(txt("dtl-cites")).toContain("2 citations");
   });
   it("every read has its own stale note, naming it: versions and snapshots are not the same sentence (T4)", async () => {
     mount();
     await settleAll();
     w.mode.versions = "500"; w.mode.snaps = "500"; w.mode.refs = "500"; w.mode.hubs = "500"; w.mode.state = "500";
     fireEvent.click(screen.getByTestId("dtl-refresh"));
-    await waitFor(() => expect(has("dtl-versions-stale") && has("dtl-snaps-stale") && has("dtl-sources-stale")).toBe(true));
-    const t = ["versions", "snaps", "sources"].map((id) => txt(`dtl-${id}-stale`));
-    expect(new Set(t).size).toBe(3);
+    await waitFor(() => expect(has("dtl-versions-stale") && has("dtl-snaps-stale") && has("dtl-sources-stale") && has("dtl-topics-stale")).toBe(true));
+    const t = ["versions", "snaps", "sources", "topics"].map((id) => txt(`dtl-${id}-stale`));
+    expect(new Set(t).size).toBe(4);
+    expect(txt("dtl-topics-stale")).toContain("Topics of this document");
     expect(txt("dtl-versions-stale")).toContain("Versions of this document");
     expect(txt("dtl-snaps-stale")).toContain("Snapshots of this document");
     expect(txt("dtl-text")).toContain("14 versions, 1 snapshot"); // what was known stays
@@ -499,17 +582,19 @@ describe("6: the limit gives the request up; nothing holds the connection (D4, D
     expect(w.open).toBe(0);
     expect(txt("dtl-cites")).toContain("2 citations");
   });
-  it("eight hanging reads: after the limit no request of the panel is left open (they would hold all the connections saving needs)", async () => {
+  it("eight hanging reads: never more than 3 requests of the panel out at once (a save always has connections), and none after the limit", async () => {
     vi.useFakeTimers();
     for (const n of NAMES) w.mode[n] = "hang";
     w.refinery = { id: IDEA };
     mount();
     await tick(50);
-    expect(w.open).toBeGreaterThanOrEqual(6);
+    expect(w.open).toBeLessThanOrEqual(3);
+    expect(w.open).toBeGreaterThan(0);
     await tick(DEADLINE_MS + 100);
+    expect(w.maxOpen).toBeLessThanOrEqual(3);
     expect(w.open).toBe(0);
     expect(document.querySelectorAll("[data-testid$=-failed][data-class=noanswer]").length).toBe(6);
-    expect(document.querySelector("[data-testid=details] [data-testid$=-loading]")).toBeNull(); // no spinner is left once the limit has passed
+    expect(document.querySelector("[data-testid=details] [data-testid$=-loading]")).toBeNull();
   });
   it("a late answer is NOT taken: the request was given up; Retry asks again", async () => {
     vi.useFakeTimers();
@@ -541,12 +626,11 @@ describe("6: the limit gives the request up; nothing holds the connection (D4, D
     await tick(50);
     expect(w.open).toBeGreaterThan(0);
     v.rerender(<DetailsTab {...props({ path: "documents/k-a/other.md" })} />);
-    const afterPath = w.open;
+    expect(Object.values(w.aborted).reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
     for (const n of NAMES) w.mode[n] = "ok";
-    expect(afterPath).toBeGreaterThan(0); // the new document's own requests are out; the old ones were given up (their count was reset by the remount)
     v.rerender(<DetailsTab {...props({ path: "documents/k-a/other.md", subject: "bob" })} />);
     await tick(10);
-    expect(w.aborted.runs + w.aborted.refs).toBeGreaterThan(0);
+    expect(w.maxOpen).toBeLessThanOrEqual(3);
   });
   it("saving stays possible while the reads hang: after the limit nothing is open, and a poll never holds more than its own two requests", async () => {
     vi.useFakeTimers();
@@ -607,11 +691,12 @@ describe("7: what makes a line wrong on this page, and what refreshes it", () =>
     await fakeUntil(() => has("dtl-active-none"));
     w.mode.runs = "500";
     await tick(RUN_POLL_MS + 100);
-    await fakeUntil(() => has("dtl-runs-stale"));
+    await fakeUntil(() => has("dtl-runs-incomplete"));
     const r = addRun({ from: "this" });
     w.mode.runs = "ok";
     await tick(RUN_POLL_MS + 100);
     await fakeUntil(() => has(`dtl-active-run-${r.id}`));
+    expect(has("dtl-runs-incomplete")).toBe(false);
   });
   it("a hidden page is not read; closing the tool stops the timer; another document starts from nothing", async () => {
     vi.useFakeTimers();
@@ -653,11 +738,11 @@ describe("7: what makes a line wrong on this page, and what refreshes it", () =>
     expect(txt("dtl-text")).toContain("18 words · 3 sections");
   });
   it("a save confirmed (saveTick moves): the citations, versions and snapshots are read again and show the new numbers (D3)", async () => {
-    const v = mount({ saveTick: "t0|1" });
+    const v = mount({ saveTick: 1 });
     await waitFor(() => expect(txt("dtl-text")).toContain("14 versions"));
     const before = { ...w.calls };
     w.versions = 15; w.snaps = 2; w.records = [...w.records, { source: "s9" }];
-    v.rerender(<DetailsTab {...props({ saveTick: "t1|2" })} />);
+    v.rerender(<DetailsTab {...props({ saveTick: 2 })} />);
     await waitFor(() => expect(txt("dtl-text")).toContain("15 versions, 2 snapshots"));
     expect(txt("dtl-cites")).toContain("4 sources");
     expect(w.calls.refs).toBe(before.refs + 1);
@@ -666,12 +751,12 @@ describe("7: what makes a line wrong on this page, and what refreshes it", () =>
     expect(w.calls.runs).toBe(before.runs);
   });
   it("the topics follow the citations: when the number of sources changes they are read again", async () => {
-    const v = mount({ saveTick: "a" });
+    const v = mount({ saveTick: 1 });
     await settleAll();
     const n0 = w.calls.hubs;
     w.records = [...w.records, { source: "s9" }];
     w.hubs = [...w.hubs, hub("A brand new topic")];
-    v.rerender(<DetailsTab {...props({ saveTick: "b" })} />);
+    v.rerender(<DetailsTab {...props({ saveTick: 2 })} />);
     await waitFor(() => expect(txt("dtl-topics")).toContain("A brand new topic"));
     expect(w.calls.hubs).toBeGreaterThan(n0);
   });
@@ -689,11 +774,15 @@ describe("7: what makes a line wrong on this page, and what refreshes it", () =>
 });
 
 describe("the screen tells the panel what it must hear", () => {
-  it("DocEditor passes a save tick (every confirmed save and adopted version) and a research tick (every 'Research this' queued here)", () => {
+  it("DocEditor passes a save COUNTER (every confirmed save and adopted version, not the first version read) and a research tick (every 'Research this' queued here, after the server answered)", () => {
     const src = readFileSync("src/screens/document-editor/DocEditor.tsx", "utf8");
-    expect(src).toContain('saveTick={version ? savedAt + "|" + version.n : ""}');
+    expect(src).toContain("saveTick={saves}");
     expect(src).toContain("runTick={runTick}");
-    expect(src).toMatch(/if \(alive\.current\) setRunTick\(\(n\) => n \+ 1\);/);
+    expect(src.match(/setSaves\(\(n\) => n \+ 1\)/g)?.length).toBe(3); // the save, the restore and the merge adopt; the first read of the version at open is not one
+    const i = src.indexOf("ifSamePerson(() => queueResearch(path, q))");
+    expect(i).toBeGreaterThan(0);
+    expect(src.slice(i, i + 400)).toMatch(/\.then\(\(r\) => \{[\s\S]*setRunTick/); // after the answer (U12)
+    expect(src.slice(0, i).slice(-600)).not.toContain("setRunTick");
   });
 });
 
@@ -714,11 +803,12 @@ describe("8: any wrong shape is the failure card, never a crash (D8)", () => {
     expect(has("details")).toBe(true);
     expect(txt("dtl-gaps")).toContain("4 gaps open");
   });
-  it("a null row among the sessions: the runs are still shown, and the line says the sessions could not be read", async () => {
+  it("a null row among the sessions: the runs list is still shown, and the one sentence is said", async () => {
+    const r = addRun({ from: "dialog" });
     w.mode.sessions = "garbage"; w.garbage.sessions = { hubs: [], sessions: [null] };
     mount();
-    await settleAll();
-    expect(txt("dtl-active-none")).toContain("(this document's sessions could not be read)");
+    await screen.findByTestId(`dtl-active-run-${r.id}`);
+    await screen.findByTestId("dtl-runs-incomplete");
   });
   it("a null hub or null neighbour is skipped, not a crash", async () => {
     w.hubs = [null as any, hub("Real")]; w.near = [null as any, { id: "content/x", title: "X", distance: 1 }];
@@ -734,31 +824,101 @@ describe("8: any wrong shape is the failure card, never a crash (D8)", () => {
   });
 });
 
-describe("the screen's own first version read is not a save", () => {
-  it("saveTick going from '' (version not read yet) to its first value reads nothing again; the next change does", async () => {
-    const v = mount({ saveTick: "" });
+describe("versions follow the saves: a counter, the last answer wins, and it recovers (E7)", () => {
+  it("every bump of the save counter reads citations, versions, snapshots and the topics again; nothing is read when it does not move", async () => {
+    const v = mount({ saveTick: 0 });
     await settleAll();
     const n = { ...w.calls };
-    v.rerender(<DetailsTab {...props({ saveTick: "t0|1" })} />);
+    v.rerender(<DetailsTab {...props({ saveTick: 0 })} />);
     await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
-    expect(w.calls.refs).toBe(n.refs); expect(w.calls.versions).toBe(n.versions); expect(w.calls.snaps).toBe(n.snaps);
-    v.rerender(<DetailsTab {...props({ saveTick: "t1|2" })} />);
-    await waitFor(() => expect(w.calls.versions).toBe(n.versions + 1));
+    expect(w.calls.versions).toBe(n.versions);
+    w.versions = 15;
+    v.rerender(<DetailsTab {...props({ saveTick: 1 })} />);
+    await waitFor(() => expect(txt("dtl-text")).toContain("15 versions"));
+    expect(w.calls.refs).toBe(n.refs + 1); expect(w.calls.snaps).toBe(n.snaps + 1); expect(w.calls.hubs).toBe(n.hubs + 1);
+    w.versions = 16;
+    v.rerender(<DetailsTab {...props({ saveTick: 2 })} />); // the same text saved again is still a save
+    await waitFor(() => expect(txt("dtl-text")).toContain("16 versions"));
+  });
+  it("the first save is a save even when the screen's own first version read failed (E7a)", async () => {
+    w.mode.versions = "500";
+    const v = mount({ saveTick: 0 });
+    await screen.findByTestId("dtl-versions-failed");
+    w.mode.versions = "ok"; w.versions = 15;
+    v.rerender(<DetailsTab {...props({ saveTick: 1 })} />);
+    await waitFor(() => expect(txt("dtl-text")).toContain("15 versions"));
+    expect(has("dtl-versions-failed")).toBe(false);
+  });
+  it("saves every 2 s against a server that needs 2.5 s: the number follows, it does not stand still (E7b)", async () => {
+    vi.useFakeTimers();
+    w.mode.versions = "slow"; w.slowMs = 2500; w.versions = 14;
+    const v = mount({ saveTick: 0 });
+    await tick(3000);
+    expect(txt("dtl-text")).toContain("14 versions");
+    for (let k = 1; k <= 6; k++) {
+      w.versions = 14 + k;
+      v.rerender(<DetailsTab {...props({ saveTick: k })} />);
+      await tick(2000);
+    }
+    await tick(100);
+    const shown = Number(/(\d+) versions/.exec(txt("dtl-text"))![1]);
+    expect(shown).toBeGreaterThanOrEqual(18); // reads asked at 2 s intervals answer 2.5 s later: after 12 s the answer of the 4th save or later is on screen
+  });
+  it("the answers of two overlapping reads: the newest one asked wins even if an older one answers last (T5)", async () => {
+    vi.useFakeTimers();
+    w.ignoreAbort = true;
+    w.mode.versions = "slow"; w.slowMs = 5000; w.versions = 14;
+    mount();
+    await tick(10);
+    w.mode.versions = "ok"; w.versions = 20;
+    fireEvent.click(screen.getByTestId("dtl-refresh"));
+    await fakeUntil(() => /20 versions/.test(screen.getByTestId("dtl-text").textContent ?? ""));
+    await tick(6000);
+    expect(txt("dtl-text")).toContain("20 versions");
+  });
+});
+
+describe("topics follow the identity of what they are made from, not its number (E4)", () => {
+  it("a source swapped for another (same count): the topics are read again at the save and show the new ones", async () => {
+    const v = mount({ saveTick: 0 });
+    await waitFor(() => expect(txt("dtl-topics")).toContain("Workstation hardware"));
+    w.hubs = [hub("Brand new topic"), hub("Local inference performance")];
+    v.rerender(<DetailsTab {...props({ saveTick: 1 })} />);
+    await waitFor(() => expect(txt("dtl-topics")).toContain("Brand new topic"));
+    expect(txt("dtl-topics")).not.toContain("Workstation hardware");
+  });
+  it("a page or a claim linked (no reference row, the same topics): the nearby topics are read again when what a topic was reached through changed", async () => {
+    const v = mount({ saveTick: 0 });
+    await waitFor(() => expect(txt("dtl-topics")).toContain("and nearby: Cooling and thermals"));
+    const n = w.calls.near;
+    w.hubs = w.hubs.map((h: any, i: number) => (i === 0 ? { ...h, links: [{ kind: "claim", id: "c1" }] } : h));
+    w.near = [{ id: "content/other", title: "Power delivery", distance: 1 }];
+    v.rerender(<DetailsTab {...props({ saveTick: 1 })} />);
+    await waitFor(() => expect(txt("dtl-topics")).toContain("and nearby: Power delivery"));
+    expect(w.calls.near).toBeGreaterThan(n);
+  });
+  it("the same topics reached through the same things are not read for their neighbours again", async () => {
+    const v = mount({ saveTick: 0 });
+    await waitFor(() => expect(txt("dtl-topics")).toContain("and nearby"));
+    const n = w.calls.near;
+    v.rerender(<DetailsTab {...props({ saveTick: 1 })} />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+    expect(w.calls.near).toBe(n);
   });
 });
 
 describe("opening Details reads each thing once (not again when the Coverage tool's numbers arrive)", () => {
-  it("cov arriving after the first render (null -> a number) does not read the runs or the topics a second time; a later change does", async () => {
+  it("cov arriving after the first render (null -> a number) reads nothing a second time; a later change reads the runs", async () => {
     w.refinery = { id: IDEA };
     const loadingCov: any = { open: null, read: { s: "loading" } };
     const v = mount({ cov: loadingCov });
     await settleAll();
     v.rerender(<DetailsTab {...props({ cov: cov(4, 0, 2) })} />);
     await settleAll();
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
     expect(w.calls.runs).toBe(1);
     expect(w.calls.refs).toBe(1); expect(w.calls.versions).toBe(1); expect(w.calls.snaps).toBe(1); expect(w.calls.state).toBe(1); expect(w.calls.idea).toBe(1);
-    expect(w.calls.hubs).toBe(2); // the topics and the sessions are one url, read once each
+    expect(w.calls.hubs).toBe(1); // the topics and the sessions are ONE read of the coverage route
     v.rerender(<DetailsTab {...props({ cov: cov(3, 1, 2) })} />);
     await waitFor(() => expect(w.calls.runs).toBe(2));
   });
@@ -771,6 +931,29 @@ describe("opening Details reads each thing once (not again when the Coverage too
     await tick(RUN_POLL_MS + 100);
     expect(has("dtl-runs-failed")).toBe(true);
     expect(has("dtl-runs-loading")).toBe(false);
+  });
+  it("a hanging poll is marked old after its own limit and goes on being tried (U2)", async () => {
+    vi.useFakeTimers();
+    const r = addRun({ from: "dialog" });
+    mount();
+    await fakeUntil(() => has(`dtl-active-run-${r.id}`));
+    w.mode.runs = "hang";
+    await tick(RUN_POLL_MS + DEADLINE_MS + 200);
+    expect(has(`dtl-active-run-${r.id}`)).toBe(true);
+    expect(has("dtl-runs-incomplete")).toBe(true);
+    expect(w.open).toBeLessThanOrEqual(2);
+  });
+  it("the neighbours and the idea get an abort too (U4, U5): closing the tool leaves nothing open", async () => {
+    vi.useFakeTimers();
+    w.refinery = { id: IDEA };
+    w.mode.near = "hang"; w.mode.idea = "hang";
+    const v = mount();
+    await tick(100);
+    expect(w.open).toBeGreaterThan(0);
+    v.unmount();
+    expect(w.open).toBe(0);
+    expect(w.aborted.near).toBeGreaterThan(0);
+    expect(w.aborted.idea).toBeGreaterThan(0);
   });
 });
 
@@ -812,6 +995,35 @@ describe("9: focus stays on something sensible after Retry, Try again and Read a
     await waitFor(() => expect(has("dtl-versions-stale")).toBe(false));
     await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
     expect(inDetails()).toBe(true);
+  });
+  it("Retry does not take the keyboard from a person who went back to writing during the read (E2, U13)", async () => {
+    w.mode.snaps = "500";
+    render(<><textarea data-testid="ta" defaultValue="" /><DetailsTab {...props()} /></>);
+    const card = await screen.findByTestId("dtl-snaps-failed");
+    const btn = within(card).getByRole("button", { name: /Retry/ });
+    btn.focus();
+    w.mode.snaps = "slow"; w.slowMs = 300;
+    fireEvent.click(btn);
+    const ta = screen.getByTestId("ta") as HTMLTextAreaElement;
+    ta.focus(); // the person clicks back into the text and types while the read is out
+    fireEvent.keyDown(ta, { key: "a" });
+    await waitFor(() => expect(has("dtl-snaps-failed")).toBe(false), { timeout: 3000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+    expect(document.activeElement).toBe(ta);
+  });
+  it("a click elsewhere on the page during the read (no focusable target) is also the person's: focus is not touched", async () => {
+    w.mode.snaps = "500";
+    render(<><button data-testid="other">other</button><DetailsTab {...props()} /></>);
+    const card = await screen.findByTestId("dtl-snaps-failed");
+    const btn = within(card).getByRole("button", { name: /Retry/ });
+    btn.focus();
+    w.mode.snaps = "slow"; w.slowMs = 300;
+    fireEvent.click(btn);
+    fireEvent.pointerDown(document.body);
+    (document.activeElement as HTMLElement | null)?.blur();
+    await waitFor(() => expect(has("dtl-snaps-failed")).toBe(false), { timeout: 3000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+    expect(document.activeElement === document.body || document.activeElement === null).toBe(true);
   });
   it("Read again keeps the focus on its own button", async () => {
     mount();
