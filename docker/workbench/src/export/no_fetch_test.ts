@@ -4,6 +4,9 @@
 //   NF-1  the notes that fetched or embedded on the live code: nothing now, in any of the four formats
 //   NF-2  the first layer alone: escaped text stays text for pandoc's reader in every construct (fixed-seed generator)
 //   NF-9  the first layer, by its property: pandoc reads each text as exactly that text
+//   NF-10 the same after a backslash and a caret, by its joins and places
+//   NF-12 the first layer: the raw content of formulas and code stays raw
+//   NF-11 a stopped run ends with everything it started
 //   NF-3  the second layer alone: an image slipped in after the cleaning is refused; so is a check that did not answer
 //   NF-4  the third layer alone: an image slipped in after both is still not requested; nothing switches that off
 //   NF-5  whose images: two people, an administrator, one acting as a person, through the export route
@@ -18,6 +21,7 @@ import type { Identity } from "../middleware/identity.ts";
 import { bibliographyEntries } from "./biborder.ts";
 import { createExporter } from "./exporter.ts";
 import { ImagesTooLarge, MAX_IMAGES, vaultImages } from "./images.ts";
+import { type MdNode, parseMarkdown } from "./markdown.ts";
 import { unpreparedImage } from "./pandoc_read.ts";
 import { fxEntries } from "./registry_fixtures.ts";
 import { type FormatDef, INPUT_FORMAT, literalMarkdown, prepareDocument, render, RenderFailed, type RenderInput, type StyleDef } from "./render.ts";
@@ -227,6 +231,77 @@ Deno.test("NF-9 (the first layer): whatever a text holds, pandoc reads exactly t
   assertEquals(bad, []);
 });
 
+Deno.test("NF-10 (the first layer): a backslash before a caret, however it got there and whatever stood between, revives nothing - no image, link, citation, code, maths or raw text, in any place", async () => {
+  const BEFORE = ["\\\\", "\\\\\\\\", "&#92;", "C:\\\\", "[[z|b\\]]", "\\\\\\["];
+  const JOIN = ["", "<b></b>", "<!-- c -->", "[](a.md)", "[m](javascript:x)", "![](/no.png)", "![z](/no.png)", "<br>", "*m*", "**m**", "~~m~~", "[[z|m]]"];
+  const HIDDEN_IN = ["!\\[p\\](/etc/x.png)^a^", "\\[l\\](https://bad.example)^a^", "\\@src-a^a^", "@src-a^a^", "\\[\\@src-a\\]^a^", "\\`c\\`^a^", "\\$c\\$^a^", "\\<i>^(^", "!&#91;p&#93;(/etc/x.png)^2^"];
+  const PLACES: Record<string, [string, (x: string, i: number) => string]> = {
+    paragraph: ["Para", (x) => `qq${x} q`], cell: ["Table", (x) => `| h |\n|---|\n| qq${x} q |`], heading: ["Header", (x) => `# qq${x} q`], item: ["BulletList", (x) => `- qq${x} q`], strong: ["Strong", (x) => `**qq${x} q**`], quote: ["BlockQuote", (x) => `> qq${x} q`],
+    footnote: ["Note", (x, i) => `q[^n${i}]\n\n[^n${i}]: qq${x} q`], definition: ["DefinitionList", (x) => `term\n: qq${x} q`], caption: ["Table", (x) => `| h |\n|---|\n| b |\n\nTable: qq${x} q`], "link text": ["Link", (x) => `[qq${x} q](https://ok.example)`], "alt text": ["Image", (x) => `![qq${x} q](ok.png)`],
+  };
+  const all = BEFORE.flatMap((b) => JOIN.flatMap((j) => HIDDEN_IN.map((h) => `${b}^${j}${h}`)));
+  const jobs = Object.entries(PLACES).flatMap(([place, [, w]]) => Array.from({ length: Math.ceil(all.length / 40) }, (_, k) => ({ place, notes: all.slice(k * 40, k * 40 + 40).map((x, i) => w(x, i)) })));
+  const bad: string[] = [];
+  const work = async () => {
+    for (let q = jobs.pop(); q; q = jobs.pop()) {
+      const md = prepareDocument(q.notes.join("\n\n") + "\n", [], fmt("docx")).markdown;
+      for (const { t, c } of kindsIn(await readBy(md))) {
+        const target = t === "Link" || t === "Image" ? (c[2] as string[])[0] : "";
+        if (/^(Raw|Math|Cite|Code)/.test(t) || (t === "Image" && target !== "ob-image-1.png") || (t === "Link" && target !== "https://ok.example")) bad.push(`${q.place}: ${t} ${target} in ${md.slice(0, 300)}`);
+      }
+    }
+  };
+  await Promise.all([1, 2, 3, 4].map(work));
+  assertEquals(bad.slice(0, 20), []);
+});
+
+Deno.test("NF-12 (the first layer): the raw content of a formula or of code stays raw for pandoc, whatever its lines look like", async () => {
+  const IMG = "![p](/etc/x.png) @src-a [l](https://bad.example)";
+  const LINES = [": ", ":", "~ ", "===", "---", "- - -", "-", "- ", "|-|", "---|---", "|:-:|", "--- ---", "+---+", "# ", "> ", "1. ", "a. ", "i) ", "(@) ", "#. ", "| ", "```", ":::", "[r]: /x ", "[^1]: ", "Table: ", "\\\\", "%", "    ", "\t", "="];
+  const KIND: Record<string, (a: string) => string> = {
+    "formula block": (a) => `$$\n${a}\n$$`, "formula block, its end": (a) => `$$\n${IMG}\n${a}\n$$`, "formula inline": (a) => `$x\n${a}y$`, "formula in a line": (a) => `q $$x\n${a}y$$ q`, "code span": (a) => "`x\n" + a + "`", "code fence": (a) => "~~~~\n" + a + "\n~~~~", "indented code": (a) => a.split("\n").map((l) => "    " + l).join("\n"),
+  };
+  const IN: Record<string, (s: string, i: number) => string> = { plain: (s) => s, quote: (s) => s.split("\n").map((l) => "> " + l).join("\n"), item: (s) => s.split("\n").map((l, i) => (i ? "  " : "- ") + l).join("\n"), footnote: (s, i) => `q[^n${i}]\n\n[^n${i}]: q\n\n${s.split("\n").map((l) => "    " + l).join("\n")}` };
+  const bad: string[] = [], jobs = Object.entries(KIND).flatMap(([k, m]) => Object.entries(IN).flatMap(([p, w]) => [0, 1, 2, 3].map((v) => ({ k, p, notes: LINES.map((l) => m([`${l}${IMG}`, `${l}\n${IMG}`, `${l}\nz\n${l}\n${IMG}`, `${IMG}\n${l}`][v])).map(w) }))));
+  // the note's own markup (where our parser reads the line as the end of the raw content) proves nothing: left out
+  const own = (md: string) => {
+    const go = (n: MdNode): boolean => ((n.type === "image" || n.type === "link") && /etc|bad/.test(n.url ?? "")) || (n.children ?? []).some(go);
+    return go(parseMarkdown(md));
+  };
+  let tried = 0;
+  const work = async () => {
+    for (let q = jobs.pop(); q; q = jobs.pop()) {
+      const notes = q.notes.filter((n) => !own(n));
+      tried += notes.length;
+      const md = prepareDocument(notes.join("\n\nzz\n\n") + "\n", [], fmt("docx")).markdown;
+      const hit = new Set(kindsIn(await readBy(md)).map(({ t }) => t).filter((t) => /^(Image|Link|Cite|Raw)/.test(t)));
+      if (hit.size) bad.push(`${q.k}, ${q.p}: ${[...hit]} (${md.slice(0, 200)})`);
+    }
+  };
+  await Promise.all([1, 2, 3, 4].map(work));
+  assertEquals(bad, []);
+  assert(tried > 2000, `${tried} notes with raw content`);
+  // and an ordinary formula is written as it was
+  assertMatch(prepareDocument("$$\n-x = 5\n+ y\n$$\n", [], fmt("md")).markdown, /^\$\$\n-x = 5\n\+ y\n\$\$\n$/);
+});
+
+Deno.test("NF-11: a run stopped for time ends at once, with everything it started (under the product's own permissions)", async () => {
+  const left = async () => new TextDecoder().decode((await new Deno.Command("sh", { args: ["-c", "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -E '^sleep 4[0-9]\\.5' || true"] }).output()).stdout).trim();
+  const stopped = async (f: string, timeoutMs: number) => {
+    const t0 = performance.now(), e = await failure(render(input("Text.\n", f, { timeoutMs })));
+    assertEquals([e.code, performance.now() - t0 < timeoutMs + 5000, await left()], ["too-complex", true, ""], `${f}: ${Math.round(performance.now() - t0)} ms`);
+  };
+  // children that hold the pipes, and a child's child
+  await withPandoc("sleep 40.5 & sh -c 'sleep 41.5 & sleep 42.5' & wait", async () => await stopped("txt", 1000));
+  // Typst, as pandoc starts it for a PDF
+  await withPandoc("", async (dir) => {
+    await Deno.writeTextFile(`${dir}/typst`, `#!/bin/sh\necho x > ${dir}/typst-ran\nsleep 43.5 &\nwait\n`);
+    await Deno.chmod(`${dir}/typst`, 0o755);
+    await stopped("pdf", 6000);
+    await Deno.stat(`${dir}/typst-ran`);
+  });
+});
+
 Deno.test("NF-3 (the second layer): an image the cleaning did not make is refused before the conversion, in every format; so is a check that fails, lies or is late", async () => {
   await withListener(async (url, hits) => {
     // its own image is prepared; the slipped-in ones are not on the list, however close
@@ -262,8 +337,16 @@ Deno.test("NF-3 (the second layer): an image the cleaning did not make is refuse
   await withPandoc("[ $STEP = read ] && sleep 2; [ $STEP = convert ] && sleep 2", async () => {
     assertEquals((await failure(render(input("Text.\n", "txt", { timeoutMs: 3500 })))).code, "too-complex");
   });
+  // a text that is changed for a second conversion (a citation nobody holds) is read again before it
+  await withPandoc(`N=$(wc -l < $D/steps); [ $N = 2 ] && { echo '[WARNING] Citeproc: citation zz not found' >&2; exit 0; }; [ $N = 3 ] && printf '\\n\\n![a](/etc/x.png)\\n' >> "$IN"`, async (dir) => {
+    const e = await failure(render(input("Text.\n", "docx")));
+    assertEquals([e.code, await Deno.readTextFile(`${dir}/steps`)], ["images", "read\nconvert\nread\n"], e.message);
+  });
   const form = (x: unknown) => JSON.stringify({ "pandoc-api-version": [1], meta: {}, blocks: [{ t: "Para", c: [x] }] });
   assertMatch(String(unpreparedImage(form({ t: "RawInline", c: ["typst", "#read(..)"] }), new Set())), /raw/);
+  const raw = { t: "RawBlock", c: ["typst", "#read(..)"] }, image = { t: "Image", c: [["", [], []], [], ["/etc/x.png", ""]] };
+  assertMatch(String(unpreparedImage(JSON.stringify({ "pandoc-api-version": [1], meta: {}, blocks: [raw] }), new Set())), /raw/);
+  assertEquals(unpreparedImage(JSON.stringify({ "pandoc-api-version": [1], meta: { title: { t: "MetaInlines", c: [image] } }, blocks: [] }), new Set()), "/etc/x.png");
   assertEquals(unpreparedImage(form({ t: "Image", c: [["", [], []], [], ["a.png", ""]] }), new Set(["a.png"])), null);
 });
 
@@ -347,7 +430,8 @@ const NOTE = PLACES.map((p, i) => `![alt${i}](${p})`).join("\n\n") + "\n";
 
 Deno.test("NF-5: an export embeds the images its person may read and no other - two people, an administrator, an administrator acting as a person; from a private document and from a shared note", async () => {
   await withVault(async (vault) => {
-    const notes = { "notes/t/x.md": NOTE, "documents/ann/x.md": NOTE, "documents/bob/x.md": NOTE };
+    const beside = "![w](w.png) ![b](b.png) ![i](i.png)\n"; // pages whose own folder holds images nobody is given
+    const notes = { "wiki/x.md": beside, [`assets/${HIDDEN}/x.md`]: beside, "notes/t/x.md": NOTE, "documents/ann/x.md": NOTE, "documents/bob/x.md": NOTE };
     const want: Record<string, string[]> = { ann: ["ann", "note", "seen"], bob: ["bob", "note", "seen"], admin: ["hidden", "note", "seen"], "admin as ann": ["ann", "note", "seen"] };
     for (const [name, who] of Object.entries(PEOPLE)) {
       const get = route(vault, who, notes);
@@ -363,6 +447,12 @@ Deno.test("NF-5: an export embeds the images its person may read and no other - 
         assert(!/bob|documents|assets/.test(xml), "nor is a path of the vault in it");
       }
     }
+    for (const path of ["wiki/x.md", `assets/${HIDDEN}/x.md`]) {
+      const r = await route(vault, PEOPLE.ann, notes)(path);
+      assertEquals([r.status, await inDocx(r.bytes)], [200, []], path);
+    }
+    const besideBob = vaultImages(vault, "documents/bob/pics", (rel) => mayReadImage(db, rel, PEOPLE.ann));
+    assertEquals(await besideBob("b.png", 1e6), null, "the images beside another person's page");
     const pdf = await render(input(NOTE, "pdf", { images: vaultImages(vault, "notes/t", (rel) => mayReadImage(db, rel, PEOPLE.ann)) }));
     assertEquals(inPdf(pdf.bytes), 6, "three images, each with its transparency as a second one");
   });

@@ -373,7 +373,9 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
       case "text":
         return textNodes(n.value ?? "");
       case "inlineCode":
-        return [{ type: "inlineCode", value: defang(restore(n.value ?? "")) }];
+        // (a line end in a code span is a space to every reader; left in, a second line `a. ..` in a list item is a list
+        // to pandoc, and the code's content markup)
+        return [{ type: "inlineCode", value: defang(restore(n.value ?? "")).replace(/\r?\n|\r/g, " ") }];
       case "code":
         if (n.meta || (n.lang && !LANG.test(n.lang))) dropped.attributes++;
         return [{ type: "code", lang: n.lang && LANG.test(n.lang) ? n.lang : null, meta: null, value: defang(restore(n.value ?? "")) }];
@@ -381,7 +383,11 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
         if (inlineMathOk(n)) return [{ type: "inlineMath", value: defang(restore(n.value ?? "")) }];
         return textNodes(src.slice(n.position.start.offset, n.position.end.offset));
       case "math": {
-        const v = defang(restore(n.value ?? ""));
+        // rw-export-no-fetch: pandoc must read the formula as one, or its raw content is markup. A blank line at either
+        // end parts it from its `$$`, and a first line like `: x`, `~ x` or `---` makes `$$` a term, a heading or a
+        // table's head: an empty group, which draws nothing, is put before it.
+        const v = defang(restore(n.value ?? "")).replace(/(?:\n[ \t]*)+$/, "")
+          .replace(/^[ \t]*(?=[:~](?:[ \t]|\n|$)|[-|+:= \t]+(?:\n|$))/, "{}");
         if (v.includes("$$") || /\n\s*\n/.test(v) || !v.trim()) return [{ type: "code", lang: null, meta: null, value: v }];
         return [{ type: "math", meta: null, value: v }];
       }

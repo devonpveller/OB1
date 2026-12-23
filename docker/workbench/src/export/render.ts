@@ -196,32 +196,6 @@ export function checkWriter(format: FormatDef) {
   if (bad) throw new RenderFailed(`the export format '${format.key}' uses a writer the export cannot verify (${bad})`, "", "format", { format: format.key });
 }
 
-// Every process `pid` started, children first (from /proc; Linux).
-function descendants(pid: number): number[] {
-  const kids = new Map<number, number[]>();
-  try {
-    for (const e of Deno.readDirSync("/proc")) {
-      if (!/^\d+$/.test(e.name)) continue;
-      try {
-        const stat = Deno.readTextFileSync(`/proc/${e.name}/stat`);
-        const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-        kids.set(ppid, [...(kids.get(ppid) ?? []), Number(e.name)]);
-      } catch { /* gone */ }
-    }
-  } catch {
-    return [];
-  }
-  const out: number[] = [];
-  const walk = (p: number) => {
-    for (const k of kids.get(p) ?? []) {
-      walk(k);
-      out.push(k);
-    }
-  };
-  walk(pid);
-  return out;
-}
-
 export const pandocTimeoutMs = () => {
   const v = parseInt(Deno.env.get("EXPORT_PANDOC_TIMEOUT_MS") ?? "", 10);
   return Number.isFinite(v) && v > 0 ? v : 60_000;
@@ -235,14 +209,17 @@ export const NO_NETWORK: Record<string, string> = Object.fromEntries([
 ]);
 
 // One pandoc run, bounded: wall clock, a CPU-time limit on its process (prlimit, inherited by
-// Typst), and on timeout pandoc and every process it started are killed.
+// Typst), and on timeout pandoc and every process it started are killed. For that it is a process GROUP of its
+// own (setsid, of the same package as prlimit; it becomes pandoc, so pandoc is still the workbench's child), and one
+// signal ends the group. (Its children were looked up in /proc before, which Deno refuses without --allow-all: in the
+// product Typst was never found, and a stopped PDF export waited for it to end.)
 async function runPandoc(args: string[], cwd: string, timeoutMs: number): Promise<{ code: number; stderr: string; timedOut: boolean }> {
   // a CLEAN environment: pandoc and Typst get the path, a home in the scratch directory and a locale -
   // never the workbench's own variables (the OpenAlex key, the Crossref mailto, the database password)
   const env: Record<string, string> = { PATH: Deno.env.get("PATH") ?? "/usr/local/bin:/usr/bin:/bin", HOME: cwd, LANG: "C.UTF-8", ...NO_NETWORK };
   const fonts = Deno.env.get("TYPST_FONT_PATHS");
   if (fonts) env.TYPST_FONT_PATHS = fonts;
-  const child = new Deno.Command(PANDOC, { args, cwd, clearEnv: true, env, stdin: "null", stdout: "piped", stderr: "piped" }).spawn();
+  const child = new Deno.Command("setsid", { args: [PANDOC, ...args], cwd, clearEnv: true, env, stdin: "null", stdout: "piped", stderr: "piped" }).spawn();
   const cpu = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
   try {
     await new Deno.Command("prlimit", { args: ["--pid", String(child.pid), `--cpu=${cpu}:${cpu}`], stdin: "null", stdout: "null", stderr: "null" }).output();
@@ -250,14 +227,11 @@ async function runPandoc(args: string[], cwd: string, timeoutMs: number): Promis
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    for (const p of descendants(child.pid)) {
+    for (const p of [-child.pid, child.pid]) { // the group; the process alone if it is not one yet
       try {
         Deno.kill(p, "SIGKILL");
       } catch { /* gone */ }
     }
-    try {
-      child.kill("SIGKILL");
-    } catch { /* gone */ }
   }, timeoutMs);
   try {
     const { code, stderr } = await child.output();

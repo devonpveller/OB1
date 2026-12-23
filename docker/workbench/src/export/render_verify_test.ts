@@ -318,15 +318,11 @@ Deno.test("A3-5: pandoc's wall clock: a render past its time is stopped with eve
   assertEquals(pandocs().filter((p) => !before.includes(p)), [], "no pandoc or typst process is left");
 });
 function pandocs(): number[] {
-  const out: number[] = [];
-  for (const e of Deno.readDirSync("/proc")) {
-    if (!/^\d+$/.test(e.name)) continue;
-    try {
-      const comm = Deno.readTextFileSync(`/proc/${e.name}/comm`).trim();
-      if (comm === "pandoc" || comm === "typst") out.push(Number(e.name));
-    } catch { /* gone */ }
-  }
-  return out;
+  // by a program: Deno itself refuses /proc/<pid> without --allow-all, and this list was always empty in the gate
+  const o = new Deno.Command("sh", { args: ["-c", 'for p in /proc/[0-9]*; do echo "${p#/proc/} $(cat $p/comm 2>/dev/null)"; done'], stdout: "piped", stderr: "null" }).outputSync();
+  const all = new TextDecoder().decode(o.stdout).trim().split("\n").map((l) => l.split(" "));
+  assert(all.some(([, comm]) => comm === "deno"), "the processes can be seen");
+  return all.filter(([, comm]) => comm === "pandoc" || comm === "typst").map(([pid]) => Number(pid));
 }
 
 // ── A3-6: the style file and the writer ──────────────────────────────────────────────────────────
