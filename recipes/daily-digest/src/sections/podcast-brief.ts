@@ -34,7 +34,7 @@ export class PodcastBriefSection implements Section {
     if (!data) return null;
     const hasContent = !!data.episode ||
       data.segments.some((s) => s.items.length > 0) ||
-      data.followUps.length > 0;
+      data.followUps.length > 0 || (data.linkCheck?.couldNotCheck ?? 0) > 0;
     if (!hasContent) return null;
     return { kind: "podcast_brief", payload: data };
   }

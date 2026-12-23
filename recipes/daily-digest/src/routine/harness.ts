@@ -66,7 +66,7 @@ export function closedPort(): number {
 export interface HarnessOptions {
   start: number;
   gateway: GatewayMode;
-  runnerMode?: "produce" | "fail" | "hang-once";
+  runnerMode?: "produce" | "fail" | "hang-once" | "produce-degraded" | "produce-some-unchecked";
   mail?: (real: MailTransport, oauth: { credentialsPath: string; tokenPath: string }, gmailUrl: string) => MailTransport;
   alerts?: (tgUrl: string) => AlertSender;
   /** gmail-pull "fails": its /health reports last_error and nothing chains on. */

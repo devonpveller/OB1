@@ -67,6 +67,7 @@ import { probeModel, waitForModel } from "./src/routine/model-gate.ts";
 import { RoutineStore } from "./src/routine/store.ts";
 import { filterCandidates, isPromoBody, loadBlocklist, saveBlocklist } from "./src/enrich/promo-filter.ts";
 import { DayReport, DayReportEntry, LinkCandidate } from "./src/enrich/types.ts";
+import { LinkCheckTally, linkCheckLine, LOOKUP_REFUSAL } from "./src/enrich/link-check.ts";
 import {
   Episode,
   EpisodeInput,
@@ -286,7 +287,8 @@ async function gateModel(stage: string): Promise<void> {
 async function writeResult(outcome: "produced" | "nothing-to-do" | "model-down" | "error", detail?: string) {
   if (!ROUTINE_DATE) return;
   try {
-    await new RoutineStore(ROUTINE_STATE_DIR).saveResult({ date: ROUTINE_DATE, at: new Date().toISOString(), outcome, detail });
+    // rw-link-lookup-repair: the night's link check rides on the result (the routine's row and the digest read it)
+    await new RoutineStore(ROUTINE_STATE_DIR).saveResult({ date: ROUTINE_DATE, at: new Date().toISOString(), outcome, detail, links: linkTally.value });
   } catch (err) {
     console.warn(`[link-enrich] routine result write failed (non-fatal): ${err}`);
   }
@@ -309,6 +311,8 @@ function countTaggedClaimLines(s: string): number {
   return n;
 }
 
+// rw-link-lookup-repair: links the boundary answered for, and those whose address could not be looked up
+const linkTally = new LinkCheckTally();
 const report: DayReport = {
   generatedAt: new Date().toISOString(),
   windowHours: WINDOW_HOURS,
@@ -322,6 +326,7 @@ function record(entry: DayReportEntry) {
   if (entry.status === "enriched") report.totals.enriched++;
   else if (entry.status === "email-only") report.totals.emailOnly++;
   else if (entry.status === "previously-seen") report.totals.previouslySeen++;
+  if (entry.lookupFailed) report.totals.lookupFailed = (report.totals.lookupFailed ?? 0) + 1;
 }
 
 interface Pending {
@@ -594,7 +599,8 @@ async function main() {
   const t = report.totals;
   console.log(
     `[link-enrich] done. emails=${t.emailsScanned} no-links=${t.emailsWithNoLinks} ` +
-      `links=${t.linksConsidered} enriched=${t.enriched} email-only=${t.emailOnly}`,
+      `links=${t.linksConsidered} enriched=${t.enriched} email-only=${t.emailOnly}` +
+      (linkTally.value.couldNotCheck ? ` lookup-failed=${linkTally.value.couldNotCheck}/${linkTally.value.tried}${linkTally.value.degraded ? " DEGRADED" : ""}` : ""),
   );
 }
 
@@ -607,10 +613,10 @@ async function processLink(item: WorkItem) {
   const base: DayReportEntry = {
     gmailId: email.gmailId, label, rawUrl: link.rawUrl, url: link.url, domain: link.domain, status: "email-only",
   };
-  const fallback = (note: string) => {
-    record({ ...base, note });
+  const fallback = (note: string, lookupFailed = false) => {
+    record({ ...base, note, ...(lookupFailed ? { lookupFailed: true } : {}) });
     const itemTitle = link.text || subject || link.domain;
-    addSegmentItem(label, { title: itemTitle, url: link.url, synthesis: "", emailOnly: true });
+    addSegmentItem(label, { title: itemTitle, url: link.url, synthesis: "", emailOnly: true, ...(lookupFailed ? { lookupFailed: true } : {}) });
     // Email-only = the source lacked context entirely → a gap-dive candidate.
     if (GAP_DIVE_ENABLED) {
       gapCandidates.push({
@@ -652,7 +658,8 @@ async function processLink(item: WorkItem) {
         // The engine never starts this job after we stop waiting for it.
         deadlineAt: Date.now() + RESEARCH_WAIT_MS,
       });
-      if ("refused" in a) return fallback(`boundary: ${a.refused}`);
+      linkTally.answered("refused" in a ? a.refused : null);
+      if ("refused" in a) return fallback(`boundary: ${a.refused}`, a.refused === LOOKUP_REFUSAL);
       jobId = a.jobId;
     } catch (err) { return fallback(`research-submit: ${err}`); }
     console.log(`      → ${link.domain} researching (job ${jobId.slice(0, 8)})${attempt > 1 ? ` [attempt ${attempt}]` : ""}…`);
@@ -957,6 +964,7 @@ async function writeEnrichment(ep: Episode, urls: { viewUrl: string | null; down
           preliminary: [...p.preliminary, ...(dv?.preliminary ?? [])].slice(0, PRE),
           gaps: (dv ? [] : p.gaps).slice(0, GAP),
           emailOnly: !!it.emailOnly && !it.dive,
+          ...(it.lookupFailed && it.emailOnly && !it.dive ? { lookupFailed: true } : {}),
         };
       }),
     });
@@ -972,6 +980,7 @@ async function writeEnrichment(ep: Episode, urls: { viewUrl: string | null; down
     pendingFollowUps: pendingFollowUpQuestions.length
       ? [...new Set(pendingFollowUpQuestions.map((q) => q.trim()).filter(Boolean))].slice(0, 6)
       : undefined,
+    ...(linkTally.value.couldNotCheck > 0 ? { linkCheck: linkTally.value } : {}),
   };
   // Dry-run writes a separate file so it never clobbers the digest's production
   // artifact (the digest only reads podcast-brief-latest.json).
@@ -1099,6 +1108,8 @@ async function closeLoop(ep: Episode | null, voiced: Voiced | null) {
 }
 
 async function writeReport() {
+  report.totals.linksTried = linkTally.value.tried;
+  if (linkTally.value.degraded) report.degraded = true;
   const date = report.generatedAt.slice(0, 10);
   const stem = `podcast-link-report-${date}${COMMIT ? "" : "-dryrun"}`;
   for (const [name, content] of [[`${stem}.json`, JSON.stringify(report, null, 2)], [`${stem}.md`, renderMarkdown(report)]] as const) {
@@ -1127,7 +1138,10 @@ function renderMarkdown(r: DayReport): string {
     `| links considered | ${t.linksConsidered} |`,
     `| enriched | ${t.enriched} |`,
     `| email-only (fallback) | ${t.emailOnly} |`,
-    `| previously seen | ${t.previouslySeen} |`, ``,
+    `| previously seen | ${t.previouslySeen} |`,
+    ...(t.lookupFailed ? [`| links that could not be checked (the name lookup service did not answer) | ${t.lookupFailed} of ${t.linksTried ?? "?"} |`] : []),
+    ...(r.degraded ? [``, `**DEGRADED:** ${linkCheckLine(linkTally.value)}`] : []),
+    ``,
     `## Links`, ``,
     `| label | domain | status | thread / note |`, `|---|---|---|---|`,
   ];

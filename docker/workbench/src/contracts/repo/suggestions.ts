@@ -26,7 +26,7 @@ import {
 } from "../logic/suggestions.ts";
 import type { AdmissionScorer } from "../logic/reopen.ts";
 import type { GateFetch } from "../../fetch-gate/client.ts";
-import { GateRefusal, GateUnavailable } from "../../fetch-gate/client.ts";
+import { GATE_LOOKUP_REASON, GateRefusal, GateUnavailable } from "../../fetch-gate/client.ts";
 import { adminSeesOwnerless, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
 import { claimIdVisibleTo, claimNotPrivate, claimVisibleTo } from "./private_claims.ts";
 import { type Caller, FOREIGN_CONNECTION } from "./derived_unlinked.ts";
@@ -419,7 +419,8 @@ async function deadLinks(deps: ScanDeps, who: Caller, claimOwner: string | null,
       }
       // an error answer (network, HTTP error status) is a dead link; a refusal or a withheld page says the page is there
       // anything else gives no verdict: the check is left for the next scan
-      result = e instanceof GateRefusal && e.status === "error" ? { ok: false, reason: e.reason } : null;
+      // rw-link-lookup-repair: "the name could not be looked up" is the gate's own trouble, not a dead page: no verdict
+      result = e instanceof GateRefusal && e.status === "error" && e.reason !== GATE_LOOKUP_REASON ? { ok: false, reason: e.reason } : null;
     }
     if (!result) return;
     const step = checkStep(prev.get(id) ?? [], nowMs, result);

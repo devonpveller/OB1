@@ -26,6 +26,7 @@ export interface SegmentItem {
   /** Article-mode synthesis: tagged [SOURCED]/[INFERRED]/[UNCERTAIN]/[GAP] lines. */
   synthesis: string;
   emailOnly?: boolean; // link couldn't be enriched → narrate the caveat
+  lookupFailed?: boolean; // rw-link-lookup-repair: ... because its address could not be looked up tonight (not a verdict on it)
   /**
    * Same-night GAP DIVE result: a full research synthesis that filled context the
    * email source lacked (tagged claim lines). Present ONLY when a dive returned
@@ -403,7 +404,7 @@ function renderSegmentForPrompt(seg: Segment): string {
     // An email-only item WITH a dive is no longer just a blurb — mark it so the
     // hosts say "the newsletter only mentioned it, but our own digging filled it in".
     const incomplete = it.emailOnly && !it.dive;
-    lines.push(`### ${it.title || headlineOf(it)}${incomplete ? "  (EMAIL-ONLY / incomplete)" : ""}`);
+    lines.push(`### ${it.title || headlineOf(it)}${incomplete ? (it.lookupFailed ? "  (EMAIL-ONLY / incomplete: the article's address could not be checked tonight, it is tried again tomorrow)" : "  (EMAIL-ONLY / incomplete)") : ""}`);
     if (it.threadName) lines.push(`(ongoing thread: ${it.threadName})`);
     if (it.synthesis.trim()) lines.push(it.synthesis.trim());
     if (it.newsletter && it.newsletter.trim()) {

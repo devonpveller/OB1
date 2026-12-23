@@ -175,23 +175,45 @@ export function dnsQuery(name: string, type: number): Uint8Array {
   const labels = name.replace(/\.$/, "").split(".").flatMap((l) => { const b = new TextEncoder().encode(l); return [b.length, ...b]; });
   return new Uint8Array([id >> 8, id & 255, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, ...labels, 0, type >> 8, type & 255, 0, 1]);
 }
-function dnsAnswers(m: Uint8Array): string[] {
-  if (m.length < 12 || (m[3] & 0x0f) !== 0) return []; // NXDOMAIN / SERVFAIL / a short message: no address
+/** rw-link-lookup-repair: "no name-lookup service gave a usable answer" - NOT an answer about the name. A resolver
+ *  throws it; every reader tells it apart from "the name does not resolve" (an empty answer) and from "a private
+ *  address" (a judged answer): the link is not opened, and the refusal says the lookup failed, not that the link is
+ *  not public. */
+export class LookupUnavailable extends Error {
+  constructor() {
+    super("no name-lookup service gave a usable answer");
+    this.name = "LookupUnavailable";
+  }
+}
+
+const MAX_DOH_BYTES = 64 * 1024;
+const FINAL_GRACE_MS = 150;
+
+/** What one DoH reply says: the addresses (A and AAAA records; none is a valid empty answer), `nx` for a valid
+ *  "no such name" (rcode 3), or null when the reply is not a usable answer (too short, not a response, any other
+ *  rcode such as SERVFAIL or REFUSED, or a record that runs past the end). */
+function dnsRead(m: Uint8Array): { addrs: string[]; nx: boolean } | null {
+  if (m.length < 12 || (m[2] & 0x80) === 0) return null;
+  const rcode = m[3] & 0x0f;
+  if (rcode === 3) return { addrs: [], nx: true };
+  if (rcode !== 0) return null;
   let o = 12;
-  const skipName = () => {
+  const skipName = (): boolean => {
     while (o < m.length) {
       const len = m[o];
-      if ((len & 0xc0) === 0xc0) { o += 2; return; }
+      if ((len & 0xc0) === 0xc0) { o += 2; return o <= m.length; }
       o += 1 + len;
-      if (len === 0) return;
+      if (len === 0) return o <= m.length;
     }
+    return false;
   };
   const qd = (m[4] << 8) | m[5], an = (m[6] << 8) | m[7];
-  for (let i = 0; i < qd; i++) { skipName(); o += 4; }
+  for (let i = 0; i < qd; i++) { if (!skipName()) return null; o += 4; }
   const out: string[] = [];
-  for (let i = 0; i < an && o < m.length; i++) {
-    skipName();
+  for (let i = 0; i < an; i++) {
+    if (!skipName() || o + 10 > m.length) return null;
     const type = (m[o] << 8) | m[o + 1], rdlen = (m[o + 8] << 8) | m[o + 9];
+    if (o + 10 + rdlen > m.length) return null;
     const rd = m.subarray(o + 10, o + 10 + rdlen);
     o += 10 + rdlen;
     if (type === 1 && rd.length === 4) out.push([...rd].join("."));
@@ -208,22 +230,104 @@ function dnsAnswers(m: Uint8Array): string[] {
       out.push(best < 0 ? g.join(":") : `${g.slice(0, best).join(":")}::${g.slice(best + bestLen).join(":")}`);
     }
   }
-  return out;
+  return { addrs: out, nx: false };
 }
-export function dohResolver(f: (url: string, init?: RequestInit) => Promise<Response>, endpoint: string, timeoutMs = 8_000) {
+
+/** One service, one record type, until `ac` is aborted (by the attempt's end or `ms`): the reply read, or an Error
+ *  (timeout, cancelled, connection error, a status other than 200, an unreadable reply). The caller's fetch is the only
+ *  way out (the proxy-bound one). */
+async function dohOne(f: (url: string, init?: RequestInit) => Promise<Response>, endpoint: string, host: string, type: number, ms: number, ac: AbortController) {
   const b64u = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const stop = new Promise<never>((_, rej) => {
+    timer = setTimeout(() => { ac.abort(); rej(new Error("DoH timeout")); }, ms);
+    onAbort = () => rej(new Error("DoH cancelled"));
+    ac.signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const work = (async () => {
+    const r = await f(`${endpoint}?dns=${b64u(dnsQuery(host, type))}`, {
+      headers: { accept: "application/dns-message" }, signal: ac.signal, redirect: "manual",
+    });
+    if (r.status !== 200) { await r.body?.cancel().catch(() => {}); throw new Error(`DoH answered ${r.status}`); }
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    if (bytes.length > MAX_DOH_BYTES) throw new Error("DoH answer too large");
+    const read = dnsRead(bytes);
+    if (!read) throw new Error("DoH answer unusable");
+    return read;
+  })();
+  try { return await Promise.race([work, stop]); } finally {
+    clearTimeout(timer);
+    if (onAbort) ac.signal.removeEventListener("abort", onAbort);
+    work.catch(() => {});
+    stop.catch(() => {});
+  }
+}
+
+type Read = { addrs: string[]; nx: boolean };
+/** What the answers so far settle: `[]` for a valid "no such name", the addresses when any is non-public, the addresses
+ *  when both types answered (public, or empty), else null (not settled: wait, or the service gave no usable answer). */
+function settled(host: string, got: Read[], pending: number): string[] | null {
+  if (got.some((x) => x.nx)) return [];
+  const addrs = got.flatMap((x) => x.addrs);
+  if (addrs.length && !judgeAddresses(host, addrs).ok) return addrs;
+  if (got.length === 2 && pending === 0) return addrs;
+  return null;
+}
+
+/**
+ * The name lookup: DNS-over-HTTPS through the proxy-bound fetch `f`, an ORDERED list of services (rw-link-lookup-repair).
+ * The next service is asked only when the one before gave NO USABLE ANSWER (a timeout, a connection error, a status other
+ * than 200, an unreadable reply, a SERVFAIL-like rcode, or one record type unanswered while the other shows nothing
+ * wrong). A valid answer is FINAL and never asked again elsewhere: addresses, a non-public address anywhere in them,
+ * an empty answer, "no such name" (these end the attempt at once, the other record type is not waited for). A and AAAA
+ * are asked in parallel; the whole lookup stays within `timeoutMs`, the time left divided among the services still to
+ * ask. No usable answer from any service throws LookupUnavailable.
+ */
+export function dohResolver(f: (url: string, init?: RequestInit) => Promise<Response>, endpoint: string | readonly string[], timeoutMs = 8_000) {
+  const endpoints = typeof endpoint === "string" ? [endpoint] : [...endpoint];
   return async (host: string): Promise<string[]> => {
-    const one = async (type: number) => {
-      const r = await f(`${endpoint}?dns=${b64u(dnsQuery(host, type))}`, {
-        headers: { accept: "application/dns-message" }, signal: AbortSignal.timeout(timeoutMs), redirect: "manual",
+    const deadline = Date.now() + timeoutMs;
+    for (let i = 0; i < endpoints.length; i++) {
+      const slice = Math.max(1, Math.floor((deadline - Date.now()) / (endpoints.length - i)));
+      const ac = new AbortController();
+      const final = await new Promise<string[] | null>((resolve) => {
+        const got: Read[] = [];
+        let pending = 2;
+        let grace: ReturnType<typeof setTimeout> | undefined;
+        const done = (v: string[] | null) => { clearTimeout(grace); resolve(v); };
+        const step = () => {
+          const s = settled(host, got, pending);
+          if (pending === 0) return done(s);
+          // a final answer (no such name, a non-public address) does not wait for the other record type for long
+          if (s && grace === undefined) grace = setTimeout(() => done(settled(host, got, pending)), Math.min(FINAL_GRACE_MS, slice));
+        };
+        for (const t of [1, 28]) {
+          dohOne(f, endpoints[i], host, t, slice, ac).then((v) => { got.push(v); pending--; step(); }, () => { pending--; step(); });
+        }
       });
-      if (!r.ok) { await r.body?.cancel().catch(() => {}); throw new Error(`DoH answered ${r.status}`); }
-      return dnsAnswers(new Uint8Array(await r.arrayBuffer()));
-    };
-    const [a, aaaa] = await Promise.all([one(1), one(28)]);
-    return [...a, ...aaaa];
+      ac.abort(); // a settled attempt does not leave its other request hanging
+      if (final) return final;
+    }
+    throw new LookupUnavailable();
   };
 }
+
+/** The ordered DoH list: "a,b" or whitespace-separated https URLs. Anything that is not a plain https URL is dropped
+ *  (`dropped` counts them, so the start-up line can say so); at most 4 are kept; none left -> `fallback`. */
+export function parseDohList(raw: string | undefined | null, fallback: readonly string[]): { urls: string[]; dropped: number } {
+  const urls: string[] = [];
+  let dropped = 0;
+  for (const part of String(raw ?? "").split(/[\s,]+/).filter(Boolean)) {
+    let u: URL | null = null;
+    try { u = new URL(part); } catch { /* dropped below */ }
+    if (!u || u.protocol !== "https:" || u.username || u.password || !u.hostname) { dropped++; continue; }
+    if (!urls.includes(u.href) && urls.length < 4) urls.push(u.href);
+  }
+  return { urls: urls.length ? urls : [...fallback], dropped };
+}
+/** Cloudflare first (it answers through the VPN proxy; measured 2026-12-23), Mullvad second. */
+export const DEFAULT_DOH_URLS: readonly string[] = ["https://cloudflare-dns.com/dns-query", "https://dns.mullvad.net/dns-query"];
 
 // The judged answer is NOT pinned (said here because the search gate pins): this fetch goes through an HTTP proxy
 // (CONNECT host:port for https, absolute-form for http), and the proxy is handed the NAME and resolves it again.
@@ -238,7 +342,8 @@ async function resolvedOk(host: string, deps: Required<IntakeDeps>): Promise<voi
   try {
     addrs = await deps.resolve(host);
   } catch {
-    throw new IntakeRefused("refused_target", "refused: the name could not be resolved");
+    // rw-link-lookup-repair: no service answered - NOT a verdict on the link (try again later); never "not public"
+    throw new IntakeRefused("lookup_failed", "the link's address could not be looked up (try again later)", 503);
   }
   const j = judgeAddresses(host, addrs);
   if (!j.ok) throw new IntakeRefused("refused_target", `refused: ${j.reason}`);

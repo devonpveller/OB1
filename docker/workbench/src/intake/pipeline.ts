@@ -59,6 +59,8 @@ export const FAILURE_TEXT: Record<string, string> = {
   timeout: "the page did not answer in time",
   too_many_redirects: "the link redirects too many times",
   fetch_failed: "the page could not be fetched",
+  // rw-link-lookup-repair: the service that checks where a link leads did not answer; the link itself was not judged
+  lookup_failed: "the link could not be checked: the address lookup did not answer", // = fetch-gate/client.ts LOOKUP_FAILED_TEXT (a test holds them equal)
   research_unavailable: "the research service is not answering",
   research_unconfigured: "the research service is not configured for the workspace (RESEARCH_URL, RESEARCH_WORKSPACE_KEY)",
   upstream_error: "the research service could not fetch it",

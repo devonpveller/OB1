@@ -172,6 +172,8 @@ export const startResearchHref = (documentRef?: string | null) =>
 const REFUSALS: Record<string, { what: string; fix: string }> = {
   no_public_evidence: { what: "There is no public page it could use to back this question.", fix: "Add a link to a public page that covers it, then try again." },
   no_candidate_passed: { what: "It could not make a question from this that is safe to send.", fix: "Try saying it more generally, or add a link to a public page." },
+  // rw-link-lookup-repair: the link was not judged (the service that checks where a link leads did not answer); it is not "not public"
+  link_lookup_failed: { what: "A link in this could not be checked just now, so it was not used and nothing was sent.", fix: "Nothing is wrong with the link. Try again in a few minutes." },
   community_link_in_credible_run: { what: "A link in this is a forum, Q&A or social page, and this run reads credible sources only.", fix: "Remove the link, or choose Also community." },
 };
 export function refusalWords(code: string | null): { what: string; fix: string } {

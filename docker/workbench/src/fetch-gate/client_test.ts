@@ -230,6 +230,6 @@ Deno.test("A3: the reason allow-list is the gate's own text (gate.py + egress/gu
   const block = /REASONS = \{([\s\S]*?)\n\}/.exec(guard)![1];
   const fromGuard = [...block.matchAll(/"[a-z-]+":\s*((?:"[^"]*"\s*)+),/g)].map((m) => [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1]).join(""));
   assertEquals(fromGate.length, 3);
-  assertEquals(fromGuard.length, 8);
+  assertEquals(fromGuard.length, 9); // rw-link-lookup-repair: + "lookup"
   assertEquals(new Set([...fromGate, ...fromGuard]), new Set(GATE_REASONS));
 });

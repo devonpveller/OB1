@@ -325,6 +325,10 @@ function FailedImport({ job, onRetry }: { job: Job; onRetry?: () => Promise<unkn
     case "gone":
       return <FailureCard {...common} what={words("The file is no longer on the server, so it cannot be read again.")} fixable fixes={[add]}
         fixableNote={words("Yes. Add the file again as a new item.")} next={words("Nothing is kept of it.")} />;
+    case "unchecked":
+      // rw-link-lookup-repair: the link was not judged; nothing is wrong with it that the person can fix
+      return <FailureCard {...common} what={words("This link could not be checked, so nothing was added.")} fixable={false}
+        next={words("The service that checks where a link leads did not answer, so the link was not judged either way. Retry in a few minutes. Nothing was changed.")} />;
     case "slow":
       return <FailureCard {...common} what={words("The page did not answer, so nothing was added.")} fixable={false}
         next={words("The site may only have been slow or away. Retry once; if it fails again, add the link again later. Nothing was changed.")} />;

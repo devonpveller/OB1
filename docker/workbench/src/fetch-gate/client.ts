@@ -30,6 +30,12 @@ export function gateTimeoutMs(env = (k: string) => Deno.env.get(k)): number {
 // The gate caps the page at 2 MiB; its JSON answer carries intake's text plus the fence and labels.
 const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
 
+// rw-link-lookup-repair: the gate's answer when no name-lookup service answered (guard.py REASONS["lookup"], status "error").
+// It is NOT a verdict on the page: the dead-link scan gives no verdict for it, and an import that meets it says so in words
+// of its own (LOOKUP_FAILED_TEXT) instead of the gate's text.
+export const GATE_LOOKUP_REASON = "error: the name could not be looked up (try again later)";
+export const LOOKUP_FAILED_TEXT = "the link could not be checked: the address lookup did not answer";
+
 // Every non-ok reason the gate can send, verbatim (search/gateway/src/gateway/routes/gate.py and
 // egress/guard.py REASONS). The workbench passes exactly these through and nothing else.
 export const GATE_REASONS: ReadonlySet<string> = new Set([
@@ -42,6 +48,7 @@ export const GATE_REASONS: ReadonlySet<string> = new Set([
   "refused: the body is over the byte cap",
   "refused: the time cap passed before a complete answer",
   "error: the page could not be fetched (network)",
+  GATE_LOOKUP_REASON, // rw-link-lookup-repair (search/gateway guard.py REASONS["lookup"]): no name-lookup service answered
   "error: the site answered with an HTTP error status",
   "withheld: intake did not label this page clean",
 ]);

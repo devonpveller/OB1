@@ -32,7 +32,7 @@ import { resolveContract } from "./contract.ts";
 import { createChat, isModelDownError, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
 import { cancelQueued, DeadlineError, Dispatcher, JobCancelled, jobStatus, markCancelled, parseDeadline, pauseForModelDown, SlotGate, type ClaimedJob } from "./jobs.ts";
 import { type Caller, callerFor, inletRef, MismatchLog, onBehalfOf, parseCallers, parseServiceCallers, promptOwner, requestKindOf, resolveOrigin } from "./origin.ts";
-import { type BoundaryDeps, derivedResultVisible, handbackRefused, insertDerivedJob, openHandback, parseDeliveries, parseDoorBody, recordDelivery, parseProposals, PROPOSER_SYSTEM, proposerUser, publicAddress, sha256Hex } from "./boundary.ts";
+import { type BoundaryDeps, derivedResultVisible, handbackRefused, insertDerivedJob, openHandback, parseDeliveries, parseDoorBody, recordDelivery, parseProposals, PROPOSER_SYSTEM, proposerUser, lookupAddress, sha256Hex } from "./boundary.ts";
 import { canonicalLink } from "./boundary-gate.ts";
 import { approveIdeaQuestion, drainIdeaHandbacks } from "./boundary-ideas.ts";
 import { runCeilings } from "./depth.ts";
@@ -46,7 +46,7 @@ import { classifyClaimKind, communityOf, CredibilityGateError, loadCredibilityMo
 import { buildFileScoreTerms, scoreFile, strictestLinkFloor } from "./file-score.ts";
 import { assess } from "./admission.ts";
 import { createScholarlyResolver, proxiedFetch, type ScholarlyResolver } from "./scholarly.ts";
-import { dohResolver, INTAKE_CONTENT_TYPES, type IntakeContentType, IntakeRefused, intakeFetch, mayIntakeFetch } from "./intake-fetch.ts";
+import { DEFAULT_DOH_URLS, dohResolver, INTAKE_CONTENT_TYPES, LookupUnavailable, parseDohList, type IntakeContentType, IntakeRefused, intakeFetch, mayIntakeFetch } from "./intake-fetch.ts";
 import {
   appendEvent, buildTreeReport, closeBranch, createSteer, recordCancel, interHubEvent, interHubGaps, interHubRef, LANE_DEFAULT, LANE_KINDS,
   learningRecords, loadClaimGraph, loadTree, openGapBranches, readLaneConcurrency, stageEvent, SteerError, treeEstimate,
@@ -288,12 +288,34 @@ const INTAKE_TIMEOUT_MS = parseInt(env("INTAKE_FETCH_TIMEOUT_MS", "30000"), 10);
 // round 2 (tester T-F2): every hop's name is resolved and judged first - by DNS-over-HTTPS THROUGH the proxy (no
 // lookup leaves outside the tunnel; the search gate's resolver and endpoint), or, only when the operator chose
 // direct egress (FETCH_PROXY_URL=""), by the system resolver
-const INTAKE_DOH_URL = env("INTAKE_DOH_URL", "https://dns.mullvad.net/dns-query");
+// rw-link-lookup-repair: an ORDERED list (INTAKE_DOH_URLS, comma or space separated https URLs): the next is asked
+// only when the one before gave no usable answer. The default is Cloudflare, then Mullvad (Mullvad's service stopped
+// answering through the tunnel about 2026-12-18). Every request still goes through the proxy-bound fetch.
+const INTAKE_DOH = parseDohList(env("INTAKE_DOH_URLS", ""), DEFAULT_DOH_URLS);
+if (INTAKE_DOH.dropped) console.warn(`intake name lookup: ${INTAKE_DOH.dropped} entry(ies) of INTAKE_DOH_URLS dropped (not an https URL)`);
+console.log(`intake name lookup: ${INTAKE_DOH.urls.length} service(s) in order: ${INTAKE_DOH.urls.map((u) => new URL(u).hostname).join(", ")}`);
+let lookupWarnedAt = 0;
+const intakeResolveDoh = dohResolver(intakeProxiedFetch, INTAKE_DOH.urls, 8_000);
 const intakeResolve = intakeProxiedFetch.egress === "proxy"
-  ? dohResolver(intakeProxiedFetch, INTAKE_DOH_URL)
+  ? async (host: string): Promise<string[]> => {
+    try {
+      return await intakeResolveDoh(host);
+    } catch (e) {
+      // counts only, at most one line a minute: never the name, the link or a mail subject
+      if (e instanceof LookupUnavailable && Date.now() - lookupWarnedAt > 60_000) {
+        lookupWarnedAt = Date.now();
+        console.warn(`[lookup] no name-lookup service gave a usable answer (${INTAKE_DOH.urls.length} asked); links are not opened until one does`);
+      }
+      throw e;
+    }
+  }
   : async (host: string) => {
+    // direct egress (FETCH_PROXY_URL="", chosen on purpose): the system resolver; "no such name" is an answer, any other
+    // failure is "could not be looked up"
     const out: string[] = [];
-    for (const t of ["A", "AAAA"] as const) out.push(...await Deno.resolveDns(host, t).catch(() => [] as string[]));
+    for (const t of ["A", "AAAA"] as const) {
+      try { out.push(...await Deno.resolveDns(host, t)); } catch (e) { if (!(e instanceof Deno.errors.NotFound)) throw new LookupUnavailable(); }
+    }
     return out;
   };
 const INTAKE_MAX_BYTES = parseInt(env("INTAKE_FETCH_MAX_BYTES", String(20 * 1024 * 1024)), 10);
@@ -902,7 +924,11 @@ async function executeJob(job: ClaimedJob, signal: AbortSignal, gate: SlotGate =
         const r = await realDeps.fetchPage(u).catch(() => null);
         if (!r?.page) continue;
         const fin = canonicalLink(r.finalUrl ?? u);
-        if (!("url" in fin) || !(await publicAddress(fin.url, { resolve: intakeResolve }))) { console.warn(`[job ${jobId}] a public link left the public web at run time - not used`); continue; }
+        const verdict = "url" in fin ? await lookupAddress(fin.url, { resolve: intakeResolve }) : "not_public";
+        if (!("url" in fin) || verdict !== "public") {
+          console.warn(`[job ${jobId}] ${verdict === "lookup_failed" ? "a public link could not be looked up again at run time" : "a public link left the public web at run time"} - not used`);
+          continue;
+        }
         if (snap.get(u) !== await sha256Hex(`${r.page.title}
 ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since the gate judged it - not used`); continue; }
         // rwr-research-sources attempt 2: the final URL rides with the seed - the run classifies (and files) it

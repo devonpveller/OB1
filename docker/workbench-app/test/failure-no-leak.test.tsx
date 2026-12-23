@@ -161,6 +161,6 @@ describe("the details helpers", () => {
   it("a refusal code is shown only when it is on the allow-list (the research-service Refusal enum plus the start door's own)", () => {
     for (const c of REFUSAL_CODES) expect(refusalDetails(c)).toBe("reason: " + c);
     for (const bad of [null, undefined, "", "Identity_Token", SENT[0], "no_public_evidence "]) expect(refusalDetails(bad)).toBe("reason: refused");
-    expect([...REFUSAL_CODES].sort()).toEqual(["community_link_in_credible_run", "empty", "identity_token", "link_not_public", "no_candidate_passed", "no_owner", "no_public_evidence"]);
+    expect([...REFUSAL_CODES].sort()).toEqual(["community_link_in_credible_run", "empty", "identity_token", "link_lookup_failed", "link_not_public", "no_candidate_passed", "no_owner", "no_public_evidence"]);
   });
 });

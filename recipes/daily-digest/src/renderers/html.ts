@@ -14,6 +14,7 @@ import { AiNewsPayload, EmailGroup } from "../sections/ai-news.ts";
 import { CalendarItem, CalendarPayload, PrepItem } from "../sections/calendar.ts";
 import { PodcastBriefPayload } from "../sections/podcast-brief.ts";
 import { RoutineNoticePayload } from "../sections/routine-notice.ts";
+import { linkCheckLine } from "../enrich/link-check.ts";
 
 export class HtmlRenderer {
   render(sections: SectionData[], opts: { generatedAt: string }): string {
@@ -198,7 +199,7 @@ function renderPodcastBrief(d: PodcastBriefPayload): string {
         if (it.emailOnly) {
           return `<div style="margin:10px 0;padding:8px 14px;border-left:3px solid #bbb;background:#fafafa;">
   <a href="${escHtml(it.url)}" style="color:#1967d2;font-size:14px;">${escHtml(it.title || it.url)}</a>
-  <div style="color:#999;font-size:12px;margin-top:3px;">Only the newsletter blurb — couldn't open the linked article.</div>
+  <div style="color:#999;font-size:12px;margin-top:3px;">${it.lookupFailed ? "Only the newsletter blurb — the article's address could not be checked tonight; it is tried again tomorrow." : "Only the newsletter blurb — couldn't open the linked article."}</div>
 </div>`;
         }
         const points = it.keyPoints.length > 0
@@ -247,8 +248,14 @@ function renderPodcastBrief(d: PodcastBriefPayload): string {
 </div>`
     : "";
 
-  if (!epBlock && !segBlocks && !resolvedBlock && !pendingBlock && !followBlock) return "";
-  return `<h2 style="border-bottom:1px solid #ddd;padding-bottom:4px;margin-top:8px;font-size:18px;color:#222;">Today's deep dive</h2>${epBlock}${segBlocks}${resolvedBlock}${pendingBlock}${followBlock}`;
+  // rw-link-lookup-repair: said only when some article link could not be looked up tonight
+  const checkLine = linkCheckLine(d.linkCheck);
+  const checkBlock = checkLine
+    ? `<div style="background:${d.linkCheck?.degraded ? "#fdecea" : "#fff8e1"};border-left:3px solid ${d.linkCheck?.degraded ? "#d32f2f" : "#f9a825"};padding:10px 14px;margin:8px 0 14px 0;border-radius:0 4px 4px 0;font-size:13.5px;">${escHtml(checkLine)}</div>`
+    : "";
+
+  if (!epBlock && !segBlocks && !resolvedBlock && !pendingBlock && !followBlock && !checkBlock) return "";
+  return `<h2 style="border-bottom:1px solid #ddd;padding-bottom:4px;margin-top:8px;font-size:18px;color:#222;">Today's deep dive</h2>${epBlock}${checkBlock}${segBlocks}${resolvedBlock}${pendingBlock}${followBlock}`;
 }
 
 // ─── AI News (emails) ───────────────────────────────────────────────────────
