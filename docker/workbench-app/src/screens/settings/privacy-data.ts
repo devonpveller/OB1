@@ -15,14 +15,19 @@ export type Proof =
   | { kind: "env"; file: string; service: string; key: string; equals: string }       // a compose service's environment value, parsed
   | { kind: "net"; file: string; name: string }                                       // a top-level network declared `internal: true`
   | { kind: "svcnets"; file: string; service: string; only: string[] }                // a service's networks are exactly these
-  | { kind: "absent"; dir: string; pattern: string; except: string[] };               // no app source file (outside `except`) matches this pattern: "no screen does X"
+  | { kind: "absent"; dir: string; pattern: string; except: string[]; only?: string }; // no source file under `dir` (whose name matches `only`, outside `except`) matches this pattern: "no screen does X", "no model call here"
 
 const DEC = "workbench/src/identity/identity_integration_test.ts";
 const C1: Proof = { kind: "deno", file: DEC, name: "C1 two signed-in users: each sees only their own documents; shared knowledge alike" };
 const C3: Proof = { kind: "deno", file: DEC, name: "C3 an admin impersonates only after a reason; subject = the user, actor = the admin; every request audited; retrievable; append-only" };
 const C5: Proof = { kind: "deno", file: DEC, name: "C5 a workbench with no WORKSPACE_FORWARD_AUTH_* behaves as before: one default identity, no sign-in" };
-const OWNER_VIEW: Proof = { kind: "sql", file: "check-owner-private-view.sql", has: "owner" };
-const PRIVATE_RUNS: Proof = { kind: "sql", file: "check-personal-reports-private.sql", has: "research_private_reports" };
+const OWNER_VIEW: Proof[] = [
+  { kind: "deno", file: "workbench/src/contracts/own_thoughts_test.ts", name: "two identities: B never gets A's thought - no row, snippet, count or error names it" },
+  { kind: "deno", file: "workbench/src/inlet/owner_private_view_integration_test.ts", name: "2.1-2.4 B gets nothing of A's - lists, ids, words, subject hints - and sees B's own rows" },
+  { kind: "deno", file: "workbench/src/inlet/owner_private_view_integration_test.ts", name: "2.5 C (an admin, not the owner) gets nothing of A's; C impersonating A gets the same as B, every request audited (D2)" },
+];
+const SIGNIN_OFF_VIEW: Proof = { kind: "deno", file: "workbench/src/inlet/owner_private_view_integration_test.ts", name: "9.1a-d sign-in off: the default identity is A and sees A's rows; a subject hint changes nothing; a header identity gets the empty shape" };
+const REPORT_RULE: Proof = { kind: "deno", file: "root:OB1/integrations/kubernetes-deployment/report-privacy.test.ts", name: "persist privacy: the rule names an owner -> private; no owner and not personal -> shared" };
 const COMPOSE = "docker-compose.yml";
 const GW_INTERNAL: Proof[] = [
   { kind: "net", file: "root:docker-compose.yml", name: "llm-net" },
@@ -48,10 +53,10 @@ export const CARDS: { id: "private" | "shared" | "cloud"; tag: "only_you" | "on_
     off: `${YOURS} Workbench sign-in is off, so everyone who opens this workbench is treated as the same person and sees the same things.`,
     header: `${YOURS} Workbench sign-in is off and who you are comes from a header set in front of the workbench, so whether other people are shown them depends on that.`,
     unknown: `${YOURS} Whether other people are shown them depends on sign-in, and whether it is on could not be read here.`,
-  }, [C1, C3, C5, OWNER_VIEW, PRIVATE_RUNS]) },
+  }, [C1, C3, C5, ...OWNER_VIEW, SIGNIN_OFF_VIEW, REPORT_RULE]) },
   { id: "shared", tag: "on_server", title: "Shared", s: S("card-shared",
-    "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research you run privately is not part of it.",
-    [C1, PRIVATE_RUNS]) },
+    "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research from an idea that ran privately is not part of it.",
+    [C1, REPORT_RULE]) },
   { id: "cloud", tag: "cloud", title: "Can reach a cloud provider", s: S("card-cloud",
     "Items marked for the cloud can be read by cloud tools connected to this server, such as Claude Code or ChatGPT. Workbench items without that mark are not given to them. No screen in this workbench lets you set that mark yet. The workbench's own models are reached through one door on this server, the model gateway. It has no route to the internet.",
     [
@@ -77,15 +82,21 @@ export const STANCE: { where: string; uses: Sentence; priv: Sentence }[] = [
       { kind: "text", file: "root:search/searxng/settings.yml", has: "      - http://vpn:8888" }, // the search service's own engine queries leave through the VPN proxy
       ...GW_INTERNAL,
     ]),
-    priv: S("research-priv", "Text you select and send with Research this becomes the research question. A model turns it into web searches; if that fails, its first words are searched as they are. Before research from an idea starts, its question is checked for names, email addresses, phone numbers, addresses and the like; only a question that passes is used, and its topic words can stay. If none passes, the research runs privately, without the web.", [
+    priv: S("research-priv", "Research you start with Start research, or from an idea, goes through a check first: its question is checked for names, email addresses, phone numbers, addresses and the like, and only a question that passes is used (its topic words can stay; Start research shows you the question first, and an idea's public links are fetched before the check). Anything else you send to research from here, such as selected text, the ticked gaps in Coverage or words you steer a run with, becomes the research question as it is. A model turns it into web searches; if that fails, its first words are searched as they are. If an idea's question cannot pass, the research runs privately, without the web. A report goes to the shared library, except for a private run of an idea and research on a document tied to an idea, which stay yours alone. Your question is private: five or more words in a row copied from it are held back from what is shared.", [
       { kind: "vitest", file: "app:test/doc-editor.test.tsx", name: "is off with nothing selected; with a selection it queues the document's own research route with the selected words" },
+      { kind: "deno", file: "workbench/src/contracts/research_start_test.ts", name: "preview creates no job, no row, and never calls the start door (asserted)" },
+      { kind: "deno", file: "workbench/src/contracts/research_start_test.ts", name: "a planted marker in the question, document, idea and passages never leaves the item's own fields" },
       { kind: "deno", file: RS + "harness-query.test.ts", name: "the model decomposes the question: its own queries are searched" },
       { kind: "deno", file: RS + "harness-query.test.ts", name: "the model cannot decompose the question: the first words of the selected text are searched on the web" },
       { kind: "deno", file: RS + "boundary-topics.test.ts", name: "topicGate REFUSES: sentences, 4-grams of the note, names, emails, phones, addresses, handles, URL paths, numbers, deny tokens, invented words" },
       { kind: "deno", file: RS + "boundary-topics.test.ts", name: "topicGate: the owner's own short topic phrases pass with the relaxation" },
       { kind: "deno", file: RS + "boundary-topics.test.ts", name: "step 2: a model question that fails the gate falls back to the frame question about the topic (still gated)" },
       { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, HOSTILE model, no link (rw-idea-topics-first): no topic passes -> the PRIVATE run, in one transaction; NO derived job; nothing of the idea in the ver" },
+      { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, HOSTILE proposer, a public link: the template decides; the derived insert carries NO marker in any column" },
       { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, honest proposer: a public question is accepted; an edit during forming (settle=false) rolls the job back" },
+      REPORT_RULE,
+      { kind: "deno", file: RS + "prompt-private.test.ts", name: "promptSpans / withoutPromptSpans: 5+ consecutive prompt words, any case and punctuation" },
+      { kind: "deno", file: RS + "prompt-private.test.ts", name: "no shared-table write of the run carries a prompt span (the staging session names the run)" },
     ]) },
   { where: "Podcasts",
     uses: S("podcasts-uses", "Scripts are written by a model on this server.", [
@@ -101,14 +112,17 @@ export const STANCE: { where: string; uses: Sentence; priv: Sentence }[] = [
       off: "Sign-in is off, so searches are not scoped by person.",
       header: "Sign-in is off and who you are comes from a header, so whether searches are scoped to you depends on that.",
       unknown: "Whether searches are scoped to you depends on sign-in, which could not be read here.",
-    }, [{ kind: "sql", file: "check-own-thoughts-search.sql", has: "owner" }, C1, C5]) },
+    }, [{ kind: "deno", file: "workbench/src/contracts/own_thoughts_test.ts", name: "two identities: B never gets A's thought - no row, snippet, count or error names it" }, C1, C5, SIGNIN_OFF_VIEW]) },
   { where: "Insights",
-    uses: S("insights-uses", "Computed from how often you worked on a topic, and for how long.", [
+    uses: S("insights-uses", "Computed by queries on this server: how often you worked on a topic and for how long, and counts of your documents, ideas, saved items, research runs and inlets.", [
       { kind: "deno", file: ATTENTION, name: "A9: the contract document carries the routes, kinds and states are registries, none" },
+      { kind: "deno", file: "workbench/src/contracts/insights_test.ts", name: "I2: points are recomputable from the counts: the weights are fixed and every kind has one" },
     ]),
-    priv: S("insights-priv", "No code that calls a model reads those counts.", [
+    priv: S("insights-priv", "No code that calls a model reads any of it.", [
       { kind: "deno", file: ATTENTION, name: "A11: no model-call code reads the attention tables (static check over ALL of OB1 wh" },
       { kind: "deno", file: ATTENTION, name: "A11b: the scan finds a planted reader in ANOTHER OB1 service, and skips tests and l" },
+      // the rest of what Insights reads: no model call, no fetch, no embedding in the modules it is made of (the header of insights_b.ts says "no model, no write, no free text")
+      { kind: "absent", dir: "workbench/src/contracts", pattern: "fetch\\(|embed|llama|chatCall|openai|completion", except: [], only: "^(insights|insights_b|attention|research_runs|library|inlets)\\.ts$" },
     ]) },
 ];
 
@@ -121,7 +135,7 @@ export const WIRED = {
 
 export const YOUR_DATA = {
   label: "Your data",
-  s: S("your-data", "Your data lists the kinds of thing an export holds and your past exports, and lets you make a copy. It does not list each item, and it is not everything of yours yet.", [
+  s: S("your-data", "Your data lists the kinds of thing an export holds and your past exports, and lets you make a copy. It does not list each item, and not all of your data is included yet.", [
     { kind: "vitest", file: "app:test/your-data.test.tsx", name: "lists the kinds it holds today and says more is coming, so 'all of mine' is not overstated" },
   ]),
   link: "Open Your data",
@@ -134,3 +148,30 @@ export function allSentences(): Sentence[] {
   return [...CARDS.map((c) => c.s), ...STANCE.flatMap((r) => [r.uses, r.priv]), WIRED.s, YOUR_DATA.s];
 }
 export const textOf = (s: Sentence, m: Mode): string => (typeof s.text === "string" ? s.text : s.text[m]);
+
+// Every place that sends text to the research service from this workbench's screens, and what happens to it (the rule the Research row states). A new
+// caller (a screen's call to a research route) fails the drift test until it is added here AND the Research row says what happens to its text.
+export const RESEARCH_SCREEN_CALLERS: { file: string; route: string; how: "checked" | "as-is" | "no text" }[] = [
+  { file: "screens/research-start/start-data.ts", route: "/workbench/research", how: "checked" },        // Start research: the request boundary forms the question; the preview shows it
+  { file: "screens/ideas/ideas-data.ts", route: "research-now", how: "checked" },                        // an idea: the research service forms the question from the idea (gated)
+  { file: "screens/document-editor/editor-data.ts", route: "/workbench/documents/research", how: "as-is" }, // selected text
+  { file: "screens/document-editor/coverage-data.ts", route: "/workbench/contract/gaps/research", how: "as-is" }, // the ticked gaps
+  { file: "screens/research/runs-data.ts", route: "/steer", how: "as-is" },                             // steer a run, a follow-up, "Use this: steer" in a chat
+  { file: "screens/research/runs-data.ts", route: "/cancel", how: "no text" },
+  { file: "screens/research/runs-data.ts", route: "/archive", how: "no text" },
+  { file: "screens/research/runs-data.ts", route: "/unarchive", how: "no text" },
+  { file: "screens/research/runs-data.ts", route: "/document", how: "no text" },
+  { file: "screens/research-start/start-data.ts", route: "/workbench/research/preview", how: "no text" }, // forms the question to show; starts nothing
+];
+// Files that hold the research service's address (RESEARCH_URL): the code that can call it at all. Besides the workbench's own routes behind the screens above
+// these are Open WebUI's Deep Research tool, the agent organisation's grounding, the idea refinery and the daily digest / podcast. The Research row speaks of
+// what you send "from here"; the others are in the findings.
+export const RESEARCH_SERVER_CALLERS = [
+  "OB1/docker/workbench/src/contracts/repo/research_start.ts", "OB1/docker/workbench/src/contracts/routes/sessions.ts", "OB1/docker/workbench/src/documents/clients.ts",
+  "OB1/docker/workbench/src/documents/refinery.ts", "OB1/docker/workbench/src/ideas/review.ts", "OB1/docker/workbench/src/intake/pipeline.ts",
+  "OB1/docker/workbench/src/intake/research_fetch.ts", "OB1/docker/workbench/src/intake/routes.ts", "OB1/docker/workbench/src/sessions/client.ts",
+  "OB1/integrations/openbrain-idea-refinery/index.ts", "OB1/integrations/openbrain-idea-refinery/lab/refinery-gap.lab.ts",
+  "OB1/recipes/daily-digest/link-enrich.ts", "OB1/recipes/daily-digest/podcast-server.ts", "OB1/recipes/daily-digest/src/enrich/research-client.ts",
+  "agent-org/agent-bridge/app/config.py", "agent-org/agent-bridge/app/modules/grounding.py", "agent-org/agent-bridge/app/orchestrator.py",
+  "frontend/owui/tools/deep_research.py",
+];

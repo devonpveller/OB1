@@ -7,7 +7,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { Settings } from "../src/screens/settings/Settings";
 import { Privacy } from "../src/screens/settings/Privacy";
-import { yoursNav, sectionsOf, rankOf, paneTags, blurbOf, BLURBS, ACCOUNT_ID, PRIVACY_ID, type Setting } from "../src/screens/settings/settings-data";
+import { allSentences, textOf, CARDS } from "../src/screens/settings/privacy-data";
+import { APPROVED } from "./settings-approved-strings";
+import { yoursNav, sectionsOf, rankOf, paneTags, blurbOf, BLURBS, ACCOUNT_ID, PRIVACY_ID, LEGEND, type Setting } from "../src/screens/settings/settings-data";
 import { parseMe, setAccountTimeout } from "../src/screens/settings/account-data";
 import { Account, ACCOUNT_MOVED, ACCOUNT_UNKNOWN, SIGN_IN_OFF_NOTE, HEADER_NOTE, SESSIONS_NOTE } from "../src/screens/settings/Account";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
@@ -403,19 +405,19 @@ describe("Privacy defaults", () => {
     },
   } as const;
   const FIXED = {
-    "stance-card-shared": "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research you run privately is not part of it.",
+    "stance-card-shared": "Knowledge everyone who uses this workbench can read, such as research results from shared runs and the shared claims in the Library. Research from an idea that ran privately is not part of it.",
     "stance-card-cloud": "Items marked for the cloud can be read by cloud tools connected to this server, such as Claude Code or ChatGPT. Workbench items without that mark are not given to them. No screen in this workbench lets you set that mark yet. The workbench's own models are reached through one door on this server, the model gateway. It has no route to the internet.",
   } as const;
   const SEARCH = "Search (embeddings)";
   const ROWS: Record<string, [string, string]> = {
     Chat: ["A model on this server; the chat refuses any other address.", "The text of a chat, private or not, is sent to that model. Finding related items uses the search model below."],
-    Research: ["Models on this server for planning and writing. Web searches and page visits go out through this server's own search service and a VPN, unless whoever runs this server has changed that.", "Text you select and send with Research this becomes the research question. A model turns it into web searches; if that fails, its first words are searched as they are. Before research from an idea starts, its question is checked for names, email addresses, phone numbers, addresses and the like; only a question that passes is used, and its topic words can stay. If none passes, the research runs privately, without the web."],
+    Research: ["Models on this server for planning and writing. Web searches and page visits go out through this server's own search service and a VPN, unless whoever runs this server has changed that.", "Research you start with Start research, or from an idea, goes through a check first: its question is checked for names, email addresses, phone numbers, addresses and the like, and only a question that passes is used (its topic words can stay; Start research shows you the question first, and an idea's public links are fetched before the check). Anything else you send to research from here, such as selected text, the ticked gaps in Coverage or words you steer a run with, becomes the research question as it is. A model turns it into web searches; if that fails, its first words are searched as they are. If an idea's question cannot pass, the research runs privately, without the web. A report goes to the shared library, except for a private run of an idea and research on a document tied to an idea, which stay yours alone. Your question is private: five or more words in a row copied from it are held back from what is shared."],
     Podcasts: ["Scripts are written by a model on this server.", "Not covered on this page yet."],
     [SEARCH]: ["To find related items, text is turned into numbers by a model on this server.", ""],
-    Insights: ["Computed from how often you worked on a topic, and for how long.", "No code that calls a model reads those counts."],
+    Insights: ["Computed by queries on this server: how often you worked on a topic and for how long, and counts of your documents, ideas, saved items, research runs and inlets.", "No code that calls a model reads any of it."],
   };
   const WIRED = "The models this workbench uses are reached through the model gateway on this server, which has no route to the internet. This is how the stack is wired, not a setting you can change.";
-  const YOUR_DATA = "Your data lists the kinds of thing an export holds and your past exports, and lets you make a copy. It does not list each item, and it is not everything of yours yet.";
+  const YOUR_DATA = "Your data lists the kinds of thing an export holds and your past exports, and lets you make a copy. It does not list each item, and not all of your data is included yet.";
 
   it("the stance: the title, three cards (Private, Shared, Can reach a cloud provider) and the table with five rows", async () => {
     await goPrivacy();
@@ -523,6 +525,90 @@ describe("Privacy defaults", () => {
     await signIn("on");
     const own = requestLog().map((r) => r.method + " " + r.url.split("?")[0]);
     expect(own.filter((x) => !/^GET \/workbench\/(settings|workspace\/whoami|auth\/me|contract\/attention)/.test(x))).toEqual([]);
+  });
+});
+
+// EVERY STRING this item shows is on an approved list (test/settings-approved-strings.ts): visible text, tooltips (title), spoken text (aria-label), placeholders.
+// It is collected from the RENDERED screen, in every state the item draws: the frame (title row, the strip with its tooltips, the list, each pane's head and blurb),
+// the Account pane (signed in, admin, acting as, sign-in off, header, signed out, someone else, nobody, every failure, loading) and the Privacy pane (on, off,
+// header, unknown, loading). A string that is not on the list fails; the list is the one the coordinator reads. Regenerate it only on purpose:
+//   GEN_STRINGS=1 npx vitest run test/settings-account-privacy.test.tsx -t "EVERY STRING"
+describe("EVERY STRING the item shows is an approved one (tooltips and spoken text included)", () => {
+  const ATTRS = ["title", "aria-label", "alt", "placeholder", "aria-description", "aria-roledescription"];
+  function collect(root: Element | null, into: Set<string>) {
+    if (!root) return;
+    const walk = (el: Element) => {
+      for (const a of ATTRS) { const v = el.getAttribute(a); if (v) into.add(`[${a}] ${v}`); }
+      const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => (n.textContent ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" ");
+      if (own) into.add(own);
+      Array.from(el.children).forEach(walk);
+    };
+    walk(root);
+  }
+  const frame = (into: Set<string>) => {
+    for (const sel of [".set-title", "[data-testid=stance]", "[data-testid=snav]", ".pane-head", "[data-testid=pane-blurb]"]) collect(document.querySelector(sel), into);
+  };
+  const body = (into: Set<string>) => {
+    for (const sel of ["[data-testid=account]", "[data-testid=account-loading]", "[data-testid=account-failed]", "[data-testid=account-moved]", "[data-testid=account-unknown]", "[data-testid=privacy]"]) collect(document.querySelector(sel), into);
+  };
+
+  it("collects from every state and finds nothing that is not approved", async () => {
+    const seen = new Set<string>();
+    const visit = async (setup: () => void, opts: { subject?: string | null; admin?: boolean } = {}, then?: () => Promise<void>) => {
+      cleanup(); setup(); setAccountTimeout(15000);
+      await open({ admin: opts.admin ?? false, subject: opts.subject === undefined ? who.sub : opts.subject });
+      if (then) await then();
+      frame(seen); body(seen);
+    };
+    const waitAcct = () => waitFor(() => expect(document.querySelector("[data-testid=account-loading]")).toBeNull());
+    // the frame, every pane's head and blurb (admin: the admin list too)
+    cleanup(); meImpl = null; await open({ admin: true });
+    await waitAcct();
+    for (const b of within(screen.getByTestId("snav")).getAllByRole("button")) { fireEvent.click(b); await settle(10); frame(seen); }
+    // Account states
+    const acct = (impl: (() => Response | Promise<Response>) | null) => () => { meImpl = impl; };
+    await visit(acct(null), {}, waitAcct);
+    await visit(() => { who = { sub: "u-alice", name: "Alice Lab", admin: true }; meImpl = null; }, {}, waitAcct);
+    await visit(() => { who = { sub: "u-alice", name: "Alice Lab", admin: true }; meImpl = () => json(meBody("forward-auth", { impersonating: { sub: who.sub, name: who.name, reason: "x", since: "2026-12-22T00:00:00Z", until: null } })); }, {}, waitAcct);
+    who = { sub: "u-alice", name: "Alice Lab", admin: false };
+    await visit(acct(() => json(meBody("default", { name: "Operator" }))), {}, waitAcct);
+    await visit(acct(() => json(meBody("header", { kind: "header" }))), {}, waitAcct);
+    await visit(acct(() => json(meBody("forward-auth", { kind: "anonymous", sub: "anonymous:", name: "" }))), {}, waitAcct);
+    await visit(acct(() => json(meBody("forward-auth", { sub: "u-someone-else", name: "Someone Else" }))), {}, waitAcct);
+    await visit(acct(null), { subject: null }, waitAcct);
+    for (const impl of [() => json({ error: "x" }, 401), () => json({ error: "x" }, 403), () => json({ error: "x" }, 500), () => Promise.reject(new TypeError("net")), () => new Response("<html>", { status: 200 }), () => json({ mode: "forward-auth" })]) {
+      await visit(acct(impl), {}, waitAcct);
+    }
+    await visit(acct(() => new Promise<Response>(() => {})), {}, async () => { await settle(5); }); // the loading line
+    cleanup(); setAccountTimeout(40); meImpl = () => new Promise<Response>(() => {}); await open(); await waitFor(() => expect(screen.getByTestId("account-failed")).toBeTruthy()); frame(seen); body(seen); // the time-out card
+    setAccountTimeout(15000);
+    // Privacy states
+    for (const impl of [null, () => json(meBody("default", { name: "Operator" })), () => json(meBody("header", { kind: "header" })), () => json({ error: "x" }, 500), () => new Promise<Response>(() => {})]) {
+      cleanup(); meImpl = impl; await open(); fireEvent.click(screen.getByRole("button", { name: "Privacy defaults" })); await screen.findByTestId("privacy");
+      if (impl && String(impl).includes("new Promise")) await settle(5); else await waitFor(() => expect(screen.getByTestId("privacy").getAttribute("data-signin")).not.toBe("loading"));
+      frame(seen); body(seen);
+    }
+    meImpl = null;
+
+    const all = [...seen].sort();
+    if (process.env.GEN_STRINGS) {
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync("test/settings-approved-strings.ts", "// APPROVED: every string the Account and sign-in pane, the Privacy defaults pane and the Settings frame show (text, tooltips, spoken text).\n// Read line by line; regenerate on purpose (see test/settings-account-privacy.test.tsx, \"EVERY STRING\").\nexport const APPROVED: string[] = " + JSON.stringify(all, null, 1) + ";\n");
+      return;
+    }
+    const approved = new Set(APPROVED);
+    expect(all.filter((x) => !approved.has(x))).toEqual([]);
+    expect(all.length).toBeGreaterThan(60); // the walk found the screen, not an empty page
+  }, 120000);
+
+  it("the approved list holds nothing a state no longer draws is hiding behind (every approved string is still found)", () => {
+    // a string kept on the list after its sentence is gone would let it come back unseen: the list and the data must agree
+    const fromData: string[] = [];
+    const modes = ["on", "off", "header", "unknown"] as const;
+    for (const s of allSentences()) for (const m of modes) fromData.push(textOf(s, m));
+    for (const c of CARDS) fromData.push(c.title);
+    for (const l of LEGEND) fromData.push(l.label, l.short, "[title] " + l.means);
+    for (const t of fromData) expect(APPROVED, t).toContain(t.startsWith("[title]") ? t : t);
   });
 });
 

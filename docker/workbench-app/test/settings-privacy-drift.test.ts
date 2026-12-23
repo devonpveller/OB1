@@ -10,7 +10,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { allSentences, textOf, type Proof, type Mode } from "../src/screens/settings/privacy-data";
+import { allSentences, textOf, RESEARCH_SCREEN_CALLERS, RESEARCH_SERVER_CALLERS, type Proof, type Mode } from "../src/screens/settings/privacy-data";
 import { authMe, AUTH_ME_KEYS } from "../e2e/auth-me-fake.mjs";
 
 const DOCKER = resolve(__dirname, "../..");
@@ -55,7 +55,8 @@ function appFiles(dir: string): string[] {
 function check(p: Proof): string | null {
   if (p.kind === "absent") {
     const root = at(p.dir);
-    const hits = appFiles(root).filter((f) => !p.except.some((x) => f.split("\\").join("/").includes("/" + x)) && new RegExp(p.pattern).test(read(f))).map((f) => f.replace(root, ""));
+    const only = p.only ? new RegExp(p.only) : null;
+    const hits = appFiles(root).filter((f) => (!only || only.test(slash(f).split("/").pop() ?? "")) && !p.except.some((x) => f.split("\\").join("/").includes("/" + x)) && new RegExp(p.pattern).test(read(f))).map((f) => f.replace(root, ""));
     return hits.length ? `${p.dir}: ${hits.join(", ")} match /${p.pattern}/` : null;
   }
   const f = at(p.file);
@@ -127,8 +128,47 @@ describe("the stance is only what a test of the behaviour backs", () => {
     expect(text).not.toMatch(/https?:\/\/|:\d{2,5}\b|\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|llama-cpp|llm-gateway|litellm|openrouter|searxng|mullvad|\.env|sk-[A-Za-z0-9]/i);
   });
   it("no sentence is an absolute the system cannot keep (never, always, everything, only you, not even)", () => {
-    const hits = allSentences().flatMap((s) => modes.map((m) => ({ id: s.id, m, t: textOf(s, m).match(/never|always|everything|only you|not even/i)?.[0] }))).filter((x) => x.t);
+    const hits = allSentences().flatMap((s) => modes.map((m) => ({ id: s.id, m, t: textOf(s, m).match(/\bnever\b|\balways\b|\beverything\b|\bonly you\b|\bnot even\b/i)?.[0] }))).filter((x) => x.t);
     expect(hits).toEqual([]);
+  });
+});
+
+
+// ---- every caller of research: the Research row states a rule for the text each one sends; a new caller fails here until the row and this list say what it does
+function walkFiles(dir: string, ok: (name: string) => boolean, skip = /node_modules|\.git$|[\\/]archive$/): string[] {
+  const out: string[] = [];
+  if (!existsSync(dir)) return out;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const full = resolve(dir, e.name);
+    if (e.isDirectory()) { if (!skip.test(full)) out.push(...walkFiles(full, ok, skip)); } else if (ok(e.name)) out.push(full);
+  }
+  return out;
+}
+const slash = (x: string) => x.split("\\").join("/");
+describe("every caller of research is accounted for (a new one fails until the Research row and the list say what happens to its text)", () => {
+  it("the screens: every non-GET call to a research or steer route is in RESEARCH_SCREEN_CALLERS", () => {
+    const src = resolve(APP, "src");
+    const bad: string[] = [];
+    for (const f of walkFiles(src, (n) => /\.(ts|tsx)$/.test(n))) {
+      const rel = slash(f.replace(src, "")).replace(/^\//, "");
+      if (rel.startsWith("screens/settings/")) continue;
+      read(f).split("\n").forEach((line, i) => {
+        if (!/(research|steer)/i.test(line) || !/"(POST|PUT|PATCH|DELETE)"|\bpost\(/.test(line) || /^\s*\/\//.test(line)) return;
+        if (!RESEARCH_SCREEN_CALLERS.some((c) => c.file === rel && line.includes(c.route))) bad.push(`${rel}:${i + 1}: ${line.trim().slice(0, 110)}`);
+      });
+    }
+    expect(bad).toEqual([]);
+    expect(RESEARCH_SCREEN_CALLERS.filter((c) => c.how !== "no text").map((c) => c.how).sort()).toEqual(["as-is", "as-is", "as-is", "checked", "checked"]);
+  });
+  it.skipIf(!have)("the code that holds the research service's address is exactly RESEARCH_SERVER_CALLERS", () => {
+    const dirs = ["OB1/docker/workbench/src", "OB1/integrations", "OB1/recipes", "agent-org/agent-bridge/app", "frontend/owui/tools", "scripts"];
+    const found: string[] = [];
+    for (const d of dirs) {
+      for (const f of walkFiles(resolve(ROOT, d), (n) => /\.(ts|py|js|mjs|ps1)$/.test(n) && !/test|\.e2e\./.test(n))) {
+        if (/RESEARCH_URL|research_url|openbrain-research:8000/.test(read(f))) found.push(slash(f.replace(ROOT, "")).replace(/^\//, ""));
+      }
+    }
+    expect(found.sort()).toEqual([...RESEARCH_SERVER_CALLERS].sort());
   });
 });
 
