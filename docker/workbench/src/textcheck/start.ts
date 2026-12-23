@@ -1,11 +1,10 @@
 // What a start's answer means (rw-research-text-check). The research service said yes, said no, or gave no clear answer - and
-// then the run may exist. The page may promise that pressing again starts nothing twice only while the service in use keeps the
-// start's reference (integrations/research-service/start-ref.ts) and only for as long as it does: `once_for_s` in its /health and its
-// answers, counted from the start. A service that does not say it is not promised for.
+// then the run may exist. Asking for the same research again is answered with the run that is there (research-service/start-ref.ts:
+// while it waits or works, or `once_for_s` from its start); its answers say so, and an older service says nothing.
 export class StartUnknown extends Error {
-  constructor(readonly onceForS: number | null) { super("no clear answer to the start"); }
+  constructor() { super("no clear answer to the start"); }
   readonly status = 502 as const;
-  get body() { return { error: this.message, code: "start_unknown", ...(this.onceForS ? { once_for_s: this.onceForS } : {}) }; }
+  get body() { return { error: this.message, code: "start_unknown" }; }
 }
 export class StartRefused extends Error {
   readonly status = 502 as const;
@@ -41,12 +40,3 @@ export const acceptedOf = (j: Record<string, unknown>): Omit<Accepted, "job_id">
 export async function twice<T>(work: () => Promise<T>): Promise<T> {
   try { return await work(); } catch { return await work(); }
 }
-
-export async function startsOnce(base: string): Promise<number | null> {
-  try {
-    const r = await fetch(`${base}/health`, { signal: AbortSignal.timeout(2000) });
-    return seconds((await r.json())?.once_for_s) || null;
-  } catch { return null; }
-}
-/** For a start that threw, timed out or was answered with a server error. */
-export const unknownStart = async (base: string) => new StartUnknown(await startsOnce(base));

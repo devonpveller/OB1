@@ -7,7 +7,7 @@
 // (x-actor-sub = actor_sub; an admin while impersonating differs from the subject) and, when the actor
 // is an admin, x-actor-admin: 1. The research service accepts the last two from this key alone
 // (viewer.ts actorOf) and records the actor on the steer (research_steers.actor_sub).
-import { type StartUnknown, unknownStart } from "../textcheck/start.ts";
+import { StartUnknown } from "../textcheck/start.ts";
 import { logRefusal } from "../identity/refusal_log.ts";
 
 export interface Acting {
@@ -18,8 +18,6 @@ export interface Acting {
 
 export interface ResearchActions {
   steer(jobId: string, body: Record<string, unknown>, who: Acting): Promise<{ status: number; body: Record<string, unknown> }>;
-  /** what a steer without a clear answer is thrown as (textcheck/start.ts) */
-  unknown(): Promise<StartUnknown>;
   cancel(jobId: string, reason: string | null, who: Acting): Promise<{ status: number; body: Record<string, unknown> }>;
 }
 
@@ -55,10 +53,9 @@ export function researchActions(env = (k: string) => Deno.env.get(k)): ResearchA
     steer: async (id, body, who) => {
       try { return await call(`/research/jobs/${encodeURIComponent(id)}/steer`, body, who); } catch (e) {
         logRefusal("research: no answer", `[research steer] no answer (${(e as Error)?.name ?? "error"})`);
-        throw await unknownStart(base); // the branch may have been written all the same
+        throw new StartUnknown(); // the branch may have been written all the same
       }
     },
-    unknown: () => unknownStart(base),
     cancel: (id, reason, who) => call(`/research/jobs/${encodeURIComponent(id)}/cancel`, reason ? { reason } : {}, who),
   };
 }

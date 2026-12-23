@@ -26,10 +26,10 @@ const RESEARCH = "http://research.test";
 const me = () => Deno.env.get("WORKSPACE_DEFAULT_SUB") ?? "operator";
 
 // ── the world: one document, two gaps, one steerable run, and a recorder where the research service would be ──
-export interface World { left: { url: string; body: string }[]; sql: { q: string; args: string }[]; logged: string[]; app: Hono; health: Record<string, unknown>; gapsOf: string; runs: Record<string, { status: string; left_s: number }>; failing?: RegExp; gaps: Record<string, { text: string; state: string; job?: string }>; onRead?: (q: string) => void; answer: (url: string) => Response | Promise<Response> }
+export interface World { left: { url: string; body: string }[]; sql: { q: string; args: string }[]; logged: string[]; app: Hono; gapsOf: string; runs: Record<string, { status: string; left_s: number }>; failing?: RegExp; gaps: Record<string, { text: string; state: string; job?: string }>; onRead?: (q: string) => void; answer: (url: string) => Response | Promise<Response> }
 export async function world(gapTexts = [CLEAN, "What does a ground survey cost?"], run?: (w: World) => Promise<void>): Promise<World> {
   const w: World = {
-    left: [], sql: [], logged: [], app: new Hono(), health: { ok: true, once_for_s: 900 }, gapsOf: DOC, runs: {},
+    left: [], sql: [], logged: [], app: new Hono(), gapsOf: DOC, runs: {},
     gaps: { [G1]: { text: gapTexts[0], state: "open" }, [G2]: { text: gapTexts[1], state: "open" } },
     answer: (url) => /\/steer$/.test(url)
       ? Response.json({ steer_id: JOB, child_job_id: JOB, root_job_id: JOB, parent_job_id: JOB, step_id: "s1", steer_kind: "human" }, { status: 201 })
@@ -83,7 +83,6 @@ export async function world(gapTexts = [CLEAN, "What does a ground survey cost?"
     globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
       const u = String(url);
       if (!u.startsWith(RESEARCH)) return Promise.reject(new Error("unexpected address " + u));
-      if (u === `${RESEARCH}/health`) return Promise.resolve(Response.json(w.health));
       w.left.push({ url: u, body: String(init?.body ?? "") });
       return Promise.resolve(w.answer(u));
     }) as typeof fetch;
@@ -215,22 +214,21 @@ for (const [name, door] of Object.entries(DOORS)) {
 }
 
 for (const [name, door] of Object.entries(DOORS)) {
-  Deno.test(`${name}: no clear answer is said to be one, and "only once" is promised only on the service's own word`, async () => {
+  Deno.test(`${name}: no clear answer is said to be one, without a promise, and the service is asked nothing more`, async () => {
     const lost: Record<string, () => Response | Promise<Response>> = {
       "no answer": () => Promise.reject(new DOMException("timed out with My neighbour", "TimeoutError")),
       "a server error": () => Response.json({ error: "steer_failed", detail: "14 Elm Street" }, { status: 500 }),
       "a broken body": () => new Response("<html>", { status: 502 }),
     };
     for (const [what, answer] of Object.entries(lost)) {
-      for (const [health, once] of [[{ once_for_s: 900 }, 900], [{ ok: true }, undefined], [{ starts_once: true, once_for_s: "900" }, undefined]] as const) {
-        await world(door.gaps?.(DIRTY), async (w) => {
-          w.answer = answer; w.health = health;
-          const r = await door.send(w, DIRTY, { state: "shown" });
-          assertEquals([r.status, r.json.code, r.json.once_for_s], [502, "start_unknown", once], `${what}: ${r.text}`);
-          none(r.text, "the answer"); none(w.logged.join("\n"), "the log");
-          for (const g of Object.values(w.gaps)) assertEquals(g.state, "open");
-        });
-      }
+      await world(door.gaps?.(DIRTY), async (w) => {
+        w.answer = answer;
+        const r = await door.send(w, DIRTY, { state: "shown" });
+        assertEquals([r.status, r.json], [502, { error: "no clear answer to the start", code: "start_unknown" }], `${what}: ${r.text}`);
+        assertEquals(w.left.length, 1);
+        none(w.logged.join("\n"), "the log");
+        for (const g of Object.values(w.gaps)) assertEquals(g.state, "open");
+      });
     }
   });
 }

@@ -24254,7 +24254,7 @@
             }
           },
           "502": {
-            "description": "start_unknown: no clear answer, the run may have started (once_for_s: for so long after this request, the same one again makes no second run); start_refused: nothing started; start_not_noted: it started, but the gaps do not show it (the same request again repairs that)",
+            "description": "start_unknown: no clear answer, the run may have started; start_refused: nothing started; start_not_noted: it started, but the gaps do not show it (the same request again repairs that)",
             "content": {
               "application/json": {
                 "schema": {

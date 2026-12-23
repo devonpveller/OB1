@@ -21,7 +21,7 @@ import { codeOf, type ResearchActions, researchActions } from "../../sessions/cl
 import { refetchClient } from "../../documents/clients.ts";
 import { audit } from "../../identity/store.ts";
 import { reviewOf, reviewText, RuleRefused } from "../../textcheck/rule.ts";
-import { acceptedOf, isStartAnswer, NOT_STARTED } from "../../textcheck/start.ts";
+import { acceptedOf, isStartAnswer, NOT_STARTED, StartUnknown } from "../../textcheck/start.ts";
 import type { Loaded, Who } from "../../sessions/repo.ts";
 
 // Round 2 (07-MULTI-USER: every admin action goes to the append-only audit log): an admin acting on a
@@ -145,13 +145,13 @@ export function registerSessions(app: ContractApp, deps: ContractDeps, s: Sessio
         ...(b.context_snapshot ? { context_snapshot: b.context_snapshot } : {}), ...(seeds ? { seed_sources: seeds } : {}),
       }, { sub: who.sub, actor: who.actor, admin: isAdmin(who) });
       if (r.status === 404) return c.json({ error: "no session with this id" }, 404);
-      if (r.status >= 500) throw await s.research.unknown(); // a server error may have come after the branch was written
+      if (r.status >= 500) throw new StartUnknown(); // a server error may have come after the branch was written
       if (r.status !== 201) {
         const f = steerFailure(r);
         return c.json({ error: f.error }, f.status as 400);
       }
       const after = await card(deps.db, id, who, s.owui).catch(() => null);
-      if (!after) throw await s.research.unknown(); // the branch is there; what cannot be read is not a "no"
+      if (!after) throw new StartUnknown(); // the branch is there; what cannot be read is not a "no"
       const o = r.body as Record<string, string>;
       return send(c, SteerResult, {
         steer: { steer_id: o.steer_id, child_job_id: o.child_job_id, root_job_id: o.root_job_id, parent_job_id: o.parent_job_id, step_id: o.step_id, steer_kind: o.steer_kind },

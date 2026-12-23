@@ -170,12 +170,12 @@ const EMAIL_DOT = P(/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]{1,64} at [\p{L}\p{N
 
 // addresses
 const T = "\\p{Lu}[\\p{L}\\p{M}'.-]{0,24}";                       // a word with a capital, or all capitals
-const HOUSE = "\\d{1,5}[a-zA-Z]?(?:[-/]\\d{1,4}[a-zA-Z]?)?";
+const HOUSE = "(?!0)\\d{1,5}[a-zA-Z]?(?:[-/]\\d{1,4}[a-zA-Z]?)?";
 const FLAT = "(?:(?:Flat|Apt|Apartment|Unit|Suite|FLAT|APT|UNIT|flat|apt|unit)\\.?\\s{1,2}(?:(?:\\w{0,3}\\d\\w{0,3}|[A-Za-z]),?\\s{1,2})?)?";
 const UNIT = "(?:,?\\s{0,2}(?:Apt|Apartment|Flat|Unit|Suite|Ste|APT|FLAT|UNIT|#)\\.?\\s{0,2}#?\\w{1,5}\\b)?";
 const WAYS = [...V.STREETS, ...V.STREETS_SHORT, ...V.STREETS_WEAK];
 const WEAK = new Set(V.STREETS_WEAK.map((w) => w.toLowerCase()));
-const STREET_EN = R(`${FLAT}(?<![\\d.,$€£#])\\b(${HOUSE}),?\\s{1,2}((?:(?:${T}|\\d{1,3}(?:st|nd|rd|th|ST|ND|RD|TH))\\s{1,2}){1,4}(${both(WAYS)}))\\b(?!\\s\\d{4}\\b)(?:\\s(?:NW|NE|SW|SE|N|S|E|W)\\b)?${UNIT}`);
+const STREET_EN = R(`${FLAT}(?<![\\d.,$€£#])\\b(${HOUSE}),?\\s{1,2}((?:(?:${T}|\\d{1,3}(?:st|nd|rd|th|ST|ND|RD|TH))\\s{1,2}){1,4}(${both(WAYS)}))\\b(?!\\s(?:19|20)\\d\\d\\b(?!\\s\\d))(?:\\s(?:NW|NE|SW|SE|N|S|E|W)\\b)?${UNIT}`);
 const STREET_LOWER = R(`${FLAT}(?<![\\d.,$€£#])\\b(${HOUSE})\\s{1,2}((?:[\\p{L}'-]{2,20}\\s{1,2}){1,3})(${alt(WAYS)})(?![\\p{L}\\p{N}-])\\.?`, "giu");
 const STREET_NUMBER = R(`(?<!\\p{L})((?:${T}\\s{1,2}){1,3}(?:${both(V.STREETS)})),?\\s{1,2}(?:(?:no\\.?|nr\\.?|number|#)\\s{0,2})?(${HOUSE})(?![\\p{L}\\d%]|[.,]\\d)`);
 const UNIT_STREET = R(`(?<!\\p{L})(?:Flat|Apt|Apartment|Unit|FLAT|APT|UNIT|flat|apt|unit)\\.?\\s{1,2}\\w{0,3}\\d\\w{0,3},\\s{1,2}(?:${T}\\s{1,2}){1,3}(?:${both(WAYS)})(?![\\p{L}\\p{N}-])`);
@@ -268,22 +268,39 @@ const CARE = /\b(?:prescri\w+|referred|diagnos\w+|examined|operated|recommended|
 const NOT_NAME = new Set(`i i'm i'd i've the a an in on at is it he she we you they and or but if so no yes dr mr mrs what which who why when how does do did can will should would could are was has have please thanks thank hello also this that these those my our
   english german french dutch spanish italian polish swedish danish norwegian finnish portuguese greek turkish russian ukrainian irish scottish welsh american canadian australian british european asian african indian pakistani chinese japanese korean arab arabic mexican brazilian
   catholic protestant christian muslim jewish hindu buddhist january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday
-  google amazon apple microsoft facebook whatsapp ikea netflix nhs covid adhd parkinson alzheimer parkinson's alzheimer's crohn's sir madam team all everyone colleagues folks guys there world welt mundo monde mondo everybody friends siri alexa chatgpt cortana jude vietnam america grüße grüsse gruß grüßen regards wishes damen herren mesdames messieurs señores`.split(/\s+/));
+  google amazon apple microsoft facebook whatsapp ikea netflix nhs covid adhd parkinson alzheimer parkinson's alzheimer's crohn's sir madam team all everyone colleagues folks guys there world welt mundo monde mondo everybody friends siri alexa chatgpt cortana jude vietnam america grüße grüsse gruß grüßen regards wishes damen herren name address tel phone mobile e-mail email postcode contact mein meine unser unsere mesdames messieurs señores`.split(/\s+/));
 const ORG = /\b(?:University|College|Institute|Museum|Hospital|Clinic|School|Council|Department|Ministry|Bank|Company|Ltd|Limited|Inc|GmbH|Corp|LLC|Group|Energy|Center|Centre|Foundation|Association|Society|Court|Street|Road|Avenue|Lane|Park|Station|Airport|Library|Church|Insurance|River|Lake|Mount|Bay|North|South|East|West|Saint|Medicare|Codice|National|Team|Support|Service|Services|Customer|Office|Committee)\b/;
 const PLACE2 = K(/^(?:New York|Los Angeles|San \p{L}+|Santa \p{L}+|São \p{L}+|Sao \p{L}+|Buenos Aires|Rio de Janeiro|Hong Kong|New \p{L}+|Great Britain|United \p{L}+|Costa Rica|Puerto Rico|Sri Lanka|Las Vegas|Cape Town|Den Haag|Bad \p{L}+|Le \p{L}+|La \p{L}+|El \p{L}+)$/u);
 
 export function find(text: string, o: Opts = {}): Part[] {
   const { s, at } = fold(text), view = viewOf(s), small = view.toLowerCase();
   const got: Part[] = [];
-  const blocked: Array<[number, number]> = [];       // parts already judged (a public link, a doi): nothing inside is read again
+  const blocked: Array<[number, number]> = [];       // public things (a link, a doi): nothing inside is read again
   const free = (a: number, b: number) => !blocked.some(([x, y]) => a < y && b > x);
-  const put = (a: number, b: number, kind: Kind) => {
+  /** Takes a find in; true when it adds something. Two finds may want the same characters ("0117" of a phone number is also a
+   *  postcode beside a street): the longer one gives the kind, and all that either of them saw is taken out, so that no find ever
+   *  leaves the rest of another one behind. A name takes only what no other kind has. */
+  const put = (a: number, b: number, kind: Kind): boolean => {
     while (b > a && /[\s.,;:]/.test(s[b - 1])) b--;
     while (a < b && /[\s,;:]/.test(s[a])) a++;
-    if (b <= a || !free(a, b)) return;
-    got.push({ start: a, end: b, kind }); blocked.push([a, b]);
+    if (b <= a || !free(a, b)) return false;
+    const hits = got.filter((p) => a < p.end && b > p.start);
+    if (hits.some((p) => p.start <= a && p.end >= b)) return false;
+    const others = kind === "name" ? hits.filter((p) => p.kind !== "name") : [];
+    if (others.length) {
+      let from = a, added = false;
+      for (const p of [...others.sort((x, y) => x.start - y.start), { start: b, end: b }]) {
+        if (p.start > from && /\p{L}{2}/u.test(s.slice(from, p.start))) added = put(from, p.start, "name") || added;
+        from = Math.max(from, p.end);
+      }
+      return added;
+    }
+    const longest = hits.reduce((x, p) => (p.end - p.start >= x.end - x.start ? p : x), { start: a, end: b, kind });
+    for (const p of hits) got.splice(got.indexOf(p), 1);
+    got.push({ start: Math.min(a, ...hits.map((p) => p.start)), end: Math.max(b, ...hits.map((p) => p.end)), kind: longest.kind });
+    return true;
   };
-  const each = (rx: RegExp, f: (m: RegExpExecArray, a: number) => void) => {
+  const each = (rx: RegExp, f: (m: RegExpExecArray, a: number) => unknown) => { // a number that f returns is where to go on, always behind a
     if (o.late?.()) throw new TooSlow("too slow");
     rx.lastIndex = 0;
     const over = SMALL.has(rx) ? small : view;
@@ -291,8 +308,8 @@ export function find(text: string, o: Opts = {}): Part[] {
       const next = m[0] ? rx.lastIndex : rx.lastIndex + 1, a = m.index, seen = m[0];
       for (let g = 1; g < m.length; g++) if (m[g] !== undefined) { const i = a + seen.lastIndexOf(m[g]); m[g] = s.slice(i, i + m[g].length); }
       m[0] = s.slice(a, a + seen.length);
-      f(m, a);
-      rx.lastIndex = next;
+      const to = f(m, a);
+      rx.lastIndex = typeof to === "number" && to > a ? to : next;
     }
   };
   const whole = (rx: RegExp, kind: Kind) => each(rx, (m, a) => put(a, a + m[0].length, kind));
@@ -335,11 +352,11 @@ export function find(text: string, o: Opts = {}): Part[] {
 
   // 5. street and postal addresses
   const addr: Array<[number, number]> = [];
-  const putA = (a: number, b: number) => { const n = got.length; put(a, b, "address"); if (got.length > n) addr.push([got[n].start, got[n].end]); };
+  const putA = (a: number, b: number) => { if (put(a, b, "address")) { while (/[\s.,;:]/.test(s[b - 1])) b--; addr.push([a, b]); } };
   const before = (a: number) => s.slice(Math.max(0, a - 24), a);
   const goesOn = (b: number) => { // what follows belongs to the sentence, not to a thing "street" is a part of
     const rest = s.slice(b, b + 40);
-    if (ENDS_HERE.test(rest)) return true;
+    if (ENDS_HERE.test(rest) || /^ {1,2}[(+]?\d{3}/.test(rest)) return true;
     const w = NEXT_WORD.exec(rest)?.[1];
     return w !== undefined && (V.SENTENCE_WORDS.has(w.toLowerCase()) || !known(w));
   };
@@ -356,7 +373,7 @@ export function find(text: string, o: Opts = {}): Part[] {
     if (names.some((w) => V.NOT_IN_STREET.has(w.toLowerCase())) || PUBLIC_ADDRESS.test(m[0]) || isYear(houseNo(m[1])) && YEAR_WORD.test(before(a))) return;
     // "14 elm street": the plain words for a street need no more than that it is not "the 3 ... street food ...". The others are
     // ordinary words too, so what follows has to fit
-    const strong = !WEAK.has(m[3].toLowerCase()), next = NEXT_WORD.exec(s.slice(b, b + 40))?.[1]?.toLowerCase();
+    const strong = !WEAK.has(m[3].toLowerCase()), next = /^ {1,2}(\p{Ll}[\p{L}'-]*)(?! {0,2}:)/u.exec(s.slice(b, b + 40))?.[1];
     if (strong && !V.STREET_THINGS.has(next ?? "") && !/\b(?:a|an|the|this|these|those|only|about|all|over|under|top|than|per|x|for|within|every|some)\s+$/i.test(before(a))) { putA(a, b); return; }
     if (!goesOn(b)) return;
     if (!strong && names.some((w) => !known(w) && !/^st$/i.test(w))) { putA(a, b); return; }
@@ -379,10 +396,10 @@ export function find(text: string, o: Opts = {}): Part[] {
     const w = m[1].split(/\s+/).filter(Boolean), k = w.findIndex((x) => FRENCH_GOES_ON.test(x)), take = k < 0 ? w : w.slice(0, k);
     if (take.length) putA(a, a + m[0].indexOf(m[1]) + m[1].indexOf(take.at(-1)!) + take.at(-1)!.length);
   });
-  for (const p of got) if (p.kind === "address") {
+  for (const x of addr) {
     AFTER_HOUSE.lastIndex = 0;
-    const m = AFTER_HOUSE.exec(small.slice(p.end, p.end + 32));
-    if (m?.[0]) { const old = p.end; p.end += m[0].length; for (const x of addr) if (x[1] === old) x[1] = p.end; blocked.push([old, p.end]); }
+    const m = AFTER_HOUSE.exec(small.slice(x[1], x[1] + 32));
+    if (m?.[0]) { x[1] += m[0].length; put(x[0], x[1], "address"); }
   }
   each(JAPAN, (m, a) => putA(a, a + m[0].length));             // number-first blocks, only with the district word that marks them
   each(HOME_STREET, (m, a) => putA(...grp(m, a, m[1])));       // a street without a number, only when the writer says it is a home
@@ -396,18 +413,41 @@ export function find(text: string, o: Opts = {}): Part[] {
   for (const [, e] of addr) {
     PC_BESIDE.lastIndex = 0;
     const m = PC_BESIDE.exec(view.slice(e, e + 60));
-    if (m && !(/^\d{4}$/.test(m[2]) && isYear(m[2]) && /(?:^|[\s,])\p{Ll}\p{L}*,?\s*$/u.test(m[1]))) put(e + m[1].length, e + m[0].length, "postcode");
+    if (m && !(/^\d{4}$/.test(m[2]) && isYear(m[2]) && /(?:^|[\s,])\p{Ll}\p{L}*,?\s*$/u.test(m[1]))) {
+      // digits that go on after it ("0117 496 012") are no postcode, whatever they are: all of them, or none
+      const from = e + m[1].length, on = /^\d+$/.test(m[2]) ? /^(?:[ /-]\d{2,8}){1,4}(?![\d\p{L}%]|[.,]\d)/u.exec(s.slice(e + m[0].length, e + m[0].length + 40)) : null;
+      put(from, e + m[0].length + (on?.[0].length ?? 0), on ? "phone" : "postcode");
+    }
   }
 
   // 7. phone numbers
   const notDate = (v: string) => !/^\d{1,4}[-/.]\d{1,2}[-/.](?:19|20)?\d\d\b/.test(v) || /^0\d\.\d\d\.\d\d\.\d\d/.test(v);
-  whole(PH_PLUS, "phone");
-  each(PH_US, (m, a) => { if (m[1] !== " " || !/00$/.test(m[0]) && !/\d\s$/.test(s.slice(Math.max(0, a - 2), a))) put(a, a + m[0].length, "phone"); });
+  const inOne = (i: number) => got.find((p) => p.kind !== "postcode" && p.start <= i && p.end > i);
+  const upTo = (a: number, v: string) => s.slice(a, Math.min(a + v.length, ...got.filter((p) => p.kind !== "postcode" && p.start > a).map((p) => p.start))).replace(/\D+$/, "");
+  each(PH_PLUS, (m, a) => { // ("0044" can stand inside a bank account number)
+    const at = inOne(a);
+    if (at) return at.end;
+    put(a, a + upTo(a, m[0]).length, "phone");
+  });
+  each(PH_US, (m, a) => { if (m[1] !== " " || !/00$/.test(m[0]) && (!/\d\s$/.test(s.slice(Math.max(0, a - 2), a)) || got.some((p) => p.start <= a - 2 && p.end > a - 2))) put(a, a + m[0].length, "phone"); });
   whole(PH_US_TOLL, "phone");
   whole(PH_BR, "phone");
-  each(PH_ZERO, (m, a) => { const n = digits(m[0]).length; if (n >= 9 && n <= 12 && notDate(m[0])) put(a, a + m[0].length, "phone"); });
+  each(PH_ZERO, (m, a) => { // digits run on into the next detail ("0117 496 0123 14 Elm Street"): up to it, and whole groups of at most 12 digits
+    const at = inOne(a);
+    if (at) return at.end;
+    let v = upTo(a, m[0]);
+    while (digits(v).length > 12) v = v.replace(/[^\d]+\d+$/, "");
+    if (digits(v).length >= 9 && notDate(v)) put(a, a + v.length, "phone");
+    return a + v.length;
+  });
   whole(PH_MOBILE, "phone");
   each(PH_WORD, (m, a) => { if (notDate(m[1]) && !/^(?:19|20)\d\d[ -]/.test(m[1])) put(...grp(m, a, m[1]), "phone"); });
+
+  // digits that go on behind a number that was found belong to it, or to a detail that ran into it: never half of them
+  for (const p of got.filter((p) => p.kind === "id" || p.kind === "phone" || p.kind === "postcode")) {
+    const more = /^(?:[ ./-]{1,2}\d{5,14}|(?:[ ./-]{1,2}\d{2,8}){2,5})(?![\d\p{L}%]|[.,]\d)/u.exec(s.slice(p.end, Math.min(p.end + 60, ...got.filter((q) => q.start >= p.end).map((q) => q.start))));
+    if (more) put(p.start, p.end + more[0].length, p.kind);
+  }
 
   // 8. names of people: only with a sign that the person is somebody the writer knows, or beside another private detail
   let ends: number[] | null = null;
@@ -426,8 +466,7 @@ export function find(text: string, o: Opts = {}): Part[] {
     const ws = bare();
     if (NOT_NAME.has(ws[0].toLowerCase()) || !titled && (ORG.test(v) || PLACE2.test(v))) return;
     if (plain && ws.every(known)) return;
-    const n = got.length; put(a, a + v.length, "name");
-    if (got.length > n) taken.push(...ws.filter((w) => /^\p{Lu}/u.test(w) && w.length >= 3));
+    if (put(a, a + v.length, "name")) taken.push(...ws.filter((w) => /^\p{Lu}/u.test(w) && w.length >= 3));
   };
   const nm = (rx: RegExp, plain = false) => each(rx, (m, a) => nameAt(grp(m, a, m[1])[0], m[1], plain));
   const names = (m: RegExpExecArray, a: number) => { // "Emma and Noah", "Emma, Noah and Li"
@@ -442,7 +481,8 @@ export function find(text: string, o: Opts = {}): Part[] {
   each(THE_JOB_AFTER, (m, a) => { if (/\b(?:I|my|me|our|us|we|i|i'd|I'd)\b/i.test(sentence(a))) nameAt(a, m[1]); });
   nm(FRIEND_OF_MINE);
   nm(TENANT_NAME, true);
-  for (const rx of [NAME_LABEL, I_TOLD, MET_WITH, WROTE_TO_ME, FROM_HERE, DEAR, SIGNED, SIGNED_SHORT, ASK_NAME, MY_NAME_IS]) nm(rx);
+  each(NAME_LABEL, (m, a) => { nameAt(grp(m, a, m[1])[0], m[1]); return a + m[0].indexOf(":") + 1; }); // "Contact: Name: ..."
+  for (const rx of [I_TOLD, MET_WITH, WROTE_TO_ME, FROM_HERE, DEAR, SIGNED, SIGNED_SHORT, ASK_NAME, MY_NAME_IS]) nm(rx);
   nm(I_AM, true);
   nm(IS_MY_RELATION);
   nm(NAME_IS, true);
@@ -460,17 +500,28 @@ export function find(text: string, o: Opts = {}): Part[] {
     const t = sentence(a);
     if (FIRST.test(t) || !/ /.test(m[1]) && CARE.test(t)) nameAt(a, m[0], false, true);
   });
-  // two or more name words in the same sentence as another private detail (not the town that follows an address)
-  const near = got.filter((p) => p.kind !== "name" && p.kind !== "url");
+  // two or more name words beside another private detail: in the same sentence, or on a line of its own above or below it, as in a
+  // contact block or on an envelope. After an address two such words are its town, unless a third kind of detail stands there too or one of the
+  // words is in no dictionary
+  const near = got.filter((p) => p.kind !== "name");
+  const lineOf = (i: number) => s.lastIndexOf("\n", i - 1) + 1;
   if (near.length) each(FULL_NAME, (m, a) => {
-    const b = a + m[0].length;
+    const inside = near.find((p) => p.start <= a && p.end > a);
+    if (inside) return inside.end;
+    const cut = near.filter((p) => p.start > a && p.start < a + m[0].length).map((p) => p.start); // "Maren Halvorsen Flat 3, 9 ..."
+    const run = s.slice(a, Math.min(a + m[0].length, ...cut)).trimEnd(), b = a + run.length;
+    if (!/\s/.test(run)) return b;
+    const lineEnd = s.indexOf("\n", b) < 0 ? s.length : s.indexOf("\n", b);
+    const alone = /^\W{0,3}$/.test(s.slice(lineOf(a), a)) && /^\W{0,3}$/.test(s.slice(b, lineEnd));
     for (const p of near) {
       if (p.start > b + 60 || a > p.end + 60) continue;
       const gap = p.start >= b ? s.slice(b, p.start) : a >= p.end ? s.slice(p.end, a) : null;
-      // (a line break only as on an envelope: the name, and the street on the next line)
-      if (gap === null || /[.?!]\s|\n/.test(gap) && !(p.kind === "address" && p.start >= b && /^ {0,3},? {0,3}\n {0,3}$/.test(gap))) continue;
-      if (a >= p.end && (p.kind === "address" || p.kind === "postcode") && /^[\s,]*$/.test(gap)) return;
-      nameAt(a, m[0], true); return;
+      if (gap === null || /(?<!\b(?:geb|tel|addr|no|nr|str|st|ph|mob|b))[.?!]\s/i.test(gap)) continue;
+      // over a line break: the name ends its line and the detail is on the next one, or the name has the line below the detail to itself
+      if (/\n/.test(gap) && !(p.start >= b ? /^\W{0,3}\n{1,2}[^\n]{0,20}$/.test(gap) : alone && /^[^\n]{0,4}\n{1,2}[^\n]{0,20}$/.test(gap))) continue;
+      if (a >= p.end && (p.kind === "address" || p.kind === "postcode") && /^[\s,]*$/.test(gap) && run.split(/\s+/).every(known) &&
+        !near.some((q) => q.kind !== "address" && q.kind !== "postcode" && Math.min(Math.abs(q.start - b), Math.abs(a - q.end)) <= 60)) return;
+      nameAt(a, run, true); return;
     }
   });
   // the signed-in person's own full name, in any letters (plain text, never a pattern)

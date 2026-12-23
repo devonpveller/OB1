@@ -108,7 +108,7 @@ Deno.test("names: the same shapes that are nobody's private person stay", () => 
     "Mr Darcy proposes twice in the novel.", "Why does Mrs Dalloway buy the flowers herself?", "Is Miss Universe still broadcast?", "Dr. Martens boots last how long?", "Dr Strange earned how much?", "How did Dr. Seuss draw?",
     "The mean score of Ms patients rose.", "Our planet Earth has one moon.", "My Python script fails.", "My German is weak.", "our children learn English at school", "my doctor says ADHD is common", "Best regards in German are Viele Grüße.",
     "Many thanks for the study.", "Thanks to Germany the rules changed.", "Cheers, a sitcom, ran for eleven years.", "Love in the Time of Cholera", "Best Western hotels in Lyon", "Dear Sir or Madam,\nhow loud?", "Hi all,\nwhich pump?", "Kind regards", "Regards,\nThe Support Team",
-    "In 500 ms the server answers.", "12 mr of space", "Her friend Horatio is in the play.", "Angela Merkel from Germany studied physics.", "Marie Curie met Pierre in Paris.", "Dr King led the march.", "Is Mr Robot accurate?", "Madame Bovary is a novel.", "Pan American flights", "a language called Python is what we use", "a city called Leeds", "In Berlin, my friend told me, rents fell.", "my boss is on leave", "my son is ill", "ms office crashes", "dr pepper contains caffeine",
+    "In 500 ms the server answers.", "12 mr of space", "Her friend Horatio is in the play.", "Angela Merkel from Germany studied physics.", "Marie Curie met Pierre in Paris.", "Dr King led the march.", "Is Mr Robot accurate?", "Madame Bovary is a novel.", "Pan American flights", "a language called Python is what we use", "a city called Leeds", "In Berlin, my friend told me, rents fell.", "Meine Nummer ist falsch, was tun?", "my boss is on leave", "my son is ill", "ms office crashes", "dr pepper contains caffeine",
   ]);
 });
 
@@ -214,4 +214,58 @@ Deno.test("a year after a street is no postcode", () => {
   assertEquals(find(t).map((p) => t.slice(p.start, p.end)), ["14 Elm Street"]);
   const n = "Storgata 5, 1912 Enebakk";
   assertEquals(find(n).map((p) => p.kind), ["address", "postcode"]);
+});
+
+// ── contact lines: what an everyday text holds is several details side by side ──
+const LINE: Record<string, readonly string[]> = {
+  name: ["Maren Halvorsen", "Oluwaseun Adeyemi", "Tomasz Zieliński", "Aoife O'Rourke"],
+  address: ["14 Elm Street", "Flat 3, 9 Orchard Court", "Lindenstraße 12a", "12 rue des Lilas", "221 Old Mill Road", "Kerkstraat 14", "Calle Mayor 14", "14 elm street"],
+  postcode: ["BS6 5TX", "SW1A 2AA", "M4W 1L5"],
+  phone: ["0117 496 0123", "01174 960123", "07700 900123", "(0117) 496 0123", "+44 7700 900123", "0221 4567890", "030 12345678", "06 12 34 56 78", "212 555 0147", "07700900123", "020 7946 0958", "0221/4567890", "+49 221 4567890", "(555) 010-4477", "555-010-4477", "1-212-555-0147", "0612345678"],
+  email: ["maren@example.com", "o.adeyemi+1@mail.example.org"],
+  id: ["account 55779911", "IBAN DE89 3704 0044 0532 0130 00", "policy number HX-20391144"],
+  birthdate: ["born 3 May 1987", "DOB 03/05/1987", "geb. 3.5.1987"],
+  url: ["https://docs.google.com/document/d/1aBcD3fGh/edit", "linkedin.com/in/maren-halvorsen"],
+};
+const LABEL: Record<string, readonly string[]> = { name: ["Name: "], address: ["Address: ", "Addr. "], postcode: ["Postcode: "], phone: ["Tel: ", "tel ", "phone ", "Mobile: "], email: ["E-mail: ", "mail "], id: [""], birthdate: [""], url: ["Web: "] };
+// the private part of a detail: the word that says what it is may stay
+const bare = (kind: string, d: string) => (kind === "id" || kind === "birthdate" ? d.replace(/^[^\d]*?(?=(?:DE|HX)?-?\d)/, "") : d);
+Deno.test("contact lines: two to five details in every order, with commas, line breaks, blanks and labels, each whole", () => {
+  let seed = Number(Deno.env.get("CONTACT_SEED") ?? 11);
+  const rnd = (n: number) => { // mulberry32
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+  const pick = <T>(xs: readonly T[]) => xs[rnd(xs.length)];
+  const kinds = Object.keys(LINE), orders: string[][] = [];
+  for (const a of kinds) for (const b of kinds) if (a !== b) for (let i = 0; i < 40; i++) orders.push([a, b]); // every pair both ways, 40 fillings each
+  for (let i = 0; i < 4000; i++) { const left = [...kinds], n = 3 + rnd(3), o: string[] = []; while (o.length < n) o.push(left.splice(rnd(left.length), 1)[0]); orders.push(o); }
+  const bad = new Map<string, string>();
+  let failed = 0;
+  for (const o of orders) {
+    const sep = pick([", ", "\n", " ", " | ", "; ", ",\n", " - ", " / ", "\n\n"]), labels = rnd(3) === 0;
+    let text = pick(["", "", "Write to ", "Contact: "]);
+    const want: [string, number, number][] = [];
+    o.forEach((k, i) => {
+      const d = pick(LINE[k]), b = bare(k, d);
+      text += (i ? sep : "") + (labels ? pick(LABEL[k]) : "") + d;
+      want.push([k, text.length - b.length, text.length]);
+    });
+    const parts = find(text);
+    for (const [k, a, b] of want) {
+      let rest = "";
+      for (let i = a; i < b; i++) if (!parts.some((p) => i >= p.start && i < p.end)) rest += text[i];
+      if (/[\p{L}\p{N}]/u.test(rest)) { failed++; const key = `${k} in ${o.join(" ")}`; if (bad.size < 40 && !bad.has(key)) bad.set(key, `${JSON.stringify(text)} left ${JSON.stringify(rest)}`); }
+    }
+    for (let i = 1; i < parts.length; i++) assertEquals(parts[i - 1].end <= parts[i].start, true, `overlapping parts in ${text}`);
+  }
+  assertEquals([...bad].map((x) => x.join(": ")), [], `${failed} details in ${orders.length} lines`);
+});
+Deno.test("contact lines: a phone number after a street keeps its kind, and the town stays", () => {
+  for (const [t, want] of [["14 Elm Street, 0117 496 0123", ["address 14 Elm Street", "phone 0117 496 0123"]], ["14 Elm Street, Bristol, tel 01174 960123", ["address 14 Elm Street", "phone 01174 960123"]],
+    ["14 Elm Street, Newton Abbot, TQ12 1AA", ["address 14 Elm Street", "postcode TQ12 1AA"]], ["14 Elm Street, Springfield 62704", ["address 14 Elm Street", "postcode 62704"]], ["Unsere Adresse: Lindenstraße 12", ["address Lindenstraße 12"]], ["Lindenstraße 12, 0221 4567890", ["address Lindenstraße 12", "phone 0221 4567890"]]] as const) {
+    assertEquals(find(t).map((p) => `${p.kind} ${t.slice(p.start, p.end)}`), [...want], t);
+  }
 });

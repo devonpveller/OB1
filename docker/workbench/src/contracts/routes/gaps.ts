@@ -19,7 +19,7 @@ const T = ["gaps (documents)"];
 const P = `${PREFIX}/gaps`;
 const NO_SUCH = { error: gp.NO_SUCH_GAP };
 const unavailable = { content: { "application/json": { schema: ErrorBody } }, description: "the research service is not configured or could not queue the run" };
-const startAnswer = { content: { "application/json": { schema: ErrorBody } }, description: "start_unknown: no clear answer, the run may have started (once_for_s: for so long after this request, the same one again makes no second run); start_refused: nothing started; start_not_noted: it started, but the gaps do not show it (the same request again repairs that)" };
+const startAnswer = { content: { "application/json": { schema: ErrorBody } }, description: "start_unknown: no clear answer, the run may have started; start_refused: nothing started; start_not_noted: it started, but the gaps do not show it (the same request again repairs that)" };
 const Deleted = z.object({ id: z.string(), deleted: z.boolean() }).openapi("GapDeleted");
 
 // a write whose JSON body is missing or does not parse is the caller's error: 400 before the validator
