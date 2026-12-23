@@ -11,7 +11,10 @@
 // A refusal is ONE thing here: a 404 (missing, someone else's, or refused for this identity: the server answers them the same) and a
 // 403 are both "refused", never an empty chat; the wording is the app's own, never the server's text.
 import { api, ApiError } from "../../lib/api";
-import { readRun, steerRun } from "../research/runs-data";
+import { readRun } from "../research/runs-data";
+import type { Review } from "../../components/textcheck/check-data";
+import { outOfDate, type Refused as NotStarted, type Repeated, repeatedOf } from "../../components/textcheck/known";
+import { OUT_OF_DATE } from "../../components/textcheck/words";
 import { revise } from "../ideas/ideas-data";
 import { readState } from "../documents/docs-data";
 
@@ -227,7 +230,20 @@ export async function steerPoint(runId: string): Promise<SteerRead> {
     return d.next_steering_point?.step_id ? { ok: true, stepId: d.next_steering_point.step_id } : { ok: false, why: "no-point" };
   } catch { return { ok: false, why: "failed" }; }
 }
-export const steer = steerRun;
+// rw-research-text-check: a steer throws what the server answered, so that a refusal, a second look and a lost answer are told apart
+export async function steer(runId: string, stepId: string, text: string, review: Review, signal?: AbortSignal): Promise<Repeated | undefined> {
+  const { data } = await api<unknown>("POST", `/workbench/contract/sessions/${encodeURIComponent(runId)}/steer`, { step_id: stepId, text, review }, { signal });
+  return repeatedOf(data);
+}
+/** The run could not be steered: nothing was sent. */
+export class NoPoint extends ApiError {
+  constructor(public why: "gone" | "no-point" | "cannot" | "failed") { super(409, { code: "no_point" }); }
+}
+export function steerProblem({ error: e }: NotStarted): string {
+  if (e instanceof NoPoint) return e.why === "gone" ? "That run is not available." : e.why === "cannot" ? "You cannot steer that run." : e.why === "no-point" ? "That run has no point to steer from right now." : "Could not read the run. Try again.";
+  if (outOfDate(e)) return OUT_OF_DATE;
+  return "The steer was not added. " + (e instanceof ApiError && e.status === 409 ? "The run has moved on; try again." : "Try again.");
+}
 export const saveRevision = revise;
 
 // the opaque id of the person's own document at a path (a chat is opened on the listing id, never the path)

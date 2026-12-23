@@ -31,6 +31,7 @@ import { screenSources } from "./injection.ts";
 import { resolveContract } from "./contract.ts";
 import { createChat, isModelDownError, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
 import { cancelQueued, DeadlineError, Dispatcher, JobCancelled, jobStatus, markCancelled, parseDeadline, pauseForModelDown, SlotGate, type ClaimedJob } from "./jobs.ts";
+import { ONCE_FOR_S, requestRef, startedBefore } from "./start-ref.ts";
 import { type Caller, callerFor, inletRef, MismatchLog, onBehalfOf, parseCallers, parseServiceCallers, promptOwner, requestKindOf, resolveOrigin } from "./origin.ts";
 import { type BoundaryDeps, derivedResultVisible, handbackRefused, insertDerivedJob, openHandback, parseDeliveries, parseDoorBody, recordDelivery, parseProposals, PROPOSER_SYSTEM, proposerUser, publicAddress, sha256Hex } from "./boundary.ts";
 import { canonicalLink } from "./boundary-gate.ts";
@@ -1397,7 +1398,8 @@ Deno.serve({ port: PORT }, async (req) => {
     try { const c = await pool.connect(); try { await c.queryArray("SELECT 1"); db = true; } finally { c.release(); } } catch { /* */ }
     // `model` is informational (the model-down latch); `ok` stays DB-only so a
     // model outage does not make the container look unhealthy and get restarted.
-    return Response.json({ ok: db, db, service: "openbrain-research", model: modelHealth.snapshot() }, { status: db ? 200 : 503 });
+    // `once_for_s`: this service keeps request_ref (start-ref.ts); for this long after a start the same research is not started again; the workbench promises on this word alone.
+    return Response.json({ ok: db, db, service: "openbrain-research", once_for_s: ONCE_FOR_S, model: modelHealth.snapshot() }, { status: db ? 200 : 503 });
   }
 
   // REPO-SOURCES-WIRING RS.1: ingest an onboarded repo's docs + structural manifests as
@@ -1688,8 +1690,8 @@ Deno.serve({ port: PORT }, async (req) => {
     const callback = cbChat && cbMessage ? { chat_id: cbChat, message_id: cbMessage } : null;
     // deadline_at is re-added normalised; model_down_requeues and queue_origin are engine-owned.
     // rwr-research-sources: `sources` is the start door's (with its admin switch), never a caller's word on this door
-    const { deadline_at: _dl, model_down_requeues: _mdr, queue_origin: _qo, sources: _src, ...callerOptions } = (body.options || {}) as Record<string, unknown>;
-    void _dl; void _mdr; void _qo;
+    const { deadline_at: _dl, model_down_requeues: _mdr, queue_origin: _qo, sources: _src, request_ref: _rr, ...callerOptions } = (body.options || {}) as Record<string, unknown>;
+    void _dl; void _mdr; void _qo; void _rr;
     // D17 item 1: the key decides the origin; a disagreeing body value is kept and logged once.
     const caller = callerOf(req, url)!;
     const resolved = resolveOrigin(caller, body.origin, QUEUE_USER_BY_ORIGIN);
@@ -1702,6 +1704,8 @@ Deno.serve({ port: PORT }, async (req) => {
     // rw-boundary-core: direct (a signed-in user's own question), service (a declared no-personal-data caller) or
     // unclassified (everything else - its prompt is hidden from other readers). Never 'derived': that is the door's.
     const requestKind = requestKindOf(caller, onBehalf.sub, SERVICE_CALLERS);
+    // rw-research-text-check: the same start sent again answers the first one's job (start-ref.ts)
+    const ref = requestRef(body as Record<string, unknown>);
     const options = {
       ...callerOptions,
       ...(deadlineAt ? { deadline_at: deadlineAt } : {}),
@@ -1712,12 +1716,18 @@ Deno.serve({ port: PORT }, async (req) => {
       ...(body.mode === "article" ? { mode: "article" } : {}),
       ...(body.dry_run === true ? { dry_run: true } : {}),
       ...(body.gap_research === "preliminary" ? { gap_research: "preliminary" } : {}),
+      ...(ref ? { request_ref: ref } : {}),
       queue_origin: resolved.queueOrigin,
     };
     const c = await pool.connect();
     let jobId: string;
     try {
       await c.queryObject("BEGIN");
+      const twin = ref ? await startedBefore(c, caller.name, ref) : null;
+      if (twin) {
+        await c.queryObject("COMMIT");
+        return Response.json({ job_id: twin.id, status: twin.status, repeated: true, again_in_s: twin.again_in_s, once_for_s: ONCE_FOR_S, callback_armed: Boolean(callback && OWUI_BASE_URL && OWUI_API_KEY) }, { status: 202 });
+      }
       const r = await c.queryObject<{ id: string }>(
         `INSERT INTO research_jobs (status, origin, query, thread_id, options, caller, origin_claimed, inlet_ref, request_kind)
          VALUES ('queued', $1, $2, $3, $4::jsonb, $5, $6, $7::jsonb, $8) RETURNING id`,
@@ -1747,6 +1757,7 @@ Deno.serve({ port: PORT }, async (req) => {
     return Response.json({
       job_id: jobId,
       status: "queued",
+      ...(ref ? { once_for_s: ONCE_FOR_S } : {}),
       ...(deadlineAt ? { deadline_at: deadlineAt } : {}),
       callback_armed: Boolean(callback && OWUI_BASE_URL && OWUI_API_KEY),
     }, { status: 202 });
@@ -1854,7 +1865,7 @@ Deno.serve({ port: PORT }, async (req) => {
     try {
       const opened = await createSteer(c, {
         parentId: steerMatch[1], stepId: String(b.step_id ?? ""), text: String(b.text ?? ""), contract: b.contract,
-        caller: caller.name, contextSnapshot: b.context_snapshot, actorSub: acting.actor, seedSources: b.seed_sources,
+        caller: caller.name, contextSnapshot: b.context_snapshot, actorSub: acting.actor, seedSources: b.seed_sources, requestRef: requestRef(b as Record<string, unknown>),
       }, resolveContract);
       console.log(`[job ${steerMatch[1]}] steered at ${opened.step_id} -> branch ${opened.child_job_id}${acting.admin ? " (an admin)" : ""}`);
       wake();

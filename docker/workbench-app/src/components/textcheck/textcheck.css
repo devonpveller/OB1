@@ -1,0 +1,49 @@
+/* The text check window (rw-research-text-check), as in the picture the operator approved on 2026-12-22 (research-text-check/mock.html).
+   Every rule stands under .tc. Colour through the tokens only. The dialog scrolls up and down inside the window, never sideways. */
+.tc .tc-back { position: fixed; inset: 0; z-index: 70; background: var(--scrim); display: flex; justify-content: center; align-items: flex-start; padding: 32px 24px; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; font-family: var(--font-sans); font-size: 14px; line-height: 1.45; color: var(--fg); }
+.tc .tc-win { width: 100%; max-width: 640px; box-sizing: border-box; min-width: 0; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 12px; padding: 20px 22px; margin: 0; display: flex; flex-direction: column; gap: 14px; }
+.tc .tc-win > * { min-width: 0; }
+.tc h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.45; }
+.tc h2:focus { outline: none; }
+.tc h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.45; flex: 1 1 200px; min-width: 0; }
+.tc p { margin: 0; }
+.tc .tc-meta { font-size: 12px; color: var(--muted); }
+.tc .tc-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tc .tc-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tc .tc-box { border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); max-height: 230px; overflow: auto; }
+.tc .tc-box:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tc .tc-stack { display: grid; }
+.tc .tc-draw, .tc .tc-type { grid-area: 1 / 1; box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: 10px 12px; border: 0; font: inherit; font-size: 14px; line-height: 1.6; letter-spacing: normal; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; tab-size: 8; }
+.tc .tc-draw { color: var(--fg); }
+.tc .tc-type { display: block; height: 100%; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: var(--fg); border-radius: 8px; }
+.tc .tc-type:focus { outline: none; }
+.tc .tc-type::selection { background: var(--accent); opacity: .25; color: transparent; }
+/* the picture gives a mark 3 px of its own on each side; here it takes no room (1 px drawn past the word, taken back by the margin), because the
+   text box over it cannot leave a gap: with one, the caret would stand beside the letters. More than 1 px would colour the comma behind it. */
+.tc .tc-out, .tc .tc-in { padding: 1px; margin: 0 -1px; border-radius: 3px 3px 0 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.tc .tc-out { background: var(--mark-bg); color: var(--mark-fg); border-bottom: 2px solid var(--amber); }
+.tc .tc-in { background: var(--danger-soft); color: var(--danger); border-bottom: 2px dashed var(--danger); }
+.tc .tc-list { list-style: none; margin: 0; padding: 0; }
+.tc .tc-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 0; border-bottom: 1px solid var(--hair); font-size: 13px; }
+.tc .tc-list li:last-child { border-bottom: 0; }
+.tc .tc-grow { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.tc .tc-note { background: var(--tc-note-bg); border: 1px solid var(--tc-note-line); border-radius: 8px; padding: 10px 12px; font-size: 13px; color: var(--tc-note-fg); }
+.tc .tc-problem { background: var(--danger-soft); border: 1px solid var(--danger); border-radius: 8px; padding: 10px 12px; font-size: 13px; color: var(--danger); overflow-wrap: anywhere; }
+.tc .tc-foot { display: flex; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--hair); padding-top: 14px; }
+.tc .tc-wait { align-self: center; }
+.tc .tc-idle { position: absolute; }
+.tc .btn { cursor: pointer; line-height: 1.45; }
+.tc .btn.sm { height: 28px; }
+.tc .btn[aria-disabled="true"] { opacity: .55; cursor: default; }
+.tc .btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .tc .tc-back { padding: 16px 12px; }
+  .tc .tc-win { padding: 16px; }
+  .tc .btn { height: auto; min-height: 44px; }
+  .tc .tc-foot .btn { flex: 1; white-space: normal; }
+}
+/* high contrast replaces every colour, the see-through letters' too: the drawing steps aside, the box shows its own text */
+@media (forced-colors: active) {
+  .tc .tc-draw { visibility: hidden; }
+  .tc .tc-type { color: CanvasText; background: Canvas; }
+}

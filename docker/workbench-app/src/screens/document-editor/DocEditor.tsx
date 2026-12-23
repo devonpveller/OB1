@@ -12,6 +12,9 @@
 //   - Close saves first and stays open (with the reason) when it cannot; it never throws a document away;
 //   - nothing here is kept in the browser: the text lives in this component and the editor, both gone when the
 //     person changes (the parent is keyed by the subject) or the screen closes.
+import { useTextCheck, withContext } from "../../components/textcheck/TextCheck";
+import { PAST_THE_CUT, RESEARCH_CAP } from "../../components/textcheck/check-data";
+import { already, QUIET } from "../../components/textcheck/words";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { EditorView } from "@codemirror/view";
 import { Link } from "../../shell/Link";
@@ -42,7 +45,6 @@ import { PodAbout, sectionAt, sectionRepeats, snapToWords } from "../../componen
 
 type Load = { s: "loading" } | { s: "gone" } | { s: "failed" } | { s: "ready"; doc: Loaded };
 type Save = "idle" | "dirty" | "saving" | "saved" | "error" | "conflict";
-const RESEARCH_CAP = 1000;
 
 export function DocEditor({ path, docRef, subject }: { path: string; docRef: string; subject: string }) {
   const [load, setLoad] = useState<Load>({ s: "loading" });
@@ -261,17 +263,19 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
       repeats: section !== null && sectionRepeats(text, section),
     });
   };
-  const research = useCallback(() => {
+  // rw-research-text-check: the text is looked at first; the window opens only when something private is found
+  const check = useTextCheck({
+    place: "document", scope: path + "\n" + subject, notSame: NOT_SAME,
+    start: ([words], review, signal) => queueResearch(path, words, review, signal),
+    started: ({ cut, repeated }) => { setRunTick((n) => n + 1); toast({ message: repeated ? already(repeated, "text") : cut ? `Research queued on the first ${RESEARCH_CAP} characters of the selection.` : "Research queued on the selected text." }); },
+    explain: researchProblem,
+    say: setResearchErr,
+  });
+  const researchBtn = useRef<HTMLButtonElement>(null);
+  const research = () => {
     const text = selRef.current.trim();
-    if (!text) return;
-    setResearchErr("");
-    const q = text.slice(0, RESEARCH_CAP);
-    ifSamePerson(() => queueResearch(path, q)).then((r) => {
-      if (!r.ran) { if (alive.current) setResearchErr(NOT_SAME); return; }
-      if (alive.current) setRunTick((n) => n + 1);
-      if (alive.current) toast({ message: text.length > RESEARCH_CAP ? `Research queued on the first ${RESEARCH_CAP} characters of the selection.` : "Research queued on the selected text." });
-    }).catch((e) => { if (alive.current) setResearchErr(researchProblem(e)); });
-  }, [path, toast, ifSamePerson]);
+    if (text) check.go([withContext(text, PAST_THE_CUT)], researchBtn.current);
+  };
   const researchRef = useRef(research);
   researchRef.current = research;
 
@@ -481,13 +485,15 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
       <div className="doc-cols">
         <div className="doc-main">
           <div className="sel-bar" role="toolbar" aria-label="Selected text" data-testid="sel-bar">
-            <button type="button" className="btn sm" data-testid="research-this" disabled={!selection.trim()} aria-keyshortcuts="Control+Alt+R"
+            <button type="button" className="btn sm" data-testid="research-this" ref={researchBtn} disabled={!selection.trim()} aria-disabled={check.busy || undefined} aria-describedby="research-quiet" aria-keyshortcuts="Control+Alt+R"
               onClick={research}>Research this</button>
             <span className="meta">{selection.trim() ? `${selection.trim().length} characters selected` : "Select some text to research it."}</span>
             <button type="button" className="btn sm" data-testid="podcast-this" aria-haspopup="dialog"
               onClick={openAbout}>Discuss as a podcast</button>
             {researchErr && <span className="docs-err" role="alert" data-testid="research-err">{researchErr}</span>}
           </div>
+          <p className="meta quiet-line" id="research-quiet" data-testid="research-quiet">{QUIET.document}{check.working}</p>
+          {check.dialog}
           <div className="card doc-edit"><div className="doc-editor" ref={host} data-testid="doc-editor" /></div>
           <p className="meta doc-keys" data-testid="doc-keys">Tab or Esc leaves the text box · Ctrl+] indents · Ctrl+S saves a version · Alt+Enter beside a citation opens its source · Ctrl+Alt+R researches the selection</p>
         </div>

@@ -5838,6 +5838,16 @@
           },
           "card": {
             "$ref": "#/components/schemas/SessionCard"
+          },
+          "repeated": {
+            "type": "string",
+            "example": "running",
+            "description": "running or done: nothing new was started: this same research is running, or ended after a start less than 15 minutes ago"
+          },
+          "again_in_s": {
+            "type": "integer",
+            "example": 600,
+            "description": "with repeated: done, the seconds until the same research would start a new run"
           }
         },
         "required": [
@@ -5855,6 +5865,9 @@
           "text": {
             "type": "string",
             "minLength": 1
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewMark"
           },
           "context_snapshot": {
             "type": "object",
@@ -5892,6 +5905,16 @@
           "step_id",
           "text"
         ]
+      },
+      "ReviewMark": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "example": "checked",
+            "description": "checked (the check found nothing), shown (the person confirmed exactly these words) or, for a steer only, typed"
+          }
+        }
       },
       "CancelResult": {
         "type": "object",
@@ -8118,6 +8141,16 @@
             "items": {
               "$ref": "#/components/schemas/Gap"
             }
+          },
+          "repeated": {
+            "type": "string",
+            "example": "running",
+            "description": "running or done: nothing new was started: this same research is running, or ended after a start less than 15 minutes ago"
+          },
+          "again_in_s": {
+            "type": "integer",
+            "example": 600,
+            "description": "with repeated: done, the seconds until the same research would start a new run"
           }
         },
         "required": [
@@ -8139,6 +8172,33 @@
             "minItems": 1,
             "maxItems": 50,
             "description": "the ticked gaps, all open, all of one document"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewMark"
+          },
+          "texts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "example": "9a900000-0000-4000-8000-000000000001",
+                  "description": "a ticked gap id"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 50,
+            "description": "with review.state shown: the confirmed words of every ticked gap"
           }
         },
         "required": [
@@ -20460,7 +20520,7 @@
           "running sessions (P4b)"
         ],
         "summary": "steer(sessionId, stepId, text, contextSnapshot) - a branch at a steering point; narrow and add-source too",
-        "description": "Opens a P4a branch rooted at the step (a STEERING stage only: a due-process step is 409). The answer carries the card with the new branch pending. `contract` narrows (never widens) the parent's; `add_source` seeds the branch with a source (its text, or fetched through the egress proxy). The research service records the actor (research_steers.actor_sub). 404 when the viewer may not act on the job.",
+        "description": "Opens a P4a branch rooted at the step (a STEERING stage only: a due-process step is 409). The answer carries the card with the new branch pending. `contract` narrows (never widens) the parent's; `add_source` seeds the branch with a source (its text, or fetched through the egress proxy). The research service records the actor (research_steers.actor_sub). 404 when the viewer may not act on the job. The text becomes internet searches, so `review` says how it was looked at: checked, shown or typed; without it 409 text_not_reviewed.",
         "x-appendix-call": "steer",
         "parameters": [
           {
@@ -20482,7 +20542,10 @@
             "application/json": {
               "example": {
                 "step_id": "s1",
-                "text": "narrow to erasure"
+                "text": "narrow to erasure",
+                "review": {
+                  "state": "typed"
+                }
               },
               "schema": {
                 "$ref": "#/components/schemas/SteerRequest"
@@ -24094,7 +24157,7 @@
           "gaps (documents)"
         ],
         "summary": "research the ticked gaps in ONE run: one job, every ticked gap researching with that job id",
-        "description": "All ticked gaps must be the caller's own, open, and of one document; a gap of another user's is refused exactly as a missing one is (404 no such gap). The run goes through the existing research path (gap kind, the local model); a covered gap rotates out after the run ends and its question has a claim backed by two agreeing sources.",
+        "description": "All ticked gaps must be the caller's own, open, and of one document; a gap of another user's is refused exactly as a missing one is (404 no such gap). The run goes through the existing research path (gap kind, the local model); a covered gap rotates out after the run ends and its question has a claim backed by two agreeing sources. The text becomes internet searches, so `review` says how it was looked at: checked (the server looks again and refuses 409 text_needs_look when it finds a private detail) or shown (`texts` then holds the confirmed words of every ticked gap, and only those are used). Without it the request is refused 409 text_not_reviewed.",
         "requestBody": {
           "required": true,
           "content": {
@@ -24102,7 +24165,10 @@
               "example": {
                 "ids": [
                   "9a900000-0000-4000-8000-000000000001"
-                ]
+                ],
+                "review": {
+                  "state": "checked"
+                }
               },
               "schema": {
                 "$ref": "#/components/schemas/GapResearch"
@@ -24179,6 +24245,16 @@
           },
           "500": {
             "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "start_unknown: no clear answer, the run may have started; start_refused: nothing started; start_not_noted: it started, but the gaps do not show it (the same request again repairs that)",
             "content": {
               "application/json": {
                 "schema": {

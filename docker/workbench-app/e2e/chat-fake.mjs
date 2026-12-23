@@ -29,6 +29,7 @@ import { createRefsFake, CPU, BRAVO, S_SOCKET, S_POWER, S_COOL, S_NEW, S_BRAVO, 
 import { createSavedFake } from "./saved-fake.mjs";
 import { createFlagsFake } from "./flags-fake.mjs";
 import { createGapsFake } from "./gaps-fake.mjs";
+import { textCheck } from "./text-check-fake.mjs";
 import { createRunsFake } from "./runs-fake.mjs";
 import { createFake as createIdeasFake } from "./ideas-fake.mjs";
 import { uid as docUid } from "./docs-fake.mjs";
@@ -276,6 +277,7 @@ export function createChatFake(opts = {}) {
     const p = u.pathname;
     const sub = subOf(who);
     state.log.push({ method, url, who, body });
+    if (method === "POST" && p === "/workbench/text-check" && who !== "nobody") return textCheck(body); // textcheck/routes.ts
     const person = PEOPLE[who] ? { sub: PEOPLE[who].sub, key: PEOPLE[who].key } : null;
     if (person && (p === "/workbench/contract/saved" || p.startsWith("/workbench/contract/saved/"))) return saved.handle(person, method, url, body ?? {});
     if (person && p.startsWith("/workbench/contract/flags")) return flags.handle(person, method, url, body ?? {});

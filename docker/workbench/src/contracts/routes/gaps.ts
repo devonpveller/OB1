@@ -11,12 +11,15 @@ import { ErrorBody, limit, pathParam, queryParam } from "../schemas/common.ts";
 import { parseLimit as lim } from "../logic/scope.ts";
 import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
+import { reviewOf, RuleRefused } from "../../textcheck/rule.ts";
+import { isStartAnswer, NOT_STARTED } from "../../textcheck/start.ts";
 import { REGISTRY, requireRegistered } from "../registry.ts";
 
 const T = ["gaps (documents)"];
 const P = `${PREFIX}/gaps`;
 const NO_SUCH = { error: gp.NO_SUCH_GAP };
 const unavailable = { content: { "application/json": { schema: ErrorBody } }, description: "the research service is not configured or could not queue the run" };
+const startAnswer = { content: { "application/json": { schema: ErrorBody } }, description: "start_unknown: no clear answer, the run may have started; start_refused: nothing started; start_not_noted: it started, but the gaps do not show it (the same request again repairs that)" };
 const Deleted = z.object({ id: z.string(), deleted: z.boolean() }).openapi("GapDeleted");
 
 // a write whose JSON body is missing or does not parse is the caller's error: 400 before the validator
@@ -40,7 +43,7 @@ export function registerGaps(app: ContractApp, deps: ContractDeps, minSim = gp.p
   app.use(P, jsonBody);
   app.use(`${P}/*`, jsonBody);
   const unavail = (c: Context, e: unknown) =>
-    e instanceof gp.ResearchUnavailable ? c.json({ error: "the research service is not available for the workbench" }, 503) : fail(c, e);
+    e instanceof gp.ResearchUnavailable ? c.json({ error: "the research service is not available for the workbench", ...NOT_STARTED }, 503) : fail(c, e);
   // the settle (a finished run covers a gap or hands it back) happens as the caller reads their own list or gap
   const settle = async (who: Awaited<ReturnType<typeof identityOf>>) => {
     try {
@@ -94,14 +97,19 @@ export function registerGaps(app: ContractApp, deps: ContractDeps, minSim = gp.p
     summary: "research the ticked gaps in ONE run: one job, every ticked gap researching with that job id",
     description: "All ticked gaps must be the caller's own, open, and of one document; a gap of another user's is refused exactly as a " +
       "missing one is (404 no such gap). The run goes through the existing research path (gap kind, the local model); a covered gap " +
-      "rotates out after the run ends and its question has a claim backed by two agreeing sources.",
+      "rotates out after the run ends and its question has a claim backed by two agreeing sources. The text becomes internet " +
+      "searches, so `review` says how it was looked at: checked (the server looks again and refuses 409 text_needs_look when it finds a " +
+      "private detail) or shown (`texts` then holds the confirmed words of every ticked gap, and only those are used). Without it the " +
+      "request is refused 409 text_not_reviewed.",
     request: { body: body(GapResearch, GPX.research) },
-    responses: { 202: json(GapResearchStarted, GPX.started, "the one run, and the gaps now researching"), ...errors, 503: unavailable },
+    responses: { 202: json(GapResearchStarted, GPX.started, "the one run, and the gaps now researching"), ...errors, 502: startAnswer, 503: unavailable },
   }), async (c) => {
     try {
       const who = await identityOf(c);
-      return send(c, GapResearchStarted, await gp.researchGaps(deps.db, deps.queueGapResearch, who, c.req.valid("json").ids), 202);
+      const b = c.req.valid("json");
+      return send(c, GapResearchStarted, await gp.researchGaps(deps.db, deps.queueGapResearch, who, b.ids, reviewOf(b.review), b.texts), 202);
     } catch (e) {
+      if (e instanceof RuleRefused || isStartAnswer(e)) return c.json(e.body, e.status);
       if (e instanceof gp.ResearchUnavailable) return unavail(c, e);
       return fail(c, e);
     }

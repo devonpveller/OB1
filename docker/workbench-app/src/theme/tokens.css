@@ -25,6 +25,11 @@
   --tool-head: #fffcf6; /* the tool panel header */
   --tool-hair: #f0e2c4; /* the hairlines between them */
   --danger: #9b2c1f;
+  --tc-note-bg: #faf6ec; /* the text check window (rw-research-text-check, the picture approved 2026-12-22): its note and a word that was taken out */
+  --tc-note-line: #eadfc4;
+  --tc-note-fg: #5a4a20;
+  --mark-bg: #f6efe0;
+  --mark-fg: #7a5200;
   --danger-soft: #fbe9e7;
   --ok: #1f5a2a;        /* an inserted passage (canvas v116 Review.dc.html .ins) */
   --ok-soft: #e6f2e6;
@@ -79,6 +84,11 @@
     --tool-head: #221d12;
     --tool-hair: #4a3612;
     --danger: #ee8a7c;
+    --tc-note-bg: #2a2314;
+    --tc-note-line: #5c4a22;
+    --tc-note-fg: #ecd9ae;
+    --mark-bg: #3a2d10;
+    --mark-fg: #f0c984;
     --danger-soft: #3a1c17;
     --ok: #8fd19a;
     --ok-soft: #17301c;
@@ -130,6 +140,11 @@
   --tool-head: #221d12;
   --tool-hair: #4a3612;
   --danger: #ee8a7c;
+  --tc-note-bg: #2a2314;
+  --tc-note-line: #5c4a22;
+  --tc-note-fg: #ecd9ae;
+  --mark-bg: #3a2d10;
+  --mark-fg: #f0c984;
   --danger-soft: #3a1c17;
   --ok: #8fd19a;
   --ok-soft: #17301c;

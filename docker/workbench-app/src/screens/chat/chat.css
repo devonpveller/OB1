@@ -47,6 +47,7 @@
 .chat .cite-ref { min-width: 0; height: auto; padding: 0 2px; border: 0; background: none; color: var(--accent-strong); cursor: pointer; font: inherit; text-decoration: underline; }
 .chat .chat-from { overflow-wrap: anywhere; min-width: 0; }
 .chat .cite-i { overflow-wrap: anywhere; }
+.chat .cite-i:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 .chat .cite { font-family: var(--font-mono); font-size: 11px; background: var(--accent-soft); color: var(--accent-strong); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; display: inline; }
 .chat .cite a { color: var(--accent-strong); text-decoration: none; }
 .chat .chat-bound { color: var(--amber-text); }

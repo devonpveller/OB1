@@ -152,9 +152,10 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
   };
   const fromOf = (r: UsedRow): { kind: "document" | "source"; ref: string } => (room.kind === "document" && present ? { kind: "document", ref: present.path } : { kind: "source", ref: r.sourceId });
 
+  // rows whose answer was lost, by action, target and row. They outlive the cards: only an answer about that very row settles it
+  const unsettled = useRef(new Set<string>());
   const run = async (action: Action, rows: UsedRow[], target: Doc | null, from: "ticks" | "row" = "ticks"): Promise<void> => {
     if (busyRef.current || rows.length === 0) return; // locked from the first press (a ref: two presses in one tick cannot both start)
-    const prevUnknown = new Set(lasts.filter((l) => l.action === action && l.why === "maybe").flatMap((l) => l.keys)); // rows whose last answer was lost: only a later answer settles them
     busyRef.current = action; lastAction.current = action; stopRef.current = false; setStopping(false); setRunFrom(from); setProgress(null); setBusy(action); setNote("");
     const snap = action === "flag" ? await readFlagSnapshot(rows, guard) : undefined; // once per kind of row, right before the batch
     const write = (r: UsedRow) => action === "refs" ? writeRefs(target!.path, r) : action === "coverage" ? writeCoverage(target!.path, r) : action === "save" ? writeSave(r) : flagOnce(r, fromOf(r), snap!);
@@ -171,7 +172,9 @@ export function UsedPanel({ room, entries, subject, titleOf, doc, onVanished, re
     for (const r of rows) {
       let x = res.rows.get(r.key);
       if (!x) continue;
-      if (prevUnknown.has(r.key) && x.state !== "done" && x.state !== "already" && x.why && CERTAINTY[x.why] === "not-sent") x = { state: "failed", why: "maybe" }; // nothing was answered about this row (Stop, a read that failed, a change of person ...): it is still not known
+      const slot = tag + "|" + r.key;
+      if (unsettled.current.has(slot) && x.state !== "done" && x.state !== "already" && x.why && CERTAINTY[x.why] === "not-sent") x = { state: "failed", why: "maybe" }; // nothing was answered about this row (Stop, a read that failed, a change of person ...): it is still not known
+      if (x.why === "maybe") unsettled.current.add(slot); else if (x.state === "done" || x.state === "already" || (x.why && CERTAINTY[x.why] === "refused")) unsettled.current.delete(slot);
       nextPlaced.set(r.key, { action, state: x.state, why: x.why });
       if (x.state === "done") { done++; okKeys.add(r.key); } else if (x.state === "already") { already++; okKeys.add(r.key); }
       else if (x.why === "stopped") notStarted++;

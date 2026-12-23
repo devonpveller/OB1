@@ -822,11 +822,18 @@ export type GapDeleted = {
 
 export type GapResearch = {
   ids: Array<string>;
+  review?: ReviewMark;
+  texts?: Array<{
+    id: string;
+    text: string;
+  }>;
 };
 
 export type GapResearchStarted = {
   job_id: string;
   gaps: Array<Gap>;
+  repeated?: string;
+  again_in_s?: number;
 };
 
 export type GapUpdate = {
@@ -2439,6 +2446,10 @@ export type ResearchStarted = {
   job_id: string | null;
 };
 
+export type ReviewMark = {
+  state?: string;
+};
+
 export type RollupWeight = {
   family: string; /** registry: source_families */
   weight: number;
@@ -2730,6 +2741,7 @@ export type SourceStatesRequest = {
 export type SteerRequest = {
   step_id: string;
   text: string;
+  review?: ReviewMark;
   context_snapshot?: Record<string, unknown>;
   contract?: Record<string, unknown>;
   add_source?: {
@@ -2749,6 +2761,8 @@ export type SteerResult = {
     steer_kind: string;
   };
   card: SessionCard;
+  repeated?: string;
+  again_in_s?: number;
 };
 
 export type Suggestion = {

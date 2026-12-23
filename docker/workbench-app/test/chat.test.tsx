@@ -196,7 +196,7 @@ describe("acceptance: Use this: steer lands on the run the chat is about", () =>
     clearRequestLog();
     fireEvent.click(await screen.findByTestId("act-steer"));
     await waitFor(() => expect(screen.getByTestId("say-text").textContent).toMatch(/steer .* added to the run/));
-    expect(posts()).toEqual([`POST /workbench/contract/sessions/${ids.choice}/steer`]);
+    expect(posts()).toEqual(["POST /workbench/text-check", `POST /workbench/contract/sessions/${ids.choice}/steer`]);
     expect(requestLog().some((r) => r.url === `/workbench/contract/research/runs/${ids.choice}`)).toBe(true);
     const mine = fake.runs.find(ids.choice);
     expect(mine.nodes.filter((n: any) => n.kind === "steer").length).toBe(1);

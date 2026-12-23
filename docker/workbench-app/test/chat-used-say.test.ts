@@ -81,7 +81,7 @@ describe("a sentence about what was NOT done can only be built from a cause the 
     expect(n).toBeGreaterThan(300);
   });
   it("the types refuse a 'not added' sentence for an unknown outcome", () => {
-    const o = { bound: false, from: "ticks" as const, partial: false };
+    const o = { bound: false, idea: false, from: "ticks" as const, partial: false };
     // @ts-expect-error "maybe" is an unknown outcome: only a refused or not-sent cause can be built into a "not added / not saved / not flagged / nothing was sent" sentence
     notDone("refs", "maybe", o);
     expect(String(maybeDone("refs", o).what)).toMatch(/may or may not/);

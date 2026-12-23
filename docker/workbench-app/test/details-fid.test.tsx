@@ -801,10 +801,8 @@ describe("the screen tells the panel what it must hear", () => {
     expect(src).toContain("saveTick={saves}");
     expect(src).toContain("runTick={runTick}");
     expect(src.match(/setSaves\(\(n\) => n \+ 1\)/g)?.length).toBe(3); // the save, the restore and the merge adopt; the first read of the version at open is not one
-    const i = src.indexOf("ifSamePerson(() => queueResearch(path, q))");
-    expect(i).toBeGreaterThan(0);
-    expect(src.slice(i, i + 400)).toMatch(/\.then\(\(r\) => \{[\s\S]*setRunTick/); // after the answer (U12)
-    expect(src.slice(0, i).slice(-600)).not.toContain("setRunTick");
+    expect(src).toContain("started: ({ cut, repeated }) => { setRunTick((n) => n + 1);"); // after the answer (U12): the text check calls `started` only then
+    expect(src.match(/setRunTick\(/g)?.length).toBe(1);
   });
 });
 
