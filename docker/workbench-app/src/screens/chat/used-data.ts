@@ -17,7 +17,7 @@ import type { ClaimsRead, UsedRow } from "./used-model";
 
 export const READ_CONCURRENCY = 3;
 export type Action = "refs" | "coverage" | "save" | "flag";
-export const ACTION_WORD: Record<Action, string> = { refs: "Add to references", coverage: "Add to Coverage", save: "Save for reading", flag: "Flag it" };
+export { ACTION_WORD } from "./used-say";
 
 // why one row did not go through, in the app's own words' keys
 export type Why = "forbidden" | "stopped" | "flags-timeout" | "flags-unread" | "flags-incomplete" | "maybe" | "too-long" | "gone" | "full" | "no-document" | "refused" | "failed" | "not-claim" | "changed" | "signed-out" | "unknown";

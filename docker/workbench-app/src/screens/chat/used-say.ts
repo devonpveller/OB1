@@ -1,0 +1,181 @@
+// Every sentence inside the "Used in this chat" panel (rwr-chat-used-panel), in ONE place and ONE pure module: no React, no reads, no writes.
+// The panel gives it FACTS (what is ticked, which document the chat goes to, what each row's write came to) and prints what it answers; it chooses no
+// sentence of its own (test/chat-used-say.test.ts scans UsedPanel.tsx for that). The header of the chat reads the same document fact (chat-data docFact),
+// so the header and the panel cannot tell two stories about the same document or idea.
+import { words, wordsTable } from "../../components/failure";
+import type { FailureCardProps } from "../../components/failure";
+import type { DocFact } from "./chat-data";
+import type { Action, Why } from "./used-data";
+
+export const ACTION_WORD: Record<Action, string> = { refs: "Add to references", coverage: "Add to Coverage", save: "Save for reading", flag: "Flag it" };
+export const ALREADY_WORD: Record<Action, string> = { refs: "already there", coverage: "already on its list", save: "already saved for reading", flag: "already flagged" };
+export const BUSY_WORD: Record<Action, string> = { refs: "Adding", coverage: "Adding", save: "Saving", flag: "Flagging" };
+export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+// ── a row's own line after an action ──
+export const ROW_WHY: Record<Why, string> = {
+  gone: "it is no longer available", full: "that list is full", "no-document": "that document is not available", refused: "it was not accepted",
+  failed: "it could not be sent just now", maybe: "the answer was lost, so it is not known whether it was saved", "too-long": "this claim is longer than the 2,000 characters Coverage takes: nothing was sent", "flags-unread": "your own flags could not be read first, so nothing was sent", "flags-timeout": "your own flags did not answer within 12 seconds, so nothing was sent", stopped: "not started: you pressed Stop", forbidden: "the server said you may not do this", "flags-incomplete": "you have more open flags of this kind than the page can read, so nothing was sent", "not-claim": "only claims go to Coverage", changed: "not sent: the person signed in changed",
+  "signed-out": "not sent: you are signed out", unknown: "not sent: could not tell who is signed in",
+};
+export type Placed = { action: Action; state: "done" | "already" | "failed" | "skipped"; why?: Why };
+export function rowLine(p: Placed): { tone: "err" | "meta"; text: string } {
+  if (p.state !== "done" && p.state !== "already") return { tone: "err", text: `${ACTION_WORD[p.action]}: ${ROW_WHY[p.why ?? "failed"]}.` };
+  return { tone: "meta", text: `${p.state === "already" ? "Already " : ""}${p.action === "refs" ? "added to references" : p.action === "coverage" ? "added to Coverage" : p.action === "save" ? "saved for reading" : "flagged"}.` };
+}
+
+// ── a row that cannot be ticked ──
+export const PRIVATE_NOTE = "Only you can see this. It cannot be added, saved or flagged here.";
+export const PRIVATE_NO_TICK = "only you can see this";
+export const NO_TICK: Record<string, string> = { suppressed: "this source is hidden", unlinked: "this source was cut loose from the library", erased: "this source was erased", unavailable: "this source is no longer available to you" };
+export const NO_TICK_OTHER = "this source cannot be used here";
+export const tickLabel = (title: string, noTick: string | null, priv: boolean) => priv ? `${title}: ${noTick ?? "it cannot be ticked"}, so it cannot be ticked` : `Tick ${title}`;
+export const flagLabel = (title: string, flagged: boolean) => `${flagged ? "Flagged ✓" : "Flag it"}: ${title}`;
+export const FLAG_WORD = (flagged: boolean) => (flagged ? "Flagged ✓" : "Flag it");
+export const cameIn = (answer: number, n: number | null) => `answer ${answer}` + (n ? ` · [${n}]` : "");
+
+// ── the hint above the lists ──
+export type HintFacts = { nTicked: number; nClaims: number; roomKind: string; doc: DocFact; hasCoverageTarget: boolean };
+export function hintFor(f: HintFacts): string {
+  const idea = f.roomKind === "idea";
+  if (f.nTicked === 0) return "Tick sources or claims; the buttons act on the ticked ones only.";
+  if (f.doc.kind === "loading") return "Looking up the idea's document...";
+  if (f.doc.kind === "gone" && f.doc.whose === "idea") return "This idea is no longer available, so nothing can be added to its document from here, and nothing is sent to another document.";
+  if (f.doc.kind === "gone") return idea ? "The idea's document is no longer available, so nothing can be added to it from here, and nothing is sent to another document." : "This chat's document is no longer available, so nothing can be added to it from here, and nothing is sent to another document.";
+  if (f.doc.kind === "unreadable") return "The idea's document could not be read, so Add to Coverage is off. Retry reads it again.";
+  if (!f.hasCoverageTarget) return "Add to Coverage needs a document: this chat has none, so it is off.";
+  return f.nClaims === 0 ? "Add to Coverage works on ticked claims." : `Ready: acting on ${f.nTicked} ticked.`;
+}
+export const WORKING = "Working on the ticked rows...";
+export const progressLine = (action: Action, n: number, total: number) => (total > 1 ? `${BUSY_WORD[action]} ${n} of ${total}...` : WORKING);
+export const COUNT_LINE = (n: number) => (n ? `${n} ticked` : "nothing ticked");
+
+// ── the note after a batch ──
+export type NoteFacts = { action: Action; done: number; already: number; notStarted: number; total: number; target: { title: string } | null };
+export function noteFor(f: NoteFacts): string {
+  const bits: string[] = [];
+  const where = f.target ? ` ${f.action === "refs" ? "to the references of" : "to the Coverage of"} “${f.target.title}”` : "";
+  if (f.done) bits.push(`${f.action === "save" ? "Saved" : f.action === "flag" ? "Flagged" : "Added"} ${f.done}${f.action === "coverage" ? " claim" + (f.done === 1 ? "" : "s") : ""}${f.action === "refs" || f.action === "coverage" ? where : f.action === "save" ? " for reading (Library, Saved)" : ""}.`);
+  if (f.done && f.action === "refs") bits.push("They wait in its References tab until you place them.");
+  if (f.done && f.action === "flag") bits.push("See Cleanup, Flagged by you.");
+  if (f.already) bits.push(`${plural(f.already, "item")} ${f.already === 1 ? "was" : "were"} ${ALREADY_WORD[f.action]}.`);
+  if (f.notStarted) bits.push(`Stopped: ${f.done + f.already} of ${f.total} done, ${f.notStarted} not started. The rest stay ticked.`);
+  return bits.join(" ");
+}
+
+// ── the failure cards (the app's sentences, one literal per action and cause: the card refuses anything else) ──
+const WHAT = wordsTable({
+  "refs:failed": words("Some of the ticked items were not added to the references: the server did not take them just now."),
+  "coverage:failed": words("Some of the ticked claims were not added to Coverage: the server did not take them just now."),
+  "save:failed": words("Some of the ticked items were not saved for reading: the server did not take them just now."),
+  "flag:failed": words("Some of the ticked items were not flagged: the server did not take them just now."),
+  "flag:maybe": words("Some of the ticked items may or may not have been flagged: the answer did not come back."),
+  "coverage:too-long": words("Some of the ticked claims are longer than the 2,000 characters Coverage takes, so they were not sent."),
+  "flag:forbidden": words("Some of the ticked items were not flagged: the server said you may not do this."),
+  "coverage:forbidden": words("Some of the ticked claims were not added to Coverage: the server said you may not do this."),
+  "flag:flags-timeout": words("Some of the ticked items were not flagged: your own flags did not answer within 12 seconds, so a second flag could not be told from the first."),
+  "flag:flags-unread": words("Some of the ticked items were not flagged: your own flags could not be read first, so a second flag could not be told from the first."),
+  "flag:flags-incomplete": words("Some of the ticked items were not flagged: you have more open flags of this kind than the page can read (the newest 500), so it cannot tell whether they are already flagged."),
+  "refs:no-document-bound": words("This chat's document is no longer available, so the ticked items were not added to it. Nothing is sent to another document."),
+  "coverage:no-document-bound": words("This chat's document is no longer available, so the ticked claims were not added to its Coverage. Nothing is sent to another document."),
+  "refs:gone": words("Some of the ticked items are no longer available, so they were not added to the references."),
+  "coverage:gone": words("Some of the ticked claims are no longer available, so they were not added to Coverage."),
+  "save:gone": words("Some of the ticked items are no longer available, so they were not saved for reading."),
+  "flag:gone": words("Some of the ticked items are no longer available, so they were not flagged."),
+  "refs:full": words("That document's to-place list is full, so some of the ticked items were not added."),
+  "save:full": words("Your Saved list is full, so some of the ticked items were not saved. Nothing was removed to make room."),
+  "refs:no-document": words("That document is not available, so the ticked items were not added to its references."),
+  "coverage:no-document": words("That document is not available, so the ticked claims were not added to its Coverage."),
+  "coverage:refused": words("Some of the ticked claims were not accepted by Coverage."),
+  "flag:refused": words("Some of the ticked items were not accepted as flags."),
+  "refs:refused": words("Some of the ticked items were not accepted as references."),
+  "save:refused": words("Some of the ticked items were not accepted."),
+  "refs:changed": words("The rest were not added: the person signed in changed."),
+  "coverage:changed": words("The rest were not added to Coverage: the person signed in changed."),
+  "save:changed": words("The rest were not saved: the person signed in changed."),
+  "flag:changed": words("The rest were not flagged: the person signed in changed."),
+  "refs:signed-out": words("The rest were not added: you are signed out."),
+  "coverage:signed-out": words("The rest were not added to Coverage: you are signed out."),
+  "save:signed-out": words("The rest were not saved: you are signed out."),
+  "flag:signed-out": words("The rest were not flagged: you are signed out."),
+  "refs:unknown": words("The rest were not added: the app could not tell who is signed in."),
+  "coverage:unknown": words("The rest were not added to Coverage: the app could not tell who is signed in."),
+  "save:unknown": words("The rest were not saved: the app could not tell who is signed in."),
+  "flag:unknown": words("The rest were not flagged: the app could not tell who is signed in."),
+}, words("Some of the ticked items were not handled."));
+const NO_FIX = wordsTable({
+  failed: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
+  maybe: words("No. It is not something in your settings: the connection dropped or the server was busy, and the server may have saved the flag."),
+  "too-long": words("No. Coverage takes shorter texts; this claim cannot be added there from here."),
+  "forbidden": words("No. The server decides who may do this, and it said you may not; nothing in your settings changes that here."),
+  "flags-timeout": words("No. It is not something in your settings: the server did not answer the read of your flags in time."),
+  "flags-unread": words("No. It is not something in your settings: the server did not answer the read of your flags, or answered with something the page could not use."),
+  "flags-incomplete": words("No. The page reads at most the newest 500 of your open flags of one kind, and the server does not page them."),
+  "no-document-bound": words("No. The document may have been moved or removed; this chat stays bound to it."),
+  gone: words("No. Those items are gone, or were never yours to use."),
+  full: words("Not from here. Make room first (place or remove some references in that document's References tab, or take items off your Saved list), then press the button again."),
+  "no-document": words("No. The document may have been moved or removed."),
+  refused: words("No. The server would not take them, and nothing in your settings changes that."),
+  changed: words("No. Nothing was sent under the other person."),
+  "signed-out": words("Not from here. Sign in again, then press the button again."),
+  unknown: words("No. It is not something in your settings."),
+}, words("No. It is not something in your settings."));
+const NEXT = wordsTable({
+  failed: words("The ones that went through are done and are not sent again. The rest stay ticked; Retry sends only those."),
+  maybe: words("Retry first reads your own flags and sends only the ones that are not there; if your flags cannot be read, it sends nothing."),
+  "too-long": words("Nothing was cut and sent in its place. The rows stay ticked; untick them."),
+  "forbidden": words("The rows stay ticked. Untick them: a retry would be refused the same way."),
+  "flags-timeout": words("Nothing was sent. The rows stay ticked; Retry reads your flags again first."),
+  "flags-unread": words("Nothing was sent. The rows stay ticked; Retry reads your flags again first."),
+  "flags-incomplete": words("Nothing was sent. The rows stay ticked; untick them, or take back some of your open flags."),
+  "no-document-bound": words("Nothing more can be added from this chat. The rows stay ticked."),
+  gone: words("They stay ticked so you can see which. Untick them: Retry would not bring them back."),
+  full: words("The ones that fitted are done. The rest stay ticked; add them again once there is room."),
+  "no-document": words("Nothing more was sent. The rows stay ticked; choose another document and try again."),
+  refused: words("The rest stay ticked. Untick the ones that were not accepted."),
+  changed: words("Nothing more was sent. The rest stay ticked."),
+  "signed-out": words("Nothing more was sent. The rest stay ticked; Retry checks again once you are signed in."),
+  unknown: words("Nothing more was sent. The rest stay ticked; Retry checks again."),
+}, words("The rest stay ticked."));
+const RETRYABLE = new Set<Why>(["failed", "maybe", "flags-unread", "flags-timeout", "signed-out", "unknown"]);
+
+export type Last = { action: Action; why: Why; bound: boolean };
+// the props of a failure card: what, noFixLine and next come only from the literal tables above
+export function cardFor(l: Last, onRetry: (() => Promise<unknown>) | undefined): FailureCardProps {
+  const bound = l.bound && l.why === "no-document";
+  return {
+    what: WHAT(`${l.action}:${l.why}${bound ? "-bound" : ""}`), fixable: false, noFixLine: NO_FIX(bound ? "no-document-bound" : l.why), next: NEXT(bound ? "no-document-bound" : l.why), testid: "used-failure",
+    onRetry: RETRYABLE.has(l.why) ? onRetry : undefined,
+  };
+}
+// the two cards about what could not be read for the lists
+export const IDEA_DOC_CARD = {
+  what: words("The idea's document could not be read, so its references and Coverage cannot go there directly."),
+  noFixLine: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
+  next: words("Add to references asks which document in the meantime. Retry reads the idea's document again."),
+};
+export const CLAIMS_CARD = {
+  what: words("The claims of some cited sources could not be read."),
+  noFixLine: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
+  next: words("The sources are listed and can be used; only their claims are missing here. Retry reads them again."),
+};
+export const STATES_CARD = {
+  what: words("The state of some cited sources could not be checked, so their titles and claims are not shown."),
+  noFixLine: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
+  next: words("The sources are listed and can still be ticked; the server checks each one again when you act on it. Retry checks them again."),
+};
+
+// ── the lists ──
+export const EMPTY_SOURCES = "No source used yet. Sources the answers rely on appear here.";
+export const EMPTY_CLAIMS = "No claim used yet.";
+export const READING_CLAIMS = "Reading the claims of the cited sources...";
+export const FOOT = "Nothing is ticked for you. The lists grow as the chat goes on; the bar stays here.";
+
+// ── the question "which document" ──
+export const askQuestion = (lockedChosen: boolean) => `Which document gets these references?${lockedChosen ? " The locked one is chosen for you." : ""}`;
+export const ASK_LOADING = "Looking for your documents...";
+export const ASK_FAILED = "Your documents could not be read just now. Nothing was added.";
+export const ASK_NONE = "No document matches. Nothing was added.";
+export const docShown = (shown: number, of: number) => `Showing ${shown} of ${of}. Search to narrow.`;
+export const docName = (title: string, locked: boolean) => title + (locked ? " (locked)" : "");
+export const askOk = (title: string | null) => (title ? `Add to “${title}”` : "Add to the document");

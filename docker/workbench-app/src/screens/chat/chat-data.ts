@@ -160,14 +160,38 @@ export function canSee(room: Room): string {
     default: return s;
   }
 }
-export type GoesCtx = { lockedTitle?: string | null; ideaDocTitle?: string | null };
+// The ONE fact about "the document this chat goes to", read by the header and by the "Used in this chat" panel (used-say.ts), so the two cannot
+// disagree about it: where a chat is bound to a document, an idea has one, or neither (a library, run, choice or source chat has none of its own).
+export type IdeaDocState = "loading" | "failed" | "gone" | { path: string; title: string } | null;
+export type DocFact =
+  | { kind: "none" }                                              // nothing of its own: where a reference goes is asked, Coverage goes to a locked document
+  | { kind: "loading" }                                           // an idea's document is being looked up
+  | { kind: "unreadable" }                                        // the idea's document could not be read
+  | { kind: "gone"; whose: "document" | "idea" | "idea-document" } // the chat's document, the idea itself, or the idea's document is no longer there
+  | { kind: "present"; path: string; title: string };
+export function docFact(room: Room, ideaDoc: IdeaDocState, vanished: boolean): DocFact {
+  if (room.kind === "document") {
+    if (room.subject.gone || !room.subject.path || vanished) return { kind: "gone", whose: "document" };
+    return { kind: "present", path: room.subject.path, title: room.subject.title };
+  }
+  if (room.kind === "idea") {
+    if (ideaDoc === "gone") return { kind: "gone", whose: "idea" };
+    if (ideaDoc === "loading") return { kind: "loading" };
+    if (ideaDoc === "failed") return { kind: "unreadable" };
+    if (vanished) return { kind: "gone", whose: "idea-document" };
+    return ideaDoc ? { kind: "present", path: ideaDoc.path, title: ideaDoc.title } : { kind: "none" };
+  }
+  return { kind: "none" };
+}
+export type GoesCtx = { lockedTitle?: string | null; doc: DocFact };
 // The canvas's words (Chat.dc.html) where they are true in this build. Where they are not, the true ones stay (findings, "Header wording").
-export function goesToText(room: Room, ctx: GoesCtx = {}): string {
+export function goesToText(room: Room, ctx: GoesCtx): string {
   const asks = "asks which document when you add a reference";
+  const d = ctx.doc;
   switch (room.kind) {
     case "document": return room.subject.gone ? "nowhere: this chat's document is no longer available" : room.subject.title ? room.subject.title + " (this document)" : "this document";
     case "library": return ctx.lockedTitle ? `asks which document; your locked one (${ctx.lockedTitle}) is chosen for you` : "asks which document";
-    case "idea": return ctx.ideaDocTitle ? `${ctx.ideaDocTitle} (the idea's document)` : asks;
+    case "idea": return d.kind === "present" ? `${d.title} (the idea's document)` : asks;
     case "choice": return "this research run (an answer used as a steer lands here); Add to references asks which document";
     default: return asks; // a research run, a source
   }

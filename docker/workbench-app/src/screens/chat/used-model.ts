@@ -9,6 +9,7 @@
 // A row's key is its item, never its position: a tick follows the item when an answer is added, a list is re-ordered or a filter is set.
 import type { Cite, Entry } from "./chat-data";
 import { chipLabel, STATE_TEXT, type ChipState } from "../library/library-data";
+import { NO_TICK, NO_TICK_OTHER, PRIVATE_NO_TICK, PRIVATE_NOTE } from "./used-say";
 
 export type RowKind = "source" | "claim";
 export type UsedRow = {
@@ -28,8 +29,6 @@ export type UsedRow = {
 export type StateOf = Readonly<Record<string, ChipState | undefined>>;
 export const HIDDEN_STATES: readonly ChipState[] = ["suppressed", "unlinked", "erased", "unavailable"];
 export const isHiddenState = (s: ChipState | undefined): boolean => !!s && HIDDEN_STATES.includes(s);
-const PRIVATE_NOTE = "Only you can see this. It cannot be added, saved or flagged here.";
-const NO_TICK: Record<string, string> = { suppressed: "this source is hidden", unlinked: "this source was cut loose from the library", erased: "this source was erased", unavailable: "this source is no longer available to you" };
 export const CLAIM_TITLE_MAX = 300;
 export const FALLBACK_TITLE = "A source in the library";
 
@@ -74,14 +73,14 @@ export function sourceRows(entries: readonly Entry[], titleOf: Readonly<Record<s
         const st = stateOf[lc(c.sourceId)];
         // a hidden, cut-loose, erased or unavailable source is named by its state INSTEAD of its title, and cannot be ticked; a state that could not
         // be read is "unknown": named so, never by a remembered title
-        if (isHiddenState(st)) out.push({ key, kind: "source", id: c.sourceId, title: chipLabel({ kind: "source", id: c.sourceId }, st!), answer, n: c.n, sourceId: c.sourceId, priv: true, note: STATE_TEXT[st!] ?? null, noTick: NO_TICK[st!] ?? "this source cannot be used here", text: "" });
+        if (isHiddenState(st)) out.push({ key, kind: "source", id: c.sourceId, title: chipLabel({ kind: "source", id: c.sourceId }, st!), answer, n: c.n, sourceId: c.sourceId, priv: true, note: STATE_TEXT[st!] ?? null, noTick: NO_TICK[st!] ?? NO_TICK_OTHER, text: "" });
         else if (st === "unknown") out.push({ key, kind: "source", id: c.sourceId, title: chipLabel({ kind: "source", id: c.sourceId }, "unknown"), answer, n: c.n, sourceId: c.sourceId, priv: false, note: null, noTick: null, text: "" });
         else out.push({ key, kind: "source", id: c.sourceId, title: titleOf[c.sourceId] || FALLBACK_TITLE, answer, n: c.n, sourceId: c.sourceId, priv: false, note: null, noTick: null, text: "" });
       } else if (c.sourceId !== "") {
         const key = `private:${c.kind}:${lc(c.sourceId)}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        out.push({ key, kind: "source", id: c.sourceId, title: stateName(c), answer, n: c.n, sourceId: c.sourceId, priv: true, note: PRIVATE_NOTE, noTick: "only you can see this", text: "" });
+        out.push({ key, kind: "source", id: c.sourceId, title: stateName(c), answer, n: c.n, sourceId: c.sourceId, priv: true, note: PRIVATE_NOTE, noTick: PRIVATE_NO_TICK, text: "" });
       }
     }
   }

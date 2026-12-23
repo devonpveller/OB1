@@ -17,8 +17,8 @@ import { itemUrl, searchMyDocuments } from "../library/library-data";
 import { readIdeas, type IdeaRow } from "../ideas/ideas-data";
 import { readRuns, type RunRow } from "../research/runs-data";
 import {
-  ask, backTo, canSee, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
-  readSourceTitle, Refused, saveRevision, steer, steerPoint, type Cite, type Entry, type Kind, type Room, type RoomRow,
+  ask, backTo, canSee, docFact, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
+  readSourceTitle, Refused, saveRevision, steer, steerPoint, type Cite, type Entry, type IdeaDocState, type Kind, type Room, type RoomRow,
 } from "./chat-data";
 import { UsedPanel, rowDomId } from "./UsedPanel";
 import { isSharedCite, sourceKey, type StateOf } from "./used-model";
@@ -287,7 +287,9 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
   const [entries, setEntries] = useState<Entry[]>(room.entries);
   const [titleOf, setTitleOf] = useState<Record<string, string | null>>({});
   const locked = useSyncExternalStore(subscribeState, getLockedDocument);
-  const [ideaDoc, setIdeaDoc] = useState<"loading" | "failed" | "gone" | { path: string; title: string } | null>(room.kind === "idea" ? "loading" : null);
+  const [ideaDoc, setIdeaDoc] = useState<IdeaDocState>(room.kind === "idea" ? "loading" : null);
+  const [vanished, setVanished] = useState(false); // the bound document answered "not there" while the panel was open: the header and the panel both read it (docFact)
+  const doc = docFact(room, ideaDoc, vanished);
   const [ideaTick, setIdeaTick] = useState(0);
   useEffect(() => {
     if (room.kind !== "idea" || !room.subject.id) { setIdeaDoc(null); return; }
@@ -406,7 +408,7 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
           <span className="chat-head-title" data-testid="head-title">{subjectTitle}</span>
           {s.private && <span className="meta" data-testid="head-private">Private to you.</span>}
           <span className="meta">It can see: <span data-testid="head-see">{canSee(room)}</span></span>
-          <span className="meta">Citations go to: <b data-testid="head-goes">{goesToText(room, { lockedTitle: locked?.title, ideaDocTitle: typeof ideaDoc === "object" && ideaDoc ? ideaDoc.title : null })}</b></span>
+          <span className="meta">Citations go to: <b data-testid="head-goes">{goesToText(room, { lockedTitle: locked?.title, doc })}</b></span>
           {room.kind === "document" && !s.gone && <span className="meta chat-bound" data-testid="head-bound">Bound to this document; locking another document does not change it.</span>}
         </div>
         <div className="chat-head-actions">
@@ -484,7 +486,7 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
           </form>
         </section>
 
-        <UsedPanel room={room} entries={entries} subject={subject} titleOf={titleOf} ideaDoc={ideaDoc} retryIdeaDoc={() => { setIdeaDoc("loading"); setIdeaTick((n) => n + 1); }} stateOf={stateOf} retryStates={retryStates} stale={stale} />
+        <UsedPanel room={room} entries={entries} subject={subject} titleOf={titleOf} doc={doc} onVanished={() => setVanished(true)} retryIdeaDoc={() => { setIdeaDoc("loading"); setIdeaTick((n) => n + 1); }} stateOf={stateOf} retryStates={retryStates} stale={stale} />
       </div>
 
       {mode === "search" && asked && (
