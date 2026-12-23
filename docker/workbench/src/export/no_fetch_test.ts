@@ -3,6 +3,7 @@
 // the real pandoc + Typst (the image's test stage), with a listener on the loopback and images made here.
 //   NF-1  the notes that fetched or embedded on the live code: nothing now, in any of the four formats
 //   NF-2  the first layer alone: escaped text stays text for pandoc's reader in every construct (fixed-seed generator)
+//   NF-9  the first layer, by its property: pandoc reads each text as exactly that text
 //   NF-3  the second layer alone: an image slipped in after the cleaning is refused; so is a check that did not answer
 //   NF-4  the third layer alone: an image slipped in after both is still not requested; nothing switches that off
 //   NF-5  whose images: two people, an administrator, one acting as a person, through the export route
@@ -19,7 +20,7 @@ import { createExporter } from "./exporter.ts";
 import { ImagesTooLarge, MAX_IMAGES, vaultImages } from "./images.ts";
 import { unpreparedImage } from "./pandoc_read.ts";
 import { fxEntries } from "./registry_fixtures.ts";
-import { type FormatDef, INPUT_FORMAT, prepareDocument, render, RenderFailed, type RenderInput, type StyleDef } from "./render.ts";
+import { type FormatDef, INPUT_FORMAT, literalMarkdown, prepareDocument, render, RenderFailed, type RenderInput, type StyleDef } from "./render.ts";
 import type { Resolver } from "./resolver.ts";
 import { fixtureId, fixtureRefs } from "./test_fixtures.ts";
 import { zipEntries } from "./zip_read.ts";
@@ -95,7 +96,8 @@ Deno.test("NF-1: a note that only spells out an image makes the export fetch not
     const images = vaultImages(`${dir}/vault`, "notes/me", () => Promise.resolve(true));
     await withListener(async (url, hits) => {
       for (const u of [url, `${dir}/p.png`, `file://${dir}/p.png`, "../../../p.png", `${dir}/t.txt`]) {
-        const spelled = [`x^!\\[a\\](${u})^`, `x^!&#91;a&#93;(${u})^`, `**x^!\\[a\\](${u})^**`, `![^!\\[a\\](${u})^](a.png)`, `[[a|x^!&#91;a&#93;(${u})^]]`, `| ^!\\[a\\](${u})^ |\n|---|\n| b |`, `x^!\\[a\\]\\[r\\]^\n\n[r]: ${u}`];
+        const spelled = [`x^!\\[a\\](${u})^`, `x^!&#91;a&#93;(${u})^`, `**x^!\\[a\\](${u})^**`, `![^!\\[a\\](${u})^](a.png)`, `[[a|x^!&#91;a&#93;(${u})^]]`, `| ^!\\[a\\](${u})^ |\n|---|\n| b |`, `x^!\\[a\\]\\[r\\]^\n\n[r]: ${u}`,
+          ...["<b></b>", "*a*", "**b**", "`c`", "<br>", "[d](javascript:x)", ""].map((m) => `\\\\^${m}!\\[p\\](${u})^a^`)];
         for (const f of FORMATS) {
           const o = await render(input(spelled.join("\n\n") + "\n", f, { images }));
           assertEquals([hits.length, await embedded(f, o.bytes), latin1(o.bytes).includes("PROBE-TEXT")], [0, 0, false], `${f}, ${u}: requested ${hits}`);
@@ -144,6 +146,84 @@ Deno.test("NF-2 (the first layer): escaped images, links, raw text, code, maths 
     }
   };
   await Promise.all([1, 2, 3, 4].map(work));
+  assertEquals(bad, []);
+});
+
+// What pandoc read, as text: a superscript as its two carets, smart punctuation as it was typed. Any node that is
+// neither text nor one of `frame` is an answer of its own.
+const readText = (json: string, frame: string[]): string => {
+  const smart: Record<string, string> = { "‘": "'", "’": "'", "“": '"', "”": '"', "–": "--", "—": "---", "…": "...", " ": " " };
+  const go = (v: unknown): string => {
+    if (Array.isArray(v)) return v.map(go).join("");
+    const { t, c } = (v ?? {}) as { t?: string; c?: unknown };
+    if (!t) return "";
+    if (t === "Str") return (c as string).replace(/[‘’“”–—… ]/g, (x) => smart[x]);
+    if (t === "Space" || t === "SoftBreak") return " ";
+    if (t === "Superscript") return `^${go(c)}^`;
+    if (t === "Quoted") {
+      const q = (c as [{ t: string }, unknown])[0].t === "SingleQuote" ? "'" : '"';
+      return q + go((c as unknown[])[1]) + q;
+    }
+    if (t === "Code" && frame.includes("Code")) return "";
+    return ["Para", "Plain", "AlignDefault", "ColWidthDefault", "ColWidth", ...frame].includes(t) ? go(c) : `<<${t}>>`;
+  };
+  return go(JSON.parse(json).blocks);
+};
+
+Deno.test("NF-9 (the first layer): whatever a text holds, pandoc reads exactly that text and nothing else - also after a backslash, beside a dropped node, at a line's end, in a cell, a link, an alt text, a footnote (fixed seed)", async () => {
+  let seed = Number(Deno.env.get("NF9_SEED") ?? 20261223);
+  const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const PIECES = ["\\", "\\", "\\\\", "^", "^", "$", "[", "]", "!", "<", ">", "(", ")", "{", "}", "*", "_", "`", "~", "@", "#", "&", "&amp;", "&#33;", "|", '"', "'", ".", "=", "-", "a", "b", "x1", " ", " ", "\n", "![p](/etc/x.png)", "[l](https://bad.example)", "@src-a", "<b>", "^a^", "\\^", "\\["];
+  const any = () => Array.from({ length: 1 + next(9) }, () => PIECES[next(PIECES.length)]).join("").replace(/\s*\n\s*/g, "\n");
+  // written so that the note's own parser reads each character as text, whatever it is
+  const spelled = (x: string) => [...x].map((c) => /[a-z0-9]/i.test(c) || c === "\n" ? c : `&#${c.charCodeAt(0)};`).join("");
+  const PLACES: [string, string[], (a: string, b: string) => string][] = [
+    ["one text", [], (a, b) => `qq${a}${b}q`], ["a dropped tag between", [], (a, b) => `qq${a}<b></b>${b}q`], ["a dropped break between", [], (a, b) => `qq${a}<br>${b}q`], ["emphasis between", ["Emph"], (a, b) => `qq${a}*m*${b}q`],
+    ["code between", ["Code"], (a, b) => `qq${a}\`m\`${b}q`], ["in emphasis", ["Emph"], (a, b) => `q *m${a}${b}m* q`], ["in strong", ["Strong"], (a, b) => `q **m${a}${b}m** q`], ["strike", ["Strikeout"], (a, b) => `q ~~m${a}${b}m~~ q`], ["at the end", [], (a, b) => `qq${a}${b}`],
+    ["heading", ["Header"], (a, b) => `# qq${a}${b}`.replaceAll("\n", " ")], ["link text", ["Link"], (a, b) => `q [m${a}${b}m](https://ok.example) q`], ["a dropped link", [], (a, b) => `qq${a}[m](javascript:x)${b}q`], ["alt text", ["Image"], (a, b) => `q ![m${a}${b}m](ok.png) q`],
+    ["list", ["BulletList"], (a, b) => `- qq${a}${b}\n- q`], ["quote", ["BlockQuote"], (a, b) => `> qq${a}${b}`.replaceAll("\n", "\n> ")], ["footnote", ["Note"], (a, b) => `q[^n]\n\n[^n]: qq${a}${b}q`.replaceAll("\n", " ").replace("q[^n]  ", "q[^n]\n\n")],
+    ["cell", ["Table"], (a, b) => `| h |\n|---|\n| qq${a}${b}q |`.replace(/qq(.|\n)*q/, (m) => m.replaceAll("\n", " "))], ["wikilink", [], (a, b) => `qq${a}[[z|m]]${b}q`],
+  ];
+  // (carets apart: a superscript may be read as one, and two side by side are one to pandoc; NF-8 looks at them)
+  const flat = (x: string) => x.replace(/[\s^]+/g, "");
+  const cases: { place: string; frame: string[]; note: string; a: string; b: string }[] = [];
+  const add = ([place, frame, w]: typeof PLACES[number], a: string, b: string) => {
+    // (a brace after a link, or at a heading's end, is taken for attributes and removed: markdown.ts stripLeadingAttr)
+    if ((/dropped link|code between/.test(place) && /^\s*\{/.test(b)) || (place === "heading" && /\}\s*$/.test(a + b)) || (/\n$/.test(a) && /^\n/.test(b))) return;
+    cases.push({ place, frame, note: w(spelled(a), spelled(b)), a, b });
+  };
+  const HOT = ["\\^", "\\\\^", "\\$", "\\[", "\\]", "\\!", "\\<b>", "\\", "\\\\", "!", "^", "!\\"];
+  for (const p of PLACES) {
+    for (const h of HOT) for (const t of ["![p](/etc/x.png)^a^", "[l](https://bad.example)^a^", "$a$", "^b^"]) add(p, h, t);
+    for (let i = 0; i < Number(Deno.env.get("NF9_N") ?? 25); i++) add(p, any(), any());
+  }
+  const bad: string[] = [], total = cases.length;
+  const work = async () => {
+    for (let c = cases.pop(); c; c = cases.pop()) {
+      const md = prepareDocument(c.note + "\n", [], fmt("docx")).markdown;
+      const got = flat(readText(await readBy(md), c.frame)), a = flat(c.a), b = flat(c.b);
+      // both texts are there, whole, in their order, and pandoc read nothing it was not given
+      const whole = c.place === "one text" ? flat(c.a + c.b) : "", i = got.indexOf(a), j = got.indexOf(b, i + a.length);
+      if (whole ? !got.includes(whole) : i < 0 || j < 0) bad.push(`${c.place}: ${JSON.stringify([c.a, c.b])} was read as ${JSON.stringify(got)} (${md.trim()})`);
+      else if ( /<<\w+>>/.test(got) || a.length + b.length + 24 < got.length && c.place !== "alt text") bad.push(`${c.place}: ${JSON.stringify([c.a, c.b])} was read as ${JSON.stringify(got)} (${md.trim()})`);
+    }
+  };
+  await Promise.all([1, 2, 3, 4].map(work));
+  console.log(`NF-9: ${total} texts, ${bad.length} read as something else`);
+  // the note's title (metadata, which pandoc reads as markdown) and a reference's fields (which it does not)
+  const texts = [...HOT.map((h) => `${h}![p](/etc/x.png)^a^`), ...Array.from({ length: 150 }, any)].map((x) => x.replace(/\s+/g, " ").trim()).filter((x) => x);
+  await withDir(async (dir) => {
+    const refs = texts.map((t, i) => ({ key: `src-${i}`, number: i + 1, csl: { type: "webpage", title: t, author: [{ literal: t }], "container-title": t, note: t, URL: "https://ok.example" } })) as unknown as RenderInput["refs"];
+    const p = prepareDocument("Text.\n", refs, fmt("docx"));
+    await Deno.writeTextFile(`${dir}/r.json`, JSON.stringify(p.references));
+    await Deno.writeTextFile(`${dir}/m.json`, JSON.stringify({ nocite: p.metadata.nocite, titles: texts.map((t) => literalMarkdown(t)) }));
+    await Deno.writeTextFile(`${dir}/in.md`, p.markdown);
+    const o = await new Deno.Command("pandoc", { args: ["--sandbox", "--citeproc", "--csl", `${CSL_DIR}/${IEEE.file}`, "--bibliography", `${dir}/r.json`, "--metadata-file", `${dir}/m.json`, "-f", INPUT_FORMAT, "--to=json", `${dir}/in.md`] }).output();
+    const json = new TextDecoder().decode(o.stdout), titles = JSON.parse(json).meta.titles.c as { c: unknown }[];
+    assertEquals(titles.map((t) => flat(readText(JSON.stringify({ blocks: t.c }), []))), texts.map(flat));
+    const kinds = kindsIn(JSON.stringify(JSON.parse(json).blocks)).filter(({ t, c }) => /^(Image|Math|Raw|Cite|Code)/.test(t) || (t === "Link" && (c[2] as string[])[0] !== "https://ok.example"));
+    assertEquals([JSON.parse(json).blocks.length > 0, json.includes("ok.example"), kinds.map((k) => k.t)], [true, true, []]);
+  });
   assertEquals(bad, []);
 });
 

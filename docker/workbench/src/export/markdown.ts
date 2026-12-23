@@ -481,6 +481,12 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
 // carets pandoc would read as a superscript stays one - with its text's escapes written so that they outlive both
 // parses, or as it is where nothing in it is escaped - and every other caret is escaped.
 //
+// AND EVERY BACKSLASH OF THE TEXT IS WRITTEN AS TWO, whatever follows it. An escape is right only if the character
+// before it cannot turn it round: after a single backslash the `\^` written for a caret is an escaped backslash and
+// a LIVE caret. The serialiser doubles a backslash only where it sees punctuation after it, and it does not see what
+// a mark, a citation or the next node will become; doubled always, a run of them is even and nothing after it is
+// touched. pandoc reads two as one, so the text is the same.
+//
 // Each of these characters is carried through the serialiser by a MARK: one symbol the note does not contain, a
 // symbol because the characters are punctuation themselves (beside an emphasis the serialiser writes a LETTER as an
 // entity), and one, so that a table's rows keep their length.
@@ -498,9 +504,9 @@ function unused(tree: MdNode, n: number): string[] {
 }
 // Marks the tree; the function it returns puts the marks' text into the serialised markdown.
 export function carryCarets(tree: MdNode): (s: string) => string {
-  const [keep, literal, ...supers] = unused(tree, 2 + IN_SUPER.length);
+  const [slash, keep, literal, ...supers] = unused(tree, 3 + IN_SUPER.length);
   const three = "\\\\\\"; // an escaped escape: the first parse leaves `\x`, the second x
-  const back = new Map([[keep, "^"], [literal, "\\^"]]);
+  const back = new Map([[slash, "\\\\"], [keep, "^"], [literal, "\\^"]]);
   [...IN_SUPER].forEach((c, i) => back.set(supers[i], three + c));
   const inSuper = (s: string) => [...s].map((c) => IN_SUPER.includes(c) ? supers[IN_SUPER.indexOf(c)] : c).join("");
   // the siblings between two carets, written: nothing in it may depend on an escape or an entity
@@ -531,6 +537,10 @@ export function carryCarets(tree: MdNode): (s: string) => string {
       k.value = k.value.replaceAll("^", literal);
     }
     for (const k of kids) walk(k);
+    for (const k of kids) {
+      if (k.type === "text") k.value = k.value!.replaceAll("\\", slash);
+      if (k.type === "image" && k.alt) k.alt = k.alt.replaceAll("\\", slash);
+    }
   };
   walk(tree);
   const marks = new RegExp(`[${[...back.keys()].join("")}]`, "g");
