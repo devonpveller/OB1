@@ -83,6 +83,11 @@ function plantInline() {
     { start: at("- item two"), old: ["- item two"], neu: ["- item two", "    - a nested item"] },
     { start: at("code line"), old: ["code line"], neu: ["    code line"] },
   ]);
+  // round 5: line breaks added beside a reworded paragraph (they must be drawn), a blank line put into a paragraph
+  P("INLINE-BREAKS line breaks", [
+    { start: at("Intro paragraph before the first section."), old: ["Intro paragraph before the first section."], neu: ["Opening words", "", "", ""] },
+    { start: at("- item one"), old: ["- item one", "- item two"], neu: ["- item uno", "", "- item two"] },
+  ]);
   // round 4: 60 parts on a 100 KB document (1,100 paragraphs): the cost of opening and of a decision
   const BIG = "documents/k-a/alpha-big.md";
   fake.handle("alice", "POST", "/workbench/documents", { title: "ALPHA Big" });
@@ -120,6 +125,7 @@ http.createServer((req, res) => {
     }
     const fm_ = /^\/__file\/(ok|500|never)$/.exec(p);
     if (fm_) { fileMode = fm_[1]; return json({ fileMode }); }
+    if (p === "/__moveon") { commitText(GW, GBODY.join("\n").replace("## Cooling", "## Renamed since"), "ALPHA One gateway"); return json({ ok: true }); }
     if (p === "/__reset") { fileMode = "ok"; fake.reset(); plant(); log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
     const m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }

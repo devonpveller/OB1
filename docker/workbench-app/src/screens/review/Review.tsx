@@ -378,7 +378,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   // closed has the plain ones.
   const changeRef = useRef<Change | null>(null);
   changeRef.current = change;
-  const labelCache = useRef(new Map<string, { where: string; whereFull: string; what: string }>());
+  const labelCache = useRef(new Map<string, { where: string; whereFull: string; what: string; before: string }>());
   const [labelsDone, setLabelsDone] = useState(0);          // how many batches of labels have landed (a render trigger)
   const usable = !!change && change.state === "open" && !change.movedOn;
   const viewsKey = change ? [change.id, change.state, change.movedOn ? "moved" : "same", change.partsList.map((p) => p.id + ":" + p.line + ":" + p.oldText.length + ":" + p.newText.length).join(","), docText === null ? "-" : docText.length].join("|") : "";
@@ -393,10 +393,12 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   useEffect(() => {
     const c = changeRef.current;
     if (!c) return;
-    if (!usable) { if (c.state === "open") labelCache.current.clear(); return; }   // an open change on a document that moved on: nothing from the text
+    // an open change on a document that has moved on (or a text that no longer agrees with the parts): nothing from the text, and the screen is drawn again without it
+    const forget = () => { if (labelCache.current.size) { labelCache.current.clear(); setLabelsDone((n) => n + 1); } };
+    if (!usable) { if (c.state === "open") forget(); return; }
     const parts: PartIn[] = c.partsList.map((p) => ({ index: p.index, line: p.line, oldText: p.oldText, newText: p.newText, before: p.before, after: p.after }));
     const lines = baseOf(parts, docText);
-    if (!lines) return;
+    if (!lines) { forget(); return; }
     const k = knownOf(parts, lines);
     let i = 0;
     let dead = false;
@@ -404,7 +406,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
     const step = () => {
       if (dead) return;
       const end = Math.min(parts.length, i + 6);
-      for (; i < end; i++) { const v = describeSafe(parts[i], k); labelCache.current.set(c.partsList[i].id, { where: v.where, whereFull: v.whereFull, what: v.what }); }
+      for (; i < end; i++) { const v = describeSafe(parts[i], k); labelCache.current.set(c.partsList[i].id, { where: v.where, whereFull: v.whereFull, what: v.what, before: v.before }); }
       setLabelsDone((n) => n + 1);
       if (i < parts.length) timer = window.setTimeout(step, 0);
     };

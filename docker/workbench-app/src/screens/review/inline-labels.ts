@@ -308,6 +308,18 @@ export async function prepareDoc(k: Known, sliceMs = 20): Promise<void> {
   }
 }
 
+// The text of the heading that ENDS on line n (1-based) of the document, when the document's parse says so: an ATX heading of one line, or a setext heading of one line of
+// text and its underline (top level, not in code, a comment, a quote or a list); else null. Used for the line shown before a change.
+export function headingTextAt(k: Known, n: number): string | null {
+  const d = docOf(k);
+  if (!d || !d.base) return null;
+  // the heading's LAST line is line n: an ATX heading is one line; a setext heading counts only when it is one line of text and its underline
+  const l = d.base.leaves.find((x) => x.type === "heading" && x.line1 === n - 1);
+  if (!l || l.cont !== "none") return null;
+  const atx = /^ {0,3}#/.test(d.lines[l.line0] ?? "");
+  return (atx ? l.line0 === l.line1 : l.line1 - l.line0 === 1) ? l.heading : null;
+}
+
 // the labels of a part
 export function labelsOf(p: PartIn, k: Known): Labels {
   const nearLine = `near line ${p.line}`;

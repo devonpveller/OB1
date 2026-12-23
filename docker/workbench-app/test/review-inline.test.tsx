@@ -571,3 +571,88 @@ describe("the line breaks that end a block take no room (no empty line under an 
     expect(rebuildDom(container)).toEqual({ old: "", neu: "Boards throttle." + NN });
   });
 });
+
+describe("round 5: labels land on the right part in every batch (X9), the full heading is the title (X14)", () => {
+  it("20 parts in 20 sections: every card names its own section, though the labels arrive in batches of six", async () => {
+    const N = 20;
+    const body: string[] = [];
+    for (let i = 0; i < N; i++) body.push(`# S${i}`, "", `Para ${i} is here.`, "");
+    commit(body.join("\n"));
+    const parts = Array.from({ length: N }, (_, i) => ({ start: 4 * i + 5, old: [`Para ${i} is here.`], neu: [`Para ${i} was here.`] }));
+    const c = plant(parts);
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(within(part(N - 1)).getByTestId("rev-where").textContent).toMatch(/^§ S19 · ¶1/));
+    for (let i = 0; i < N; i++) expect(within(part(i)).getByTestId("rev-where").textContent, `part ${i}`).toMatch(new RegExp(`^§ S${i} · ¶1( · end of the document)?$`));
+  });
+  it("a long heading is cut in the place but the title holds all of it", async () => {
+    const long = "A heading that is far too long to be shown whole in the head of a card, so it is cut";
+    commit(["# " + long, "", "Para one is here.", ""].join("\n"));
+    const c = plant([{ start: 5, old: ["Para one is here."], neu: ["Para one was here."] }]);
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toMatch(/…/));
+    const el = screen.getByTestId("rev-where");
+    expect(el.textContent!.length).toBeLessThan(el.getAttribute("title")!.length);
+    expect(el.getAttribute("title")).toMatch(new RegExp("^§ " + long + " · ¶1"));
+  });
+});
+
+describe("round 5: a document that moves on while the screen is open takes the labels off the screen", () => {
+  it("the place falls back to the plain one without a reload", async () => {
+    const c = plant(TWO.slice(0, 1));
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(within(part(0)).getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1"));
+    commit(SECTION.replace("## Power and cooling", "## Renamed since"));
+    fireEvent.click(screen.getByTestId("rev-accept-0"));
+    await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"));
+    await waitFor(() => expect(within(part(0)).getByTestId("rev-where").textContent).toMatch(/^near line \d+/));
+    expect(document.body.textContent).not.toMatch(/Power and cooling ·/);
+  });
+});
+
+describe("round 5: the line before a change: a real heading without its marks, everything else as written", () => {
+  const before = async (text: string, start: number, old: string[], neu: string[]) => {
+    commit(text);
+    const c = plant([{ start, old, neu }]);
+    renderReview(c.id);
+    await ready();
+  };
+  it("an ATX heading is shown as its text", async () => {
+    await before(SECTION, 9, ["The 10980XE draws far more than the 7820X under all-core load [3]."], ["The 10980XE draws about 165 W more than the 7820X under all-core load [3]."]);
+    await waitFor(() => expect(screen.getByTestId("rev-before").textContent).toMatch(/Power and cooling/));
+    await waitFor(() => expect(screen.getByTestId("rev-before").textContent).not.toContain("#"));
+  });
+  it("a one-line setext heading is shown as its text, without the underline", async () => {
+    const t = ["# Title", "", "Cooling notes", "-------------", "", "Para here.", ""].join("\n");
+    await before(t, 8, ["Para here."], ["Para there."]);
+    await waitFor(() => expect(screen.getByTestId("rev-before").textContent).toMatch(/Cooling notes/));
+    await waitFor(() => expect(screen.getByTestId("rev-before").textContent).not.toContain("---"));
+  });
+  it("a two-line setext heading is shown as written (its underline)", async () => {
+    const t = ["# Title", "", "Cooling notes", "and more", "-------------", "", "Para here.", ""].join("\n");
+    await before(t, 9, ["Para here."], ["Para there."]);
+    await waitFor(() => expect(within(part(0)).getByTestId("rev-where").textContent).toMatch(/^§|Before|near/));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(screen.getByTestId("rev-before").textContent).toContain("-------------");
+  });
+  it("a '#' line inside a code block stays as written", async () => {
+    const t = ["# Title", "", "```py", "# not a heading", "x = 1", "```", ""].join("\n");
+    await before(t, 7, ["x = 1"], ["x = 2"]);
+    await waitFor(() => expect(within(part(0)).getByTestId("rev-where").textContent).toMatch(/^§ Title/));
+    expect(screen.getByTestId("rev-before").textContent).toContain("# not a heading");
+  });
+  it("a '#' line inside an HTML comment stays as written", async () => {
+    const t = ["# Title", "", "<!--", "# not a heading", "inner words", "-->", "", "Para here.", ""].join("\n");
+    await before(t, 7, ["inner words"], ["inner other"]);
+    await waitFor(() => expect(within(part(0)).getByTestId("rev-where").textContent).toMatch(/^§ Title/));
+    expect(screen.getByTestId("rev-before").textContent).toContain("# not a heading");   // a comment's inner line is no heading
+  });
+  it("without the document's text the line is as written", async () => {
+    fileMode = "500";
+    await before(SECTION, 9, ["The 10980XE draws far more than the 7820X under all-core load [3]."], ["The 10980XE draws about 165 W more than the 7820X under all-core load [3]."]);
+    await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toMatch(/^near line/));
+    expect(screen.getByTestId("rev-before").textContent).toContain("## Power and cooling");
+  });
+});

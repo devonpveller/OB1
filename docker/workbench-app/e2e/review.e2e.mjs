@@ -396,6 +396,21 @@ await fidelity(IX, GWP, "whitespace and hidden characters");
 const marks = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=rev-diff] .rev-vis')].map(e=>getComputedStyle(e,'::before').content))`));
 ok(marks.some((m) => /U\+200B/.test(m)) && marks.some((m) => /·/.test(m)), `a double space and a zero-width space are drawn as visible marks: ${marks.slice(0, 4).join(" ")}`);
 ok(/spacing/.test(await text("[data-testid=rev-part-0] [data-testid=rev-what]")), `a whitespace-only part says so: "${await text("[data-testid=rev-part-0] [data-testid=rev-what]")}"`);
+// round 5: line breaks beside a changed word are drawn; a document that moves on while the screen is open loses its labels
+const IBR = await idOf("INLINE-BREAKS");
+await fidelity(IBR, GWP, "line breaks beside a changed word");
+const brMarks = await ev(`[...document.querySelectorAll('[data-testid=rev-part-0] .rev-vis')].filter(e=>e.dataset.show==='↵').length`);
+ok(brMarks >= 3, `three line breaks added after a reworded paragraph are drawn as marks (${brMarks} drawn)`);
+ok((await ev(`[...document.querySelectorAll('[data-testid=rev-part-1] .rev-vis')].filter(e=>e.dataset.show==='↵').length`)) >= 1, "a blank line put into a list is drawn as a mark");
+await axeBoth("line breaks drawn");
+await stub("/__reset", "POST"); await setMode("alice");
+await openChange(I4, GWP);
+ok(await until(`/^§ /.test(document.querySelector('[data-testid=rev-part-2] [data-testid=rev-where]').textContent)`, 100), "before the document moves on, a part is named by its section");
+await stub("/__moveon", "POST");
+await click("[data-testid=rev-accept-2]");
+ok(await until(`document.querySelector('[data-testid=rev-part-2]').dataset.decision==='accepted'`), "a decision after the move still works");
+ok(await until(`[...document.querySelectorAll('[data-testid=rev-where]')].every(e=>/^near line/.test(e.textContent))`, 100), "after the document moved on, every card says the plain place at once, with no reload: " + await ev(`[...document.querySelectorAll('[data-testid=rev-where]')].map(e=>e.textContent).join(' | ')`));
+await stub("/__reset", "POST"); await setMode("alice");
 // 60 parts and one 1,500-character sentence, at both widths
 await fidelity(I60, MANYP, "60 parts and a 1,500-character sentence");
 ok((await ev(`document.querySelectorAll('[data-testid=rev-where]').length`)) === 60 && (await text("[data-testid=rev-part-7] [data-testid=rev-ins]")).includes("A very long sentence about power stages"), "60 parts are drawn, one of them the 1,500-character sentence");

@@ -83,11 +83,11 @@ describe("the anchor's fixtures keep their labels (the allow-list contract: test
     expect(v.where).toBe("near line 120");
     expect(v.what).toBe("changes the text");
   });
-  it("the sentence before is shown exactly as it is in the text (a '# line' in code stays '# line'; a heading keeps its marks)", () => {
+  it("the sentence before is shown exactly as it is in the text (a '# line' in code stays '# line'); a real heading is its text without the marks", () => {
     const { views: v } = views(DOC, swap("code line", "changed code line"));
     expect(v[0].before).toBe("# not a heading");
     const { views: w } = views(DOC, swap("The 10980XE draws far more", "The 10980XE draws less"));
-    expect(w[0].before).toBe("## Power and cooling");
+    expect(w[0].before).toBe("Power and cooling");   // a real heading: the text, as the canvas shows it
     const { views: x } = views(DOC, swap("before buying.", "before buying. A new sentence."));
     expect(x[0].before).toBe("");            // the part starts with an unchanged sentence: that sentence is the context, no second grey line above it
     const { views: y } = views(DOC, swap("The current cooler", "The present cooler"));

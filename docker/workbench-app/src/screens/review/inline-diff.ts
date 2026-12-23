@@ -158,7 +158,7 @@ function marked(a: string, b: string): { del: Seg[]; ins: Seg[]; share: number }
   return { del: seg(ta, ma), ins: seg(tb, mb), share };
 }
 
-import { labelsOf } from "./inline-labels";
+import { labelsOf, headingTextAt } from "./inline-labels";
 
 // ── what the document is known to hold ──
 // `lines` are the base text's lines (terminators dropped), or null; `known` is what the change's own parts show of it.
@@ -222,10 +222,15 @@ export function rebuild(v: PartView): { old: string; neu: string } {
   return { old, neu };
 }
 
-function sentenceBefore(before: string): string {
-  const lines = toLines(before).map(bare).filter((l) => !blank(l));
-  const last = lines[lines.length - 1];
-  if (last === undefined) return "";
+// The line before the change: a real heading (the document's parse says so) as its text, without its marks, as the canvas shows it; everything else exactly as
+// written (a "# line" in code stays "# line"). Without the document's text nothing is known to be a heading: as written.
+function sentenceBefore(before: string, line: number, k: Known): string {
+  const all = toLines(before).map(bare);
+  let at = all.length - 1;
+  while (at >= 0 && blank(all[at])) at--;
+  if (at < 0) return "";
+  const last = all[at];
+  if (k.lines) { const h = headingTextAt(k, line - all.length + at); if (h !== null && h !== "") return h; }
   const text = last;   // exactly as it is in the text (a "# line" in code stays "# line")
   const us = sentences(text).map((u) => u.trim()).filter((u) => u !== "");
   return us[us.length - 1] ?? text;
@@ -234,7 +239,7 @@ function sentenceBefore(before: string): string {
 export function describePart(p: PartIn, k: Known): PartView {
   const fe = frontEnd(k);
   const labels = labelsOf(p, k);
-  const base: PartView = { where: labels.where, whereFull: labels.whereFull, what: labels.what, before: sentenceBefore(p.before), mode: "prose", rows: [], rawWhy: "", old: p.oldText, neu: p.newText };
+  const base: PartView = { where: labels.where, whereFull: labels.whereFull, what: labels.what, before: sentenceBefore(p.before, p.line, k), mode: "prose", rows: [], rawWhy: "", old: p.oldText, neu: p.newText };
   const raw = (why: string): PartView => ({ ...base, mode: "raw", rows: [], rawWhy: why });
   if (p.oldText.length + p.newText.length > RAW_LIMIT) return raw("This part is too large to show as prose, so the full old text and the full new text are shown as they are.");
   try {
