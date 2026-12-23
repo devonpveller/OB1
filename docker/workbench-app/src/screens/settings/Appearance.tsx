@@ -3,7 +3,7 @@
 // (lib/appearance.ts), so it follows the person to every device. Built from the approved mockup (draft 5, Settings >
 // Appearance): the same labels and descriptions, and a radio group wherever the mockup had a short list (never a native
 // <select>: one-picker rule). The start screen row is the frame's own generic row, passed in as children.
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { TagChip } from "./TagChip";
 import { checkSignedIn, guardedWrite, NOT_CONFIRMED, resetSetting, type Setting, type Who } from "./settings-data";
 import {
@@ -58,7 +58,7 @@ export function Appearance({ rows, onRow, onState, who, onStale, children }: { r
   const full = saved.length >= SAVED_CAP;
 
   const busyRef = useRef(false); // a second Enter before the first save's render finds the button still enabled
-  const run = async (f: () => Promise<unknown>) => { if (busyRef.current) return; busyRef.current = true; setBusy(true); try { await f(); } finally { busyRef.current = false; setBusy(false); } };
+  const run = async (f: () => Promise<unknown>) => { if (busyRef.current) return; busyRef.current = true; setBusy(true); onState?.(AP, "saving"); try { await f(); } finally { busyRef.current = false; setBusy(false); } };
   // The guard of ONE click: the person who clicked (turn, state epoch, subject) is asked about again right before each request leaves, however long it
   // waited in the lib's per-key queue (rwr-settings-guards-r2). "other" (rwr-appearance-guard-r3): nothing more is sent, ONE stale() per click clears the
   // sentence, drops the unsaved look this page still shows and makes the page read again for whoever is there; unreadable says one sentence.
@@ -73,7 +73,10 @@ export function Appearance({ rows, onRow, onState, who, onStale, children }: { r
     }, { stale });
     return { guard, stale };
   };
-  const pick = (patch: Partial<Look>) => void chooseLook(patch, click(who()).guard);
+  const AP = "appearance";
+  const refusedNow = !!(ap.error || guardMsg);
+  useEffect(() => { onState?.(AP, refusedNow ? "error" : "idle"); }, [refusedNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pick = (patch: Partial<Look>) => { onState?.(AP, "saving"); void chooseLook(patch, click(who()).guard); };
   const resetAll = () => void run(async () => {
     // Two awaited writes, each judged for the person who pressed the button (rwr-settings-guards-r2): whoami is asked before EACH one and the page
     // (turn, state epoch, subject) is looked at again after it. startRow is that person's row; if the person changes while the look keys are being
@@ -82,20 +85,17 @@ export function Appearance({ rows, onRow, onState, who, onStale, children }: { r
     const w = who();
     const mine = appearanceEpoch();
     const { guard, stale } = click(w);
-    const R = "appearance.reset"; // what the pane head reads: saving, refused or neither (review 1, B2)
-    onState?.(R, "saving");
     const first = await guardedWrite(w, who, () => resetToWorkbenchDefault(guard));
-    if (first.kind === "unknown") { onState?.(R, "error"); setGuardMsg(NOT_CONFIRMED); return; }
-    if (first.kind === "other" || mine !== appearanceEpoch()) { onState?.(R, "idle"); stale(); return; }
+    if (first.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
+    if (first.kind === "other" || mine !== appearanceEpoch()) { stale(); return; }
     // the look reset was refused or partly failed (false): the store has already said why, once (snap.error); the start screen stays as it is
-    if (!first.value) { onState?.(R, "error"); return; }
+    if (!first.value) return;
     if (startRow && !startRow.is_default) {
       const second = await guardedWrite(w, who, () => resetSetting(startRow, w.subject));
-      if (second.kind === "unknown") { onState?.(R, "error"); setGuardMsg(NOT_CONFIRMED); return; }
-      if (second.kind === "other" || mine !== appearanceEpoch()) { onState?.(R, "idle"); stale(); return; } // answered for the earlier person: nothing of it is merged into the next one's list
-      if (second.value.ok) onRow(second.value.row); else { onState?.(R, "error"); return; }
+      if (second.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
+      if (second.kind === "other" || mine !== appearanceEpoch()) { stale(); return; } // answered for the earlier person: nothing of it is merged into the next one's list
+      if (second.value.ok) onRow(second.value.row);
     }
-    onState?.(R, "idle");
   });
   const save = () => void run(async () => { const r = await saveTheme(name, click(who()).guard); if (r.ok) setName(""); });
   const mean = (list: readonly { id: string; means: string }[], id: string) => list.find((x) => x.id === id)?.means;

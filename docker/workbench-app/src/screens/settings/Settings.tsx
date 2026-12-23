@@ -265,12 +265,14 @@ const showValue = (v: unknown) => (v === null || v === undefined ? "nothing stor
 // Admin only: the research limits as named presets, never a number typed in. Each group (how big a run is, how strict it is about
 // evidence, how claims are filed) is a set of radio choices; the server writes the preset's values inside their fixed ranges and
 // logs the change (who, what, old, new). A person change while a call is in flight drops its answer (epoch).
-function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => Who; onStale: () => void }) {
+function LimitsPanel({ epoch, who, onStale, onState }: { onState?: RowState; epoch: () => number; who: () => Who; onStale: () => void }) {
   const [groups, setGroups] = useState<LimitGroup[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [moved, setMoved] = useState(false); // rwr-callers-subject: a read answered subject_changed ("other"): a sentence that names nobody, not a failure
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<Record<string, string>>({});
+  const st = busy ? "saving" : Object.values(msg).some((x) => x && x !== "Saved") ? "error" : "idle";
+  useEffect(() => { onState?.("limits", st); }, [st]); // eslint-disable-line react-hooks/exhaustive-deps
   const [confirming, setConfirming] = useState<string | null>(null); // the group whose "back to the deployed defaults" awaits a yes (one at a time, keyed by group)
   const [log, setLog] = useState<LogLine[] | null>(null);
   const [logFailed, setLogFailed] = useState(false);
@@ -584,7 +586,7 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
                     {current.tier === "user" && current.keys.some((k) => k.key === "podcast.default_format") && (
                       <CastCard chosen={(() => { const r = current.keys.find((k) => k.key === "podcast.default_format"); return r && !r.is_default && typeof r.value === "string" ? r.value : null; })()} who={who} />
                     )}
-                    {current.tier === "admin" && current.section === "research" && <LimitsPanel key={current.id} epoch={epoch} who={who} onStale={load} />}
+                    {current.tier === "admin" && current.section === "research" && <LimitsPanel onState={onRowState} key={current.id} epoch={epoch} who={who} onStale={load} />}
                     {/* rwr-research-sources: research.community_allowed is a plain admin switch, shown beside the limits panel */}
                     {current.keys.filter((k) => !(current.tier === "admin" && current.section === "research" && k.key !== "research.community_allowed")).map((k) => (
                       k.key === HIDDEN_SUGGESTIONS
