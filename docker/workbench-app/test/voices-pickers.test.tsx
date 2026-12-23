@@ -25,6 +25,8 @@ let holdGets = false; const heldGets: (() => void)[] = [];
 let fetchHold = false; const held: (() => void)[] = []; const releaseHeld = () => held.splice(0).forEach((f) => f());
 const LONG = "A very long role that goes on and on ".repeat(12).slice(0, 480); // within the server's 500
 // a fetcher whose first presenter PATCH lands at once but is answered late (or never answers), and holds for the reads the test chooses to hold
+const lateAnswers: (() => void)[] = []; const releaseLate = () => lateAnswers.splice(0).forEach((f) => f());
+const flush = async () => { await act(async () => { for (let i = 0; i < 8; i++) await new Promise<void>((r) => setImmediate(r)); }); }; // lets answers that are already on their way be taken in: no number of milliseconds
 const slowPatch = (landed: boolean, ms = 600) => {
   let first = true;
   setFetcher(async (u, init) => {
@@ -34,7 +36,7 @@ const slowPatch = (landed: boolean, ms = 600) => {
     if (method === "GET") { const a = fake.handle(method, u, body, who); if (holdGets) await new Promise<void>((r) => heldGets.push(r)); return new Response(JSON.stringify(a.body), { status: a.status }); }
     if (method !== "GET") { sent.push({ method, url: u, body }); requestLog(); }
     const isIt = method === "PATCH" && /\/presenters\//.test(u) && first;
-    if (isIt) { first = false; if (!landed) return new Promise<Response>(() => {}); const a = fake.handle(method, u, body, who); return new Promise<Response>((r) => setTimeout(() => r(new Response(JSON.stringify(a.body), { status: a.status })), ms)); }
+    if (isIt) { first = false; if (!landed) return new Promise<Response>(() => {}); const a = fake.handle(method, u, body, who); return new Promise<Response>((r) => { const go = () => r(new Response(JSON.stringify(a.body), { status: a.status })); if (ms < 0) lateAnswers.push(go); else setTimeout(go, ms); }); }
     const a = fake.handle(method, u, body, who);
     return new Response(JSON.stringify(a.body), { status: a.status });
   });
@@ -492,7 +494,7 @@ describe("person guard: every awaited write is judged for the person who clicked
       setFetcher(async (u, init) => {
         if (hold && u === "/workbench/workspace/whoami") return new Promise<Response>(() => {});
         const method = (init?.method ?? "GET").toUpperCase();
-        if (method === "PATCH") return new Promise<Response>((res) => setTimeout(() => res(new Response(JSON.stringify({ id: "x" }), { status: 200 })), 600));
+        if (method === "PATCH") return new Promise<Response>((res) => { lateAnswers.push(() => res(new Response(JSON.stringify({ id: "x" }), { status: 200 }))); });
         const a = fake.handle(method, u, init?.body ? JSON.parse(String(init.body)) : undefined, who);
         return new Response(JSON.stringify(a.body), { status: a.status });
       });
@@ -502,7 +504,7 @@ describe("person guard: every awaited write is judged for the person who clicked
       hold = false;
       fireEvent.click(screen.getByTestId("save"));
       await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/did not answer in time/), { timeout: 3000 });
-      await new Promise((r) => setTimeout(r, 700)); // the late answer arrives
+      releaseLate(); await flush(); // the late answer arrives, and is taken in (or dropped) before the next line looks
       expect(screen.queryByTestId("saved")).toBeNull();
     } finally { Object.assign(GUARD_MS, was); }
   });
@@ -680,13 +682,16 @@ describe("a write that timed out may still have landed: Retry cannot make a seco
         if (method !== "GET") sent.push({ method, url: u, body });
         const a = fake.handle(method, u, body, who);
         const res = new Response(JSON.stringify(a.body), { status: a.status });
+        if (method === "GET" && holdGets && u !== "/workbench/workspace/whoami") await new Promise<void>((r) => heldGets.push(r));
         if (method === "POST" && u.endsWith("/presenters") && holdFirst) { holdFirst = false; return new Promise<Response>((r) => setTimeout(() => r(res), 600)); } // it LANDS, the answer is late
         return res;
       });
+      holdReads(); // the lists are read again the moment the save is given up on: held, so the sentence of THIS moment can be looked at
       fireEvent.click(screen.getByTestId("save"));
       await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
       expect(screen.getByTestId("form-error").textContent).toMatch(/read again/);
       expect(screen.queryByTestId("saved")).toBeNull();
+      releaseReads();
       await waitFor(() => expect(screen.queryAllByTestId("row").some((r) => r.querySelector(".row-name")!.textContent === "Retry")).toBe(true));
       fireEvent.click(screen.getByTestId("save"));
       await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/already taken/));
@@ -911,10 +916,10 @@ describe("round 4: the shared styles reach their elements, the search finds what
       await open(2);
       await pick("Sam");
       segPick("Tone", "Sharp"); choose("Voice", "Emma");
-      slowPatch(true);
+      slowPatch(true, -1); // lands at once; its answer is given when the test says so
       fireEvent.click(screen.getByTestId("save"));
       await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
-      await new Promise((r) => setTimeout(r, 800));
+      releaseLate(); await flush(); // the late answer arrives, and nothing is done with it
       expect(writes().filter((w) => w.startsWith("DELETE"))).toEqual([]); // the link the PATCH names is not deleted
       expect(fake.t.presenters.get(ids.sam)).toMatchObject({ tone: "Sharp" }); // it landed
       expect(fake.t.voices.get(fake.t.presenters.get(ids.sam).voice_id)).toMatchObject({ voice: "bf_emma" });
@@ -1204,7 +1209,6 @@ describe("round 6: one model, no conflict handling (an act of the person is an e
   const holdSave = async () => { fetchHold = true; fireEvent.click(screen.getByTestId("save")); await waitFor(() => expect(held.length).toBe(1)); };
   const releaseSave = () => { fetchHold = false; releaseHeld(); };
   const note = () => screen.queryByTestId("draft-note")?.textContent ?? "";
-  const flush = async () => { await act(async () => { for (let i = 0; i < 8; i++) await new Promise<void>((r) => setImmediate(r)); }); }; // lets answers that are already on their way be taken in: no number of milliseconds
   const NOTE = { last_episode_notes: "a note", last_episode_notes_at: "2026-11-27T09:30:00.000Z" }; // a presenter with this has a button that makes the lists be read again
 
   it("F1 presenter, a choice: Calm, Sharp saved, Calm put back while the save is out: the screen keeps Calm, says it is not saved, and Save sends Calm", async () => {
@@ -1420,6 +1424,25 @@ describe("round 6: one model, no conflict handling (an act of the person is an e
     await screen.findByTestId("saved");
     expect(sent.map((x) => x.body)).toEqual([{ speed: 1.25 }]);
     expect(fake.t.voices.get(ids.v)).toMatchObject({ voice: "bm_george", speed: 1.25 });
+  });
+  it("the 'did not answer in time' line goes when the state settles (the read that started after the timeout shows what landed), and stays until then", async () => {
+    const was = { ...GUARD_MS }; GUARD_MS.write = 150;
+    try {
+      seed((A) => { ids.p = fake.seed.presenter(A, { name: "Solo", tone: "Calm", voice_id: fake.seed.voice(A, {}) }); }); stub();
+      await open(); await pick("Solo");
+      segPick("Tone", "Sharp");
+      slowPatch(true, -1);
+      holdReads(); // the lists cannot be read again until the test says so
+      fireEvent.click(screen.getByTestId("save"));
+      await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/may still have been saved/), { timeout: 3000 });
+      expect(note()).toMatch(/may or may not have been saved/); // still unknown: the line is true
+      releaseReads(); // the read that started after the timeout arrives and shows Sharp
+      await waitFor(() => expect(screen.queryByTestId("form-error")).toBeNull());
+      expect(note()).toBe("");
+      expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
+      releaseLate(); await flush();
+      expect(screen.queryByTestId("form-error")).toBeNull(); // the late answer changes nothing
+    } finally { Object.assign(GUARD_MS, was); }
   });
   it("survivors: text typed while a NEW team or a NEW format is created follows it to its own editor, and only it is saved next", async () => {
     seed((A) => { fake.seed.presenter(A, { name: "Alex", voice_id: fake.seed.voice(A, {}) }); }); stub();

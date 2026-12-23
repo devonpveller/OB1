@@ -5,7 +5,7 @@
 // removed sends its request in both runs, so its row goes red twice. A source scan fails when a write call in Voices.tsx is not inside
 // ctx.guard(...) or when the table does not list exactly the call sites the source has, so a new write cannot be added without a row here.
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { Voices } from "../src/screens/voices/Voices";
 import { ToastProvider } from "../src/shell/Toast";
@@ -87,9 +87,14 @@ async function runIt(sc: Scenario, kind: "person" | "epoch" | "free", from: numb
   (URL as any).createObjectURL = vi.fn(() => "blob:x"); (URL as any).revokeObjectURL = vi.fn();
   await open(sc.rows);
   await sc.run();
-  // the answers settle: wait until nothing new is sent for a moment
-  let last = -1;
-  for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 40)); const n = writes().length + whoamiN; if (n === last && i > 4) break; last = n; }
+  // the answers settle: the fake answers at once, so nothing new is sent while the queue of pending work is run through again and again (no number of milliseconds)
+  let last = -1, quiet = 0;
+  for (let i = 0; i < 4000 && quiet < 40; i++) {
+    await act(async () => { await new Promise<void>((r) => setImmediate(r)); });
+    const n = writes().length + whoamiN;
+    if (n === last) quiet++; else quiet = 0;
+    last = n;
+  }
   return writes();
 }
 

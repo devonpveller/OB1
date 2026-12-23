@@ -339,6 +339,11 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   const [savedOnce, setSaved] = useState(flash);
   const saved = savedOnce && fm.st.unsaved.length === 0; // "Saved" is said only while nothing is left unsaved
   const [error, setError] = useState("");
+  // The "no answer in time" line is true while the fields of that save are still unknown. It goes when the state settles: a read that started after the
+  // timeout shows what landed (the model clears them), a newer save replaces the line, or the next act clears it.
+  const [lateSave, setLateSave] = useState(false);
+  const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
+  const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
   const [lastGone, setLastGone] = useState(false); // the notes from last episode were cleared here (the list is read again meanwhile)
   const [lastBusy, setLastBusy] = useState(false);
   const [lastError, setLastError] = useState("");
@@ -442,10 +447,10 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
     }
     if (!live.current) return;
     setSaving(false);
-    if (note) setError(note); else setSaved(true);
+    if (note) raise(note); else setSaved(true);
     onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);
   }
-  function done(message: string) { if (live.current) { setSaving(false); setError(message); } }
+  function done(message: string) { if (live.current) { setSaving(false); raise(message); } }
 
   async function remove() {
     setConfirming(null);
@@ -560,7 +565,7 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       )}
 
 
-      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={error} onSave={save} onDelete={remove} isNew={isNew}
+      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={errorShown} onSave={save} onDelete={remove} isNew={isNew}
         confirming={confirming} setConfirming={setConfirming} word="delete" what="presenter"
         hint={!speedOk ? undefined : d.name.trim() === "" && dirty ? "A presenter needs a name." : undefined} />
     </section>
@@ -687,6 +692,11 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
   const [savedOnce, setSaved] = useState(flash);
   const saved = savedOnce && fm.st.unsaved.length === 0; // "Saved" is said only while nothing is left unsaved
   const [error, setError] = useState("");
+  // The "no answer in time" line is true while the fields of that save are still unknown. It goes when the state settles: a read that started after the
+  // timeout shows what landed (the model clears them), a newer save replaces the line, or the next act clears it.
+  const [lateSave, setLateSave] = useState(false);
+  const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
+  const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const edit = (p: Partial<TD>) => { fm.edit(p as Vals); setSaved(false); setError(""); };
@@ -725,7 +735,7 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
       : await ctx.guard(() => updateTeam(row!.id, { ...("name" in send ? { name: cur.name } : {}), ...("description" in send ? { description: cur.description } : {}), ...("order" in send ? { members: membersNow, user_seat: seat } : {}) }));
     if (!live.current) return;
     setSaving(false);
-    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); setError(res.message); return; }
+    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); raise(res.message); return; }
     fm.apply((f) => confirm(f, Object.keys(send), tdOf(res.row as Team) as unknown as Vals, stamp()));
     setSaved(true);
     onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);
@@ -783,7 +793,7 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
           )}
         </div>
       </div>
-      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={error} onSave={save} onDelete={remove} isNew={isNew}
+      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={errorShown} onSave={save} onDelete={remove} isNew={isNew}
         confirming={confirming} setConfirming={setConfirming} word="delete" what="team" hint={dirty && members.length < 1 ? "A team needs at least one presenter." : undefined} />
     </section>
   );
@@ -807,6 +817,11 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
   const [savedOnce, setSaved] = useState(flash);
   const saved = savedOnce && fm.st.unsaved.length === 0; // "Saved" is said only while nothing is left unsaved
   const [error, setError] = useState("");
+  // The "no answer in time" line is true while the fields of that save are still unknown. It goes when the state settles: a read that started after the
+  // timeout shows what landed (the model clears them), a newer save replaces the line, or the next act clears it.
+  const [lateSave, setLateSave] = useState(false);
+  const raise = (msg: string) => { setError(msg); setLateSave(msg === WHO_WORDS.late && Object.keys(fm.ref.current.unknown).length > 0); };
+  const errorShown = lateSave && fm.st.unknown.length === 0 ? "" : error;
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const edit = (p: Partial<FD>) => { fm.edit(p as Vals); setSaved(false); setError(""); };
@@ -838,7 +853,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
     const res = isNew ? await ctx.guard(() => createFormat(b as any)) : await ctx.guard(() => updateFormat(row!.id, b as any));
     if (!live.current) return;
     setSaving(false);
-    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); setError(res.message); return; }
+    if (!res.ok) { fm.apply((f) => (res.message === WHO_WORDS.late ? unknownOutcome(f, lateAt) : failed(f))); raise(res.message); return; }
     fm.apply((f) => confirm(f, Object.keys(send), fdOf(res.row as Format) as unknown as Vals, stamp()));
     setSaved(true);
     onSaved(res.row!.id, isNew ? editsOf(fm.ref.current) : undefined);
@@ -884,7 +899,7 @@ function FormatEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onG
           ))}
         </div>
       )}</Pick>
-      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={error} onSave={save} onDelete={remove} isNew={isNew}
+      <Footer target={row?.id ?? "new"} draft={formNote(fm.form, wordsOf)} canSave={canSave} saving={saving} saved={saved} error={errorShown} onSave={save} onDelete={remove} isNew={isNew}
         confirming={confirming} setConfirming={setConfirming} word="delete" what="format" hint={dirty && d.teamId === "" ? "Choose the team this format uses." : d.isDefault && fm.form.server.isDefault === true ? "This is your default format. The button turns that off." : undefined}
         extra={<button type="button" className="btn" data-testid="make-default" aria-pressed={d.isDefault} disabled={saving} onClick={() => edit({ isDefault: !d.isDefault })}>Make it my default</button>} />
     </section>
