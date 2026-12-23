@@ -258,7 +258,7 @@ describe("steer, follow-up and stop (acceptance 2)", () => {
   });
   it("rw-research-text-check: a steer whose answer is lost may have started; a refusal after it does not say 'nothing was changed'; the same words again are one branch", async () => {
     const orig = fake.handle;
-    let answer: ((r: any) => any) | null = (r) => { void r; return { status: 502, body: { error: "x", code: "start_unknown", once_for_s: 900 } }; }; // the branch IS written
+    let answer: ((r: any) => any) | null = (r) => { void r; return { status: 502, body: { error: "x", code: "start_unknown" } }; }; // the branch IS written
     fake.handle = ((m: string, u: string, b: any, sub: string) => { const r = orig.call(fake, m, u, b, sub); return answer && u.endsWith("/steer") ? answer(r) : r; }) as typeof orig;
     try {
       await openAt("/research?run=" + LIVE);
@@ -266,7 +266,7 @@ describe("steer, follow-up and stop (acceptance 2)", () => {
       fireEvent.click(screen.getByTestId("act-steer"));
       fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA look at idle power" } });
       const press = async (says: RegExp) => { await waitFor(() => expect((screen.getByTestId("steer-send") as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(screen.getByTestId("steer-send")); await waitFor(() => expect(screen.getByTestId("run-note").textContent).toMatch(says)); };
-      await press(/may have started\. Press the button again before \d\d:\d\d/);
+      await press(/may have started\. Look in Research before you start it again\./);
       expect(screen.getByTestId("run-note").textContent).not.toMatch(/Nothing was changed/);
       answer = () => ({ status: 409, body: { error: "x" } });
       await press(/This try did not start, but an earlier one may have\./);

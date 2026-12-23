@@ -167,7 +167,7 @@ const win = () => screen.queryByTestId("tc-window");
 const boxText = () => (screen.getAllByTestId("tc-text") as HTMLTextAreaElement[]).map((t) => t.value).join("\n");
 const wordsOf = (b: any): string => b.query ?? b.text ?? b.texts.map((t: any) => t.text).join("\n");
 const LONG = "How loud may a heat pump be at night? ".repeat(40).trim();
-const lost = (once: boolean) => new Response(JSON.stringify({ error: "x", code: "start_unknown", ...(once ? { once_for_s: 900 } : {}) }), { status: 502 });
+const lost = () => new Response(JSON.stringify({ error: "x", code: "start_unknown" }), { status: 502 });
 const place = (x: any) => JSON.stringify([x.url, { ...x.body, step_id: "" }]);
 const none = (hay: string) => { for (const [d] of PLANTED) expect(hay).not.toContain(d); };
 
@@ -247,14 +247,14 @@ for (const d of DOORS) {
       await waitFor(() => expect(win()).toBeNull());
       expect(starts().map((x) => x.body.review.state)).toEqual(["shown"]);
     });
-    it("no answer to Start: it may have started, and what to do depends on the server's word; pressed again it sends the very same", async () => {
+    it("no answer to Start: it may have started, nothing is promised, and pressed again it sends the very same", async () => {
       await opened();
-      startAnswer = () => lost(true);
-      fireEvent.click(screen.getByTestId("tc-start"));
-      await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toMatch(/^No answer came back, so this may have started\. Press Start research again before \d\d:\d\d: if it is running or has finished, it is not started a second time\.$/));
-      startAnswer = () => Promise.reject(new TypeError("Failed to fetch"));
-      fireEvent.click(screen.getByTestId("tc-start"));
-      await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toBe("No answer came back, so this may have started. Look at Research before you start it again."));
+      for (const answer of [() => lost(), () => Promise.reject(new TypeError("Failed to fetch"))]) {
+        startAnswer = answer;
+        fireEvent.click(screen.getByTestId("tc-start"));
+        await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toBe("No answer came back, so this may have started. Look in Research before you start it again."));
+        await waitFor(() => expect(screen.getByTestId("tc-start").getAttribute("aria-disabled")).toBe("false"));
+      }
       startAnswer = null;
       fireEvent.click(screen.getByTestId("tc-start"));
       await waitFor(() => expect(win()).toBeNull());
@@ -266,9 +266,9 @@ for (const d of DOORS) {
     for (const [what, text] of [["a long text", LONG], ["a text that ends in a line break", CLEAN + "\n"]] as const) {
       it(`${what}: the answer is lost, the check fails the next time, Start: the same words as the first time`, async () => {
         const b = await d.go(text);
-        startAnswer = () => lost(true);
+        startAnswer = () => lost();
         fireEvent.click(b);
-        await waitFor(() => expect(document.body.textContent).toMatch(/Press the button again before \d\d:\d\d/));
+        await waitFor(() => expect(document.body.textContent).toContain("Look in Research before you start it again"));
         await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false));
         mode = "500"; startAnswer = null;
         fireEvent.click(b);
@@ -285,12 +285,12 @@ for (const d of DOORS) {
     it("lost, then refused, then not sure who: none of them says that nothing has started", async () => {
       const b = await d.go(CLEAN);
       const again = async (answer: () => Response) => { startAnswer = answer; const n = starts().length; await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(b); if (whoami === "same") await waitFor(() => expect(starts().length).toBe(n + 1)); await settle(); };
-      await again(() => lost(true));
+      await again(() => lost());
       await again(() => new Response(JSON.stringify({ error: "x", code: "start_refused" }), { status: 502 }));
       expect(document.body.textContent).toContain("This try did not start, but an earlier one may have.");
       expect(document.body.textContent).not.toMatch(/nothing (was|has) (started|sent)/i);
       whoami = "500";
-      await again(() => lost(true));
+      await again(() => lost());
       expect(document.body.textContent).toContain("This try did not start, but an earlier one may have. This page could not confirm that you are still signed in.");
       whoami = "same"; startAnswer = null;
       await again(() => null as never);

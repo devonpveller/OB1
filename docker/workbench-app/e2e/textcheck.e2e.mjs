@@ -249,7 +249,7 @@ for (const place of ["document", "gaps", "chat"]) {
 
   // the start's answer is lost: the run may exist, the same words carry the same reference
   await open(place); await stub("/__start/once"); await click("tc-start");
-  ok(await until(`${T("tc-problem")}?.textContent.replace(/\\d\\d:\\d\\d/,'HH:MM')==='No answer came back, so this may have started. Press Start research again before HH:MM: if it is running or has finished, it is not started a second time.'`), `${place}: a lost answer says so`);
+  ok(await until(`${T("tc-problem")}?.textContent==='No answer came back, so this may have started. Look in Research before you start it again.'`), `${place}: a lost answer says so`);
   await axe(`${place}, a lost answer`); await shot(`lost-${place}`);
   await stub("/__start/ok"); await click("tc-start"); await sleep(400);
   s = await starts();

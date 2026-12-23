@@ -92,7 +92,7 @@ export function useTextCheck(o: TextCheckOptions) {
       }
     }
     if (!current()) return; // cancelled, another person, another chat: nothing has been sent, and nothing will be
-    const key = keyOf(words, state, opts.current.place), ended = starts.current.begin(key);
+    const ended = starts.current.begin(keyOf(words, state, opts.current.place));
     let repeated: Repeated | undefined;
     sent.current = true;
     try {
@@ -103,8 +103,7 @@ export function useTextCheck(o: TextCheckOptions) {
       sent.current = false;
       if (needsLook(e) && !inWindow) { await look(words, mine, epoch, "refused", e); return; } // the server found what the first look did not
       const o = outcomeOf(e);
-      const until = o.kind === "refused" ? null : starts.current.until(key, o.onceForS);
-      tell(o.kind === "unknown" ? maybe(o, until, inWindow) : o.kind === "started" ? notNoted(o, until, inWindow) : refused(starts.current.past(), opts.current.explain(o)));
+      tell(o.kind === "unknown" ? maybe(o) : o.kind === "started" ? notNoted(o, inWindow) : refused(starts.current.past(), opts.current.explain(o)));
       working.current = false; setBusy(false); setPhase(null);
       return;
     }

@@ -314,8 +314,7 @@ function RunView({ id, subject, view, onView, changed }: { id: string; subject: 
     }
     const retry = () => void doSend();
     if (known.kind !== "refused") {
-      const until = steers.current.until(text, known.onceForS);
-      setNote({ what: known.kind === "unknown" ? "No clear answer came back." : "The workbench could not note it.", next: known.kind === "unknown" ? maybe(known, until, false) : notNoted(known, until, false), details: statusDetails(out.ok ? 0 : out.status), retry });
+      setNote({ what: known.kind === "unknown" ? "No clear answer came back." : "The workbench could not note it.", next: known.kind === "unknown" ? maybe(known) : notNoted(known, false), details: statusDetails(out.ok ? 0 : out.status), retry });
       void load();
       return;
     }

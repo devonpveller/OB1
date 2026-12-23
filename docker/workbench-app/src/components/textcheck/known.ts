@@ -4,21 +4,21 @@
 //   refused   the server itself said no, or nothing was sent
 //   unknown   no answer, a broken one, or the server's word that it does not know
 //   started   it runs, and only the workbench's own note of it is missing
-// `onceForS`: the server's word that the research service starts the same research only once, for so many seconds from its start.
+// After a lost answer the page never says that pressing again is safe: it can't know when a run began that it did not see begin (an
+// earlier press, another tab, before a reload). `again`: the server's word that the same request repairs a missing note.
 import { ApiError } from "../../lib/api";
 
 export type Refused = { readonly kind: "refused"; readonly error: unknown };
-export type Unknown = { readonly kind: "unknown"; readonly onceForS: number | null };
-export type Started = { readonly kind: "started"; readonly onceForS: number | null };
+export type Unknown = { readonly kind: "unknown" };
+export type Started = { readonly kind: "started"; readonly again: boolean };
 
 const code = (e: unknown) => (e instanceof ApiError ? String(e.body?.code ?? "") : "");
 // the refusals that the server words itself, whatever their status; a bare 5xx (it may come from a proxy) is no word at all
 const NO = ["not_started", "start_refused", "text_not_reviewed", "text_needs_look", "text_not_checked", "text_refused"];
 export function outcomeOf(e: unknown): Refused | Unknown | Started {
-  const s = e instanceof ApiError ? e.body?.once_for_s : null, onceForS = typeof s === "number" && s > 0 ? s : null;
-  if (code(e) === "start_not_noted") return { kind: "started", onceForS };
+  if (code(e) === "start_not_noted") return { kind: "started", again: e instanceof ApiError && Number(e.body?.once_for_s) > 0 };
   if (e instanceof ApiError && code(e) !== "start_unknown" && (NO.includes(code(e)) || (e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 499))) return { kind: "refused", error: e };
-  return { kind: "unknown", onceForS };
+  return { kind: "unknown" };
 }
 /** For what failed before a start was sent. */
 export const notSent = (error: unknown): Refused => ({ kind: "refused", error });
@@ -38,22 +38,16 @@ export const isNothing = (p: Past): p is Nothing => p === NOTHING;
  *  its answer comes, and one without an answer stays open - through refusals, failed checks and closed windows - until the same
  *  words get an answer that says they run. */
 export class Starts {
-  private open = new Map<string, number>(); // the words, and when they were first sent
+  private open = new Set<string>();
   private round = 0;
   /** Call the result with what became of it. */
-  begin(words: string, now = Date.now()): (o: Refused | Unknown | Started | "runs") => void {
+  begin(words: string): (o: Refused | Unknown | Started | "runs") => void {
     const had = this.open.has(words), round = this.round;
-    if (!had) this.open.set(words, now);
+    this.open.add(words);
     return (o) => {
       if (round !== this.round) return; // another person, another document
       if (o === "runs" || (o.kind === "refused" && !had)) this.open.delete(words);
     };
-  }
-  /** Until when pressing again starts nothing twice, or null when that cannot be said. Counted from this page's FIRST start of these
-   *  words: the run was made after it, so its time ends after this one. Less than a minute left is not worth saying. */
-  until(words: string, onceForS: number | null, now = Date.now()): Date | null {
-    const first = this.open.get(words);
-    return onceForS === null || first === undefined || first + onceForS * 1000 < now + 60_000 ? null : new Date(first + onceForS * 1000);
   }
   past(): Past { return this.open.size ? PERHAPS : NOTHING; }
   forget(): void { this.open.clear(); this.round++; }

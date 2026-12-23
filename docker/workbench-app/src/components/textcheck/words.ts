@@ -56,22 +56,18 @@ export const gapLine = (i: number, of: number, found: number, out: number, faile
 // ── after a start was sent (or could not be) ──
 /** While it takes longer than a moment. */
 export const WORKING = { check: "Checking the text for private details...", start: "Starting the research..." };
-/** "14:32" on the person's own clock. `up`: the next whole minute, for "after"; without it the one before, for "before". */
-export const clock = (d: Date, up = false) => new Date(d.getTime() + (up ? 59_999 : 0)).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-const again = (inWindow: boolean, until: Date) => `Press ${inWindow ? "Start research" : "the button"} again before ${clock(until)}`;
-/** No answer. `until`: up to when the same research is not started twice (known.ts Starts.until); null = that cannot be promised. */
-export const maybe = (_o: Unknown, until: Date | null, inWindow: boolean) =>
-  until ? `No answer came back, so this may have started. ${again(inWindow, until)}: if it is running or has finished, it is not started a second time.`
-    : "No answer came back, so this may have started. Look at Research before you start it again.";
+/** The next whole minute on the person's own clock, "14:33". */
+export const clock = (d: Date) => new Date(d.getTime() + 59_999).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+/** No answer. True whatever this page did not see: it promises nothing about a second press. */
+export const maybe = (_o: Unknown) => "No answer came back, so this may have started. Look in Research before you start it again.";
 /** It runs, and the workbench could not write down whose it is. */
-export const notNoted = (_o: Started, until: Date | null, inWindow: boolean) =>
-  until ? `The research has started, but the workbench could not note it, so it may be missing from your lists. ${again(inWindow, until)} to repair that: it is not started a second time.`
-    : "The research has started, but the workbench could not note it, so it may be missing from your lists. Do not start it again.";
+export const notNoted = (o: Started, inWindow: boolean) =>
+  `The research has started, but the workbench could not note it, so it may be missing from your lists. ${o.again ? `Press ${inWindow ? "Start research" : "the button"} again now to repair that.` : "Do not start it again."}`;
 /** The server's answer that this research was there already. */
 export const already = (r: Repeated, what: "text" | "gaps") => {
   const it = what === "gaps" ? "These gaps are" : "This text is", was = what === "gaps" ? "These gaps were" : "This text was";
   return r.state === "running" ? `${it} being researched already, so no second run was started. Look in Research.`
-    : `${was} just researched, so no second run was started: look in Research, or start it again ${r.again ? `after ${clock(r.again, true)}` : "in 15 minutes"}.`;
+    : `${was} just researched, so no second run was started: look in Research, or start it again ${r.again ? `after ${clock(r.again)}` : "in 15 minutes"}.`;
 };
 const FIRST_SAID = /^Nothing was started\. /; // the server's refusals begin so: true of this try, and not what comes first then
 /** A refusal, in the button's own words; with an earlier start that may be running, that comes first. */

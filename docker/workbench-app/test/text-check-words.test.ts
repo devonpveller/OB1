@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { already, failedCheck, gapLine, heading, KEEPS, maybe, NOTE, notNoted, notSureWho, QUIET, refused, rowText, summary } from "../src/components/textcheck/words";
 import { cutText, draftOf, pieces, sameWords, toggle, typed, type Draft, type Row } from "../src/components/textcheck/edit";
 import { MAX_SHOWN, RESEARCH_CAP } from "../src/components/textcheck/check-data";
-import { isNothing, needsLook, type Nothing, outcomeOf, type Started, type Unknown, outOfDate, type Past, repeatedOf, Starts } from "../src/components/textcheck/known";
+import { isNothing, needsLook, type Nothing, outcomeOf, outOfDate, type Past, repeatedOf, Starts } from "../src/components/textcheck/known";
 import { ApiError } from "../src/lib/api";
 import { NEEDS_LOOK, NOT_REVIEWED, partsOf } from "../e2e/text-check-fake.mjs";
 
@@ -43,37 +43,26 @@ describe("the approved words", () => {
     expect([gapLine(0, 3, 0, 0, false), gapLine(1, 3, 2, 2, false), gapLine(1, 3, 2, 1, false), gapLine(2, 3, 1, 1, false), gapLine(0, 3, 0, 0, true)])
       .toEqual(["Gap 1 of 3: nothing found", "Gap 2 of 3: 2 details taken out", "Gap 2 of 3: 2 details found", "Gap 3 of 3: 1 detail taken out", "Gap 1 of 3"]);
   });
-  it("'not a second time' is said on the server's word alone, and with a time that is over no later than the rule", () => {
-    const u: Unknown = { kind: "unknown", onceForS: 900 }, d: Started = { kind: "started", onceForS: 900 }, at = new Date(2026, 11, 23, 14, 32, 40);
-    expect(maybe(u, at, true)).toBe("No answer came back, so this may have started. Press Start research again before 14:32: if it is running or has finished, it is not started a second time.");
-    expect(maybe(u, at, false)).toContain("Press the button again before 14:32");
-    expect(maybe(u, null, true)).toBe("No answer came back, so this may have started. Look at Research before you start it again.");
-    expect(notNoted(d, at, false)).toBe("The research has started, but the workbench could not note it, so it may be missing from your lists. Press the button again before 14:32 to repair that: it is not started a second time.");
-    expect(notNoted(d, null, false)).toMatch(/^The research has started, .*Do not start it again\.$/);
+  it("after a lost answer nothing is promised about a second press; a time is named only when the server named it", () => {
+    const at = new Date(2026, 11, 23, 14, 32, 40);
+    expect(maybe({ kind: "unknown" })).toBe("No answer came back, so this may have started. Look in Research before you start it again.");
+    const noted = "The research has started, but the workbench could not note it, so it may be missing from your lists. ";
+    expect([notNoted({ kind: "started", again: true }, false), notNoted({ kind: "started", again: true }, true), notNoted({ kind: "started", again: false }, false)])
+      .toEqual([noted + "Press the button again now to repair that.", noted + "Press Start research again now to repair that.", noted + "Do not start it again."]);
     expect(already({ state: "running" }, "text")).toBe("This text is being researched already, so no second run was started. Look in Research.");
     expect(already({ state: "done", again: at }, "gaps")).toBe("These gaps were just researched, so no second run was started: look in Research, or start it again after 14:33.");
     expect(already({ state: "done", again: null }, "text")).toMatch(/or start it again in 15 minutes\.$/);
     expect([repeatedOf({ repeated: "running" }), repeatedOf({ repeated: "done", again_in_s: 60 }, 1000), repeatedOf({ repeated: "done" }), repeatedOf({ repeated: true }), repeatedOf({}), repeatedOf(null)])
       .toEqual([{ state: "running" }, { state: "done", again: new Date(61_000) }, { state: "done", again: null }, undefined, undefined, undefined]);
-  });
-  it("the time counts from the first start of the same words, and is not promised once it is nearly over", () => {
-    const s = new Starts(), T = 1_000_000, u: Unknown = { kind: "unknown", onceForS: 900 };
-    s.begin("a", T)(u);
-    expect(s.until("a", 900, T + 25_000)).toEqual(new Date(T + 900_000)); // the answer was given up 25 s later
-    s.begin("a", T + 600_000)(u);
-    expect(s.until("a", 900, T + 600_000)).toEqual(new Date(T + 900_000)); // pressed again, lost again: still the first one's time
-    expect([s.until("a", 900, T + 841_000), s.until("a", null, T), s.until("b", 900, T)]).toEqual([null, null, null]);
-    s.begin("a", T + 650_000)("runs");
-    s.begin("a", T + 700_000)(u);
-    expect(s.until("a", 900, T + 700_000)).toEqual(new Date(T + 1_600_000)); // answered in between: a new count
+    // no sentence anywhere promises it
+    expect(readFileSync("src/components/textcheck/words.ts", "utf8")).not.toMatch(/not started a second time|again before/);
   });
   it("an answer is a refusal only when the server says no; a bare server error, a proxy's or none at all is not known", () => {
     const e = (status: number, body = {}) => new ApiError(status, body);
     const kind = (x: unknown) => outcomeOf(x).kind;
     for (const x of [new TypeError("Failed to fetch"), new Error("no answer in time"), e(502, { code: "start_unknown" }), e(500), e(502), e(503), e(504), e(408), e(499), e(0)]) expect(kind(x), JSON.stringify(x)).toBe("unknown");
     for (const x of [e(400), e(401), e(404), e(409, { code: "text_needs_look" }), e(503, { code: "not_started" }), e(502, { code: "start_refused" })]) expect(kind(x), JSON.stringify(x)).toBe("refused");
-    expect(outcomeOf(e(502, { code: "start_not_noted", once_for_s: 900 }))).toEqual({ kind: "started", onceForS: 900 });
-    expect([{ code: "start_unknown", once_for_s: 900 }, { code: "start_unknown" }, { once_for_s: "900" }, { once_for_s: 0 }, { once: true }].map((b) => (outcomeOf(e(502, b)) as Unknown).onceForS)).toEqual([900, null, null, null, null]);
+    expect([{ once_for_s: 900 }, {}, { once_for_s: "x" }, { once: true }].map((b) => outcomeOf(e(502, { code: "start_not_noted", ...b })))).toEqual([true, false, false, false].map((again) => ({ kind: "started", again })));
     expect([needsLook(e(409, { code: "text_not_checked" })), needsLook(e(409)), outOfDate(e(409, { code: "text_not_reviewed" }))]).toEqual([true, false, true]);
   });
   it("with an earlier start open, no sentence says that nothing has started", () => {
@@ -88,11 +77,11 @@ describe("the approved words", () => {
     expect(known()).toBe(true);
     const one = s.begin("a"); expect(known()).toBe(false); // on its way
     one({ kind: "refused", error: null }); expect(known()).toBe(true);
-    s.begin("a")({ kind: "unknown", onceForS: 900 }); expect(known()).toBe(false);
+    s.begin("a")({ kind: "unknown" }); expect(known()).toBe(false);
     s.begin("a")({ kind: "refused", error: null }); expect(known()).toBe(false); // a refusal now says nothing of the one before
     s.begin("b")("runs"); expect(known()).toBe(false);                           // nor do other words
     s.begin("a")("runs"); expect(known()).toBe(true);
-    s.begin("a")({ kind: "started", onceForS: 900 }); expect(known()).toBe(false);
+    s.begin("a")({ kind: "started", again: true }); expect(known()).toBe(false);
     const old = s.begin("c"); s.forget(); expect(known()).toBe(true);
     s.begin("c"); old("runs"); expect(known()).toBe(false); // an answer for the person before
   });
@@ -104,7 +93,7 @@ describe("the approved words", () => {
     // @ts-expect-error the sentence asks for what is known
     failedCheck();
     // @ts-expect-error a refusal is no unknown answer
-    expect(() => maybe({ kind: "refused", error: null }, null, true)).not.toThrow();
+    expect(() => maybe({ kind: "refused", error: null })).not.toThrow();
     expect([a, b].length).toBe(2);
   });
   it("at the three buttons and the typed steer, no file says that nothing has started", () => {
