@@ -8,7 +8,8 @@
 //     "Research these" (documents/refinery.ts queueResearch: a job with an inlet_ref and a research_prompts row, no hand-back) has document = null.
 //     A run keeps the path its document had when it started: moving the document rewrites neither the hand-back nor the inlet_ref.
 //   - GET contract/documents/coverage?path= (contracts/repo/trust.ts documentCoverage): `sessions` = the person's jobs whose inlet_ref is
-//     {kind: document, id: <this path>} OR whose refinery is this document's refinery, newest first, LIMIT 50; branches are jobs too; a row has
+//     {kind: document, id: <this path>} OR whose refinery is this document's refinery, newest first, LIMIT 50. BRANCHES NEVER REACH IT: the research
+//     service writes a branch (tree.ts insertBranch) without the document and without the idea (attempt-2 tester, real rows); a row has
 //     id, status, created_at, by_status, credibility and NO question.
 //   - GET documents/references?path= (routes/documents.ts REFERENCE_ROWS_SQL): ONE ROW PER REFERENCE RECORD (origin, seq, reference_id, source_id,
 //     pinned_revision, scope, title); `listed` has one entry per source.
@@ -16,7 +17,8 @@
 //   - GET documents/snapshots?path= : { path, total, snapshots }.
 const iso = (ms) => new Date(ms).toISOString();
 
-export const GROUP_OF = { queued: "queued", running: "running", done: "done", error: "stopped", cancelled: "stopped" };
+// contracts/repo/research_runs.ts groupOf(): a queued root with open branches is "running"; any open branch makes a finished root "running"
+export const groupOf = (status, openBranches) => (status === "queued" ? (openBranches > 0 ? "running" : "queued") : status === "running" || openBranches > 0 ? "running" : status === "done" ? "done" : "stopped");
 
 export function createServerModel({ now = () => Date.now() } = {}) {
   let seq = 0;
@@ -26,7 +28,7 @@ export function createServerModel({ now = () => Date.now() } = {}) {
   function addJob(o) {
     const j = {
       id: o.id ?? uid("a"), owner: o.owner ?? "u-alice", status: o.status ?? "running", question: o.question ?? "A question?", from: o.from ?? "this",
-      startedAt: o.startedAt ?? "the document's path when it started", path: o.path, branches: o.branches ?? 0, parent: o.parent ?? null, refinery: o.refinery ?? null,
+      startedAt: o.startedAt ?? "the document's path when it started", path: o.path, branches: o.branches ?? 0, openBranches: o.openBranches ?? 0, parent: o.parent ?? null, refinery: o.refinery ?? null,
       created: o.created ?? now() - (++seq) * 1000, archived: !!o.archived,
     };
     m.jobs.push(j);
@@ -36,7 +38,7 @@ export function createServerModel({ now = () => Date.now() } = {}) {
   function runsList(owner, limit = 1000) {
     const roots = m.jobs.filter((j) => j.owner === owner && !j.parent).sort((a, b) => b.created - a.created).slice(0, limit);
     const runs = roots.map((j) => ({
-      id: j.id, question: j.question, topic: null, document: j.from === "dialog" ? j.path : null, status: j.status, group: GROUP_OF[j.status] ?? "stopped",
+      id: j.id, question: j.question, topic: null, document: j.from === "dialog" ? j.path : null, status: j.status, group: groupOf(j.status, j.openBranches),
       branches: j.branches, created_at: iso(j.created), finished_at: j.status === "running" || j.status === "queued" ? null : iso(j.created + 60_000), archived: j.archived, archived_at: j.archived ? iso(j.created) : null,
     }));
     const c = (g) => runs.filter((r) => !r.archived && r.group === g).length;
@@ -45,7 +47,7 @@ export function createServerModel({ now = () => Date.now() } = {}) {
   /** the `sessions` of GET contract/documents/coverage?path= (current path of the document; `refinery` = this document's refinery id, if any) */
   function coverageSessions(owner, path, refinery = null) {
     return m.jobs
-      .filter((j) => j.owner === owner && ((j.from !== "dialog" && j.from !== "elsewhere" && j.path === path) || (refinery && j.refinery === refinery)))
+      .filter((j) => j.owner === owner && (!j.parent && (j.from !== "dialog" && j.from !== "elsewhere" && j.path === path) || (refinery && j.refinery === refinery)) && !j.parent)
       .sort((a, b) => b.created - a.created).slice(0, 50)
       .map((j) => ({ id: j.id, status: j.status, created_at: iso(j.created), by_status: {}, credibility: "" }));
   }

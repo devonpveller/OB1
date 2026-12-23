@@ -43,6 +43,19 @@ describe.skipIf(!have)("what the model relies on is still what the server says",
     expect(sql).toContain("(SELECT hb.document FROM public.run_handbacks_of($1) hb WHERE hb.job_id = j.id LIMIT 1) AS document");
     expect(sql.slice(sql.indexOf("OWN_RUNS_SQL"), sql.indexOf("OWN_RUNS_SQL") + 6000)).not.toMatch(/AS document[\s\S]{0,40}inlet_ref/);
   });
+  it("a queued root with open branches is 'running' on the server (groupOf), and the model says the same", () => {
+    expect(read("contracts/repo/research_runs.ts")).toContain('if (status === "queued") return openBranches > 0 ? "running" : "queued";');
+    const m = createServerModel();
+    m.addJob({ from: "dialog", path: "p", status: "queued", openBranches: 2 });
+    m.addJob({ from: "dialog", path: "p", status: "queued" });
+    expect(m.runsList("u-alice").runs.map((r: any) => r.group).sort()).toEqual(["queued", "running"]);
+  });
+  it("branches never reach the sessions: the model has none, and the server's query reads inlet_ref and refinery only", () => {
+    const m = createServerModel();
+    m.addJob({ from: "this", path: "p" });
+    m.addJob({ from: "this", path: "p", parent: "root" });
+    expect(m.coverageSessions("u-alice", "p")).toHaveLength(1);
+  });
   it("the coverage sessions: the document's inlet_ref or its refinery, newest first, the newest 50, no question", () => {
     const src = read("contracts/repo/trust.ts");
     const f = src.slice(src.indexOf("export async function documentCoverage"));

@@ -25,6 +25,7 @@ export function makeWorld() {
     calls: Object.fromEntries(NAMES.map((n) => [n, 0])) as Record<Name, number>,
     aborted: Object.fromEntries(NAMES.map((n) => [n, 0])) as Record<Name, number>,
     open: 0,
+    maxOpen: 0, // the most requests of the panel out at once (the gate keeps it at 3)
     seen: [] as string[],
     slowMs: 0,
     records: [{ source: "s1" }, { source: "s2" }, { source: "s3", origin: "added" }] as { source: string; origin?: string }[],
@@ -50,7 +51,7 @@ export function install(w: World) {
     const signal = init?.signal as AbortSignal | undefined;
     if (m === "drop") return Promise.reject(new TypeError("network down"));
     const abortable = (inner: () => Promise<Response>): Promise<Response> => w.ignoreAbort ? inner() : new Promise((res, rej) => {
-      w.open++;
+      w.open++; w.maxOpen = Math.max(w.maxOpen, w.open);
       const done = () => { w.open--; };
       if (signal?.aborted) { done(); w.aborted[n]++; return rej(new DOMException("aborted", "AbortError")); }
       signal?.addEventListener("abort", () => { done(); w.aborted[n]++; rej(new DOMException("aborted", "AbortError")); }, { once: true });
