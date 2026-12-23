@@ -19,6 +19,10 @@ ENV PICKER_HARNESS=$PICKER_HARNESS
 # rwr-flag-buttons: FLAG_HARNESS=1 also builds /flag-harness.html (dev-only: the flags list with its link-back builder); the default image has none.
 ARG FLAG_HARNESS=
 ENV FLAG_HARNESS=$FLAG_HARNESS
+# rw-app-gate-under-load: the most test files the gate runs at once (an upper limit; change it per host with
+# --build-arg TEST_MAX_WORKERS=<n>). 6 suits 14 processors shared with other work; 0 or empty = vitest's own default (every processor but one).
+ARG TEST_MAX_WORKERS=6
+ENV TEST_MAX_WORKERS=$TEST_MAX_WORKERS
 COPY --from=viewerlib workbench-proxy.mjs security-headers.mjs workbench-proxy.test.mjs security-headers.test.mjs /app/lib/shared/
 RUN set -e; \
   npx tsc --noEmit; \

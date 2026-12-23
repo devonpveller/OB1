@@ -143,6 +143,7 @@ describe("Pin on the mini player", () => {
     tick(11);
     const toast = vi.fn();
     await act(async () => { void pinThisMoment("u-alice", toast); void pinThisMoment("u-alice", toast); void pinThisMoment("u-alice", toast); await new Promise((r) => setTimeout(r, 50)); });
+    await waitFor(() => expect(posts().length).toBeGreaterThan(0)); // rw-app-gate-under-load: wait for the event itself
     expect(posts()).toHaveLength(1);
     expect(toast).toHaveBeenCalledTimes(1);
   });

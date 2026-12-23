@@ -15,6 +15,12 @@ const entries: Record<string, string> = {
   ...(flagHarness ? { "flag-harness": resolve(__dirname, "flag-harness.html") } : {}),
 };
 
+// rw-app-gate-under-load: an UPPER LIMIT for the test workers, set per host (the image build passes --build-arg TEST_MAX_WORKERS=<n>; the Dockerfile's default
+// is 6, for a 14-processor host that other work shares). Unset or not a whole number of 1 or more: vitest's own default (every processor but one).
+// The limit changes how many files run side by side, never what a test waits for.
+const limit = Number(process.env.TEST_MAX_WORKERS);
+const maxWorkers = Number.isInteger(limit) && limit >= 1 ? limit : undefined;
+
 export default defineConfig({
   base: "/",
   plugins: [react()],
@@ -35,5 +41,6 @@ export default defineConfig({
     teardownTimeout: 600000,
     // awaited conditions (waitFor/findBy*) get a generous bound instead of Testing Library's 1 s; see the file
     setupFiles: ["test/setup-load-tolerance.ts"],
+    ...(maxWorkers ? { maxWorkers } : {}),
   },
 });

@@ -233,6 +233,7 @@ describe("guards (adopted from tester attempt 1): Retry bursts and raw error tex
     const a = within(card).getByRole("button", { name: "Retry" });
     const b = within(screen.getByTestId("toast")).getByRole("button", { name: "Retry" });
     act(() => { fireEvent.click(a); fireEvent.click(b); });
+    await waitFor(() => expect(myPins().length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(myPins()).toHaveLength(1);
     expect(posts()).toHaveLength(2);

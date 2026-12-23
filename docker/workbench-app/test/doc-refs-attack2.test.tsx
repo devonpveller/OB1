@@ -176,6 +176,7 @@ describe("ATTEMPT2 ATTACKS", () => {
     cursorAfter("The board fits it.");
     breakSave();
     fireEvent.click(screen.getByTestId(`place-${row.id}`));
+    await waitFor(() => expect(sent(/pending-refs$/).filter((b) => b.body?.added_from === "requeue").length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await wait(900);
     const rq = sent(/pending-refs$/).filter((b) => b.body?.added_from === "requeue");
     expect(rq.length).toBe(1);

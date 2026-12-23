@@ -426,6 +426,7 @@ describe("the guards the tester pinned (fix round 1: MT1 and MT2)", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
     expect(document.body.innerHTML).not.toContain("ALICE-RESULT");
     await act(async () => { resolveBob(["BOB-RESULT"]); await new Promise((r) => setTimeout(r, 5)); });
+    await waitFor(() => expect(document.body.innerHTML).toContain("BOB-RESULT")); // rw-app-gate-under-load: wait for the event itself
     expect(document.body.innerHTML).toContain("BOB-RESULT");
   });
 });

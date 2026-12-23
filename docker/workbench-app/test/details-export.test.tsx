@@ -298,6 +298,7 @@ describe("the door", () => {
   it("every request of both tabs is a same-origin /workbench path through lib/api", async () => {
     runsFor.alice = [run("22222222-2222-4222-8222-222222222222")];
     render(<><DetailsTab path={PATH} subject="alice" getBody={() => TEXT} cov={cov()} go={() => {}} /><ExportTab path={PATH} subject="alice" settle={async () => true} ifSamePerson={same} /></>);
+    await waitFor(() => expect(requestLog().length).toBeGreaterThan(3)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(10);
     expect(requestLog().length).toBeGreaterThan(3);
     expect(requestLog().every((r) => r.url.startsWith("/workbench/"))).toBe(true);

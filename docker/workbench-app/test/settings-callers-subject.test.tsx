@@ -207,6 +207,7 @@ describe("timeline span: a write never goes out for a person other than the one 
     reqs = []; conflicts = 1;
     afterSettingsGet = () => { who = "bob"; setPageSubject(SUBS.bob); };
     choose(h);
+    await waitFor(() => expect(putsNow().length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(400);
     expect(putsNow().map((r) => r.status)).toEqual([409]); // the first write only: the retry was not sent
     expect(bobsRows().some((k) => k.endsWith("library.timeline_span"))).toBe(false);
@@ -218,6 +219,7 @@ describe("timeline span: a write never goes out for a person other than the one 
     reqs = []; conflicts = 1;
     afterSettingsGet = () => { resetState(); };
     choose(h);
+    await waitFor(() => expect(putsNow().length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(400);
     expect(putsNow().map((r) => r.status)).toEqual([409]);
     expect(store.has("u-alice|library.timeline_span")).toBe(false);
@@ -229,6 +231,7 @@ describe("timeline span: a write never goes out for a person other than the one 
     // the session changes (not the page's subject yet): the retry would go out under bob's session, and must say it is for alice
     afterSettingsGet = () => { who = "bob"; };
     choose(h);
+    await waitFor(() => expect(putsNow().length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(400);
     const ps = putsNow();
     for (const p of ps) expect(p.headers[EXPECT_SUBJECT_HEADER]).toBe(A);
@@ -551,12 +554,14 @@ describe("the shell (App.tsx) hands the page's subject to the callers", () => {
     window.history.pushState({}, "", "/what-moved-where");
     const load = async () => ({ loaded: true, who: { subject: SUBS.alice, name: "Alice" }, whoDone: true, defaultSubject: false });
     render(<App load={load as any} />);
+    await waitFor(() => expect(gets().length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(500);
     expect(gets().length).toBe(1);
     expect(gets()[0].headers[EXPECT_SUBJECT_HEADER]).toBe(A);
     // a screen opened AFTER the person is known: its own mount effect (which runs before the shell's effects) already sends the subject
     reqs = [];
     act(() => { window.history.pushState({}, "", "/documents"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    await waitFor(() => expect(gets().length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(500);
     expect(gets().length).toBeGreaterThanOrEqual(1);
     for (const g of gets()) expect(g.headers[EXPECT_SUBJECT_HEADER]).toBe(A);

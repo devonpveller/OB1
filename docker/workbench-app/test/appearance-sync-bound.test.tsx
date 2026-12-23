@@ -34,6 +34,7 @@ let whoamiOut = false; // whoami answers 401 while true
 let whoamiOutCalls = 0; // the first N whoami calls answer 401, then the person is readable again
 let onRead: (() => void) | null = null;
 let readDelay = 0; // the settings read answers this many ms late
+let whoamiDelay = 0; // whoami answers this many ms late (a starved host: the step a fixed wait did not wait for)
 const plant = (p: Person, key: string, value: unknown) => { store.set(p + "|" + key, { value, version: 1 }); };
 const outRow = (k: Row, p: Person): Row => { const s = store.get(p + "|" + k.key); return { ...k, value: s ? s.value : null, is_default: !s, version: s?.version ?? 0, updated_at: null }; };
 
@@ -43,6 +44,7 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
   const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status });
   if (path === "/workbench/workspace/whoami") {
     whoamiCalls++;
+    if (whoamiDelay) await new Promise((r) => setTimeout(r, whoamiDelay));
     if (whoamiOut || whoamiCalls <= whoamiOutCalls) return j(401, { error: "database says: relation user_settings does not exist" });
     return j(200, { subject_sub: SUBS[who], actor_sub: SUBS[who], name: who });
   }
@@ -54,12 +56,11 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
   store.delete(who + "|" + key);
   return j(200, outRow(REGISTRY.find((r) => r.key === key)!, who));
 }
-const settle = (ms = 300) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const writes = () => sent.filter((s) => s.method !== "GET");
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); resetAppearance();
-  store.clear(); sent = []; settingsReads = 0; whoamiCalls = 0; whoamiOut = false; whoamiOutCalls = 0; onRead = null; readDelay = 0;
+  store.clear(); sent = []; settingsReads = 0; whoamiCalls = 0; whoamiOut = false; whoamiOutCalls = 0; onRead = null; readDelay = 0; whoamiDelay = 0;
   window.localStorage.clear(); window.sessionStorage.clear();
   setFetcher(fetchFake);
 });
@@ -69,9 +70,9 @@ describe("Y1: the shell hears one person, the server answers as another", () => 
   it("the server is alice when the shell hears bob: none of alice's saved names or look reach the store or the page", async () => {
     plant("alice", "ui.saved_themes", [themeRow("Alice night")]);
     plant("alice", "ui.theme", "dark");
-    who = "alice";
+    who = "alice"; whoamiDelay = 400; // rw-app-gate-under-load: a slow whoami; the test waits for the load to END, not for a time
     syncAppearanceSubject(SUBS.bob);
-    await settle(300);
+    await waitFor(() => expect(getAppearance().status).toBe("failed"));
     const s = getAppearance();
     expect(s.saved).toEqual([]);
     expect(s.look.theme).toBe("system");
@@ -81,10 +82,11 @@ describe("Y1: the shell hears one person, the server answers as another", () => 
   });
   it("the person flips while the read is out (bob at the first whoami, alice when the read is served): the read is dropped, nothing merged", async () => {
     plant("alice", "ui.saved_themes", [themeRow("Alice night")]);
-    who = "bob";
+    who = "bob"; whoamiDelay = 400; // rw-app-gate-under-load: a slow whoami; the test waits for the read and for the load to END, not for a time
     onRead = () => { who = "alice"; };
     syncAppearanceSubject(SUBS.bob);
-    await settle(300);
+    await waitFor(() => expect(settingsReads).toBe(1));
+    await waitFor(() => expect(getAppearance().status).toBe("failed"));
     expect(settingsReads).toBe(1);
     expect(getAppearance().saved).toEqual([]);
     expect(getAppearance().status).not.toBe("ready");
@@ -251,14 +253,22 @@ describe("Workbench default in a store that never loaded", () => {
     await screen.findByTestId("appearance");
   };
   it("sends nothing, shows the sentence once and does not reset the start screen", async () => {
+    // rw-app-gate-under-load: the sync's retry is a real 2 s timer; the test used to wait a real 400 ms beside it, and on a starved host the retry came first
+    // (whoami readable on the second call: the store loaded and the sentence was gone). The two timers are now the test's: the page's retry cannot fire
+    // until the test moves the clock, and the click's own answer is awaited through the same clock, so no host load changes the order.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     plant("alice", "ui.theme", "dark"); plant("alice", "ui.start_screen", "documents");
     who = "alice"; whoamiOutCalls = 1; // the sync's whoami fails (failed state, its retry is seconds away); the click's own check is readable
     syncAppearanceSubject(SUBS.alice);
-    await waitFor(() => expect(getAppearance().status).toBe("failed"));
-    await mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(getAppearance().status).toBe("failed");
+    const rows = REGISTRY.map((k) => outRow(k, "alice")) as unknown as Setting[];
+    render(<Appearance rows={rows} onRow={() => {}} who={() => ({ turn: 0, epoch: stateEpoch(), subject: SUBS.alice as string | null })} onStale={() => {}} />);
+    expect(screen.getByTestId("appearance")).toBeTruthy();
     sent = [];
     fireEvent.click(screen.getByRole("button", { name: "Workbench default" }));
-    await settle(400);
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); }); // 400 ms of the test's clock: the retry is due at 2000
+    expect(getAppearance().status).toBe("failed"); // the retry has not run: this is the state the sentence is about
     expect(writes()).toEqual([]);
     expect((document.body.textContent ?? "").split(APPEARANCE_NOT_LOADED).length - 1).toBe(1);
     expect(store.get("alice|ui.start_screen")).toBeDefined();

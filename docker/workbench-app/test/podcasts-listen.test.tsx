@@ -226,6 +226,7 @@ describe("the chosen tab is kept on the server, per person, and nowhere in the b
     force412 = true;
     const readsBefore = requestLog().filter((r) => r.method === "GET" && r.url === "/workbench/settings").length;
     await clickTab("failed");
+    await waitFor(() => expect(puts().length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(puts()).toEqual([`/workbench/settings/${TAB_KEY}`]); // one PUT: a 412 is not the version conflict, so no re-read and no second write
     expect(requestLog().filter((r) => r.method === "GET" && r.url === "/workbench/settings").length).toBe(readsBefore); // no re-read

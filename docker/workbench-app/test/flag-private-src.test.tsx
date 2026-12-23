@@ -27,9 +27,17 @@ let readerOverride: ((id: string) => Response | Promise<Response>) | null = null
 let refOverride: ((id: string) => Record<string, unknown> | null) | null = null;
 
 const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
-function stub() {
+// rw-app-gate-under-load: how many fake answers are still owed, and how late the reader answers (0 = at once). A check that something is NOT
+// shown waits for `landed()` (every request answered, the reads the drawer makes after an answer sent and answered too), never for a fixed time.
+let inflight = 0;
+let readerDelay = 0;
+let lateMs = 0; // every answer but whoami comes this late (the drawer's own reads and the save buttons' reads draw after the body)
+const stub = () => {
   sent = [];
-  setFetcher(async (u, init) => {
+  setFetcher(async (u, init) => { inflight++; try { return await answer(u, init); } finally { inflight--; } });
+};
+async function answer(u: string, init?: any): Promise<Response> {
+  {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     sent.push({ method, url: u, body, who });
@@ -38,6 +46,7 @@ function stub() {
     let m = /^\/workbench\/contract\/references\/([^/]+)$/.exec(path);
     if (m && refOverride) { const o = refOverride(m[1]); if (o) return j(o); }
     m = /^\/workbench\/contract\/sources\/([^/]+)\/reader$/.exec(path);
+    if (m && readerDelay) await new Promise((r) => setTimeout(r, readerDelay));
     if (m && readerOverride) return readerOverride(m[1]);
     if (m === null && /^\/workbench\/contract\/references\/[^/]+$/.test(path)) {
       // a plain source id answers with the source only (no record), as for a [[source:...]] link
@@ -47,16 +56,17 @@ function stub() {
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
     if (path === "/workbench/settings") return j({ settings: [] });
+    if (lateMs && path !== "/workbench/workspace/whoami") await new Promise((r) => setTimeout(r, lateMs));
     const f = flags.handle(me, method, u, body ?? {});
     if (f) return j(f.body, f.status);
     const r = docs.handle(who, method, u, body ?? {});
     if (r) return j(r.body, r.status);
     return j({ error: "not found" }, 404);
-  });
+  }
 }
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); docs.reset(); flags.reset(); flags.setAdmins([]);
-  who = "alice"; readerOverride = null; refOverride = null;
+  who = "alice"; readerOverride = null; refOverride = null; inflight = 0; readerDelay = 0; lateMs = 0;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -70,6 +80,11 @@ const asShared = (id: string, title = "SRC-ALPHA Socket guide") => (rid: string)
 const mount = (id: string, subject = "u-alice") => render(
   <ToastProvider><SourceDrawer target={{ kind: "source", id, n: 0 }} docPath={CPU} subject={subject} onClose={() => {}} /></ToastProvider>);
 const settle = async () => { await waitFor(() => expect(screen.getByTestId("drawer-body")).toBeTruthy()); };
+// the drawer has asked for the privacy of the source (the reader read was sent, unless the reference read already answered it) and every answer has come back and been drawn
+const landed = async (readerAsked = true) => {
+  await waitFor(() => { if (readerAsked) expect(sent.some((x) => /\/reader/.test(x.url))).toBe(true); expect(inflight).toBe(0); });
+  for (let i = 0, seen = -1; i < 20 && seen !== sent.length; i++) { seen = sent.length; await act(async () => {}); await waitFor(() => expect(inflight).toBe(0)); }
+};
 const flagButtons = () => screen.queryAllByRole("button").filter((b) => /flag/i.test(b.textContent ?? "") || /flag/i.test(b.getAttribute("aria-label") ?? ""));
 const buttonNames = () => within(screen.getByTestId("source-drawer")).getAllByRole("button").map((b) => b.textContent);
 const noFlagOfferedFor = (name: RegExp) => {
@@ -83,7 +98,7 @@ describe("acceptance 1+2: a private source gets no Flag this source; a shared so
     refOverride = asShared(PRIV_SRC, "a private title");
     mount(PRIV_SRC); await settle();
     // give any late read time to land: the drawer body stays without a flag
-    await new Promise((r) => setTimeout(r, 50));
+    await landed();
     noFlagOfferedFor(/flag this source/i);
     expect(screen.queryByTestId("drawer-flags")).toBeNull();
     expect(flagButtons()).toHaveLength(0);
@@ -106,16 +121,39 @@ describe("acceptance 1+2: a private source gets no Flag this source; a shared so
     cleanup();
     refOverride = asShared(PRIV_SRC);
     mount(PRIV_SRC); await settle();
-    await new Promise((r) => setTimeout(r, 50));
+    await landed();
     // rw-flags-tests-r2: the private drawer also has no source save (this fake's saved read fails, so that control shows as "Try again")
     expect(buttonNames()).toEqual(shared.filter((n) => n !== "Flag this source" && n !== "Try again"));
+  });
+});
+
+describe("rw-app-gate-under-load: the same checks when every answer but whoami is slow", () => {
+  // These two failed on the base when the drawer's other reads were 300 ms late: the checks waited a fixed 50 ms for them.
+  it("no other drawer control changes, with the saves and the flags read late", async () => {
+    lateMs = 300;
+    mount(SRC_A); await settle();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Flag this source" })).toHaveLength(1));
+    await landed();
+    const shared = buttonNames();
+    cleanup();
+    refOverride = asShared(PRIV_SRC);
+    mount(PRIV_SRC); await settle(); await landed();
+    expect(buttonNames()).toEqual(shared.filter((n) => n !== "Flag this source" && n !== "Try again"));
+  });
+  it("bob (the reader answers 404 for him) gets no source save and no source flag, with every answer late", async () => {
+    lateMs = 300; who = "bob";
+    render(<ToastProvider><SourceDrawer target={{ kind: "reference", id: REF_P, n: 1 }} docPath="documents/k-b/bravo.md" subject="u-bob" onClose={() => {}} /></ToastProvider>);
+    await settle(); await landed();
+    expect(screen.queryByRole("button", { name: /flag this source/i })).toBeNull();
+    expect(document.querySelector("[data-item-kind=source]")).toBeNull();
+    expect(document.body.textContent).not.toContain(PRIV_TITLE);
   });
 });
 
 describe("acceptance 2 (record form): a reference record into alice's private source", () => {
   it("the owner sees the reference flag only: no source flag, and the private title is nowhere", async () => {
     render(<ToastProvider><SourceDrawer target={{ kind: "reference", id: REF_P, n: 1 }} docPath={CPU} subject="u-alice" onClose={() => {}} /></ToastProvider>);
-    await settle(); await new Promise((r) => setTimeout(r, 50));
+    await settle(); await landed();
     expect(within(screen.getByTestId("drawer-flags")).getAllByTestId("flag-open").map((b) => b.textContent)).toEqual(["Flag this reference"]);
     expect(screen.queryByRole("button", { name: /flag this source/i })).toBeNull();
     expect(document.querySelector("[data-item-kind=source]")).toBeNull();
@@ -124,7 +162,7 @@ describe("acceptance 2 (record form): a reference record into alice's private so
   it("bob (the reader answers 404 for him) gets no source flag either", async () => {
     who = "bob";
     render(<ToastProvider><SourceDrawer target={{ kind: "reference", id: REF_P, n: 1 }} docPath="documents/k-b/bravo.md" subject="u-bob" onClose={() => {}} /></ToastProvider>);
-    await settle(); await new Promise((r) => setTimeout(r, 50));
+    await settle(); await landed();
     expect(screen.queryByRole("button", { name: /flag this source/i })).toBeNull();
     expect(document.querySelector("[data-item-kind=source]")).toBeNull();
     expect(document.body.textContent).not.toContain(PRIV_TITLE);
@@ -134,7 +172,7 @@ describe("acceptance 2 (record form): a reference record into alice's private so
 describe("acceptance 3: two identities, and a person change without a reload", () => {
   it("alice opens her own private source: no flag; bob opens a shared source of his document: the flag is offered", async () => {
     refOverride = asShared(PRIV_SRC);
-    mount(PRIV_SRC); await settle(); await new Promise((r) => setTimeout(r, 50));
+    mount(PRIV_SRC); await settle(); await landed();
     noFlagOfferedFor(/flag this source/i);
     cleanup(); refOverride = null; who = "bob";
     mount(SRC_A, "u-bob"); await settle();
@@ -158,7 +196,7 @@ describe("acceptance 3: two identities, and a person change without a reload", (
     await waitFor(() => expect(sent.filter((s) => s.url.includes("/reader")).length).toBeGreaterThanOrEqual(2)); // re-read for bob
     await settle();
     release();
-    await new Promise((x) => setTimeout(x, 50));
+    await landed();
     noFlagOfferedFor(/flag this source/i); // bob's answer said private; alice's late "shared" changed nothing
   });
   it("the subject changes WITHOUT a state reset: the earlier person's answer is dropped and the drawer re-reads for the new one", async () => {
@@ -178,7 +216,7 @@ describe("acceptance 3: two identities, and a person change without a reload", (
     await waitFor(() => expect(sent.filter((s) => s.url.includes("/reader")).length).toBe(2));
     await settle();
     release();
-    await new Promise((x) => setTimeout(x, 50));
+    await landed();
     noFlagOfferedFor(/flag this source/i);
   });
 });
@@ -188,27 +226,27 @@ describe("acceptance 4: when the privacy is not known the button is not offered"
   it("the reader answer has no private field", async () => {
     refOverride = asShared(SRC_A);
     readerOverride = (id) => { const b = JSON.parse(JSON.stringify({ source_id: id, state: "active", chunks: [], sections: [], unplaced_claims: [] })); return j(b); };
-    mount(SRC_A); await settle(); await new Promise((r) => setTimeout(r, 50));
+    mount(SRC_A); await settle(); await landed();
     noFlagOfferedFor(/flag this source/i);
   });
   it("the private field is not a boolean (a string 'false')", async () => {
     refOverride = asShared(SRC_A); readerOverride = body({ private: "false" });
-    mount(SRC_A); await settle(); await new Promise((r) => setTimeout(r, 50));
+    mount(SRC_A); await settle(); await landed();
     noFlagOfferedFor(/flag this source/i);
   });
   it("the reader fails (500) or says 404", async () => {
     refOverride = asShared(SRC_A);
     readerOverride = () => j({ error: "database says: relation does not exist" }, 500);
-    mount(SRC_A); await settle(); await new Promise((r) => setTimeout(r, 50));
+    mount(SRC_A); await settle(); await landed();
     noFlagOfferedFor(/flag this source/i);
     cleanup();
     readerOverride = () => j({ error: "no source with this id" }, 404);
-    mount(SRC_A); await settle(); await new Promise((r) => setTimeout(r, 50));
+    mount(SRC_A); await settle(); await landed();
     noFlagOfferedFor(/flag this source/i);
   });
   it("the reference read itself says private: no button even when the reader says shared", async () => {
     refOverride = (id) => ({ id, kind: "source", state: "active", version: 1, record: null, held: null, source: { title: "t", url: null, excerpt: "e", private: true } });
-    mount(SRC_A); await settle(); await new Promise((r) => setTimeout(r, 50));
+    mount(SRC_A); await settle(); await landed(false); // the reference read already says private: the reader is never asked
     noFlagOfferedFor(/flag this source/i);
   });
 });
@@ -225,7 +263,7 @@ describe("hostile: a forged or direct private source id is neither flaggable nor
   it("bob's drawer for the id when a (wrong) reference answer serves a title: the reader's 404 still keeps the flag off", async () => {
     who = "bob";
     refOverride = asShared(PRIV_SRC, "served title");
-    mount(PRIV_SRC, "u-bob"); await settle(); await new Promise((r) => setTimeout(r, 50));
+    mount(PRIV_SRC, "u-bob"); await settle(); await landed();
     noFlagOfferedFor(/flag this source/i);
     expect(sent.filter((s) => s.method !== "GET")).toHaveLength(0);
   });
@@ -253,7 +291,7 @@ describe("rw-flags-tests-r2: a private source's drawer shows a label, not its ti
   const hasSourceSave = () => screen.queryByText("This source") !== null;
   it("private (reader: private true): the heading is the label, the hostile title is nowhere in the DOM text, no 'This source' save", async () => {
     refOverride = asShared(PRIV_SRC, HOSTILE);
-    mount(PRIV_SRC); await settle(); await new Promise((r) => setTimeout(r, 50));
+    mount(PRIV_SRC); await settle(); await landed();
     expect(screen.getByTestId("drawer-title").textContent).toBe("Private source");
     expect(document.body.textContent).not.toContain(HOSTILE);
     expect(hasSourceSave()).toBe(false);
@@ -274,7 +312,7 @@ describe("rw-flags-tests-r2: a private source's drawer shows a label, not its ti
   it("privacy not known (reader fails): the title is not claimed private and no flag is offered (unchanged)", async () => {
     refOverride = asShared(SRC_A, HOSTILE);
     readerOverride = () => j({ error: "x" }, 500);
-    mount(SRC_A); await settle(); await new Promise((r) => setTimeout(r, 50));
+    mount(SRC_A); await settle(); await landed();
     noFlagOfferedFor(/flag this source/i);
   });
 });

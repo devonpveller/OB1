@@ -167,6 +167,7 @@ describe("the look (lib/appearance.ts): a read or a write answered subject_chang
   it("the same person, no switch: a pick saves once under alice, carrying only her subject id", async () => {
     await mountAppearance();
     fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(writes().length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(300);
     expect(writes().map((w) => [w.method, w.status])).toEqual([["PUT", 200]]);
     expect(FAKE.store.get("u-alice|ui.theme")?.value).toBe("dark");
@@ -178,6 +179,7 @@ describe("the header carries the opaque subject id only, and only the settings c
   it("every settings request of the look carries exactly encodeURIComponent(subject); no other header is added; the URL and body never carry it", async () => {
     await mountAppearance();
     fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(settingsReqs().some((r) => r.method !== "GET")).toBe(true)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(300);
     for (const r of settingsReqs()) {
       expect(r.headers[EXPECT_SUBJECT_HEADER]).toBe("u-alice");
@@ -263,6 +265,7 @@ describe("the Settings screen (settings-data.ts): load, save and reset carry the
   it("F2: the same person saves as before, with her subject on the PUT", async () => {
     await openRefinery();
     fireEvent.click(within(field()).getByTestId("control"));
+    await waitFor(() => expect(writes().length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(300);
     expect(writes().map((w) => [w.method, w.status, w.headers[EXPECT_SUBJECT_HEADER]])).toEqual([["PUT", 200, "u-alice"]]);
     expect(FAKE.store.get("u-alice|refinery.brainstorm")?.value).toBe(false);
@@ -285,6 +288,7 @@ describe("the guard and the screens that sit on it (rwr-settings-subject fix rou
     render(<Notifications rows={[NOTIFY_ROW]} onRow={() => {}} onStale={() => { stale++; }} who={page} />);
     who = "bob"; whoamiSeq = ["alice"];
     fireEvent.click(screen.getByTestId("control"));
+    await waitFor(() => expect(reqs.some((r) => r.method === "PUT")).toBe(true)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(400);
     expect(reqs.filter((r) => r.method === "PUT").map((r) => r.status)).toEqual([412]);
     expect(document.body.textContent).not.toMatch(/Not saved/);

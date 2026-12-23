@@ -10,6 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { Settings } from "../src/screens/settings/Settings";
+import { resetAppearance } from "../src/lib/appearance";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState, stateEpoch } from "../src/lib/state";
 import { numberProblem, limitsText, valueWords, type Setting } from "../src/screens/settings/settings-data";
@@ -113,7 +114,8 @@ const radios = (key: string) => within(rowOf(key)).getAllByRole("radio") as HTML
 const words = (key: string) => radios(key).map((r) => r.closest("label")!.textContent);
 const checked = (key: string) => radios(key).filter((r) => r.checked).map((r) => r.closest("label")!.textContent);
 
-beforeEach(() => { cleanup(); clearRequestLog(); resetState(); });
+// rw-app-gate-under-load: the look store is module-wide: its pending retry timer and state from an earlier test must not run inside this one
+beforeEach(() => { cleanup(); clearRequestLog(); resetState(); resetAppearance(); });
 afterEach(() => { cleanup(); });
 
 describe("every enum row says its words, every number its unit (E-settings-6, E-settings-7)", () => {
