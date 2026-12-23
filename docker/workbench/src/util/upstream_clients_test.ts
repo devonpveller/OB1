@@ -24,6 +24,7 @@ import { nav } from "../routes/nav.ts";
 import { sources } from "../routes/sources.ts";
 import { steerFailure } from "../contracts/routes/sessions.ts";
 import { researchIntakeFetch } from "../intake/research_fetch.ts";
+import { startsOnce, unknownStart } from "../textcheck/start.ts";
 
 const MARK = "MARKER-5xx-detail /var/lib/service/x.sql password=hunter2";
 const HIDDEN = ["MARKER-5xx", "/var/lib/service", "hunter2"];
@@ -74,6 +75,13 @@ export const CLIENTS: Record<string, { sites: number; drive: { name: string; run
     ],
   },
   "documents/clients.ts": { sites: 1, drive: [{ name: "research enqueue", run: () => researchClient(RS)!({ query: "q" }) }] },
+  // rw-research-text-check: does the research service keep a start's reference? (its /health; a yes or a no, never its words)
+  "textcheck/start.ts": {
+    sites: 1, drive: [
+      { name: "research service: starts once?", run: () => startsOnce("http://r.stub") },
+      { name: "a start without a clear answer", run: async () => { throw await unknownStart("http://r.stub"); } },
+    ],
+  },
   // rw-p5a-intake: a user add's one fetch - the research service's proxy-bound /intake/fetch
   "intake/research_fetch.ts": { sites: 1, drive: [{ name: "research intake fetch", run: () => researchIntakeFetch(RS)!("https://e.org/a", null) }] },
   "fetch-gate/client.ts": {
