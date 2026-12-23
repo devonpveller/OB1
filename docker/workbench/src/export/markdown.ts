@@ -565,21 +565,80 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
   return { tree: root, cited, markers, text: text.map((t) => [...markers.keys()].reduce((s, m) => s.replaceAll(m, ""), t)), dropped };
 }
 
-// pandoc's markdown writer (raw_tex off, as the md format has it) writes a backslash in text once: before a
-// letter that is a raw TeX command to its own reader (`\p{L}` alone is a raw BLOCK, `C:\Users` a command), and
-// before punctuation it DROPS the character that follows (`\.` is written `\\`; measured, 3.11). Handed two, it
-// writes two, and every reader reads one. So where markdown is written - only there: another writer would show
-// both - each backslash of the text is doubled. Text and image alts; never code, maths, a target or a title.
-// The tree carries a marker for each (a word of letters, as a citation's), and the two are written, each with its
-// own escape, once the text is serialised: the serialiser leaves a backslash before a space as it is, and pandoc
-// reads that pair as a no-break space.
-export const doubleBackslashes = (s: string) => s.replaceAll("\\", "\\\\");
-export function markBackslashes(n: MdNode, marker: string) {
-  if (n.type === "text" && n.value) n.value = n.value.replaceAll("\\", marker);
-  if (n.type === "image" && n.alt) n.alt = n.alt.replaceAll("\\", marker);
-  for (const k of n.children ?? []) markBackslashes(k, marker);
+// ── what pandoc's own reader and writer do to escaped text ──────────────────────────────────────────
+// Two places where a text written with its escapes does not come out as that text (measured, pandoc 3.11):
+//   - THE READER parses what stands between two carets TWICE, so there the escapes are undone and escaped text is
+//     markup again: `x^!\[a\](http://host/x.png)^` was an IMAGE, which pandoc fetched and embedded (round 5);
+//     `^\[a\](..)^` a link, and so on. No other construct does it (RB-27 holds every one of them to it);
+//   - THE MARKDOWN WRITER (raw_tex off, as the md format has it) writes a backslash of the text once: before a letter
+//     that is a raw TeX command to its reader, and before punctuation it DROPS the character that follows. Handed
+//     two it writes two, and every reader reads one.
+// So, in the cleaned tree: a pair of carets that pandoc would read as a superscript stays one - with its text's
+// escapes written so that they outlive both parses, or as it is where nothing in it is escaped - and every other
+// caret is escaped; and where markdown is written, there only, each backslash of the text is doubled.
+//
+// Each of these characters is carried through the serialiser by a MARK: one symbol the note does not contain, a
+// symbol because the characters are punctuation themselves (beside an emphasis the serialiser writes a LETTER as an
+// entity), and one, so that a table's rows keep their length.
+const IN_SUPER = "\\`*_[]{}<>$@&!~#"; // what an escape is written for, or what would start markup without one
+function unused(tree: MdNode, n: number): string[] {
+  const has = new Set(JSON.stringify(tree)), out: string[] = [];
+  for (const [from, to] of [[0x2e00, 0x2e5d], [0x2800, 0x28ff], [0x2300, 0x23ff], [0x2500, 0x25ff]]) {
+    for (let c = from; c <= to && out.length < n; c++) {
+      const x = String.fromCharCode(c);
+      if (/[\p{P}\p{S}]/u.test(x) && !has.has(x)) out.push(x);
+    }
+  }
+  if (out.length < n) throw new TooComplex("the number of different rare symbols", has.size, has.size - 1);
+  return out;
 }
-export const TWO_BACKSLASHES = "\\\\\\\\"; // as pandoc's input writes two: four characters
+// Marks the tree; the function it returns puts the marks' text into the serialised markdown.
+export function carryText(tree: MdNode, toMarkdownFormat: boolean): (s: string) => string {
+  const [slash, keep, literal, ...supers] = unused(tree, 3 + IN_SUPER.length);
+  const three = "\\\\\\"; // an escaped escape: the first parse leaves `\x`, the second x
+  const back = new Map([[slash, "\\\\\\\\"], [keep, "^"], [literal, "\\^"]]);
+  [...IN_SUPER].forEach((c, i) => back.set(supers[i], c === "\\" ? "\\".repeat(toMarkdownFormat ? 8 : 4) : three + c));
+  const inSuper = (s: string) => [...s].map((c) => IN_SUPER.includes(c) ? supers[IN_SUPER.indexOf(c)] : c).join("");
+  // the siblings between two carets, written: nothing in it may depend on an escape or an entity
+  const plain = (kids: MdNode[]) => {
+    const w = serialiseMarkdown({ type: "root", children: [{ type: "paragraph", children: kids }] }).replace(/\n$/, "")
+      .replace(/\\&(?!#?[A-Za-z0-9]+;)/g, "&"); // (an address's `&` that begins no entity)
+    return w !== "" && !/[\\\s^]|&#?[A-Za-z0-9]+;/.test(w);
+  };
+  const walk = (n: MdNode) => {
+    const kids = n.children ?? [];
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i];
+      if (k.type === "image" && k.alt) k.alt = k.alt.replaceAll("^", literal);
+      if (k.type !== "text" || !k.value?.includes("^")) continue;
+      // within one text
+      k.value = k.value.replace(/\^([^\s^]+)\^/g, (_m, x) => keep + inSuper(x) + keep);
+      // from this text's last caret over whole nodes to a later text's first
+      const at = k.value.lastIndexOf("^");
+      const j = at < 0 ? -1 : kids.findIndex((x, q) => q > i && x.type === "text" && !!x.value?.includes("^"));
+      if (j > i) {
+        const head = k.value.slice(at + 1), z = kids[j].value!, to = z.indexOf("^");
+        const between = [{ type: "text", value: head }, ...kids.slice(i + 1, j), { type: "text", value: z.slice(0, to) }].filter((x) => x.type !== "text" || x.value);
+        if (plain(between)) {
+          k.value = k.value.slice(0, at) + keep + head;
+          kids[j].value = z.slice(0, to) + keep + z.slice(to + 1);
+        }
+      }
+      k.value = k.value.replaceAll("^", literal);
+    }
+    for (const k of kids) walk(k);
+    if (toMarkdownFormat) {
+      for (const k of kids) {
+        if (k.type === "text") k.value = k.value!.replaceAll("\\", slash);
+        if (k.type === "image" && k.alt) k.alt = k.alt.replaceAll("\\", slash);
+      }
+    }
+  };
+  walk(tree);
+  const marks = new RegExp(`[${[...back.keys()].join("")}]`, "g");
+  return (s) => s.replace(marks, (m) => back.get(m)!);
+}
+export const doubleBackslashes = (s: string) => s.replaceAll("\\", "\\\\"); // a reference's fields: JSON, no escapes
 
 // ── the output check (the MD export, read back by the same parser) ───────────────────────────────
 // What a markdown reader could still build from the produced MD: a link, image or definition with

@@ -20,6 +20,7 @@
 //         address before an escape or before code) and ordinary notes shaped like them; RB-18 the first refusal
 //         stops the other readers; RB-19 backslashes in text
 //   RB-23, 24 what is changed in maths, form by form; RB-25 no lost character; RB-26 targets that begin with `[`
+//   RB-27, 28, 29 carets: escaped text stays text for pandoc's reader, nothing is fetched or embedded; a bare ftp address
 //   RB-20 the joiner after a brace, form by form; RB-21 large files are read back; RB-22 the allow-list's patterns
 //   RB-11 the budget: one for the export, spent by the read-back too; never two exports' readers at once
 //
@@ -37,6 +38,7 @@ import { fxEntries } from "./registry_fixtures.ts";
 import { closeParserPool, type FormatDef, INPUT_FORMAT, render, RenderFailed, type RenderInput, type StyleDef } from "./render.ts";
 import { cjkDocument, fixtureId, fixtureRefs, numberedDocument, parityDocument } from "./test_fixtures.ts";
 import { Budget, OutputRejected, verifyMarkdown, verifyOutput } from "./verify.ts";
+import { zipEntries } from "./zip_read.ts";
 
 const CSL_DIR = new URL("../../csl", import.meta.url).pathname;
 const fmt = (k: string) => ({ key: k, ...fxEntries("export_formats").find((e) => e.key === k)!.definition }) as FormatDef;
@@ -755,7 +757,6 @@ Deno.test(`RB-8: ${COUNT} generated hostile notes (seed ${SEED}) - none is serve
     const written = await batch(notes.map((n) => writing(n.p, "ieee", n.wrap)));
     assertEquals(written.filter((w) => w === FAILED).length, 0, "every note is written");
     const tree = await verdicts(batch, written);
-    assertEquals(written.filter((w) => /wb[a-p]{10}/.test(w)).length, 0, "a backslash marker in an exported text");
     const act = await actives(batch, written);
     const pass1 = written.map((w) => markdownOffence(w));
     const refused = written.map((_w, i) => pass1[i] ?? tree[i]);
@@ -1225,6 +1226,91 @@ Deno.test("RB-26: a target that begins with `[` passes only as the path it is, w
     const raw = REST.map((x) => `a[^1]\n\n[^1]: [x]${x}\n`), ra = await actives(batch, raw), ro = await verdicts(batch, raw);
     assertEquals(raw.filter((_x, i) => ra[i] && !ro[i]), []);
   });
+});
+
+// what pandoc makes of the text it is handed, before anything is written: every node kind, and the text
+const readIn = (json: string): { kinds: Set<string>; text: string } => {
+  const kinds = new Set<string>();
+  let text = "";
+  const go = (v: unknown) => {
+    if (Array.isArray(v)) return v.forEach(go);
+    if (!v || typeof v !== "object") return;
+    const n = v as { t?: string; c?: unknown };
+    if (n.t) kinds.add(n.t);
+    if (n.t === "Str") text += n.c;
+    else if (n.t === "Space" || n.t === "SoftBreak") text += " ";
+    else Object.values(v).forEach(go);
+  };
+  go(JSON.parse(json).blocks);
+  return { kinds, text };
+};
+
+Deno.test("RB-27: escaped text stays text in every construct pandoc reads, in every format - nothing in it becomes an image, a link, code, maths or a citation", async () => {
+  const BS = "\\", X = ["!\\[a\\](http://127.0.0.1:9/x.png)", "!\\[a\\](/etc/x.png)", "\\[a\\](https://a.example)", "\\`a\\`", "\\$a\\$", "\\*a\\*", "\\_a\\_", "\\@src-a", "\\<b\\>", "&#91;a&#93;(b)", "&amp;#91;a&amp;#93;(b)", "\\{.a\\}", "\\\\d", "a\\\\.b", "\\&lt;", "\\~a\\~", "\\~\\~a\\~\\~", "\\#a", "!\\[a\\]\\[r\\]", "\\^\\[a\\]"];
+  const shown = (x: string) => x.replace(/&#91;/g, "[").replace(/&#93;/g, "]").replace(/&amp;/g, "&").replace(/\\([^A-Za-z0-9\s])/g, "$1");
+  const IN: Record<string, (x: string) => string> = {
+    plain: (x) => `q ${x} q`, superscript: (x) => `q^${x}^ q`, "superscript, joined": (x) => `q^a${x}b^q`, "two carets apart": (x) => `q ^a ${x} b^ q`, "caret before": (x) => `q^${x} q`, "in brackets, two sets": (x) => `[^${x}][^${x}]`, "tildes": (x) => `q\\~${x}\\~ q`, "one tilde": (x) => `q~${x}~q`, strike: (x) => `q ~~${x}~~ q`, emphasis: (x) => `q *${x}* q`, strong: (x) => `q **${x}** q`, both: (x) => `q ***${x}*** q`,
+    "superscript in emphasis": (x) => `q *a^${x}^b* q`, "emphasis in superscript": (x) => `q^*${x}*^ q`, "superscript over a link": (x) => `q^[1](https://b.example)${x}^ q`, quoted: (x) => `q "${x}" '${x}' q`, "link text": (x) => `q [a ${x} b](https://b.example) q`, "superscript in link text": (x) => `q [a^${x}^](https://b.example) q`, cell: (x) => `| q | ${x} |\n|---|---|\n| ^${x}^ | b |`, heading: (x) => `# q ${x} ^${x}^`, caption: (x) => `${TABLE}\n\nTable: q ${x} ^${x}^`, footnote: (x) => `q[^1]\n\n[^1]: q ${x} ^${x}^`,
+    "wikilink alias": (x) => `q [[a|^${x.replace(/[\[\]]/g, "")}^]] q`, "image alt": (x) => `q ![^${x}^](a.png) q`,
+  };
+  const OK = new Set(["Para", "Plain", "Str", "Space", "SoftBreak", "Header", "Table", "Note", "Quoted", "SingleQuote", "DoubleQuote", "AlignDefault", "ColWidthDefault", "Superscript"]);
+  const EXTRA: Record<string, string[]> = { strike: ["Strikeout"], emphasis: ["Emph"], strong: ["Strong"], both: ["Strong", "Emph"], "superscript in emphasis": ["Emph"], "emphasis in superscript": ["Emph"], "superscript over a link": ["Link"], "link text": ["Link"], "superscript in link text": ["Link"], "image alt": ["Image"], "one tilde": ["Subscript"] };
+  await withPandoc(async (batch) => {
+    for (const k of ["docx", "md"]) {
+      const rows = Object.entries(IN).flatMap(([p, w]) => X.map((x) => ({ p, x, md: prepareDocument(w(x) + "\n", [], fmt(k)).markdown })));
+      const got = (await batch(rows.map((q) => ({ text: q.md, from: INPUT_FORMAT, to: "json" })))).map(readIn);
+      const bad = rows.flatMap((q, i) => {
+        const extra = [...got[i].kinds].filter((t) => !OK.has(t) && !(EXTRA[q.p] ?? []).includes(t));
+        // (an alias is text as it stands: its escapes and entities are shown; carets make the superscripts here)
+        const want = (q.p === "wikilink alias" ? q.x.replace(/[\[\]]/g, "") : shown(q.x)).replaceAll(BS, k === "md" ? BS + BS : BS).replaceAll("^", "");
+        const text = got[i].text.replace(/\u2060/g, "").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replaceAll("^", "");
+        return extra.length ? [`${k}, ${q.p}, ${q.x}: became ${extra} (${q.md.trim()})`] : q.p !== "strike" && q.p !== "both" && !/~/.test(q.x) && !(q.p === "superscript over a link" && q.x.startsWith("\\{")) && !text.includes(want) ? [`${k}, ${q.p}, ${q.x}: read as ${text} (${q.md.trim()})`] : [];
+      });
+      console.log(`RB-27 ${k}: ${rows.length} rows, ${bad.length} not text`);
+      assertEquals(bad, []);
+    }
+  });
+});
+
+Deno.test("RB-28: an export fetches nothing and embeds nothing that a note only spells out (red on the live code: a caret pair undid the escapes)", async () => {
+  const hits: string[] = [], png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+  const dir = await Deno.makeTempDir({ prefix: "ob-rb28-" });
+  await Deno.writeFile(`${dir}/p.png`, png);
+  const srv = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen: () => {} }, (q) => {
+    hits.push(q.url);
+    return new Response(png, { headers: { "content-type": "image/png" } });
+  });
+  try {
+    for (const u of [`http://127.0.0.1:${srv.addr.port}/x.png`, `${dir}/p.png`]) {
+      for (const n of [`x^!\\[a\\](${u})^`, `x^!&#91;a&#93;(${u})^`, `**x^!\\[a\\](${u})^**`, `![^!\\[a\\](${u})^](a.png)`, `[[a|x^!&#91;a&#93;(${u})^]]`, `| ^!\\[a\\](${u})^ |\n|---|\n| b |`]) {
+        const o = await render(input(n + "\n", { refs: [], format: fmt("docx") }));
+        const names = [...(await zipEntries(o.bytes)).keys()].filter((x) => x.startsWith("word/media/"));
+        assertEquals([hits.length, names.length], [0, 0], `${n}: fetched ${hits}, embedded ${names}`);
+      }
+    }
+  } finally {
+    await srv.shutdown();
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("RB-29: carets as the live code has them: a superscript stays one, two carets that were none stay text; and a bare ftp address is an ordinary note", async () => {
+  // [note, what is written]; the first group is byte for byte what the live code writes
+  const SAME: [string, string][] = [["x^2^ a^b^c 10^-3^", "x^2^ a^b^c 10^-3^"], ["x^(a)^ m^1/2^", "x^(a)^ m^1/2^"], ["see^[1]^", "see^\\[1\\]^"], ["see^[1](https://b.example/?a=1&b=2)^", "see^[1](https://b.example/?a=1&b=2)^"], ["x^*a*^ x^**2**^ x^`c`^", "x^*a*^ x^**2**^ x^`c`^"], ["2^10 and 2^20", "2\\^10 and 2\\^20"], ["x^a b^", "x\\^a b\\^"], ["H~2~O", "H\\~2\\~O"], ["x^$a$^", "x^$a$^"]];
+  const NOW: [string, string][] = [["[^\\d][^\\w]", "\\[^\\\\d\\]\\[^\\\\w\\]"], ["x^\\d^", "x^\\\\d^"], ["^C:\\a^", "^C:\\\\a^"], ["x^\\\\.^", "x^\\\\.^"]];
+  const FTP = ["Get it from ftp://f.example/a.", "a[^1]\n\n[^1]: ftp://f.example/a.", "ftp://f.example/a_b/~u/x?y=1, (ftp://f.example) and **ftp://g.example/a**"];
+  await withPandoc(async (batch) => {
+    const rows = [...SAME, ...NOW], out = await batch(rows.map(([n]) => writing(prepareDocument(n + "\n", [], fmt("md")))));
+    assertEquals(out.map((x) => x.trimEnd()), rows.map(([, w]) => w));
+    const ftp = await batch(FTP.map((n) => writing(prepareDocument(n + "\n", [], fmt("md")))));
+    assertEquals((await verdicts(batch, [...out, ...ftp])).filter((x) => x), []);
+    for (const x of [...out, ...ftp]) assertEquals(markdownOffence(x), null, x);
+  });
+  // the exception is that link alone
+  const link = (t: string, u: string, k = "Link") => treeOffence(doc(para({ t: k, c: [none, [str(t)], [u, ""]] })));
+  assertEquals(link("ftp://f.example/a", "ftp://f.example/a"), null);
+  for (const [t, u] of [["here", "ftp://f.example/a"], ["ftp://g.example", "ftp://f.example"], ["ftps://f.example", "ftps://f.example"], ["file:///etc/x", "file:///etc/x"], ["javascript:x", "javascript:x"], ["ssh://h", "ssh://h"], ["ftp:javascript:x", "ftp:javascript:x"], ["tel:1", "tel:1"]]) assertMatch(String(link(t, u)), /^a link to/, `${t} ${u}`);
+  assertMatch(String(link("ftp://f.example/a.png", "ftp://f.example/a.png", "Image")), /^an image from/);
 });
 
 Deno.test("RB-13: a lone CR in the note is a line break, in text and in code, as its parser reads it (pandoc would delete it and join the lines)", () => {

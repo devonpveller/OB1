@@ -3,7 +3,7 @@
 // file, no process. What it guarantees is described in markdown.ts; render.ts runs it in the worker.
 import { EXPORT_LINK_RE, splitFrontmatter } from "../contracts/logic/citations.ts";
 import { renderSafeCsl } from "./csl.ts";
-import { checkSourceLimits, checkTreeLimits, cleanTree, DEFAULT_LIMITS, doubleBackslashes, type Limits, markBackslashes, normaliseLineBreaks, parseMarkdown, serialiseMarkdown, TWO_BACKSLASHES, type Wikilink } from "./markdown.ts";
+import { carryText, checkSourceLimits, checkTreeLimits, cleanTree, DEFAULT_LIMITS, doubleBackslashes, type Limits, normaliseLineBreaks, parseMarkdown, serialiseMarkdown, type Wikilink } from "./markdown.ts";
 import { defang } from "./schemes.ts";
 import type { FormatDef, RefItem } from "./render.ts";
 
@@ -83,11 +83,8 @@ export function prepareDocument(md: string, refs: RefItem[], format: FormatDef, 
   checkTreeLimits(tree, limits);
   const c = cleanTree(tree, src, links, new RegExp(`zwl${n}q(\\d+)z`, "g"), (i) => `zwc${n}q${i}z`);
   const markdown = /^markdown(?![A-Za-z0-9])/.test(format.pandoc_to ?? "");
-  // the marker begins and ends with a mark of punctuation (U+2E31), as the backslash it stands for is one: beside an
-  // emphasis the serialiser writes a LETTER that follows as an entity, and the marker would not be found again
-  const slash = `\u2e31zwb${n}z\u2e31`;
-  if (markdown) markBackslashes(c.tree, slash); // (c.text, what is drawn, was taken before)
-  let out = serialiseMarkdown(c.tree).replaceAll(slash, () => TWO_BACKSLASHES);
+  const restore = carryText(c.tree, markdown); // (c.text, what is drawn, was taken before)
+  let out = restore(serialiseMarkdown(c.tree));
   for (const [marker, cite] of c.markers) out = out.replaceAll(marker, cite);
   const cited = c.cited;
   const nocite = refs.filter((r) => !cited.includes(r.key)).sort((a, b) => a.number - b.number).map((r) => r.key);

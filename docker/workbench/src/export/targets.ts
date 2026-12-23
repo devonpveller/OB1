@@ -24,6 +24,18 @@ export function normaliseTarget(dest: string): string {
 export const readTarget = (dest: string, image = false): boolean =>
   safeTarget(dest, image) || (normaliseTarget(dest).startsWith("[") && !UNSAFE_SCHEME_TEXT.test(normaliseTarget(dest)));
 
+// The one link a reader makes by itself whose target the export does not keep: gfm links a bare `ftp://..` (its others
+// are http(s) and mail). It can run nothing, and the text is the address, so what is read is what is seen. Only such
+// a link: one a person wrote is judged by safeTarget, and no other scheme is on this list.
+export function selfMadeLink(text: string, target: string): boolean {
+  if (!/^ftp:\/\/[^\s<>"'`]+$/i.test(target)) return false;
+  try {
+    return decodeURIComponent(target) === decodeURIComponent(text);
+  } catch {
+    return target === text;
+  }
+}
+
 // A target the export keeps: http(s) or mailto; a fragment; a relative path that cannot be read as
 // a scheme or an entity (no `:` before the first `/`, `?` or `#`, no `&`, no backslash); and, for an
 // image only, an inline raster image.

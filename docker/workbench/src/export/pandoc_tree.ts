@@ -10,7 +10,8 @@
 //   - document metadata of any key: the exporter writes none (`---` and `%` lines are written escaped);
 //   - an attribute (id, class, key) outside ALLOWED, per node kind;
 //   - a raw block or raw inline, of any format and any content;
-//   - a link or image target targets.ts safeTarget refuses (but for one that begins with `[`: readTarget).
+//   - a link or image target targets.ts safeTarget refuses (but for one that begins with `[`: readTarget,
+//     and gfm's own link of a bare ftp address: selfMadeLink).
 //
 // ALLOWED is what the exporter and citeproc write, found by reading back every fixture, the three
 // registered styles and the generated ordinary notes (findings rw-md-fence-linebreaks lists each source):
@@ -24,7 +25,7 @@
 //              commonmark_x reads a plain code block that follows a list and a table as the list's text, so a
 //              code sample's `::: note` is a div for it (found by the generated ordinary notes)
 // Header ids are not here: the readers run without auto_identifiers, so an id a header has was written.
-import { LANG, readTarget } from "./targets.ts";
+import { LANG, readTarget, selfMadeLink } from "./targets.ts";
 
 // deno-lint-ignore no-explicit-any
 type J = any;
@@ -110,7 +111,8 @@ export function treeOffence(doc: J): string | null {
     text(title, n.t);
     const o = attrOffence(n.t, a);
     if (o) return o;
-    if (!readTarget(text(url, n.t), image)) return `${image ? "an image from" : "a link to"} '${show(url)}'`;
+    const shown = Array.isArray(kids) && kids.every((k) => k?.t === "Str") ? kids.map((k) => k.c).join("") : null;
+    if (!readTarget(text(url, n.t), image) && !(!image && shown !== null && selfMadeLink(shown, url))) return `${image ? "an image from" : "a link to"} '${show(url)}'`;
     many("inline", kids, n.t);
     return null;
   };
