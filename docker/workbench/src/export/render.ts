@@ -121,7 +121,7 @@ export interface RenderInput {
   parseTimeoutMs?: number; // the parser's (prepare_worker.ts; default EXPORT_PARSE_TIMEOUT_MS or 15 s)
   verify?: boolean; // default true; false only for a test's control render (the tofu control, the parity
   // fixture's retired WeasyPrint engine) - the exporter never sets it
-  verifyBudget?: { ms: number; textChars: number }; // default verify.ts VERIFY_BUDGET; a test's smaller one
+  verifyBudget?: { ms: number; textChars: number; readMs?: number }; // default verify.ts VERIFY_BUDGET, READ_LIMIT_MS; a test's smaller one
 }
 
 export interface RenderOutput {
@@ -349,7 +349,7 @@ export async function render(i: RenderInput): Promise<RenderOutput> {
   // nothing is served before it is read, and the output check starts after it ends (one budget, never
   // two checks counted at once). rw-p6a-followups: each check takes the process's verification slot
   // first (verify.ts Budget.check); the time it waits for it is not the budget's.
-  const budget = new Budget(i.verifyBudget?.ms, i.verifyBudget?.textChars);
+  const budget = new Budget(i.verifyBudget?.ms, i.verifyBudget?.textChars, i.verifyBudget?.readMs);
   const asRendered = (e: unknown) =>
     e instanceof OutputRejected ? new RenderFailed(e.message, e.offence, e.code, { format: e.format, offence: e.offence }) : e;
   const drawn: Promise<unknown> = i.verify !== false && i.format.glyph_check

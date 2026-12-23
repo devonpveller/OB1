@@ -38,7 +38,7 @@ import { prepareDocument, type Prepared } from "./prepare.ts";
 import { fxEntries } from "./registry_fixtures.ts";
 import { closeParserPool, type FormatDef, INPUT_FORMAT, render, RenderFailed, type RenderInput, type StyleDef } from "./render.ts";
 import { cjkDocument, fixtureId, fixtureRefs, numberedDocument, parityDocument } from "./test_fixtures.ts";
-import { Budget, OutputRejected, verifyMarkdown, verifyOutput } from "./verify.ts";
+import { Budget, OutputRejected, READ_LIMIT_MS, VERIFY_BUDGET, verifyMarkdown, verifyOutput } from "./verify.ts";
 import { zipEntries } from "./zip_read.ts";
 
 const CSL_DIR = new URL("../../csl", import.meta.url).pathname;
@@ -554,19 +554,19 @@ Deno.test("RB-6: a read-back that fails, dies, answers rubbish, floods or never 
     ["cut short", `cat >/dev/null; printf '%s' '${EMPTY.slice(0, -2)}' > $OUT; exit 0`, "output-verification", /its answer was not understood/],
     ["another version", `cat >/dev/null; echo '${EMPTY.replace("23", "24")}' > $OUT; exit 0`, "output-verification", /its answer was not understood/],
     ["only one reader fails", 'case "$*" in *commonmark_x*) exit 1;; esac', "output-verification", /commonmark_x reader could not be shown/],
-    ["never ends", "exec sleep 600", "verification-budget", /could not be checked within the verification budget \(reading the file back with pandoc \(markdown\) did not finish; the budget is 1\.5 s per export\)/],
+    ["never ends", "exec sleep 600", "verification-budget", /could not be checked within the verification budget \(reading the file back with pandoc \(markdown\) did not finish; the limit for reading it back is 1\.5 s per export\)/],
     ["only one reader never ends", 'case "$*" in *commonmark_x*) exec sleep 600;; esac', "verification-budget", /commonmark_x\) did not finish/],
     ["a child that holds the pipe past the end", "sleep 40 & wait", "verification-budget", /did not finish/],
     ["a flood", "exec yes > $OUT", "output-verification", /its parsed form is too large/],
   ];
   for (const [n, body, code, re] of FAIL) {
     await withShim(body, async () => {
-      const ms = /ends|holds/.test(n) ? 1500 : 60_000;
+      const ms = n === "only one reader never ends" ? 6000 : /ends|holds/.test(n) ? 1500 : 60_000; // (the others must have time to answer)
       const t0 = performance.now();
-      const e = await quiet(() => assertRejects(() => render(input(NOTE("plain"), { verifyBudget: { ms, textChars: 1 << 20 } })), RenderFailed, undefined, n));
+      const e = await quiet(() => assertRejects(() => render(input(NOTE("plain"), { verifyBudget: { ms: 60_000, textChars: 1 << 20, readMs: ms } })), RenderFailed, undefined, n));
       assertEquals(e.code, code, `${n}: ${e.message}`);
       assertMatch(e.message, re, n);
-      if (/ends|holds/.test(n)) assert(performance.now() - t0 < 12_000, `${n}: ${performance.now() - t0} ms`);
+      if (/ends|holds/.test(n)) assert(performance.now() - t0 < ms + 10_500, `${n}: ${performance.now() - t0} ms`);
     });
   }
   // no pandoc at all
@@ -586,7 +586,7 @@ Deno.test("RB-6b: a file one reader never finishes (a footnote that calls itself
   // the shortest of the generator's (round 3, seed 424242): maths to pandoc's markdown, text to commonmark_x
   const md = "a[^1]\n\n[^1]: $$\n    b[^1]\n    : {\n    $$\n";
   const t0 = performance.now();
-  const e = await assertRejects(() => verifyMarkdown(md, [], "md", new Budget(4000)), OutputRejected);
+  const e = await assertRejects(() => verifyMarkdown(md, [], "md", new Budget(15_000, 1 << 20, 4000)), OutputRejected);
   assertEquals(e.code, "verification-budget", e.message);
   assertMatch(e.message, /commonmark_x\) did not finish/);
   assert(performance.now() - t0 < 15_000);
@@ -882,18 +882,37 @@ Deno.test("RB-10: each entry of the allow-list is one a real export needs", asyn
   assertEquals(Object.keys(ALLOWED).sort(), ["CodeBlock", "Div", "Link", "Span"]);
 });
 
-Deno.test("RB-11: the read-back spends the export's one budget, and the readers of two exports never run at once", async () => {
-  for (const secrets of [[], ["rb11-synthetic-key-0011"]]) {
-    const e = await assertRejects(() => verifyMarkdown("plain\n", secrets, "md", new Budget(0)), OutputRejected);
-    assertEquals(e.code, "verification-budget");
-  }
-  // one budget: what the read-back takes is gone for the next check of the same export
-  await withShim("sleep 1", async () => {
-    const b = new Budget(60_000);
-    await verifyMarkdown("plain\n", [], "md", b);
-    const left = b.run(() => b.deadline - performance.now());
-    assert(left < 59_100, `the read-back's second was not counted: ${left} ms left`);
+Deno.test("RB-11: the read-back has one limit of its own, beside the credential check's budget, and the readers of two exports never run at once", async () => {
+  assertEquals([VERIFY_BUDGET.ms, READ_LIMIT_MS], [15_000, 45_000]);
+  // the credential check's budget is its own: none left, and the MD is refused for it, whatever the reading may take
+  const c = await assertRejects(() => verifyMarkdown("plain\n", ["rb11-synthetic-key-0011"], "md", new Budget(0)), OutputRejected);
+  assertEquals(c.code, "verification-budget");
+  assertMatch(c.message, /configured service credential within the verification budget/);
+  // the reading's limit is its own: none left, and it is refused for that, with a whole budget unspent
+  const l = await assertRejects(() => verifyMarkdown("plain\n", [], "md", new Budget(15_000, 1 << 20, 0)), OutputRejected);
+  assertEquals(l.code, "verification-budget");
+  assertMatch(l.message, /reading the file back .*did not finish; the limit for/);
+  // ONE limit for the four together, not one each: they start at once and end at once; and what they take is not the budget's
+  await withShim('case "$*" in *=markdown-*) sleep 1;; *=commonmark_x*) sleep 2;; *) exec sleep 600;; esac', async () => {
+    const b = new Budget(15_000, 1 << 20, 3000), t0 = performance.now();
+    const e = await quiet(() => assertRejects(() => verifyMarkdown("plain\n", [], "md", b), OutputRejected));
+    const took = performance.now() - t0, left = b.run(() => b.deadline - performance.now());
+    assertMatch(e.message, /did not finish; the limit for reading it back is 3 s per export/);
+    assert(took < 3000 + 4000, `${took} ms`);
+    assert(left > 14_000, `the reading was taken from the credential check's budget: ${left} ms left`);
+    // the same limit for the next reading of the export: nothing is left of it
+    const t1 = performance.now();
+    await quiet(() => assertRejects(() => verifyMarkdown("plain\n", [], "md", b), OutputRejected));
+    assert(performance.now() - t1 < 2000, `a second limit was given: ${performance.now() - t1} ms`);
   });
+  // a worker that is still reading pandoc's answer when the time ends is stopped, too (100 MB of it)
+  await withShim('{ printf \'{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[\'; yes \'{"t":"HorizontalRule"},\' | head -n 4000000; printf \'{"t":"HorizontalRule"}]}\'; } > $OUT; exit 0', async () => {
+    const t0 = performance.now(), e = await quiet(() => assertRejects(() => verifyMarkdown("plain\n", [], "md", new Budget(15_000, 1 << 20, 2500)), OutputRejected));
+    assertEquals([e.code, performance.now() - t0 < 8000], ["verification-budget", true], `${performance.now() - t0} ms: ${e.message}`);
+    assertEquals(sharedPool.live, 0, "no worker is left");
+  });
+  const still = dec((await new Deno.Command("sh", { args: ["-c", 'for p in /proc/[0-9]*; do tr "\\0" " " < $p/cmdline 2>/dev/null; echo; done | grep -E "^(sleep 600|yes|pandoc)" || true'], stdout: "piped" }).output()).stdout);
+  assertEquals(still.trim(), "", "a stopped reading leaves no process");
   // an export already refused for a credential starts no pandoc, and is still refused for it
   await withShim("echo x >> $D/ran", async (dir) => {
     const e = await assertRejects(() => verifyMarkdown("see rb11-synthetic-key-0011 here\n", ["rb11-synthetic-key-0011"]), OutputRejected);

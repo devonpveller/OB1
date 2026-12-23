@@ -40,7 +40,7 @@
 import { base64Forms, credentialKind, decodeEntities, INVISIBLE, type Verdict } from "./credentials.ts";
 import { type Session, sharedPool, verificationSlot, VerifyBusy } from "./judge_pool.ts";
 import { UNSAFE_SCHEME_TEXT } from "./markdown.ts";
-import { readBack } from "./pandoc_read.ts";
+import { LATE, readBack, within } from "./pandoc_read.ts";
 import { type PdfDict, PdfDocument, PdfName, type PdfObject, PdfRef, type PdfValue } from "./pdf_read.ts";
 import { zipEntries } from "./zip_read.ts";
 
@@ -64,6 +64,10 @@ export class OutputRejected extends Error {
 // Typst run between the drawn-text check and the output check is not), and the length of one text it
 // judges with the whole invariant. The values and their measurements: findings rw-p6a-resolve2.
 export const VERIFY_BUDGET = { ms: 15_000, textChars: 4 * 1024 * 1024 };
+// rw-md-fence-linebreaks (operator amend 2026-12-23): reading the finished MD back has a limit of its own, BESIDE the
+// budget above - one for all of it: our own parser's reading and pandoc's four, which run together. A 1 MB note takes
+// 16 to 18 s of processor time, an ordinary one well under a second. Too late is a refusal, as ever.
+export const READ_LIMIT_MS = 45_000;
 // rw-p6a-resolve2 attempt 2: the texts of a PDF, a DOCX or the drawn text are judged in workers
 // (judge_pool.ts) while the check goes on; the verdicts are read in the check's order (settle, below).
 // rw-p6a-followups (R2-4): EVERY text is - the MD and the TXT (one text each) and the short ones too; none
@@ -76,7 +80,19 @@ export class Budget {
   private since = 0;
   pool: Session | null = null;
   pending: Pending[] = [];
-  constructor(public ms = VERIFY_BUDGET.ms, public textChars = VERIFY_BUDGET.textChars) {}
+  private readUsed = 0;
+  constructor(public ms = VERIFY_BUDGET.ms, public textChars = VERIFY_BUDGET.textChars, public readMs = READ_LIMIT_MS) {}
+  // A part of reading the MD back: `f` is told how much of the limit is left. Its time is the limit's, not the budget's.
+  async reading<T>(f: (msLeft: () => number) => Promise<T>): Promise<T> {
+    const from = performance.now(), until = from + this.readMs - this.readUsed;
+    try {
+      return await f(() => until - performance.now());
+    } finally {
+      const took = performance.now() - from;
+      this.readUsed += took;
+      if (this.since) this.since += took;
+    }
+  }
   // a whole check: the slot first (waiting for it is not the check's time), then the counted, settled
   // check; with no secret configured there is nothing to judge and no slot is taken - unless `slot` says
   // the check costs whatever the secrets (the MD read-back's pandoc runs: one export's at a time)
@@ -202,8 +218,8 @@ export async function verifyDrawnText(texts: string[], secrets: string[], format
 // round 2 (tester t-p6a-fu, Case 5): the re-parse runs in a worker too - 4 concurrent 1 MB MD exports stacked
 // ~300 ms each on the export's thread (/health 1.75 s)
 // rw-md-fence-linebreaks: then pandoc's own readers, on `served` - the bytes themselves, never the decoded
-// string or an earlier copy - inside the check, so their time is the export's one budget's, beside the
-// credential judging (in the workers meanwhile). Up to READ_AFTER characters the verdict is waited for first:
+// string or an earlier copy - while the credential judging goes on in the workers. Both readings share the
+// READ_LIMIT_MS (Budget.reading). Up to READ_AFTER characters the verdict is waited for first:
 // it takes milliseconds, and an export already refused starts no pandoc. A string (the tests) is its UTF-8 bytes.
 export const READ_AFTER = 64 * 1024;
 export async function verifyMarkdown(served: Uint8Array | string, secrets: string[], format = "md", budget = new Budget()) {
@@ -212,11 +228,12 @@ export async function verifyMarkdown(served: Uint8Array | string, secrets: strin
   await budget.check(format, secrets, async () => {
     checkText(format, md, secrets, budget);
     if (md.length <= READ_AFTER && (await Promise.all(budget.pending.map((j) => j.p))).some((v) => v)) return; // settle throws that verdict
-    const r = await readBack(bytes, () => budget.deadline - performance.now(), budget.pool!);
+    const r = await budget.reading((left) => readBack(bytes, left, budget.pool!));
     if (r && "offence" in r) throw new OutputRejected("output-verification", format, r.offence);
-    if (r) throw new OutputRejected("verification-budget", format, `${r.late}; the budget is ${budget.ms / 1000} s per export`, true);
+    if (r) throw new OutputRejected("verification-budget", format, `${r.late}; the limit for reading it back is ${budget.readMs / 1000} s per export`, true);
   }, async (s) => {
-    const o = await s.offence(md);
+    const o = await budget.reading((left) => within(s.offence(md), left()));
+    if (o === LATE) throw new OutputRejected("verification-budget", format, `reading the file back did not finish; the limit for it is ${budget.readMs / 1000} s per export`, true);
     if (o) throw new OutputRejected("output-verification", format, o);
   }, true);
 }

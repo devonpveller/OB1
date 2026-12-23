@@ -31,6 +31,9 @@ export const VERIFY_WAIT_MS = 300_000;
 // streams), and a fresh one (about 15 MB, started in tens of milliseconds) takes the next text; the peak
 // memory of a verification follows the texts being judged at once, not everything judged before.
 export const RECYCLE_CHARS = 100_000;
+// A file a worker reads (pandoc's parsed form, about 7 MB for a 1 MB note, four of them) is walked once and leaves
+// little behind: one worker does the four.
+const FILE_BYTES_PER_CHAR = 400;
 
 // ── the slot: one verification at a time ───────────────────────────────────────────────────────
 export class VerifyBusy extends Error {
@@ -141,7 +144,7 @@ export class JudgePool {
 
   private run(w: Worker, job: Job) {
     this.running.set(w, job);
-    const size = job.text.length + (job.file?.size ?? 0)
+    const size = job.text.length + Math.ceil((job.file?.size ?? 0) / FILE_BYTES_PER_CHAR);
     w.onmessage = (e: MessageEvent) => {
       this.running.delete(w);
       const d = e.data as { verdict?: Verdict | null; offence?: string | null; error?: string };

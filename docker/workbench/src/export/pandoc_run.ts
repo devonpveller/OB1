@@ -38,7 +38,11 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
   const env: Record<string, string> = { PATH: Deno.env.get("PATH") ?? "/usr/local/bin:/usr/bin:/bin", HOME: o.cwd ?? "/nonexistent", LANG: "C.UTF-8", ...NO_NETWORK };
   const fonts = Deno.env.get("TYPST_FONT_PATHS");
   if (fonts) env.TYPST_FONT_PATHS = fonts;
-  const child = new Deno.Command("setsid", { args: [PANDOC, ...args], cwd: o.cwd, clearEnv: true, env, stdin: o.stdin ? "piped" : "null", stdout: "piped", stderr: "piped" }).spawn();
+  // one start, not two: setsid becomes prlimit, prlimit becomes pandoc (a start holds the workbench's thread, 40 to
+  // 110 ms on a busy host), and pandoc never runs a moment without its limits
+  const cpu = String(Math.max(1, Math.ceil(o.timeoutMs / 1000)));
+  const limits = [`--cpu=${cpu}:${cpu}`, ...(o.maxFile ? [`--fsize=${o.maxFile}:${o.maxFile}`] : [])];
+  const child = new Deno.Command("setsid", { args: ["prlimit", ...limits, PANDOC, ...args], cwd: o.cwd, clearEnv: true, env, stdin: o.stdin ? "piped" : "null", stdout: "piped", stderr: "piped" }).spawn();
   let timedOut = false;
   const kill = () => {
     for (const p of [-child.pid, child.pid]) { // the group; the process alone if it is not one yet
@@ -62,15 +66,9 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
       await w.close();
     } catch { /* pandoc ended before it read everything: its exit code says so */ }
   };
-  const cpu = String(Math.max(1, Math.ceil(o.timeoutMs / 1000)));
-  const limit = async () => {
-    try {
-      await new Deno.Command("prlimit", { args: ["--pid", String(child.pid), `--cpu=${cpu}:${cpu}`, ...(o.maxFile ? [`--fsize=${o.maxFile}:${o.maxFile}`] : [])], stdin: "null", stdout: "null", stderr: "null" }).output();
-    } catch { /* no prlimit outside the image: the wall clock still bounds the run */ }
-  };
   try {
     // (a killed run's pipes close with its group: nothing is left that could hold them)
-    const [out] = await Promise.all([child.output(), feed(), limit()]);
+    const [out] = await Promise.all([child.output(), feed()]);
     return { code: out.code, stdout: out.stdout, stderr: new TextDecoder().decode(out.stderr), timedOut };
   } finally {
     clearTimeout(timer);

@@ -60,7 +60,8 @@ export const asPandocReads = (target: string) => target.replace(/[\s<>|"{}[\]^`]
 // auto_identifiers is off so that a header's id is one that was WRITTEN (commonmark has none).
 //
 // Bounds: runPandoc's (one capability, -M2g, prlimit, killed with its children at the deadline), the tree's
-// size (MAX_TREE_BYTES), and the caller's time: what is left of the export's one verification budget. It
+// size (MAX_TREE_BYTES), and the caller's time: what is left of the limit for reading back (verify.ts
+// READ_LIMIT_MS), one for all four and for the worker that reads their answers. It
 // runs only inside a verification (verify.ts Budget.check with the slot held), so however many exports run,
 // at most READERS.length of these processes exist in the workbench. Each writes its answer (megabytes for a large
 // export) to a file that a worker of the pool reads: it never passes through the workbench's own thread, where
@@ -68,6 +69,17 @@ export const asPandocReads = (target: string) => target.replace(/[\s<>|"{}[\]^`]
 export const READERS = ["markdown", "commonmark_x", "commonmark", "gfm"] as const;
 const WITHOUT_AUTO_IDS = { markdown: "-auto_identifiers", commonmark_x: "-gfm_auto_identifiers", commonmark: "", gfm: "-gfm_auto_identifiers" };
 export const readArgs = (reader: typeof READERS[number]) => [...PANDOC_RTS, "--sandbox", `--from=${reader}${WITHOUT_AUTO_IDS[reader]}`, AS_TREE];
+
+// What `p` answers, or LATE after `ms` (the session's close ends a worker that is still at it).
+export const LATE = Symbol("late");
+export async function within<T>(p: Promise<T>, ms: number): Promise<T | typeof LATE> {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([p, new Promise<typeof LATE>((r) => timer = setTimeout(() => r(LATE), Math.max(0, ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // The first offence found, by whichever reader (they run together, and the others are stopped at once); `late`
 // when none found one but the time ran out before every reader answered. null only when ALL have answered.
@@ -83,6 +95,13 @@ export async function readBack(bytes: Uint8Array, msLeft: () => number, session:
 }
 async function readBackIn(dir: string, bytes: Uint8Array, msLeft: () => number, session: Session): Promise<ReadBack> {
   const stop = new AbortController();
+  // the answers are read one at a time, so by one worker (judge_pool.ts): starting one holds the thread, too
+  let turn: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(f: () => Promise<T>): Promise<T> => {
+    const mine = turn.then(f);
+    turn = mine.catch(() => {});
+    return mine;
+  };
   let first: { offence: string } | null = null;
   const one = async (reader: typeof READERS[number]): Promise<ReadBack> => {
     const ms = msLeft();
@@ -108,15 +127,18 @@ async function readBackIn(dir: string, bytes: Uint8Array, msLeft: () => number, 
       return wrong("pandoc failed");
     }
     try {
-      const o = await session.tree(answer, size);
+      const o = await within(inTurn(() => session.tree(answer, size)), msLeft());
+      if (o === LATE) return late;
       return o ? { offence: `${o}, as pandoc's ${reader} reader reads it` } : null;
     } catch (e) {
       console.error(`[export] pandoc read-back not understood (${reader}):`, (e as Error)?.message ?? e);
       return wrong("its answer was not understood");
     }
   };
-  const got = await Promise.all(READERS.map(async (reader) => {
-    const g = await one(reader);
+  // started one after the other, with the event loop between: a start holds the workbench's thread
+  const got = await Promise.all(READERS.map(async (reader, k) => {
+    for (let n = 0; n < k; n++) await new Promise((r) => setTimeout(r, 0));
+    const g = first ?? await one(reader);
     if (g && "offence" in g && !first) {
       first = g;
       stop.abort();
