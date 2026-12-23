@@ -4,6 +4,7 @@
 #
 # Each mutant is a scratch copy of lab-secrets.ps1 (and, for the wiring ones, of the two runners) with ONE change; lab-secrets.test.ps1 is
 # run over it and must go red (exit 1). A mutant the test passes SURVIVED and fails this script. The real files are never touched.
+param([string[]]$Only = @())   # mutant ids to run, e.g. -Only M1,R5 (default: all)
 $ErrorActionPreference = 'Stop'
 $ct = $PSScriptRoot
 $root = Join-Path $env:TEMP ('lab-secrets-mut-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -93,6 +94,22 @@ $mutants = @(
   @('R9 planted: docker-compose (a hyphenated program)', 'contract', '$net = "rwp0-net-$rand"', "`$net = `"rwp0-net-`$rand`"`n& docker-compose up"),
   @('R10 planted: Dk image save -o through the wrapper', 'references', '$net = "rwp2a-net-$rand"', "`$net = `"rwp2a-net-`$rand`"`n`$null = Dk image save -o f.tar img")
 )
+# rw-mutant-runner-align: judged by the shared rule (mutant-verdict.ps1), after a baseline run of the unmutated test. A mutant is KILLED only when the test
+# exits non-zero AND prints its own summary "N check(s) FAILED" (N >= 1): a crash, a missing summary or a time-out is a MUTANT ERROR, never a kill.
+. (Join-Path $ct 'mutant-verdict.ps1')
+function Invoke-SecretsTest([string[]]$TestArgs) {
+  $ErrorActionPreference = 'Continue'
+  $o = & powershell -NoProfile -File (Join-Path $ct 'lab-secrets.test.ps1') @TestArgs 2>&1 | Out-String
+  $rc = $LASTEXITCODE; $ErrorActionPreference = 'Stop'
+  $sm = [regex]::Match($o, '(\d+) check\(s\) FAILED')
+  [pscustomobject]@{ rc = $rc; out = $o; summary = $sm.Success; failed = $(if ($sm.Success) { [int]$sm.Groups[1].Value } else { 0 }) }
+}
+$Only = @($Only | ForEach-Object { $_ -split "," } | Where-Object { $_ })   # -File passes "M1,R5" as one string
+if ($Only.Count) { $mutants = @($mutants | Where-Object { $m0 = $_[0]; @($Only | Where-Object { $m0 -like "$_ *" }).Count }) }
+Assert-MutantsSelected $mutants.Count 'lab-secrets-mutants.ps1'
+$b = Invoke-SecretsTest @()
+if ($b.rc -ne 0 -or $b.summary -or $b.out -notmatch 'all checks passed') { Write-Host "REFUSED: the unmutated lab-secrets.test.ps1 is not green (exit $($b.rc)); stop"; Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue; exit 2 }
+Write-Host '  baseline: green (all checks passed)'
 $n = 0
 foreach ($m in $mutants) {
   $n++
@@ -107,12 +124,10 @@ foreach ($m in $mutants) {
   Set-Variable -Name $target -Value $text
   Write-Lf (Join-Path $d 'lab-secrets.ps1') $h; Write-Lf (Join-Path $d 'run-references-tests.ps1') $r; Write-Lf (Join-Path $d 'run-contract-tests.ps1') $c; Write-Lf (Join-Path $d 'ob-workbench-role.ps1') $ro; Write-Lf (Join-Path $d 'lab-secrets-guard.ps1') $gd
   if ($m.Count -ge 5) { Write-Lf (Join-Path $d $m[4].name) $m[4].content }
-  $ErrorActionPreference = 'Continue'
-  $o = & powershell -NoProfile -File (Join-Path $ct 'lab-secrets.test.ps1') -Helper (Join-Path $d 'lab-secrets.ps1') -Dir $d -Guard (Join-Path $d 'lab-secrets-guard.ps1') 2>&1 | Out-String
-  $ErrorActionPreference = 'Stop'
-  $rc = $LASTEXITCODE
-  $failed = @(($o -split "`n") | Where-Object { $_ -match '^\s+FAIL\s' }).Count
-  if ($rc -ne 0) { Write-Host "  KILLED    $($m[0]) (exit $rc, $failed failing check line(s))" } else { Write-Host "  SURVIVED  $($m[0])"; $fail++ }
+  $t = Invoke-SecretsTest @('-Helper', (Join-Path $d 'lab-secrets.ps1'), '-Dir', $d, '-Guard', (Join-Path $d 'lab-secrets-guard.ps1'))
+  if ($t.rc -eq 0) { Write-Host "  SURVIVED  $($m[0])"; $fail++ }
+  elseif ((Get-LabKillVerdict $t.summary $t.failed '' '') -eq 'killed') { Write-Host "  KILLED    $($m[0]) (exit $($t.rc), $($t.failed) failing check(s))" }
+  else { Write-Host "  MUTANT ERROR  $($m[0]): exit $($t.rc) with no 'N check(s) FAILED' summary; the run broke, which proves nothing about the mutant"; $fail++ }
 }
 Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
 if ($fail) { Write-Host "$fail mutant problem(s)"; exit 1 }
