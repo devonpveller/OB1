@@ -24,15 +24,11 @@ $work = Join-Path $env:TEMP "rwibx-mut-$(Get-Random)"
 $out = @()
 $bad = 0
 function Run-Tests($dir, [switch]$Rs) {
-  Push-Location $dir
-  try {
-    if ($Rs) { $o = & deno test --no-check --config deno.json --allow-net --allow-env --allow-read --allow-write $rsTests 2>&1 | Out-String }
-    else { $o = & deno test --no-check --allow-net --allow-env --allow-read --allow-write $tests 2>&1 | Out-String }
-  } finally { Pop-Location }
-  $rc = $LASTEXITCODE
-  $clean = $o -replace '\x1b\[[0-9;]*m', ''
-  $m = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
-  return @{ rc = $rc; out = $clean; ok = ($m.Success -and $m.Groups[1].Value -eq 'ok'); line = $m.Value; failed = @(($clean -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -replace ' \.\.\. FAILED.*$', '').Trim() }) }
+  if ($Rs) { $denoArgs = @('--no-check', '--config', 'deno.json', '--allow-net', '--allow-env', '--allow-read', '--allow-write') + $rsTests }
+  else { $denoArgs = @('--no-check', '--allow-net', '--allow-env', '--allow-read', '--allow-write') + $tests }
+  $d = Invoke-DenoJunit (Get-Command deno).Source $dir $denoArgs
+  $bp = Get-BaselineProblem $d.rc $d.timedOut $d.report
+  return @{ rc = $d.rc; out = $d.out; timedOut = $d.timedOut; report = $d.report; ok = ($null -eq $bp); problem = $bp; line = $(if ($d.report) { "ran $($d.report.ran), failed $(@($d.report.failed).Count), unfinished $($d.report.incomplete)" } else { 'no report' }); failed = @($(if ($d.report) { $d.report.failed })) }
 }
 try {
   New-Item -ItemType Directory -Force $work | Out-Null
@@ -52,12 +48,13 @@ try {
   $base = Run-Tests $tree
   $baseRs = Run-Tests $rsTree -Rs
   Write-Host "unmutated research-service copy: $($baseRs.line)"
-  if (-not $baseRs.ok) { Write-Host "REFUSED: the unmutated research-service copy does not pass: $($baseRs.failed -join '; ')"; $bad++ }
+  if (-not $baseRs.ok) { Write-Host "REFUSED: $($baseRs.problem): the unmutated research-service copy; its mutants cannot be judged: $($baseRs.failed -join '; ')"; $bad++ }
   Write-Host "unmutated copy: $($base.line)"
-  if (-not $base.ok) { Write-Host "REFUSED: the unmutated copy does not pass: $($base.failed -join '; ')"; $out += "unmutated copy FAILED: $($base.failed -join '; ')"; $bad++ }
+  if (-not $base.ok) { Write-Host "REFUSED: $($base.problem); no mutant can be judged: $($base.failed -join '; ')"; $out += "unmutated copy FAILED: $($base.failed -join '; ')"; $bad++ }
   elseif ($rows.Count) {
     foreach ($m in $rows) {
       $isRs = $m.file -like 'rs/*'
+      if ($isRs -and -not $baseRs.ok) { Write-Host "NOT JUDGED   $($m.name): the unmutated research-service copy is not green"; $out += "NOT JUDGED $($m.name)"; $bad++; continue }
       $path = if ($isRs) { Join-Path $rsTree ($m.file -replace '^rs/', '') } else { Join-Path $tree $m.file }
       $orig = [System.IO.File]::ReadAllText($path)
       $n = $orig -replace "`r`n", "`n"
@@ -65,9 +62,9 @@ try {
       [System.IO.File]::WriteAllText($path, $n.Replace($m.from, $m.to), (New-Object System.Text.UTF8Encoding $false))
       $r = if ($isRs) { Run-Tests $rsTree -Rs } else { Run-Tests $tree }
       [System.IO.File]::WriteAllText($path, $orig, (New-Object System.Text.UTF8Encoding $false))
-      $vd = Get-MutantVerdict $r.rc $r.out
+      $vd = [pscustomobject]@{ Kind = (Get-MutantJudgement $r.rc $r.timedOut $r.report $(if ($isRs) { $baseRs.report.ran } else { $base.report.ran }) "" $(if ($isRs) { $baseRs.report.incomplete } else { $base.report.incomplete })); Clean = $r.out }
       if ($vd.Kind -eq 'survived') { Write-Host "SURVIVED     $($m.name)  ($($m.file))"; $out += "SURVIVED $($m.name)"; $bad++ }
-      elseif ($vd.Kind -eq 'error') { Write-Host "MUTANT ERROR $($m.name)  ($($m.file)): the run broke with no failing test (exit $($r.rc)); not a kill: $(($vd.Clean -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' || ')"; $out += "MUTANT ERROR $($m.name)"; $bad++ }
+      elseif ($vd.Kind -eq 'error') { Write-Host "MUTANT ERROR $($m.name)  ($($m.file)): the run broke, a suite did not load or a test did not finish, or the test count differs from the baseline (exit $($r.rc)); not a kill: $(($vd.Clean -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' || ')"; $out += "MUTANT ERROR $($m.name)"; $bad++ }
       else { Write-Host "killed       $($m.name)  by: $(($r.failed | Select-Object -First 2) -join ' | ')"; $out += "killed $($m.name) by $(($r.failed | Select-Object -First 3) -join ' | ')" }
     }
   }

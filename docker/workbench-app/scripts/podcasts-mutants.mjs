@@ -5,7 +5,7 @@
 // Exit 0 only if EVERY mutant is killed (a test failed) and every file is back as it was.
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { judge, namedFailure } from "./mutant-verdict.mjs";
+import { judge, baselineProblem, vitestJson } from "./mutant-verdict.mjs";
 
 const D = "src/screens/podcasts/podcasts-data.ts", S = "src/screens/podcasts/Podcasts.tsx", C = "src/screens/podcasts/podcasts.css", F = "e2e/podcasts-fake.mjs";
 export const MUTANTS = [
@@ -54,10 +54,13 @@ export const MUTANTS = [
 ];
 
 const only = process.argv[2];
-const run = () => spawnSync("npx", ["vitest", "run", "test/podcasts.test.tsx", "test/podcasts-css-scope.test.ts", "test/podcasts-drift.test.ts"], { encoding: "utf8", shell: process.platform === "win32" });
+const run = () => vitestJson(["test/podcasts.test.tsx", "test/podcasts-css-scope.test.ts", "test/podcasts-drift.test.ts"], process.cwd());  // vitest's json report, judged by mutant-verdict.mjs (run to the end, not bailing at the first failure: the test count must equal the baseline's)
 if (process.argv[1] && process.argv[1].endsWith("podcasts-mutants.mjs")) {
   const base = run();
-  if (base.status !== 0) { console.log("the unmutated tests are not green: stop"); console.log(base.stdout.slice(-2000)); process.exit(2); }
+  const problem = baselineProblem(base.exit, base.timedOut, base.report);
+  if (problem) { console.log(`REFUSED: ${problem}; stop`); console.log(base.text.slice(-2000)); process.exit(2); }
+  const baselineRan = base.report.ran; const baselineInc = base.report.incomplete;
+  console.log(`baseline: green, ${baselineRan} test(s) ran`);
   let survived = 0;
   for (const m of MUTANTS.filter((x) => !only || x.name === only)) {
     const orig = readFileSync(m.file, "utf8");
@@ -69,11 +72,10 @@ if (process.argv[1] && process.argv[1].endsWith("podcasts-mutants.mjs")) {
       writeFileSync(m.file, text);
       const r = run();
       // rw-mutant-runner-align: killed = a non-zero exit AND a named failing test; a crash or a timeout (no failing test) is a MUTANT ERROR, never a kill
-      const named = namedFailure((r.stdout ?? "").replace(/\u001b\[[0-9;]*m/g, ""));
-      const verdict = judge(r.status, named);
+      const verdict = judge(r.exit, r.timedOut, r.report, baselineRan, "", baselineInc);
       const killed = verdict === "killed";
-      if (verdict === "error") { console.log(`MUTANT ERROR ${m.name}: the run broke with no failing test (exit ${r.status}); not a kill`); survived++; continue; }
-      const by = killed ? named[1] : "";
+      if (verdict === "error") { console.log(`MUTANT ERROR ${m.name}: the run broke, a suite did not load or a test did not finish, or the test count differs from the baseline (exit ${r.exit}, ${r.report ? JSON.stringify({ ran: r.report.ran, failed: r.report.failed.length, incomplete: r.report.incomplete }) : "no report"}); not a kill`); survived++; continue; }
+      const by = killed ? r.report.failed.slice(0, 2).join(" | ") : "";
       console.log(`${killed ? "KILLED  " : "SURVIVED"} ${m.name}${killed ? "  (" + by + ")" : ""}`);
       if (!killed) survived++;
     } finally { writeFileSync(m.file, orig); }

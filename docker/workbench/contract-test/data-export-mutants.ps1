@@ -34,7 +34,7 @@ $mutants = @(
 $out = @(); $survived = 0
 function Run-Unit([string]$tree) {
   Push-Location (Join-Path $tree 'workbench')
-  try { $o = & deno test --allow-read --allow-env --allow-net src/contracts/data_export_test.ts 2>&1 | Out-String; return @{ rc = $LASTEXITCODE; out = $o } } finally { Pop-Location }
+  try { $d = Invoke-DenoJunit (Get-Command deno).Source (Get-Location).Path @('--allow-read', '--allow-env', '--allow-net', 'src/contracts/data_export_test.ts'); return @{ rc = $d.rc; out = $d.out; timedOut = $d.timedOut; report = $d.report } } finally { Pop-Location }
 }
 function Copy-Tree([string]$to) {
   New-Item -ItemType Directory -Force (Join-Path $to 'workbench') | Out-Null
@@ -45,9 +45,11 @@ function Copy-Tree([string]$to) {
 $base = Join-Path $env:TEMP "dx-mutants-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 Copy-Tree $base
 $r = Run-Unit $base
-$line = "BASE: unmutated unit test " + $(if ($r.rc -eq 0) { 'PASSES' } else { 'FAILS (the proof is void)' })
+$bp = Get-BaselineProblem $r.rc $r.timedOut $r.report
+$line = "BASE: unmutated unit test " + $(if ($null -eq $bp) { "PASSES ($($r.report.ran) tests ran)" } else { "REFUSED: $bp (the proof is void)" })
 Write-Host $line; $out += $line
-if ($r.rc -ne 0) { $survived++ }
+if ($bp) { Remove-Item -Recurse -Force $base -ErrorAction SilentlyContinue; Write-Host 'no mutant is judged on a tree that is not green'; exit 2 }
+$baselineRan = $r.report.ran; $baselineInc = $r.report.incomplete
 Remove-Item -Recurse -Force $base -ErrorAction SilentlyContinue
 foreach ($m in $mutants) {
   $d = Join-Path $env:TEMP "dx-mutant-$($m.id)-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
@@ -58,12 +60,11 @@ foreach ($m in $mutants) {
   if (-not $text.Contains($m.find)) { $line = "$($m.id): STALE MUTANT: the text to replace was NOT FOUND in $($m.file) (nothing was mutated, so nothing is proven; the mutant's find text needs fixing: a counted problem, the run fails)"; Write-Host $line; $out += $line; $survived++; Remove-Item -Recurse -Force $d; continue }
   [System.IO.File]::WriteAllText($target, $text.Replace($m.find, $m.repl))
   $r = Run-Unit $d
-  $failed = ([regex]'(\d+) failed').Match($r.out).Groups[1].Value
-  $killedBy = @(([regex]'(?m)^(.+?) \.\.\. .*FAILED').Matches($r.out) | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -First 2) -join ' | '
-  $vd = Get-MutantVerdict $r.rc $r.out
+  $killedBy = if ($r.report) { (@($r.report.failed) | Select-Object -First 2) -join ' | ' } else { '' }
+  $vd = [pscustomobject]@{ Kind = (Get-MutantJudgement $r.rc $r.timedOut $r.report $baselineRan "" $baselineInc); Clean = $r.out; Failed = @($(if ($r.report) { $r.report.failed })) }
   if ($vd.Kind -eq 'killed') { $line = "$($m.id) KILLED  [$($m.guard)]  by: $killedBy" }
   elseif ($vd.Kind -eq 'survived') { $line = "$($m.id) SURVIVED [$($m.guard)]"; $survived++ }
-  else { $line = "$($m.id) MUTANT ERROR [$($m.guard)] the run broke with no failing test (exit $($r.rc)); this is not a kill: $(($vd.Clean -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' || ')"; $survived++ }
+  else { $line = "$($m.id) MUTANT ERROR [$($m.guard)] the run broke, a suite did not load or a test did not finish, or the test count differs from the baseline (exit $($r.rc), report $(if ($r.report) { "ran $($r.report.ran), failed $(@($r.report.failed).Count), unfinished $($r.report.incomplete)" } else { 'missing' })); this is not a kill: $(($vd.Clean -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' || ')"; $survived++ }
   Write-Host $line; $out += $line
   Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
 }

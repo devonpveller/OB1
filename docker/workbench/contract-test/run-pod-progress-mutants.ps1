@@ -14,7 +14,7 @@ New-Item -ItemType Directory -Force $tmp | Out-Null
 $lines = @(); $survived = 0
 function Run-Tests([string]$root) {
   Push-Location $root
-  try { $o = & deno test --allow-env --allow-read --allow-net src/contracts/pod_progress_test.ts src/contracts/pod_failure_test.ts 2>&1 | Out-String; return @{ rc = $LASTEXITCODE; out = $o } } finally { Pop-Location }
+  try { $d = Invoke-DenoJunit (Get-Command deno).Source (Get-Location).Path @('--allow-env', '--allow-read', '--allow-net', 'src/contracts/pod_progress_test.ts', 'src/contracts/pod_failure_test.ts'); return @{ rc = $d.rc; out = $d.out; timedOut = $d.timedOut; report = $d.report } } finally { Pop-Location }
 }
 function Copy-Tree([string]$dst) {
   New-Item -ItemType Directory -Force $dst | Out-Null
@@ -25,9 +25,10 @@ function Copy-Tree([string]$dst) {
 try {
   $base = Join-Path $tmp 'base'; Copy-Tree $base
   $r = Run-Tests $base
-  $ok = ($r.rc -eq 0)
-  $lines += "unmutated copy: $(if ($ok) { 'GREEN' } else { 'RED (stop)' })"; Write-Host $lines[-1]
-  if (-not $ok) { Write-Host $r.out; exit 1 }
+  $bp = Get-BaselineProblem $r.rc $r.timedOut $r.report
+  $lines += "unmutated copy: $(if ($null -eq $bp) { "GREEN ($($r.report.ran) tests ran)" } else { "RED (stop): $bp" })"; Write-Host $lines[-1]
+  if ($bp) { Write-Host ($r.out -split "`n" | Select-Object -Last 15); exit 1 }
+  $baselineRan = $r.report.ran; $baselineInc = $r.report.incomplete
   foreach ($m in $mut) {
     if ($Only.Count -and $Only -notcontains $m.name) { continue }
     $dir = Join-Path $tmp $m.name; Copy-Tree $dir
@@ -46,11 +47,11 @@ try {
     }
     if (-not $applied) { $lines += "$($m.name): NOT APPLIED ($why) - $($m.what)"; $survived++; Write-Host $lines[-1]; continue }
     $r = Run-Tests $dir
-    $failed = ($r.out -split "`n" | Where-Object { $_ -match '\.\.\. .*FAILED|error: ' } | ForEach-Object { ($_ -replace '\x1b\[[0-9;]*m', '').Trim() } | Select-Object -First 3) -join ' || '
-    $vd = Get-MutantVerdict $r.rc $r.out
+    $failed = if ($r.report) { (@($r.report.failed) | Select-Object -First 3) -join ' || ' } else { '' }
+    $vd = [pscustomobject]@{ Kind = (Get-MutantJudgement $r.rc $r.timedOut $r.report $baselineRan "" $baselineInc); Clean = $r.out }
     if ($vd.Kind -eq 'killed') { $lines += "$($m.name): KILLED - $($m.what)  [$failed]" }
     elseif ($vd.Kind -eq 'survived') { $lines += "$($m.name): SURVIVED - $($m.what)"; $survived++ }
-    else { $lines += "$($m.name): MUTANT ERROR - the run broke with no failing test (exit $($r.rc)); this is not a kill - $($m.what)  [$(($vd.Clean -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' || ')]"; $survived++ }
+    else { $lines += "$($m.name): MUTANT ERROR - the run broke, a suite did not load or a test did not finish, or the test count differs from the baseline (exit $($r.rc)); this is not a kill - $($m.what)  [$(($vd.Clean -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' || ')]"; $survived++ }
     Write-Host $lines[-1]
     Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
   }

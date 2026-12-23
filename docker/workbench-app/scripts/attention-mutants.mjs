@@ -4,7 +4,7 @@
 // (needs `deno` on PATH; never touches a database).
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { judge, namedFailure } from "./mutant-verdict.mjs";
+import { judge, baselineProblem, runTool } from "./mutant-verdict.mjs";
 import { resolve } from "node:path";
 
 const APP = resolve(import.meta.dirname, "..");
@@ -44,6 +44,9 @@ const M = [
 
 const want = process.argv.slice(2).map((x) => x.replace(/^M?-?/, ""));
 let survived = 0;
+// the structured run of one row's command: vitest (json report) or deno (junit report); the UNMUTATED tree runs first, once per command
+const structured = (m) => (m.run[0] === "deno" ? runTool("deno", m.run.slice(2), m.cwd, 600000) : runTool("vitest", m.run.slice(3), m.cwd, 600000));
+const baselines = new Map();
 for (const m of M) {
   if (want.length && !want.includes(m.id)) continue;
   const path = resolve(m.cwd, m.file);
@@ -53,20 +56,25 @@ for (const m of M) {
   if (!orig.includes(norm(m.from))) { console.log(`M-${m.id}: PATTERN NOT FOUND (the mutant did not apply)`); survived++; continue; }
   let mutated = m.all ? orig.split(norm(m.from)).join(norm(m.to)) : orig.replace(norm(m.from), () => norm(m.to));
   if (m.also) mutated = mutated.replace(norm(m.also.from), () => norm(m.also.to));
+  const key = m.cwd + "|" + m.run.join(" ");
+  if (!baselines.has(key)) {
+    const b = structured(m);
+    baselines.set(key, { problem: baselineProblem(b.exit, b.timedOut, b.report), ran: b.report?.ran, inc: b.report?.incomplete ?? 0, text: b.text });
+  }
+  const base = baselines.get(key);
+  if (base.problem) { console.log(`M-${m.id}: REFUSED - ${base.problem}; nothing can be judged`); console.log(base.text.slice(-1500)); survived++; continue; }
   writeFileSync(path, mutated);
   let r;
   try {
-    r = spawnSync(m.run[0], m.run.slice(1), { cwd: m.cwd, encoding: "utf8", shell: process.platform === "win32", timeout: 600000 });
+    r = structured(m);
   } finally {
     writeFileSync(path, orig);
   }
-  const out = (r.stdout ?? "") + (r.stderr ?? "");
-  const plain = out.replace(/\[[0-9;]*m/g, "");
-  const red = [...new Set((plain.match(/^\s*(?:FAIL|×)\s+.+$/gm) ?? []).concat(plain.match(/^.+ \.\.\. FAILED.*$/gm) ?? []))].slice(0, 3).map((l) => l.trim().slice(0, 140));
-  // rw-mutant-runner-align: killed = a non-zero exit AND a named failing test; a crash with none is a MUTANT ERROR, never a kill
-  const verdict = judge(r.status, red);
+  // rw-mutant-runner-align: judged from the tool's structured report: a test ran and failed, as many tests ran as on the baseline
+  const verdict = judge(r.exit, r.timedOut, r.report, base.ran, "", base.inc);
   const killed = verdict === "killed";
-  if (verdict === "error") { console.log(`M-${m.id}: MUTANT ERROR - the run broke with no failing test (exit ${r.status}); not a kill`); survived++; continue; }
+  const red = (r.report?.failed ?? []).slice(0, 3).map((l) => l.slice(0, 140));
+  if (verdict === "error") { console.log(`M-${m.id}: MUTANT ERROR - the run broke, a suite did not load or a test did not finish, or the test count differs from the baseline (exit ${r.exit}); not a kill`); survived++; continue; }
   if (!killed) survived++;
   console.log(`M-${m.id}: ${killed ? "KILLED" : "SURVIVED"} - ${m.what}${killed ? "\n    red: " + red.join(" | ") : ""}`);
 }

@@ -75,8 +75,8 @@ def read(p):
 
 
 def run_unit():
-    r = subprocess.run(["deno", "test", "-A", "src/contracts/pod_script_test.ts"], cwd=WB, capture_output=True, text=True, timeout=600)
-    return r.returncode, (r.stdout + r.stderr)
+    """-> (exit, timed_out, junit report, text): judged from deno's junit report, never from printed text"""
+    return mutant_verdict.deno_junit(["-A", "src/contracts/pod_script_test.ts"], WB, 600)
 
 
 def main():
@@ -87,12 +87,14 @@ def main():
     only = {x for x in a.only.split(",") if x}
     lines = []
     bad = 0
-    code, out = run_unit()
-    lines.append(f"baseline: {'GREEN' if code == 0 else 'RED'}")
-    if code != 0:
-        print("baseline is red; fix the tests first")
+    code, timed_out, report, out = run_unit()
+    problem = mutant_verdict.baseline_problem(code, timed_out, report)
+    lines.append(f"baseline: {'GREEN' if problem is None else 'RED'}")
+    if problem:
+        print(f"REFUSED: {problem}; fix the tests first")
         print(out[-2000:])
         return 2
+    baseline_ran = report["ran"]; baseline_inc = report["incomplete"]
     for mid, path, old, new, what, killer in MUTANTS:
         if only and mid not in only:
             continue
@@ -108,17 +110,17 @@ def main():
         try:
             with open(path, "wb") as f:
                 f.write(mutated.encode("utf-8"))
-            code, out = run_unit()
+            code, timed_out, report, out = run_unit()
         finally:
             with open(path, "wb") as f:
                 f.write(orig)
-        failed = [ln.strip() for ln in out.splitlines() if "FAILED" in ln or "=> ./src/contracts/pod_script_test.ts" in ln]
-        compiled = "TS2" not in out and "error: Type checking failed" not in out
-        if mutant_verdict.judge(code, compiled, failed) == "killed":  # rw-mutant-runner-align: a kill needs a named failing test
-            who = sorted({ln.split(":")[0].split()[-1] for ln in failed if ln.split(":")[0].split() and ln.split(":")[0].split()[-1].startswith("U")})
+        kind = mutant_verdict.judge(code, timed_out, report, baseline_ran, "", baseline_inc)
+        failed = report["failed"] if report else []
+        if kind == "killed":  # rw-mutant-runner-align: a test ran and failed, as many tests ran as on the baseline
+            who = sorted({n.split(":")[0].split()[0] for n in failed if n.split(":")[0].split()})
             lines.append(f"{mid} KILLED  by {', '.join(who) or 'a case'}  - {what}")
-        elif code != 0:
-            lines.append(f"{mid} ERROR   the run broke with no failing test, or the mutant does not compile (not a kill): {what}")
+        elif kind == "error":
+            lines.append(f"{mid} ERROR   the run broke, a test did not load or did not finish, or the test count differs from the baseline (exit {code}; not a kill): {what}")
             bad += 1
         else:
             lines.append(f"{mid} SURVIVED  {what}  (expected killer: {killer})")

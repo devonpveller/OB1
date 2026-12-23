@@ -2,26 +2,24 @@
 """rwr-import-joinup: apply each mutant in outcome-mutants.json to one source file, run `deno test -A --no-check src/outcome/`,
 and judge the run; restore the file. Usage: python run-outcome-mutants.py [name ...]  (from anywhere).
 
-The verdict is mutant-verdict.ps1's (rw-mutant-runner-align), so no runner counts a crash as a kill:
-  KILLED        exit non-zero AND at least one test reported "... FAILED" (the tests named are printed)
-  SURVIVED      exit 0 and no failing test: the mutant is not caught
-  MUTANT ERROR  anything else (non-zero with no failing test: a parse error, a missing import, a crash, a timeout; or exit 0
-                with a FAILED line): it proves nothing about the mutant, so it is never a kill. The raw output is kept in a
-                temp file (path printed, last 30 lines shown) and the run fails.
+The verdict is judged from deno's JUNIT REPORT (a file), not from printed text (rw-mutant-runner-align): mutant_verdict.py,
+the same table of cases as the node and PowerShell judges.
+  baseline      the UNMUTATED tree runs first; if it is not green, or no test ran, the run is refused (exit 2)
+  KILLED        the run failed AND at least one test ran and failed (named), AND as many tests ran as on the baseline
+  SURVIVED      exit 0, every test ran and passed, as many as on the baseline: the mutant is not caught
+  MUTANT ERROR  anything else (no readable report, a suite that did not load, a crash, a timeout, fewer tests than the baseline, a test
+                that never finished): it proves nothing about the mutant, so it is never a kill. The text output is kept in a temp file
+                (path printed, last 30 lines) and the run fails.
 A name on the command line that matches no mutant fails the run (it used to end 'all killed' having judged nothing)."""
-import json, os, re, subprocess, sys, tempfile
+import importlib.util, json, os, subprocess, sys, tempfile
 ct = os.path.dirname(os.path.abspath(__file__))
 wb = os.path.dirname(ct)
-
-def verdict(rc, out):
-    """(kind, failed test names, output without colour codes) - kind is killed / survived / error."""
-    clean = re.sub(r"\x1b\[[0-9;]*m", "", out or "")
-    failed = [re.sub(r" \.\.\. FAILED.*$", "", ln).strip() for ln in clean.splitlines() if re.search(r"\.\.\. FAILED", ln)]
-    if rc != 0 and failed:
-        return "killed", failed, clean
-    if rc == 0 and not failed:
-        return "survived", failed, clean
-    return "error", failed, clean
+_spec = importlib.util.spec_from_file_location("mutant_verdict", os.path.join(ct, "mutant_verdict.py"))
+mutant_verdict = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(mutant_verdict)
+DENO_ARGS = ["-A", "--no-check", "src/outcome/"]
+# mutants the runner NAMES as ones that are expected to die by hanging / by an uncaught module error (none today)
+EXPECT_HANG = set()
+EXPECT_UNCAUGHT = set()
 
 def main():
     muts = json.load(open(os.path.join(ct, "outcome-mutants.json"), encoding="utf-8"))
@@ -29,6 +27,12 @@ def main():
     unknown = sorted(want - {m["name"] for m in muts})
     if unknown:
         print(f"no mutant named: {', '.join(unknown)}"); return 1
+    code0, to0, rep0, text0 = mutant_verdict.deno_junit(DENO_ARGS, wb)
+    problem = mutant_verdict.baseline_problem(code0, to0, rep0)
+    if problem:
+        print(f"REFUSED: {problem}; no mutant can be judged"); print(chr(10).join(text0.splitlines()[-15:])); return 2
+    baseline = rep0["ran"]; baseline_inc = rep0["incomplete"]
+    print(f"baseline: green, {baseline} test(s) ran")
     bad = judged = 0
     for m in muts:
         if want and m["name"] not in want:
@@ -42,17 +46,13 @@ def main():
             print(f"{m['name']}: DOES NOT APPLY"); bad += 1; continue
         open(p, "w", encoding="utf-8", newline="").write(norm.replace(m["from"], m["to"], 1))
         try:
-            try:
-                r = subprocess.run(["deno", "test", "-A", "--no-check", "src/outcome/"], cwd=wb, capture_output=True, text=True, timeout=600)
-                rc, out = r.returncode, r.stdout + r.stderr
-            except subprocess.TimeoutExpired as e:
-                rc, out = 124, f"timed out after 600 s\n{e.stdout or ''}{e.stderr or ''}"
-            except OSError as e:  # deno missing or not runnable: a labelled error, not a traceback that loses the summary
-                rc, out = 127, f"could not run deno: {e}"
+            code, timed_out, report, out = mutant_verdict.deno_junit(DENO_ARGS, wb)
         finally:
             open(p, "w", encoding="utf-8", newline="").write(orig)
         judged += 1
-        kind, failed, clean = verdict(rc, out)
+        allow = "hang" if m["name"] in EXPECT_HANG else ("uncaught" if m["name"] in EXPECT_UNCAUGHT else "")
+        kind = mutant_verdict.judge(code, timed_out, report, baseline, allow, baseline_inc)
+        failed = report["failed"] if report else []
         if kind == "killed":
             print(f"{m['name']}: KILLED ({len(failed)} test(s) went red)")
             continue
@@ -62,10 +62,10 @@ def main():
             continue
         fd, raw = tempfile.mkstemp(prefix=f"outcome-mutant-{m['name']}-", suffix=".log")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(clean)
-        print(f"{m['name']}: MUTANT ERROR (exit {rc}, {len(failed)} failing test(s)): the run broke, this is not a kill")
+            f.write(out)
+        print(f"{m['name']}: MUTANT ERROR (exit {code}, report {'read: ' + str(report) if report else 'missing'}): the run broke, this is not a kill")
         print(f"  raw output kept: {raw}; the last 30 lines:")
-        for ln in clean.splitlines()[-30:]:
+        for ln in out.splitlines()[-30:]:
             print(f"    | {ln}")
     if not judged and not bad:
         print("no mutant was judged"); return 1

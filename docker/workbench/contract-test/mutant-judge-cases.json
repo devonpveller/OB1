@@ -1,0 +1,438 @@
+{
+  "_about": "rw-mutant-runner-align round 4: ONE table of cases for the three mutant judges (python: mutant_verdict.py, node: workbench-app/scripts/mutant-verdict.mjs, PowerShell: mutant-verdict.ps1). Each judge reads a STRUCTURED result (deno's junit report / vitest's json report, normalised to: report = null when no report could be read, else {ran: tests that ran to a pass or a failure, failed: names of tests that ran and failed, incomplete: tests or suites that never finished or never loaded}) plus the exit code, a time-out flag and the unmutated tree's ran count. Text printed by the tool is never an input. All three must give the same verdict for every case (test_mutant_verdict.py, mutant-verdict.test.mjs, mutant-verdict.test.ps1).",
+  "judge": [
+    {
+      "name": "real kill: one named test ran and failed",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "killed"
+    },
+    {
+      "name": "several failures",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [
+          "case A",
+          "case B",
+          "case C",
+          "case D",
+          "case E"
+        ],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "killed"
+    },
+    {
+      "name": "survived: exit 0, every test ran and passed",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "survived"
+    },
+    {
+      "name": "crash at load: no report was written",
+      "exit": 1,
+      "timed_out": false,
+      "report": null,
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "syntax error in the mutant: the suite did not load, no test ran",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 0,
+        "failed": [],
+        "incomplete": 1
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "syntax error in one suite of several: its tests are missing, a suite-level failure is not a test",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 3,
+        "failed": [],
+        "incomplete": 1
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "uncaught module error: the run fails but no test failed on an assertion",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 2,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "uncaught module error, a mutant the runner names as expected to die that way",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 2,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "uncaught",
+      "expect": "killed"
+    },
+    {
+      "name": "time-out",
+      "exit": 124,
+      "timed_out": true,
+      "report": {
+        "ran": 3,
+        "failed": [],
+        "incomplete": 2
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "time-out of a mutant the runner names as expected to hang",
+      "exit": 124,
+      "timed_out": true,
+      "report": null,
+      "baseline_ran": 5,
+      "allow": "hang",
+      "expect": "killed"
+    },
+    {
+      "name": "a test that never finished (the event loop emptied), not named as a hang",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 4,
+        "failed": [],
+        "incomplete": 1
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "a test that never finished, a mutant the runner names as expected to hang",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 4,
+        "failed": [],
+        "incomplete": 1
+      },
+      "baseline_ran": 5,
+      "allow": "hang",
+      "expect": "killed"
+    },
+    {
+      "name": "empty output, exit 0: no report",
+      "exit": 0,
+      "timed_out": false,
+      "report": null,
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "empty output, exit 1: no report",
+      "exit": 1,
+      "timed_out": false,
+      "report": null,
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "no test ran at all and exit 0",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 0,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "fewer tests than the baseline, one of them failed",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 4,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "more tests than the baseline",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 6,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "exit 0 although a test failed (an inconsistent report)",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "exit 1 but every test passed (a crash after the tests)",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "failure text inside a test's NAME, the test passed (exit 0)",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "survived"
+    },
+    {
+      "name": "failure text inside a test's name and a crash: nothing failed, exit 1",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "the unmutated tree was red (baseline ran count 0): nothing can be judged",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 0
+      },
+      "baseline_ran": 0,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "no baseline ran count is known: a kill still needs a named failing test that ran",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 0
+      },
+      "baseline_ran": null,
+      "allow": "",
+      "expect": "killed"
+    },
+    {
+      "name": "the baseline has 8 ignored tests (lab-only cases) and the mutant run shows the same 8: a real kill",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 8
+      },
+      "baseline_ran": 5,
+      "baseline_incomplete": 8,
+      "allow": "",
+      "expect": "killed"
+    },
+    {
+      "name": "the baseline has 8 ignored tests and one MORE test never finished",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 4,
+        "failed": [],
+        "incomplete": 9
+      },
+      "baseline_ran": 5,
+      "baseline_incomplete": 8,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "the baseline has 8 ignored tests, exit 0 and the same counts: survived",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 8
+      },
+      "baseline_ran": 5,
+      "baseline_incomplete": 8,
+      "allow": "",
+      "expect": "survived"
+    }
+  ],
+  "baseline": [
+    {
+      "name": "green baseline: exit 0, tests ran, none failed",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "red baseline: a test failed",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 0
+      },
+      "expect": "refuse"
+    },
+    {
+      "name": "baseline exit 0 but no test ran",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 0,
+        "failed": [],
+        "incomplete": 0
+      },
+      "expect": "refuse"
+    },
+    {
+      "name": "baseline report missing",
+      "exit": 0,
+      "timed_out": false,
+      "report": null,
+      "expect": "refuse"
+    },
+    {
+      "name": "baseline suite did not load",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 0,
+        "failed": [],
+        "incomplete": 1
+      },
+      "expect": "refuse"
+    },
+    {
+      "name": "baseline timed out",
+      "exit": 124,
+      "timed_out": true,
+      "report": {
+        "ran": 3,
+        "failed": [],
+        "incomplete": 2
+      },
+      "expect": "refuse"
+    },
+    {
+      "name": "baseline exit 1 although nothing failed",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "expect": "refuse"
+    },
+    {
+      "name": "green baseline with ignored (skipped) lab-only tests: exit 0, tests ran, none failed",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 8
+      },
+      "expect": "ok"
+    }
+  ]
+}

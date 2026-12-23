@@ -37,3 +37,70 @@ function Get-MutantFilterProblem([string]$Filter, [string]$JsonPath) {
   if ($hit.Count -eq 0) { return "-MutantFilter '$Filter' matches no mutant in $(Split-Path -Leaf $JsonPath) (of $($all.Count)); nothing would be judged" }
   return $null
 }
+
+# ---- rw-mutant-runner-align round 4: judge from the test tool's STRUCTURED report, not from printed text ------------------------------------
+# Printed text can look like a failing test when no test ran, can be cut, and can carry 'FAILED' in a test's name. The runners that run deno on
+# the host write deno's junit report to a FILE and judge it here; the same table of cases (mutant-judge-cases.json) is run against the python
+# judge (mutant_verdict.py) and the node judge (workbench-app/scripts/mutant-verdict.mjs). Get-MutantVerdict above stays only for the runners
+# whose deno runs inside a lab container (run-contract-tests.ps1 [4a3], the lab runners), where the report cannot be read without a lab.
+#   killed   exit non-zero, >= 1 test RAN and failed (named), none missing or unfinished, as many tests ran as on the baseline
+#   survived exit 0, every test ran and passed, as many as on the baseline
+#   error    anything else: no readable report, a suite that did not load, a crash, a time-out, fewer / more tests than the baseline, an
+#            uncaught module error, a test that never finished. -Allow 'hang' / 'uncaught' only for a mutant the RUNNER names.
+function ConvertFrom-JunitReport([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return $null }
+  try { [xml]$x = Get-Content -Raw -LiteralPath $Path -Encoding UTF8 } catch { return $null }
+  if ($null -eq $x -or $null -eq $x.testsuites) { return $null }
+  $ran = 0; $inc = 0; $failed = @()
+  foreach ($tc in @($x.SelectNodes('//testcase'))) {
+    if ($tc.SelectSingleNode('failure') -or $tc.SelectSingleNode('error')) { $ran++; $failed += [string]$tc.GetAttribute('name') }
+    elseif ($tc.SelectSingleNode('skipped')) { $inc++ }
+    else { $ran++ }
+  }
+  [pscustomobject]@{ ran = $ran; failed = @($failed); incomplete = $inc }
+}
+function Get-MutantJudgement([int]$ExitCode, [bool]$TimedOut, $Report, $BaselineRan = $null, [string]$Allow = '', [int]$BaselineIncomplete = 0) {
+  $hasBase = ($null -ne $BaselineRan)
+  if ($hasBase -and [int]$BaselineRan -le 0) { return 'error' }
+  if ($TimedOut) { if ($Allow -eq 'hang') { return 'killed' } else { return 'error' } }
+  if ($null -eq $Report) { return 'error' }
+  $ran = [int]$Report.ran; $nf = @($Report.failed).Count; $inc = [int]$Report.incomplete - $BaselineIncomplete  # tests the unmutated tree already skipped are not unfinished
+  if ($inc -lt 0) { return 'error' }
+  if ($ExitCode -eq 0) {
+    if ($nf -gt 0 -or $inc -gt 0 -or $ran -eq 0) { return 'error' }
+    if ($hasBase -and $ran -ne [int]$BaselineRan) { return 'error' }
+    return 'survived'
+  }
+  if ($Allow -eq 'hang' -and $inc -gt 0) { return 'killed' }
+  if ($inc -gt 0) { return 'error' }
+  if ($hasBase -and $ran -ne [int]$BaselineRan) { if ($Allow -eq 'uncaught' -and $ran -lt [int]$BaselineRan) { return 'killed' } else { return 'error' } }
+  if ($nf -gt 0) { return 'killed' }
+  return 'error'
+}
+# $null when the unmutated tree is green (exit 0, tests ran, none failed or unfinished); else the reason to refuse to go on
+function Get-BaselineProblem([int]$ExitCode, [bool]$TimedOut, $Report) {
+  if ($TimedOut) { return 'the unmutated tree timed out' }
+  if ($null -eq $Report) { return 'the unmutated tree produced no readable test report' }
+  if ($ExitCode -ne 0) { return "the unmutated tree is not green (exit $ExitCode, $(@($Report.failed).Count) failed, $($Report.incomplete) skipped or unfinished)" }
+  if (@($Report.failed).Count -gt 0) { return 'the unmutated tree reported failed tests' }
+  if ([int]$Report.ran -eq 0) { return 'no test ran on the unmutated tree' }
+  return $null
+}
+# deno test <DenoArgs> in $Dir with a junit report in a temp file; killed (by its recorded PID) after $TimeoutSec. -> @{ rc; timedOut; report; out }
+function Invoke-DenoJunit([string]$DenoExe, [string]$Dir, [string[]]$DenoArgs, [int]$TimeoutSec = 600) {
+  $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("mutant-junit-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  New-Item -ItemType Directory -Force $tmp | Out-Null
+  $rep = Join-Path $tmp 'junit.xml'; $so = Join-Path $tmp 'out.txt'; $se = Join-Path $tmp 'err.txt'
+  try {
+    $all = @('test', '--reporter=junit', "--junit-path=$rep") + $DenoArgs
+    $argLine = ($all | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
+    $p = Start-Process -FilePath $DenoExe -ArgumentList $argLine -WorkingDirectory $Dir -NoNewWindow -PassThru -RedirectStandardOutput $so -RedirectStandardError $se
+    $null = $p.Handle  # keeps the process handle, so ExitCode is readable after the exit (a Start-Process -PassThru quirk on 5.1)
+    $timedOut = $false
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) { $timedOut = $true; try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { } }
+    $p.WaitForExit()
+    $rc = if ($timedOut) { 124 } else { $p.ExitCode }
+    $text = ((Get-Content -Raw -ErrorAction SilentlyContinue $se) + (Get-Content -Raw -ErrorAction SilentlyContinue $so)) -replace "$([char]27)\[[0-9;]*m", ''
+    return @{ rc = $rc; timedOut = $timedOut; report = (ConvertFrom-JunitReport $rep); out = [string]$text }
+  } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
+}

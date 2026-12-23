@@ -59,10 +59,53 @@ Expect ($jobsR.Contains('Get-LabKillVerdict $sum.Success') -and -not $jobsR.Cont
 $prR = Get-Content -Raw (Join-Path $PSScriptRoot 'run-personal-reports-lab.ps1')
 Expect ($prR.Contains('Get-InitRefusalVerdict $mi.rc $mi.msg') -and -not $prR.Contains('if ($mi.rc -ne 0) {')) 'run-personal-reports-lab.ps1: an init exit is a kill only with the migration''s own refusal message'
 $upR = Get-Content -Raw (Join-Path $PSScriptRoot 'run-uploads-db-unit.ps1')
-Expect ($upR.Contains('Get-MutantVerdict $rc $unitText') -and $upR.Contains('MUTANT ERROR')) 'run-uploads-db-unit.ps1 -Mutant judges with Get-MutantVerdict (a crash is a MUTANT ERROR, exit 3)'
+Expect ($upR.Contains('Get-MutantJudgement $m.rc') -and $upR.Contains('Get-BaselineProblem') -and $upR.Contains('--junit-path=/out/junit.xml') -and -not $upR.Contains('tail -40') -and $upR.Contains('MUTANT ERROR')) 'run-uploads-db-unit.ps1 -Mutant runs the unmutated tree first, judges from deno''s junit report and no longer cuts the output to 40 lines (a real kill with several failures was read as an error)'
 $hbR = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\handback-caller-lab\run-handback-caller-lab.ps1')
 Expect ($hbR.Contains('$ml.Count -gt 0 -and -not $same')) 'run-handback-caller-lab.ps1: a lab that printed nothing does not count as differing from green'
 $dxR = Get-Content -Raw (Join-Path $PSScriptRoot 'data-export-mutants.ps1')
 Expect ($dxR.Contains('STALE MUTANT: the text to replace was NOT FOUND')) 'data-export-mutants.ps1 says plainly that a stale mutant''s text was not found'
+# rw-mutant-runner-align round 4: the structured judge, against the SHARED table of cases (mutant-judge-cases.json, also run by test_mutant_verdict.py and
+# mutant-verdict.test.mjs), the junit parser, and a real deno run through Invoke-DenoJunit
+$tbl = Get-Content -Raw (Join-Path $PSScriptRoot 'mutant-judge-cases.json') | ConvertFrom-Json
+foreach ($c in $tbl.judge) {
+  $rep = if ($null -eq $c.report) { $null } else { [pscustomobject]@{ ran = [int]$c.report.ran; failed = @($c.report.failed); incomplete = [int]$c.report.incomplete } }
+  $got = Get-MutantJudgement ([int]$c.exit) ([bool]$c.timed_out) $rep $c.baseline_ran ([string]$c.allow) ([int]$c.baseline_incomplete)
+  Expect ($got -eq $c.expect) "judge: $($c.name) -> $($c.expect)$(if ($got -ne $c.expect) { " (got $got)" })"
+}
+foreach ($c in $tbl.baseline) {
+  $rep = if ($null -eq $c.report) { $null } else { [pscustomobject]@{ ran = [int]$c.report.ran; failed = @($c.report.failed); incomplete = [int]$c.report.incomplete } }
+  $got = if ($null -eq (Get-BaselineProblem ([int]$c.exit) ([bool]$c.timed_out) $rep)) { 'ok' } else { 'refuse' }
+  Expect ($got -eq $c.expect) "baseline: $($c.name) -> $($c.expect)$(if ($got -ne $c.expect) { " (got $got)" })"
+}
+$jt = Join-Path ([System.IO.Path]::GetTempPath()) ("mvt-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force $jt | Out-Null
+try {
+  $xml = '<?xml version="1.0"?><testsuites name="deno test" tests="4"><testsuite name="./a_test.ts"><testcase name="good one" classname="./a_test.ts"></testcase><testcase name="bad one" classname="./a_test.ts"><failure message="x">Error: assert</failure></testcase><testcase name="passes but says ... FAILED" classname="./a_test.ts"></testcase><testcase name="hang" classname="./a_test.ts"><skipped/></testcase></testsuite></testsuites>'
+  [System.IO.File]::WriteAllText((Join-Path $jt 'j.xml'), $xml)
+  $pr = ConvertFrom-JunitReport (Join-Path $jt 'j.xml')
+  Expect ($pr.ran -eq 3 -and @($pr.failed).Count -eq 1 -and $pr.failed[0] -eq 'bad one' -and $pr.incomplete -eq 1) 'junit: a failure is named, a passing test whose NAME says FAILED is not one, a skipped (never finished) test is incomplete'
+  [System.IO.File]::WriteAllText((Join-Path $jt 'e.xml'), '')
+  Expect (($null -eq (ConvertFrom-JunitReport (Join-Path $jt 'e.xml'))) -and ($null -eq (ConvertFrom-JunitReport (Join-Path $jt 'none.xml')))) 'junit: an empty or missing report is $null, not an empty run'
+  if (Get-Command deno -ErrorAction SilentlyContinue) {
+    $deno = (Get-Command deno).Source
+    $okd = Join-Path $jt 'ok'; $faild = Join-Path $jt 'fail'; $sync = Join-Path $jt 'syn'
+    foreach ($d in $okd, $faild, $sync) { New-Item -ItemType Directory -Force $d | Out-Null }
+    [System.IO.File]::WriteAllText((Join-Path $okd 'a_test.ts'), "Deno.test('good', () => {}); Deno.test('says ... FAILED but passes', () => {});`n")
+    [System.IO.File]::WriteAllText((Join-Path $faild 'a_test.ts'), "Deno.test('good', () => {}); Deno.test('bad', () => { throw new Error('assert'); });`n")
+    [System.IO.File]::WriteAllText((Join-Path $sync 'a_test.ts'), "Deno.test('good', () => {}); const x = ;;; +*`n")
+    $r1 = Invoke-DenoJunit $deno $okd @('--no-check', 'a_test.ts')
+    Expect ((Get-BaselineProblem $r1.rc $r1.timedOut $r1.report) -eq $null -and $r1.report.ran -eq 2) 'real deno run: a green tree is a green baseline with 2 tests (the exit code is read, a name with FAILED is no failure)'
+    $r2 = Invoke-DenoJunit $deno $faild @('--no-check', 'a_test.ts')
+    Expect ((Get-MutantJudgement $r2.rc $r2.timedOut $r2.report 2) -eq 'killed' -and $r2.report.failed[0] -eq 'bad') 'real deno run: a test that ran and failed is KILLED, named'
+    $r3 = Invoke-DenoJunit $deno $sync @('--no-check', 'a_test.ts')
+    Expect ((Get-MutantJudgement $r3.rc $r3.timedOut $r3.report 2) -eq 'error') 'real deno run: a syntax error (no report at all) is an error, never a kill'
+    $r4 = Invoke-DenoJunit $deno $okd @('--no-check', 'a_test.ts') 1
+    Expect ($r4.rc -ne $null) 'real deno run: Invoke-DenoJunit hands back an exit code'
+  }
+} finally { Remove-Item -Recurse -Force $jt -ErrorAction SilentlyContinue }
+foreach ($rn in 'run-topics-cache-unit-mutants.ps1', 'data-export-mutants.ps1', 'run-chat-subjects-mutants.ps1', 'run-pod-progress-mutants.ps1', 'run-cleanup-scan-mutants.ps1', 'run-import-batch-mutants.ps1', 'run-private-sources-list-mutants.ps1', 'run-personal-reports-mutants.ps1') {
+  $rt = Get-Content -Raw (Join-Path $PSScriptRoot $rn)
+  Expect ($rt.Contains('Get-BaselineProblem') -and $rt.Contains('Get-MutantJudgement') -and $rt.Contains('Invoke-DenoJunit') -and -not $rt.Contains('Get-MutantVerdict')) "$rn runs the unmutated tree first and judges from deno's junit report"
+}
 if ($bad) { Write-Host "$bad check(s) FAILED"; exit 1 }
 Write-Host 'all checks passed'

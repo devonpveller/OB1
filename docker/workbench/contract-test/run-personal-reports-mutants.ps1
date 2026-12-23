@@ -5,15 +5,13 @@
 # (The SQL mutants run inside the DB lab: run-personal-reports-lab.ps1 -Mutants.) Exit 0 = every mutant killed.
 param([string]$Evidence = '')
 $ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # rw-mutant-runner-align: judged from deno's junit report, after the unmutated copy ran green
 $ob1 = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 $spec = Get-Content -Raw (Join-Path $PSScriptRoot 'personal-reports-mutants.json') | ConvertFrom-Json
 $fail = 0; $lines = @()
 function Run-Deno([string]$dir, [string]$test) {
-  Push-Location $dir
-  $o = (& deno test --allow-read --no-check $test 2>&1 | ForEach-Object { "$_" }) -join "`n"
-  $rc = $LASTEXITCODE
-  Pop-Location
-  return @{ rc = $rc; out = ($o -replace '\x1b\[[0-9;]*m', '') }
+  $d = Invoke-DenoJunit (Get-Command deno).Source $dir @('--allow-read', '--no-check', $test) 900
+  return @{ rc = $d.rc; timedOut = $d.timedOut; report = $d.report; out = $d.out }
 }
 foreach ($m in $spec.unit) {
   $src = Join-Path $ob1 $m.dir
@@ -27,8 +25,11 @@ foreach ($m in $spec.unit) {
   if ($n -ne 1) { $lines += "$($m.id) NOT APPLIED (found $n times)"; $fail++; continue }
   [System.IO.File]::WriteAllText($f, $text.Replace($m.find, $m.replace))
   $mut = Run-Deno $tmp $m.test
-  $killed = ($base.rc -eq 0) -and ($mut.rc -ne 0) -and ($mut.out -match [regex]::Escape($m.kills) + '[^\n]*FAILED')
-  $lines += "$($m.id) $(if ($killed) { 'KILLED' } else { 'SURVIVED' }) (unmutated rc $($base.rc), mutant rc $($mut.rc)) by: $($m.kills)"
+  $bp = Get-BaselineProblem $base.rc $base.timedOut $base.report
+  $kind = if ($bp) { 'error' } else { Get-MutantJudgement $mut.rc $mut.timedOut $mut.report $base.report.ran "" $base.report.incomplete }
+  # killed = the judge says so AND the test the mutant names (kills) is among the tests that ran and failed
+  $killed = ($kind -eq 'killed') -and (@($mut.report.failed | Where-Object { $_.Contains($m.kills) }).Count -ge 1)
+  $lines += "$($m.id) $(if ($killed) { 'KILLED' } else { 'SURVIVED' }) (unmutated: $(if ($bp) { "NOT GREEN - $bp" } else { "green, $($base.report.ran) tests" }); mutant rc $($mut.rc), verdict $kind) by: $($m.kills)"
   if (-not $killed) { $fail++ }
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
