@@ -22,10 +22,11 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import {
   classOf, clip, DEADLINE_MS, detailLine, folderOf, hubsKey, NEARBY_SHOWN, plural, QUESTION_MAX, readCoverage, readDocHolders, readDocIdea, readNearbyTitles,
-  readRunsList, readSnapshotTotal, readVersionsGated, RUN_POLL_MS, RUNS_SHOWN, sectionCount, statusOf, topicFacts, TOPICS_SHOWN, wordCount,
+  readRunsList, readSnapshotTotal, readVersionsOf, RUN_POLL_MS, RUNS_SHOWN, sectionCount, statusOf, topicFacts, TOPICS_SHOWN, wordCount,
   type Coverage, type DocIdea, type Holders, type Nearby, type Why,
 } from "./details-data";
-import { describeRuns, type Read } from "./details-runs";
+import { describeRuns } from "./details-runs";
+import { init, step, type Ev, type Machine } from "./details-reader";
 import { type VersionPage } from "./history-data";
 import type { RunRow } from "../research/runs-data";
 import { stateEpoch } from "../../lib/state";
@@ -51,51 +52,62 @@ export function DetailsTab(props: DetailsProps) {
   return <DetailsBody key={props.subject + "|" + props.path} {...props} />;
 }
 
-// ── one read, one slot ─────────────────────────────────────────────────────────────────────────────────────────────────────
-// A slot is the record of one read: the last good answer (`v`), and what the last read did. A read that fails or does not answer in time never
-// removes the last good answer (it is marked old: `stale`). Reads of one slot may overlap (a save every 2 s against a server that needs 2.5 s): the
-// answer of the NEWEST read that has answered is the one shown, an older answer that arrives after it is dropped, and a read that is superseded
-// is not cut short (it may still be the one that answers first); every read is given up at DEADLINE_MS, when the tool closes, and when the person
-// or the document changes.
+// ── the reader, in React ───────────────────────────────────────────────────────────────────────────────────────────────────
+// details-reader.ts decides (one read of a kind at a time, at most 3 out, the limit from the moment of SENDING, an "again" mark instead of
+// superseded reads); this hook sends what it asks for, raises its events, and gives everything up when the tool closes. The tab is keyed by the
+// person and the document, so another person or document is a new reader; the answer of a read made for the previous person (state epoch) is dropped.
 type Slot<T> = { s: "loading" | "ready" | "failed"; v: T | null; stale: boolean; why: Why };
-const LOADING: Slot<never> = { s: "loading", v: null, stale: false, why: null };
+const KINDS = ["holders", "versions", "snaps", "list", "coverage", "near", "idea"] as const;
+type Kind = (typeof KINDS)[number];
+const FIRST: Kind[] = ["holders", "versions", "snaps", "list", "coverage", "idea"]; // near follows the topics
 
-function useSlot<T>(read: (signal: AbortSignal) => Promise<T>, auto = true): [Slot<T>, (silent?: boolean) => Promise<void>] {
-  const [sl, setSl] = useState<Slot<T>>(LOADING);
+function useReader(fetchers: Record<Kind, (signal: AbortSignal) => Promise<unknown>>) {
+  const fetchRef = useRef(fetchers);
+  fetchRef.current = fetchers;
+  const mRef = useRef<Machine>(init([...KINDS]));
+  const [, setN] = useState(0);
   const alive = useRef(true);
-  const gen = useRef(0);       // the newest read asked for
-  const applied = useRef(0);   // the newest read whose answer is on the screen
-  const epoch0 = useRef(stateEpoch()); // a change of person bumps it: what is read for the previous person is dropped, not shown
-  const ctls = useRef(new Set<AbortController>());
-  const readRef = useRef(read);
-  readRef.current = read;
-  // silent: a read made by the timer or by an event; what is on the screen (an answer, a card, "Reading...") stays as it is until the answer comes
-  const load = useCallback((silent?: boolean): Promise<void> => {
-    const mine = ++gen.current;
-    const ctl = new AbortController();
-    ctls.current.add(ctl);
-    const live = () => alive.current && epoch0.current === stateEpoch();
-    const fail = (status: number) => setSl((p) => ({ s: "failed", v: p.v, stale: p.v !== null, why: { status, at: new Date().toISOString() } }));
-    if (!silent) setSl((p) => (p.v !== null ? p : LOADING));
-    return new Promise<void>((done) => {
-      let over = false;
-      const finish = () => { over = true; clearTimeout(timer); ctls.current.delete(ctl); done(); };
-      const timer = setTimeout(() => { ctl.abort(); if (!over && live() && mine === gen.current && mine > applied.current) fail(-1); finish(); }, DEADLINE_MS);
-      readRef.current(ctl.signal).then(
-        (v) => { if (!over && live() && mine > applied.current) { applied.current = mine; setSl({ s: "ready", v, stale: false, why: null }); } finish(); },
-        (e) => { if (!over && live() && mine === gen.current && mine > applied.current) fail(statusOf(e)); finish(); },
+  const epoch0 = useRef(stateEpoch());
+  const live = useRef(new Map<string, { ctl: AbortController; timer: ReturnType<typeof setTimeout> }>());
+  const waiters = useRef<{ kinds: Kind[]; res: () => void }[]>([]);
+  const dispatchRef = useRef<(ev: Ev) => void>(() => {});
+  const dispatch = useCallback((ev: Ev) => {
+    if (!alive.current) return;
+    const r = step(mRef.current, ev);
+    mRef.current = r.m;
+    for (const f of r.fx) {
+      const key = f.kind + ":" + f.token;
+      if (f.type === "abort") { const x = live.current.get(key); if (x) { clearTimeout(x.timer); x.ctl.abort(); live.current.delete(key); } continue; }
+      const ctl = new AbortController();
+      const timer = setTimeout(() => dispatchRef.current({ t: "timeout", kind: f.kind, token: f.token, at: new Date().toISOString() }), DEADLINE_MS); // from the moment of SENDING
+      live.current.set(key, { ctl, timer });
+      const end = () => { const x = live.current.get(key); if (x) { clearTimeout(x.timer); live.current.delete(key); } return alive.current && epoch0.current === stateEpoch(); };
+      fetchRef.current[f.kind as Kind](ctl.signal).then(
+        (v) => { if (end()) dispatchRef.current({ t: "answer", kind: f.kind, token: f.token, v }); },
+        (e) => { if (end()) dispatchRef.current({ t: "fail", kind: f.kind, token: f.token, status: statusOf(e), at: new Date().toISOString() }); },
       );
-    });
+    }
+    waiters.current = waiters.current.filter((w) => { if (w.kinds.every((k) => mRef.current.recs[k].state === "idle")) { w.res(); return false; } return true; });
+    setN((n) => n + 1);
   }, []);
+  dispatchRef.current = dispatch;
   useEffect(() => {
     alive.current = true;
-    if (auto) void load();
-    const all = ctls.current;
-    return () => { alive.current = false; gen.current++; all.forEach((c) => c.abort()); all.clear(); };
-  }, [load, auto]);
-  return [sl, load];
+    for (const k of FIRST) dispatchRef.current({ t: "ask", kind: k });
+    const all = live.current;
+    return () => { alive.current = false; all.forEach((x) => { clearTimeout(x.timer); x.ctl.abort(); }); all.clear(); waiters.current.forEach((w) => w.res()); waiters.current = []; };
+  }, []);
+  const ask = useCallback((kind: Kind, explicit?: boolean) => dispatchRef.current({ t: "ask", kind, explicit }), []);
+  /** resolves when none of these kinds has a read waiting or out (what Retry waits for) */
+  const settled = useCallback((kinds: Kind[]) => new Promise<void>((res) => { if (kinds.every((k) => mRef.current.recs[k].state === "idle")) res(); else waiters.current.push({ kinds, res }); }), []);
+  const rec = (k: Kind) => mRef.current.recs[k];
+  const slot = <T,>(k: Kind): Slot<T> => {
+    const r = rec(k);
+    const v = r.v as T | null;
+    return r.read === "fresh" ? { s: "ready", v, stale: false, why: null } : r.read === "never" ? { s: "loading", v, stale: false, why: null } : { s: "failed", v, stale: v !== null, why: r.why };
+  };
+  return { ask, settled, rec, slot };
 }
-const readOf = <T,>(sl: Slot<T>): Read => (sl.s === "ready" ? "fresh" : sl.s === "failed" ? (sl.v !== null ? "old" : "failed") : sl.v !== null ? "fresh" : "never");
 
 // ── the words of a failed read (the app's own: a service's text never gets in) ───────────────────────────────────────────────
 // One card per kind of failure, each with its own literal words (the source scan in fixlink.test.tsx wants words("...") at the card); the
@@ -174,63 +186,58 @@ function Section({ id, name, note, action, children }: { id: string; name: strin
 const Wait = ({ id, text }: { id: string; text: string }) => <p className="meta dtl-wait" role="status" data-testid={`dtl-${id}-loading`}>{text}</p>;
 
 const num = (n: number | null | undefined) => (typeof n === "number" ? n : null);
-const runLine = (r: RunRow) => `${r.question.trim() ? clip(r.question.trim(), QUESTION_MAX) : "A question without words"} · open the run`;
+const runLine = (r: RunRow) => (r.question.trim() ? `${clip(r.question.trim(), QUESTION_MAX)} · open the run` : "open the run");
 const runHref = (r: RunRow) => `/research?run=${encodeURIComponent(r.id)}`;
 
 function DetailsBody({ path, getBody, cov, pending = null, queued = null, saveTick = 0, runTick = 0, go }: DetailsProps) {
   const [, again] = useState(0);
-  const [holders, reloadHolders] = useSlot<Holders>((s) => readDocHolders(path, s));
-  const [versions, reloadVersions] = useSlot<VersionPage>((s) => readVersionsGated(path, s));
-  const [snaps, reloadSnaps] = useSlot<number>((s) => readSnapshotTotal(path, s));
-  const [list, reloadList] = useSlot<RunRow[]>((s) => readRunsList(s));
-  const [coverage, reloadCoverage] = useSlot<Coverage>((s) => readCoverage(path, s));
   const hubsRef = useRef<Coverage["hubs"]>([]);
+  const R = useReader({
+    holders: (s) => readDocHolders(path, s), versions: (s) => readVersionsOf(path, s), snaps: (s) => readSnapshotTotal(path, s), list: (s) => readRunsList(s),
+    coverage: (s) => readCoverage(path, s), near: (s) => readNearbyTitles(hubsRef.current, s), idea: (s) => readDocIdea(path, s),
+  });
+  const { ask } = R;
+  const holders = R.slot<Holders>("holders"), versions = R.slot<VersionPage>("versions"), snaps = R.slot<number>("snaps");
+  const list = R.slot<RunRow[]>("list"), coverage = R.slot<Coverage>("coverage"), near = R.slot<Nearby>("near"), idea = R.slot<DocIdea>("idea");
   hubsRef.current = coverage.v?.hubs ?? [];
-  const [near, reloadNear] = useSlot<Nearby>((s) => readNearbyTitles(hubsRef.current, s), false);
-  const [idea, reloadIdea] = useSlot<DocIdea>((s) => readDocIdea(path, s));
 
-  // what was counted from the SAVED text is read again at EVERY confirmed save or adopted version (a counter: the screen's own first read of its version is not one)
+  // what was counted from the SAVED text is read again at EVERY confirmed save or adopted version (a counter); ten saves while a read is out make
+  // ONE further read (the reader's "again" mark)
+  const askSaved = useCallback(() => { ask("holders"); ask("versions"); ask("snaps"); ask("coverage"); }, [ask]);
   const savedSeen = useRef(saveTick);
-  useEffect(() => {
-    if (savedSeen.current === saveTick) return;
-    savedSeen.current = saveTick;
-    void reloadHolders(true); void reloadVersions(true); void reloadSnaps(true); void reloadCoverage(true);
-  }, [saveTick, reloadHolders, reloadVersions, reloadSnaps, reloadCoverage]);
+  useEffect(() => { if (savedSeen.current === saveTick) return; savedSeen.current = saveTick; askSaved(); }, [saveTick, askSaved]);
   // the tool list's numbers moved (a cite placed, a change merged): what they were counted from may have moved too
   const first = useRef(true);
-  useEffect(() => {
-    if (first.current) { first.current = false; return; }
-    void reloadHolders(true); void reloadVersions(true); void reloadSnaps(true); void reloadCoverage(true);
-  }, [pending, queued, reloadHolders, reloadVersions, reloadSnaps, reloadCoverage]);
+  useEffect(() => { if (first.current) { first.current = false; return; } askSaved(); }, [pending, queued, askSaved]);
   // the nearby topics follow the topics' IDENTITY (which topics, reached through which sources, pages and claims), not their number
   const key = hubsKey(coverage.v?.hubs ?? []);
   const keySeen = useRef("");
-  useEffect(() => { if (key !== keySeen.current) { keySeen.current = key; if (key !== "") void reloadNear(true); } }, [key, reloadNear]);
+  useEffect(() => { if (key !== keySeen.current) { keySeen.current = key; if (key !== "") ask("near"); } }, [key, ask]);
 
   // the runs: research queued on this page ("Research this") is read at once; gaps sent to research (the Coverage tool's own count) too
-  const reloadRuns = useCallback((silent?: boolean) => Promise.all([reloadList(silent), reloadCoverage(silent)]).then(() => {}), [reloadList, reloadCoverage]);
+  const askRuns = useCallback((explicit?: boolean) => { ask("list", explicit); ask("coverage", explicit); }, [ask]);
   const runTickSeen = useRef(runTick);
-  useEffect(() => { if (runTickSeen.current !== runTick) { runTickSeen.current = runTick; void reloadRuns(true); } }, [runTick, reloadRuns]);
+  useEffect(() => { if (runTickSeen.current !== runTick) { runTickSeen.current = runTick; askRuns(); } }, [runTick, askRuns]);
   const researching = cov.read.s === "ready" && !cov.read.stale ? cov.read.list.counts.researching : null;
   const researchingSeen = useRef(researching);
-  useEffect(() => { const was = researchingSeen.current; if (was !== researching) { researchingSeen.current = researching; if (was !== null && researching !== null) void reloadRuns(true); } }, [researching, reloadRuns]);
-  // a run started elsewhere, or one that finishes, changes by itself: read again at the Coverage tool's pace, only while this tool is open (the
-  // timer ends with the tab) and the page is visible; a failed read does not stop it, and nothing flickers (a silent read)
+  useEffect(() => { const was = researchingSeen.current; if (was !== researching) { researchingSeen.current = researching; if (was !== null && researching !== null) askRuns(); } }, [researching, askRuns]);
+  // a run started elsewhere, or one that finishes, changes by itself: asked again at the Coverage tool's pace, only while this tool is open and the page is visible
   useEffect(() => {
-    const t = setInterval(() => { if (typeof document === "undefined" || !document.hidden) void reloadRuns(true); }, RUN_POLL_MS);
+    const t = setInterval(() => { if (typeof document === "undefined" || !document.hidden) askRuns(); }, RUN_POLL_MS);
     return () => clearInterval(t);
-  }, [reloadRuns]);
+  }, [askRuns]);
 
-  const readAgain = () => { again((n) => n + 1); void Promise.all([reloadHolders(), reloadVersions(), reloadSnaps(), reloadRuns(), reloadIdea()]).then(() => reloadNear(true)); };
+  const readAgain = () => { again((n) => n + 1); for (const k of KINDS) ask(k, true); };
   // After a retry the card or note that held the focus is gone (or disabled). Focus goes to the section heading ONLY if the person has not moved
   // on since pressing Retry: a key pressed, a click, or focus taken elsewhere means it is theirs and it is never touched.
-  const retry = (id: ProblemId, load: () => Promise<void>) => async () => {
+  const retry = (id: ProblemId, kinds: Kind[]) => async () => {
     const origin = document.activeElement;
     let moved = false;
     const mark = (e: Event) => { if (e.type === "focusin" && e.target === origin) return; moved = true; };
     const EV = ["pointerdown", "mousedown", "touchstart", "keydown", "focusin"];
     EV.forEach((t) => document.addEventListener(t, mark, true));
-    try { await load(); } catch { /* the read's own state says what happened */ }
+    for (const k of kinds) ask(k, true);
+    await R.settled(kinds);
     setTimeout(() => {
       EV.forEach((t) => document.removeEventListener(t, mark, true));
       if (moved) return;
@@ -244,12 +251,13 @@ function DetailsBody({ path, getBody, cov, pending = null, queued = null, saveTi
   const text = getBody();  // the text in the box NOW: this is worked out at every render
   const words_ = wordCount(text), sections_ = sectionCount(text);
   // the runs: ONE pure function of the two records (the runs list, the document's coverage sessions) and the path
-  const view = describeRuns({ v: list.v, read: readOf(list) }, { v: coverage.v ? coverage.v.sessions : null, read: readOf(coverage) }, path);
+  const view = describeRuns({ v: R.rec("list").v as RunRow[] | null, read: R.rec("list").read }, { v: coverage.v ? coverage.v.sessions : null, read: R.rec("coverage").read }, path, coverage.v?.unreadable ?? 0);
   const shownRuns = view.out.slice(0, RUNS_SHOWN);
   const folder = folderOf(path);
   const q = (n: number | null) => (n === null ? "not known yet" : `${n} queued`);
   const listDown = list.s === "failed" && list.v === null; // the runs list never answered: its own card says so
-  const retryRuns = retry("runs", () => reloadRuns());
+  const retryRuns = retry("runs", ["list", "coverage"]);
+  const retryTopics = retry("topics", ["coverage", "near"]);
 
   const facts = coverage.v ? topicFacts(coverage.v.hubs) : null;
   const topicShown = facts ? facts.named.slice(0, TOPICS_SHOWN) : [];
@@ -270,11 +278,14 @@ function DetailsBody({ path, getBody, cov, pending = null, queued = null, saveTi
             badge={`${r.group === "queued" ? "queued" : "running"}${r.archived ? ", archived" : ""}`} pill={r.group === "queued" ? "wait" : "run"} />
         ))}
         {view.out.length > RUNS_SHOWN && <Line go={go} id="active-runs-more" to="/research" a={`${view.out.length - RUNS_SHOWN} more research ${view.out.length - RUNS_SHOWN === 1 ? "run" : "runs"} running or waiting`} b="opens Research" />}
-        {!view.reading && !view.complete && !listDown && (
+        {view.old && <Stale id="runs" onRetry={retryRuns} />}
+        {view.failed && !listDown && (
           <p className="meta dtl-incomplete" role="status" data-testid="dtl-runs-incomplete">
             Some research runs could not be read. <button type="button" className="btn xs" onClick={() => void retryRuns()}>Try again</button>
           </p>
         )}
+        {!view.reading && view.cutRuns && <p className="meta dtl-cut" data-testid="dtl-runs-cut-list">Showing the newest 1000 runs.</p>}
+        {!view.reading && view.cutSessions && <p className="meta dtl-cut" data-testid="dtl-runs-cut-doc">Showing the newest 50 runs.</p>}
       </Section>
 
       <Section id="pending" name="Status: pending" note="waiting for you">
@@ -287,8 +298,8 @@ function DetailsBody({ path, getBody, cov, pending = null, queued = null, saveTi
 
       <Section id="content" name="Content" note="click to open">
         {holders.s === "loading" && <Wait id="sources" text="Reading the citations..." />}
-        {holders.s === "failed" && !holders.stale && <Problem id="sources" why={holders.why!} onRetry={retry("sources", reloadHolders)} />}
-        {holders.stale && <Stale id="sources" onRetry={retry("sources", reloadHolders)} />}
+        {holders.s === "failed" && !holders.stale && <Problem id="sources" why={holders.why!} onRetry={retry("sources", ["holders"])} />}
+        {holders.stale && <Stale id="sources" onRetry={retry("sources", ["holders"])} />}
         <Line go={go} id="cites" tool="references"
           a={`${holders.v ? plural(holders.v.cited, "citation") : "Citations not known"}, ${q(queued)}`}
           b={`${holders.v ? plural(holders.v.sources, "source") + (holders.v.attached ? ` (${holders.v.attached} attached without a citation)` : "") + " · " : ""}opens References`} />
@@ -297,21 +308,21 @@ function DetailsBody({ path, getBody, cov, pending = null, queued = null, saveTi
           b={`${gapList ? `${gapList.counts.researching} researching, ${gapList.counts.covered} covered · ` : ""}opens Coverage`} />
         <Line go={go} id="changes" tool="history" a={pending === null ? "Changes not known yet" : `${plural(pending, "change")} open`} b="opens History › Changes" />
         <Line go={go} id="runs" to={view.running[0] ? runHref(view.running[0]) : "/research"}
-          a={view.reading ? "Reading research runs..." : view.unknown ? "Research runs: not known" : view.rows.length ? `${plural(view.rows.length, "research run")} · ${view.running.length} running${view.waiting ? ` · ${view.waiting} waiting` : ""}` : "No research runs"}
-          b={!view.reading && !view.complete ? "Some research runs could not be read." : view.running[0] ? "opens the running run in Research" : "opens Research"} />
-        {versions.s === "failed" && !versions.stale && <Problem id="versions" why={versions.why!} onRetry={retry("versions", reloadVersions)} />}
-        {versions.stale && <Stale id="versions" onRetry={retry("versions", reloadVersions)} />}
-        {snaps.s === "failed" && !snaps.stale && <Problem id="snaps" why={snaps.why!} onRetry={retry("snaps", reloadSnaps)} />}
-        {snaps.stale && <Stale id="snaps" onRetry={retry("snaps", reloadSnaps)} />}
+          a={view.reading ? "Reading research runs..." : view.unknown ? "Research runs: not known" : view.rows.length ? `${plural(view.rows.length, "research run")} · ${view.running.length} running${view.waiting ? ` · ${view.waiting} waiting` : ""}` : "No current research runs"}
+          b={view.failed ? "Some research runs could not be read." : view.running[0] ? "opens the running run in Research" : "opens Research"} />
+        {versions.s === "failed" && !versions.stale && <Problem id="versions" why={versions.why!} onRetry={retry("versions", ["versions"])} />}
+        {versions.stale && <Stale id="versions" onRetry={retry("versions", ["versions"])} />}
+        {snaps.s === "failed" && !snaps.stale && <Problem id="snaps" why={snaps.why!} onRetry={retry("snaps", ["snaps"])} />}
+        {snaps.stale && <Stale id="snaps" onRetry={retry("snaps", ["snaps"])} />}
         <Line go={go} id="text" tool="history" a={`${plural(words_, "word")} · ${plural(sections_, "section")}`}
           b={`${versions.v ? plural(versions.v.total, "version") : versions.s === "loading" ? "reading versions..." : "versions not known"}, ${snaps.v !== null ? plural(snaps.v, "snapshot") : snaps.s === "loading" ? "reading snapshots..." : "snapshots not known"}${versions.v?.unsaved ? " · the newest text is not saved as a version yet" : ""} · opens History`} />
       </Section>
 
       <Section id="topics" name="Topics, from its sources">
         {coverage.s === "loading" && <Wait id="topics" text="Reading the topics..." />}
-        {coverage.s === "failed" && !coverage.stale && <Problem id="topics" why={coverage.why!} onRetry={retry("topics", async () => { await reloadCoverage(); await reloadNear(true); })} />}
-        {coverage.stale && <Stale id="topics" onRetry={retry("topics", async () => { await reloadCoverage(); await reloadNear(true); })} />}
-        {facts && facts.total === 0 && <Line go={go} id="topics-none" a="No topics yet" b="Topics appear when this document cites sources." />}
+        {coverage.s === "failed" && !coverage.stale && <Problem id="topics" why={coverage.why!} onRetry={retryTopics} />}
+        {coverage.stale && <Stale id="topics" onRetry={retryTopics} />}
+        {facts && facts.total === 0 && <Line go={go} id="topics-none" a="No topics yet" />}
         {facts && facts.total > 0 && (
           <Line go={go} id="topics" to="/library" a={topicShown.length ? topicShown.join(", ") : plural(facts.total, "topic")} b={nearSaid} />
         )}
@@ -320,8 +331,8 @@ function DetailsBody({ path, getBody, cov, pending = null, queued = null, saveTi
 
       <Section id="links" name="Links">
         {idea.s === "loading" && <Wait id="idea" text="Reading where this document came from..." />}
-        {idea.s === "failed" && !idea.stale && <Problem id="idea" why={idea.why!} onRetry={retry("idea", reloadIdea)} />}
-        {idea.stale && <Stale id="idea" onRetry={retry("idea", reloadIdea)} />}
+        {idea.s === "failed" && !idea.stale && <Problem id="idea" why={idea.why!} onRetry={retry("idea", ["idea"])} />}
+        {idea.stale && <Stale id="idea" onRetry={retry("idea", ["idea"])} />}
         {/* ONE box, as on the canvas: the idea (opens Ideas), then the folder line with its "Documents" link */}
         {idea.s !== "loading" && (
           <div className="dtl-item" data-testid="dtl-links">

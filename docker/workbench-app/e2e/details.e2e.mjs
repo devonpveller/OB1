@@ -209,7 +209,7 @@ for (const [name, body, [q, g, c]] of SIZE) {
     const runsN = body.runs.length, running = body.runs.filter((r) => r.state === "running").length, waiting = body.runs.filter((r) => r.state === "queued").length, out = running + waiting;
     const t = { runs: await text("dtl-runs"), none: await exists("dtl-active-none"), more: await text("dtl-active-runs-more"), listed: await ev(`document.querySelectorAll('[data-testid^=dtl-active-run-][data-testid$=-badge]').length`), tmore: await text("dtl-topics-more"), idea: await exists("dtl-idea"), cites: await text("dtl-cites"), pc: await text("dtl-pending-changes"), gaps: await text("dtl-gaps") };
     const want = [];
-    if (!(runsN === 0 ? /^No research runs(?!:)/.test(t.runs ?? "") : (t.runs ?? "").includes(`${runsN} research run${runsN === 1 ? "" : "s"} · ${running} running${waiting ? ` · ${waiting} waiting` : ""}`))) want.push(`runs line ${JSON.stringify(t.runs)} for ${runsN}/${out}`);
+    if (!(runsN === 0 ? /^No current research runs/.test(t.runs ?? "") : (t.runs ?? "").includes(`${runsN} research run${runsN === 1 ? "" : "s"} · ${running} running${waiting ? ` · ${waiting} waiting` : ""}`))) want.push(`runs line ${JSON.stringify(t.runs)} for ${runsN}/${out}`);
     if (out === 0 && !t.none) want.push("no 'nothing is running' line");
     if (out > 0 && t.none) want.push("'nothing is running' with runs out");
     if (t.listed !== Math.min(out, 3)) want.push(`listed ${t.listed}, want ${Math.min(out, 3)}`);

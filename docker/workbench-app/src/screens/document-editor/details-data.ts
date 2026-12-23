@@ -42,8 +42,9 @@ export function folderOf(path: string): string {
 //   GET documents/references?path=                   ONE ROW PER REFERENCE RECORD (routes/documents.ts); the sources are the distinct source ids
 //   GET documents/versions, documents/snapshots      the History tool's own reads
 //   GET documents/state?path=, contract/ideas/<id>   the idea this document came from, and its title
-// EVERY read goes through the gate: at most GATE_MAX requests of this panel are out at a time, so the browser's few connections to this server
-// (six on HTTP/1.1) are never all taken by it and a save never waits behind it. A read that has not answered by DEADLINE_MS is aborted.
+// EVERY read goes through the reader (details-reader.ts): one read of a kind at a time, at most 3 out in all, so the browser's few connections to
+// this server (six on HTTP/1.1) are never all taken by the panel and a save never waits behind it. A read that has not ANSWERED by DEADLINE_MS after
+// it was sent is aborted.
 import { api, ApiError } from "../../lib/api";
 import { readIdea, NotAvailable } from "../ideas/ideas-data";
 import { readRuns, type RunRow } from "../research/runs-data";
@@ -58,57 +59,35 @@ export const DEADLINE_MS = 12_000; // a read that has not answered by then is sh
 export const NEAR_EACH_MS = 1_500; // one neighbours request that has not answered by then is given up (the others go on)
 export const RUN_POLL_MS = 20_000; // the Coverage tab's own pace (coverage-data.ts POLL_MS): read again this often while the tool is open and the page visible
 export const QUESTION_MAX = 120;
-export const GATE_MAX = 3;         // requests of this panel out at the same time
 
 const enc = encodeURIComponent;
 const bad = (what: string) => new Error("unexpected answer: " + what);
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
 const aborted = () => new DOMException("aborted", "AbortError");
 
-/** a counting gate: run() starts fn when fewer than `max` are running; a waiting entry leaves the queue when its signal aborts */
-export function makeGate(max: number) {
-  let active = 0;
-  const q: { go: () => void }[] = [];
-  const pump = () => { while (active < max && q.length) q.shift()!.go(); };
-  return {
-    run<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
-      return new Promise<T>((res, rej) => {
-        if (signal?.aborted) return rej(aborted());
-        const onAbort = () => { const i = q.indexOf(entry); if (i >= 0) { q.splice(i, 1); rej(aborted()); } };
-        const entry = { go: () => { signal?.removeEventListener("abort", onAbort); active++; fn().then(res, rej).finally(() => { active--; pump(); }); } };
-        signal?.addEventListener("abort", onAbort, { once: true });
-        q.push(entry);
-        pump();
-      });
-    },
-    get active() { return active; },
-    get waiting() { return q.length; },
-  };
-}
-export const gate = makeGate(GATE_MAX);
-
 /** the person's runs (the runs list's own cut is part of the answer: details-runs.ts says what a cut means) */
-export const readRunsList = (signal?: AbortSignal): Promise<RunRow[]> => gate.run(signal, () => readRuns(signal)).then((r) => r.runs);
+export const readRunsList = (signal?: AbortSignal): Promise<RunRow[]> => readRuns(signal).then((r) => r.runs);
 
-export type Coverage = { hubs: Hub[]; sessions: Session[] };
-/** the document's coverage: its topics and its sessions (roots only); a wrong shape, a null row included, is a failed read */
-export function readCoverage(path: string, signal?: AbortSignal): Promise<Coverage> {
-  return gate.run(signal, async () => {
-    const { data } = await api<any>("GET", `/workbench/contract/documents/coverage?path=${enc(path)}`, undefined, sig(signal));
-    if (!data || typeof data !== "object" || !Array.isArray(data.sessions)) throw bad("no sessions");
-    const sessions = data.sessions.map((s: any) => {
-      if (!s || typeof s !== "object" || typeof s.id !== "string" || typeof s.status !== "string") throw bad("session");
-      return { id: s.id.toLowerCase(), status: s.status };
-    });
-    return { hubs: hubsOf(data).hubs, sessions };
-  });
+export type Coverage = { hubs: Hub[]; sessions: Session[]; unreadable: number };
+/** the document's coverage: its topics and its sessions (roots only). A session row is read on its own: one that cannot be read is left out and
+ *  counted in `unreadable`, so it never costs the topics. */
+export async function readCoverage(path: string, signal?: AbortSignal): Promise<Coverage> {
+  const { data } = await api<any>("GET", `/workbench/contract/documents/coverage?path=${enc(path)}`, undefined, sig(signal));
+  if (!data || typeof data !== "object" || !Array.isArray(data.sessions)) throw bad("no sessions");
+  const sessions: Session[] = [];
+  let unreadable = 0;
+  for (const s of data.sessions) {
+    if (s && typeof s === "object" && typeof s.id === "string" && typeof s.status === "string") sessions.push({ id: s.id.toLowerCase(), status: s.status });
+    else unreadable++;
+  }
+  return { hubs: hubsOf(data).hubs, sessions, unreadable };
 }
 
 /** what identifies a set of topics: the topics, and what each was reached through (a source swapped, a page or a claim linked changes it; the count may not) */
 export const hubsKey = (hubs: Hub[]): string => hubs.map((h) => `${h.slug}|${h.seeds.join(",")}|${h.links.map((l) => l.kind + ":" + l.id).join(",")}`).join("§");
 
 export type Nearby = { titles: string[]; unread: boolean };
-/** the pages next to the topics, one request at a time through the gate, each with its own short limit: one that never answers costs only itself */
+/** the pages next to the topics, one request at a time, each with its own short limit (from the moment it is sent): one that never answers costs only itself */
 export async function readNearbyTitles(hubs: Hub[], signal?: AbortSignal): Promise<Nearby> {
   const touched = new Set(hubs.flatMap((h) => [h.slug, ...h.seeds]));
   const seen = new Set<string>();
@@ -122,7 +101,7 @@ export async function readNearbyTitles(hubs: Hub[], signal?: AbortSignal): Promi
     const t = setTimeout(stop, NEAR_EACH_MS);
     let nodes: any[] | null = null;
     try {
-      const { data } = await gate.run(one.signal, () => api<any>("GET", `/workbench/contract/neighbours?id=${enc(h.slug)}&depth=1&limit=40`, undefined, { signal: one.signal }));
+      const { data } = await api<any>("GET", `/workbench/contract/neighbours?id=${enc(h.slug)}&depth=1&limit=40`, undefined, { signal: one.signal });
       nodes = Array.isArray(data?.nodes) ? data.nodes : null;
     } catch { nodes = null; } finally { clearTimeout(t); signal?.removeEventListener("abort", stop); }
     if (signal?.aborted) throw aborted();
@@ -142,31 +121,31 @@ export async function readNearbyTitles(hubs: Hub[], signal?: AbortSignal): Promi
 export type DocIdea = { id: string; title: string } | null;
 /** the idea this document came from: null = none (the document's own state says no refinery); a title the idea no longer shows reads "" */
 export async function readDocIdea(path: string, signal?: AbortSignal): Promise<DocIdea> {
-  const { data } = await gate.run(signal, () => api<any>("GET", `/workbench/documents/state?path=${enc(path)}`, undefined, sig(signal)));
+  const { data } = await api<any>("GET", `/workbench/documents/state?path=${enc(path)}`, undefined, sig(signal));
   if (!data || typeof data !== "object" || !("refinery" in data)) throw bad("no state");
   const id = data.refinery && typeof data.refinery.id === "string" ? data.refinery.id : "";
   if (!id) return null;
   try {
-    return { id, title: (await gate.run(signal, () => readIdea(id, signal))).title };
+    return { id, title: (await readIdea(id, signal)).title };
   } catch (e) {
     if (e instanceof NotAvailable) return { id, title: "" };
     throw e;
   }
 }
 
-export const readSnapshotTotal = (path: string, signal?: AbortSignal): Promise<number> => gate.run(signal, async () => {
+export async function readSnapshotTotal(path: string, signal?: AbortSignal): Promise<number> {
   const { data } = await api<any>("GET", `/workbench/documents/snapshots?path=${enc(path)}`, undefined, sig(signal));
   if (!data || !Number.isInteger(data.total) || data.total < 0) throw bad("no snapshots");
   return data.total as number;
-});
+}
 
-export const readVersionsGated = (path: string, signal?: AbortSignal): Promise<VersionPage> => gate.run(signal, () => readVersions(path, null, signal));
+export const readVersionsOf = (path: string, signal?: AbortSignal): Promise<VersionPage> => readVersions(path, null, signal);
 
 export type Holders = { cited: number; sources: number; attached: number };
 /** the document's reference records: ONE ROW PER RECORD, so two references to one source are two rows; the sources are the distinct source ids;
  *  "attached without a citation" is a source with an attached row and NO cited row. A row that is not an object with a string origin and source
  *  id is a failed read. */
-export const readDocHolders = (path: string, signal?: AbortSignal): Promise<Holders> => gate.run(signal, async () => {
+export async function readDocHolders(path: string, signal?: AbortSignal): Promise<Holders> {
   const { data } = await api<any>("GET", `/workbench/documents/references?path=${enc(path)}`, undefined, sig(signal));
   if (!data || typeof data !== "object" || !Array.isArray(data.references)) throw bad("no references");
   const ids = new Set<string>(), citedIds = new Set<string>(), addedIds = new Set<string>();
@@ -177,7 +156,7 @@ export const readDocHolders = (path: string, signal?: AbortSignal): Promise<Hold
     if (r.origin === "added") addedIds.add(r.source_id); else { cited++; citedIds.add(r.source_id); }
   }
   return { cited, sources: ids.size, attached: [...addedIds].filter((s) => !citedIds.has(s)).length };
-});
+}
 
 export type TopicFacts = { named: string[]; total: number };
 /** the topics of a coverage answer: the named ones first (a topic whose title is only an id is counted, never shown as its id) */

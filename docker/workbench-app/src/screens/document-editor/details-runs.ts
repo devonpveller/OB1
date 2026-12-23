@@ -18,17 +18,22 @@ export type Session = { id: string; status: string };
 export const isOut = (r: RunRow) => r.group === "running" || r.group === "queued";
 
 export type RunsView = {
-  reading: boolean;          // a read has not answered yet: nothing is said about what is missing
+  reading: boolean;          // a read has not ended yet (it may still be waiting its turn): nothing is said about what is missing
   rows: RunRow[];            // the runs found for this document, newest first; an archived run that is not out is left out
   out: RunRow[];             // rows that are running or waiting (an archived one is still what it is)
   running: RunRow[];         // rows whose group is running (a queued run with open branches is "running" on the server)
   waiting: number;
-  complete: boolean;         // both reads fresh, neither cut short, every session found in the list
-  none: boolean;             // the ONE case in which "no research run is running or waiting" may be said
-  unknown: boolean;          // nothing found and the answer is incomplete: the count is not known
+  old: boolean;              // a record is shown from an answer that the last read did not repeat: "as of the last read"
+  failed: boolean;           // a read FAILED and there is no answer for it, or a row of an answer could not be read: "some runs could not be read"
+  cutRuns: boolean;          // the runs list holds as many runs as it can: "the newest 1000"
+  cutSessions: boolean;      // the document's sessions hold as many as they can: "the newest 50"
+  none: boolean;             // the ONE case in which "no research run is running or waiting" may be said: both answers whole and fresh, nothing out
+  exact: boolean;            // both answers whole and fresh (nothing is missing, nothing is cut)
+  unknown: boolean;          // nothing found and the answer is not whole: the count is not known
 };
 
-export function describeRuns(list: Rec<RunRow[]>, cov: Rec<Session[]>, path: string): RunsView {
+/** `unreadable`: rows of the sessions answer that could not be read (they are left out and counted) */
+export function describeRuns(list: Rec<RunRow[]>, cov: Rec<Session[]>, path: string, unreadable = 0): RunsView {
   const runs = list.v ?? [];
   const sessions = cov.v ?? [];
   const ids = new Set(sessions.map((s) => s.id.toLowerCase()));
@@ -37,15 +42,20 @@ export function describeRuns(list: Rec<RunRow[]>, cov: Rec<Session[]>, path: str
     .filter((r) => r.document === path || ids.has(r.id.toLowerCase()))
     .filter((r) => !r.archived || isOut(r))
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-  const missing = sessions.some((s) => !byId.has(s.id.toLowerCase()));
+  const cutRuns = runs.length >= RUNS_LIST_LIMIT;
+  const cutSessions = sessions.length >= SESSIONS_LIMIT;
+  // a session the list does not name, with the list not cut: the run is newer than the list (the next read has it); not said, and not "none"
+  const missing = !cutRuns && sessions.some((s) => !byId.has(s.id.toLowerCase()));
   const reading = list.read === "never" || cov.read === "never";
-  const complete = list.read === "fresh" && cov.read === "fresh" && list.v !== null && cov.v !== null
-    && runs.length < RUNS_LIST_LIMIT && sessions.length < SESSIONS_LIMIT && !missing;
+  const exact = list.read === "fresh" && cov.read === "fresh" && list.v !== null && cov.v !== null && !cutRuns && !cutSessions && !missing && unreadable === 0;
   const out = found.filter(isOut);
   const running = out.filter((r) => r.group === "running");
   return {
-    reading, rows: found, out, running, waiting: out.length - running.length, complete,
-    none: !reading && complete && out.length === 0,
-    unknown: !reading && !complete && found.length === 0,
+    reading, rows: found, out, running, waiting: out.length - running.length,
+    old: list.read === "old" || cov.read === "old",
+    failed: !reading && (list.read === "failed" || cov.read === "failed" || unreadable > 0),
+    cutRuns, cutSessions, exact,
+    none: !reading && exact && out.length === 0,
+    unknown: !reading && !exact && found.length === 0,
   };
 }

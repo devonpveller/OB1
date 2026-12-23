@@ -22,7 +22,7 @@
 .dtl .dtl-b { display: block; }
 .dtl .pill { font-size: 10px; padding: 2px 6px; flex: none; }
 .dtl .pill.run { border-color: var(--dtl-run-line); }
-.dtl .dtl-wait, .dtl .dtl-stale { margin: 0; }
+.dtl .dtl-wait, .dtl .dtl-stale, .dtl .dtl-incomplete, .dtl .dtl-cut { margin: 0; }
 /* "Read again" (an extra the canvas does not have, kept on purpose) sits in the first heading row, to the right: above everything that can grow (R1), and a text button of the
    row's own line height so the row is as tall as the canvas's */
 .dtl .dtl-again { margin: 0 0 0 auto; padding: 0; border: 0; border-radius: 0; background: none; font-size: 12px; line-height: inherit; color: var(--accent-strong); text-decoration: underline; cursor: pointer; }
