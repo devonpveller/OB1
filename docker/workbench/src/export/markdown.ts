@@ -383,9 +383,10 @@ export function cleanTree(tree: MdNode, src: string, links: Wikilink[], token: R
         if (inlineMathOk(n)) return [{ type: "inlineMath", value: defang(restore(n.value ?? "")) }];
         return textNodes(src.slice(n.position.start.offset, n.position.end.offset));
       case "math": {
-        // rw-export-no-fetch: pandoc must read the formula as one, or its raw content is markup. A blank line at either
-        // end parts it from its `$$`, and a first line like `: x`, `~ x` or `---` makes `$$` a term, a heading or a
-        // table's head: an empty group, which draws nothing, is put before it.
+        // rw-export-no-fetch: pandoc must read the formula as one, or its raw content is markup. A blank line at its end
+        // parts it from its closing `$$` (removed), and a first line like `: x`, `~ x` or `---` makes `$$` a term, a
+        // heading or a table's head: an empty group, which draws nothing, is put before it. NOT handled: a blank FIRST
+        // line; what it lets through, the check before the conversion (pandoc_read.ts) refuses.
         const v = defang(restore(n.value ?? "")).replace(/(?:\n[ \t]*)+$/, "")
           .replace(/^[ \t]*(?=[:~](?:[ \t]|\n|$)|[-|+:= \t]+(?:\n|$))/, "{}");
         if (v.includes("$$") || /\n\s*\n/.test(v) || !v.trim()) return [{ type: "code", lang: null, meta: null, value: v }];

@@ -5,7 +5,7 @@
 //   NF-2  the first layer alone: escaped text stays text for pandoc's reader in every construct (fixed-seed generator)
 //   NF-9  the first layer, by its property: pandoc reads each text as exactly that text
 //   NF-10 the same after a backslash and a caret, by its joins and places
-//   NF-12 the first layer: the raw content of formulas and code stays raw
+//   NF-12 the first layer: the raw content of formulas and code stays raw, for the lines and places it names (not for all)
 //   NF-11 a stopped run ends with everything it started
 //   NF-3  the second layer alone: an image slipped in after the cleaning is refused; so is a check that did not answer
 //   NF-4  the third layer alone: an image slipped in after both is still not requested; nothing switches that off
@@ -255,6 +255,8 @@ Deno.test("NF-10 (the first layer): a backslash before a caret, however it got t
   assertEquals(bad.slice(0, 20), []);
 });
 
+// (its name says more than it holds: the first lines in LINES, in the places in IN. Known to pass the first layer and to be
+// refused by the second: a formula with a blank first line; code in a numbered item whose first line is dashes)
 Deno.test("NF-12 (the first layer): the raw content of a formula or of code stays raw for pandoc, whatever its lines look like", async () => {
   const IMG = "![p](/etc/x.png) @src-a [l](https://bad.example)";
   const LINES = [": ", ":", "~ ", "===", "---", "- - -", "-", "- ", "|-|", "---|---", "|:-:|", "--- ---", "+---+", "# ", "> ", "1. ", "a. ", "i) ", "(@) ", "#. ", "| ", "```", ":::", "[r]: /x ", "[^1]: ", "Table: ", "\\\\", "%", "    ", "\t", "="];
