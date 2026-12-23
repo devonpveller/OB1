@@ -50,7 +50,7 @@ describe("the approved words", () => {
     expect(notNoted({ kind: "started", once: true }, false)).toBe("The research has started, but the workbench could not note it, so it may be missing from your lists. Press the button again within 15 minutes to repair that: it is not started a second time.");
     expect(notNoted({ kind: "started", once: false }, false)).toMatch(/^The research has started, .*Do not start it again\.$/);
     expect(already("running", "text")).toBe("This text is being researched already, so no second run was started. Look in Research.");
-    expect(already("done", "gaps")).toBe("These gaps were researched a few minutes ago, so no second run was started. Look in Research. You can start it again 15 minutes after that run began.");
+    expect(already("done", "gaps")).toBe("These gaps were just researched, so no second run was started: look in Research, or start it again once 15 minutes have passed since that run began.");
     expect([repeatedOf({ repeated: "running" }), repeatedOf({ repeated: "done" }), repeatedOf({ repeated: true }), repeatedOf({}), repeatedOf(null)]).toEqual(["running", "done", undefined, undefined, undefined]);
   });
   it("an answer is a refusal only when the server says no; a bare server error, a proxy's or none at all is not known", () => {

@@ -69,7 +69,7 @@ export const notNoted = (o: Started, inWindow: boolean) =>
 export const already = (r: Repeated, what: "text" | "gaps") => {
   const it = what === "gaps" ? "These gaps are" : "This text is", was = what === "gaps" ? "These gaps were" : "This text was";
   return r === "running" ? `${it} being researched already, so no second run was started. Look in Research.`
-    : `${was} researched a few minutes ago, so no second run was started. Look in Research. You can start it again 15 minutes after that run began.`;
+    : `${was} just researched, so no second run was started: look in Research, or start it again once 15 minutes have passed since that run began.`;
 };
 /** A refusal, in the button's own words; with an earlier start that may be running, that comes first. */
 export const refused = (past: Past, reason: string) => isNothing(past) ? reason : `This try did not start, but an earlier one may have. ${reason.replace(/^Nothing was started\. /, "")}`;
