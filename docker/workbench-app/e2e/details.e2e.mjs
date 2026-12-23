@@ -408,7 +408,7 @@ for (const r of READS) {
   const nWords = (t) => Number(/^(\d+) words/.exec(t)[1]), nVers = (t) => Number(/ (\d+) versions?/.exec(t)[1]);
   ok(await until(`/^18 words/.test(document.querySelector('[data-testid=dtl-text]')?.textContent||'')`, 40), `D10 the words follow the text: "${before.slice(0, 40)}" then "${(await text("dtl-text"))?.slice(0, 60)}"`);
   const after = (await text("dtl-text")) ?? "";
-  ok(await until(`/ 2 versions/.test(document.querySelector('[data-testid=dtl-text]')?.textContent||'')`, 60) && nWords(after) > nWords(before), `D10 the versions follow the Save without Read again: "${before.slice(0, 80)}" then "${(await text("dtl-text"))?.slice(0, 90)}"`);
+  ok(await until(`/2 versions/.test(document.querySelector('[data-testid=dtl-text]')?.textContent||'')`, 60) && nWords(after) > nWords(before), `D10 the versions follow the Save without Read again: "${before.slice(0, 80)}" then "${(await text("dtl-text"))?.slice(0, 90)}"`);
 }
 
 // ---- D11. reads that hang cannot hold saving back (attempt 1, D4): the limit aborts the request, so the connections come back

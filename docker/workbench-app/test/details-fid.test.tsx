@@ -733,6 +733,33 @@ describe("8: any wrong shape is the failure card, never a crash (D8)", () => {
   });
 });
 
+describe("opening Details reads each thing once (not again when the Coverage tool's numbers arrive)", () => {
+  it("cov arriving after the first render (null -> a number) does not read the runs or the topics a second time; a later change does", async () => {
+    w.refinery = { id: IDEA };
+    const loadingCov: any = { open: null, read: { s: "loading" } };
+    const v = mount({ cov: loadingCov });
+    await settleAll();
+    v.rerender(<DetailsTab {...props({ cov: cov(4, 0, 2) })} />);
+    await settleAll();
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(w.calls.runs).toBe(1);
+    expect(w.calls.refs).toBe(1); expect(w.calls.versions).toBe(1); expect(w.calls.snaps).toBe(1); expect(w.calls.state).toBe(1); expect(w.calls.idea).toBe(1);
+    expect(w.calls.hubs).toBe(2); // the topics and the sessions are one url, read once each
+    v.rerender(<DetailsTab {...props({ cov: cov(3, 1, 2) })} />);
+    await waitFor(() => expect(w.calls.runs).toBe(2));
+  });
+  it("a poll does not turn a card or an answer back into 'Reading...' (no flicker every 20 s)", async () => {
+    vi.useFakeTimers();
+    w.mode.runs = "500";
+    mount();
+    await fakeUntil(() => has("dtl-runs-failed"));
+    w.mode.runs = "hang";
+    await tick(RUN_POLL_MS + 100);
+    expect(has("dtl-runs-failed")).toBe(true);
+    expect(has("dtl-runs-loading")).toBe(false);
+  });
+});
+
 describe("9: focus stays on something sensible after Retry, Try again and Read again (D7)", () => {
   const inDetails = () => !!document.activeElement && document.activeElement !== document.body && !!document.querySelector("[data-testid=details]")?.contains(document.activeElement);
   it("Retry that works: focus goes to the section heading, not the page", async () => {
@@ -744,7 +771,7 @@ describe("9: focus stays on something sensible after Retry, Try again and Read a
     w.mode.snaps = "ok";
     fireEvent.click(btn);
     await waitFor(() => expect(has("dtl-snaps-failed")).toBe(false));
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
     expect(inDetails()).toBe(true);
     expect(document.activeElement?.id).toBe("dtl-h-content");
   });
@@ -755,7 +782,7 @@ describe("9: focus stays on something sensible after Retry, Try again and Read a
     const btn = within(card).getByRole("button", { name: /Retry/ });
     btn.focus();
     fireEvent.click(btn);
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
     expect(inDetails()).toBe(true);
   });
   it("Try again on an 'as of the last read' note that works: focus goes to the section heading", async () => {
@@ -769,7 +796,7 @@ describe("9: focus stays on something sensible after Retry, Try again and Read a
     w.mode.versions = "ok";
     fireEvent.click(btn);
     await waitFor(() => expect(has("dtl-versions-stale")).toBe(false));
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
     expect(inDetails()).toBe(true);
   });
   it("Read again keeps the focus on its own button", async () => {

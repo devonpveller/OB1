@@ -53,7 +53,7 @@ export function DetailsTab(props: DetailsProps) {
 type Slot<T> = { s: "loading" | "ready" | "failed"; v: T | null; stale: boolean; why: Why };
 const LOADING: Slot<never> = { s: "loading", v: null, stale: false, why: null };
 
-function useSlot<T>(read: (signal: AbortSignal) => Promise<T>): [Slot<T>, () => Promise<void>] {
+function useSlot<T>(read: (signal: AbortSignal) => Promise<T>): [Slot<T>, (silent?: boolean) => Promise<void>] {
   const [sl, setSl] = useState<Slot<T>>(LOADING);
   const alive = useRef(true);
   const gen = useRef(0);
@@ -63,7 +63,8 @@ function useSlot<T>(read: (signal: AbortSignal) => Promise<T>): [Slot<T>, () => 
   const readRef = useRef(read);
   readRef.current = read;
   const stop = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; ctl.current?.abort(); ctl.current = null; };
-  const load = useCallback((): Promise<void> => {
+  // silent: a read made by the timer; what is on the screen (an answer, a card, "Reading...") stays as it is until the answer comes, so nothing flickers every 20 s
+  const load = useCallback((silent?: boolean): Promise<void> => {
     stop(); // an older read of this slot is given up (its request aborted) before the next one starts
     const mine = ++gen.current;
     const mineCtl = new AbortController();
@@ -71,7 +72,7 @@ function useSlot<T>(read: (signal: AbortSignal) => Promise<T>): [Slot<T>, () => 
     let gaveUp = false;
     const current = () => alive.current && mine === gen.current && epoch0.current === stateEpoch();
     const fail = (status: number) => setSl((p) => ({ s: "failed", v: p.v, stale: p.v !== null, why: { status, at: new Date().toISOString() } }));
-    setSl((p) => (p.v !== null ? p : LOADING)); // an answer already known stays on the screen while it is read again
+    if (!silent) setSl((p) => (p.v !== null ? p : LOADING)); // an answer already known stays on the screen while it is read again
     return new Promise<void>((done) => {
       timer.current = setTimeout(() => { timer.current = null; gaveUp = true; mineCtl.abort(); if (current()) fail(-1); done(); }, DEADLINE_MS);
       readRef.current(mineCtl.signal).then(
@@ -191,18 +192,18 @@ function DetailsBody({ path, getBody, cov, pending = null, queued = null, saveTi
   }, [pending, queued, reloadHolders, reloadVersions, reloadSnaps]);
   const sourcesN = holders.v?.sources ?? null;
   const sourcesSeen = useRef(sourcesN);
-  useEffect(() => { if (sourcesSeen.current !== sourcesN) { sourcesSeen.current = sourcesN; if (sourcesN !== null) void reloadTopics(); } }, [sourcesN, reloadTopics]);
+  useEffect(() => { const was = sourcesSeen.current; if (was !== sourcesN) { sourcesSeen.current = sourcesN; if (was !== null && sourcesN !== null) void reloadTopics(); } }, [sourcesN, reloadTopics]);
 
   // research queued on this page ("Research this") is read at once; gaps sent to research (the Coverage tool's own count) too
   const runTickSeen = useRef(runTick);
   useEffect(() => { if (runTickSeen.current !== runTick) { runTickSeen.current = runTick; void reloadRuns(); } }, [runTick, reloadRuns]);
   const researching = cov.read.s === "ready" && !cov.read.stale ? cov.read.list.counts.researching : null;
   const researchingSeen = useRef(researching);
-  useEffect(() => { if (researchingSeen.current !== researching) { researchingSeen.current = researching; if (researching !== null) void reloadRuns(); } }, [researching, reloadRuns]);
+  useEffect(() => { const was = researchingSeen.current; if (was !== researching) { researchingSeen.current = researching; if (was !== null && researching !== null) void reloadRuns(); } }, [researching, reloadRuns]);
   // a run started elsewhere, or one that finishes, changes by itself: read the runs again at the Coverage tool's pace, only while this tool is
   // open (the timer ends with the tab) and the page is visible; a failed read does not stop it
   useEffect(() => {
-    const t = setInterval(() => { if (typeof document === "undefined" || !document.hidden) void reloadRuns(); }, RUN_POLL_MS);
+    const t = setInterval(() => { if (typeof document === "undefined" || !document.hidden) void reloadRuns(true); }, RUN_POLL_MS);
     return () => clearInterval(t);
   }, [reloadRuns]);
 
@@ -210,10 +211,11 @@ function DetailsBody({ path, getBody, cov, pending = null, queued = null, saveTi
   // after a retry the card or note that held the focus is gone (or disabled): focus goes to the heading of its section, never to the page
   const retry = (id: ProblemId, load: () => Promise<void>) => async () => {
     await load();
+    // after the card (or the note) is gone from the page: the browser's own focus fall-back is the page, so this waits for the commit
     setTimeout(() => {
       const a = document.activeElement;
-      if (!a || a === document.body || !document.querySelector("[data-testid=details]")?.contains(a)) (document.getElementById(`dtl-h-${SECTION_OF[id]}`) as HTMLElement | null)?.focus();
-    }, 0);
+      if (!a || a === document.body || !a.isConnected || !document.querySelector("[data-testid=details]")?.contains(a)) (document.getElementById(`dtl-h-${SECTION_OF[id]}`) as HTMLElement | null)?.focus();
+    }, 80);
   };
 
   const list = cov.read.s === "ready" && !cov.read.stale ? cov.read.list : null;
