@@ -838,6 +838,13 @@
       "file": "src/screens/chat/UsedPanel.tsx",
       "find": "lasts.filter((l) => l.action === action && l.why === \"maybe\")",
       "replace": "lasts.filter((l) => l.why === \"maybe\")"
+    },
+    {
+      "id": "S8-refusal-kept",
+      "why": "a real refusal does not settle an unknown row",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "CERTAINTY[x.why] === \"not-sent\") x =",
+      "replace": "true) x ="
     }
   ]
 }

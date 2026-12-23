@@ -76,15 +76,30 @@ describe("a row stays 'may or may not' until an answer settles it", () => {
       expect(screen.getByTestId("used-note").textContent).toMatch(/1 item may or may not have been/);
     });
   }
-  it("an unknown Save does not make a later flag of the same row look unknown", async () => {
+  it("a lost Save, then a flag of the same row whose flags read fails: 'not flagged' is certain (the Save's unknown does not leak into the flag)", async () => {
     await plantSet(ids.rLibrary, 1);
     fireEvent.click(tickOf(sRows()[0]));
     fake.hook("inject", { method: "POST", url: "contract/saved", drop: true, times: 1 });
     fireEvent.click(btn("act-save"));
     await screen.findByTestId("used-failure");
-    wrap = null;
+    fake.hook("inject", { method: "GET", url: "contract/flags", status: 503, times: 1 });
     fireEvent.click(btn("act-flag"));
-    await waitFor(() => expect(screen.getByTestId("used-note").textContent).toMatch(/Flagged 1\./));
-    expect(screen.getByTestId("used-note").textContent).not.toMatch(/may or may not have been flagged/);
+    await waitFor(() => expect(screen.getAllByTestId("used-failure").map((c) => c.textContent).join(" | ")).toMatch(/flag/));
+    const flagCard = screen.getAllByTestId("used-failure").map((c) => c.textContent!).find((t) => /flag/.test(t))!;
+    expect(flagCard).toMatch(/were not flagged/);
+    expect(flagCard).not.toMatch(/may or may not have been flagged/);
+    expect(fake.flags.rows().length).toBe(0);
+  });
+  it("a lost Save, then a Retry the server refuses (400): the refusal settles the row", async () => {
+    await plantSet(ids.rLibrary, 1);
+    fireEvent.click(tickOf(sRows()[0]));
+    fake.hook("inject", { method: "POST", url: "contract/saved", drop: true, times: 1 });
+    fireEvent.click(btn("act-save"));
+    const card = await screen.findByTestId("used-failure");
+    fake.hook("inject", { method: "POST", url: "contract/saved", status: 400, times: 1 });
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(screen.getByTestId("used-failure").textContent).toMatch(/not accepted/));
+    expect(screen.getByTestId("used-failure").textContent).not.toMatch(/may or may not/);
+    expect(screen.queryByTestId("used-note")?.textContent ?? "").not.toMatch(/may or may not/);
   });
 });
