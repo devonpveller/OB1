@@ -94,7 +94,7 @@ http.createServer((req, res) => {
       const a = answer();
       starts.push({ url: p, body, taken: a.status < 300 });
       if (start === "hang") return undefined;
-      if (start !== "ok") return json({ error: "no clear answer to the start", code: "start_unknown", ...(start === "once" ? { once: true } : {}) }, 502);
+      if (start !== "ok") return json({ error: "no clear answer to the start", code: "start_unknown", ...(start === "once" ? { once_for_s: 900 } : {}) }, 502);
       return json(a.body, a.status);
     }
     const a = answer();

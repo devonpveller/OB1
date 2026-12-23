@@ -20,7 +20,7 @@ export const heading = (place: Place, n: number, failed: boolean) =>
     : place === "document" ? "Check this text before it goes to the internet"
     : n > 1 ? "Check these gaps before they go to the internet" : "Check this gap before it goes to the internet";
 export const failedCheck = (past: Past) => isNothing(past)
-  ? "The check for private details did not work. Nothing has started, and nothing has been taken out. Read the text yourself, or try the check again."
+  ? "The check for private details did not work. It started nothing, and nothing has been taken out. Read the text yourself, or try the check again."
   : "The check for private details did not work, and nothing has been taken out. An earlier try may have started. Read the text yourself, or try the check again.";
 export const KEEPS: Record<Place, string> = {
   document: "You can edit it. Your document doesn't change.",
@@ -56,24 +56,27 @@ export const gapLine = (i: number, of: number, found: number, out: number, faile
 // ── after a start was sent (or could not be) ──
 /** While it takes longer than a moment. */
 export const WORKING = { check: "Checking the text for private details...", start: "Starting the research..." };
-const again = (inWindow: boolean) => `Press ${inWindow ? "Start research" : "the button"} again within 15 minutes`; // start-ref.ts TWICE_WITHIN
-/** No answer. `once`: the server knows that the research service in use answers the same research with the run it has. */
-export const maybe = (o: Unknown, inWindow: boolean) =>
-  o.once ? `No answer came back, so this may have started. ${again(inWindow)}: if it is running or has finished, it is not started a second time.`
+/** "14:32" on the person's own clock. `up`: the next whole minute, for "after"; without it the one before, for "before". */
+export const clock = (d: Date, up = false) => new Date(d.getTime() + (up ? 59_999 : 0)).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const again = (inWindow: boolean, until: Date) => `Press ${inWindow ? "Start research" : "the button"} again before ${clock(until)}`;
+/** No answer. `until`: up to when the same research is not started twice (known.ts Starts.until); null = that cannot be promised. */
+export const maybe = (_o: Unknown, until: Date | null, inWindow: boolean) =>
+  until ? `No answer came back, so this may have started. ${again(inWindow, until)}: if it is running or has finished, it is not started a second time.`
     : "No answer came back, so this may have started. Look at Research before you start it again.";
 /** It runs, and the workbench could not write down whose it is. */
-export const notNoted = (o: Started, inWindow: boolean) =>
-  o.once ? `The research has started, but the workbench could not note it, so it may be missing from your lists. ${again(inWindow)} to repair that: it is not started a second time.`
+export const notNoted = (_o: Started, until: Date | null, inWindow: boolean) =>
+  until ? `The research has started, but the workbench could not note it, so it may be missing from your lists. ${again(inWindow, until)} to repair that: it is not started a second time.`
     : "The research has started, but the workbench could not note it, so it may be missing from your lists. Do not start it again.";
 /** The server's answer that this research was there already. */
 export const already = (r: Repeated, what: "text" | "gaps") => {
   const it = what === "gaps" ? "These gaps are" : "This text is", was = what === "gaps" ? "These gaps were" : "This text was";
-  return r === "running" ? `${it} being researched already, so no second run was started. Look in Research.`
-    : `${was} just researched, so no second run was started: look in Research, or start it again once 15 minutes have passed since that run began.`;
+  return r.state === "running" ? `${it} being researched already, so no second run was started. Look in Research.`
+    : `${was} just researched, so no second run was started: look in Research, or start it again ${r.again ? `after ${clock(r.again, true)}` : "in 15 minutes"}.`;
 };
+const FIRST_SAID = /^Nothing was started\. /; // the server's refusals begin so: true of this try, and not what comes first then
 /** A refusal, in the button's own words; with an earlier start that may be running, that comes first. */
-export const refused = (past: Past, reason: string) => isNothing(past) ? reason : `This try did not start, but an earlier one may have. ${reason.replace(/^Nothing was started\. /, "")}`;
-export const notSureWho = (past: Past) => isNothing(past) ? "Nothing was started: this page could not confirm that you are still signed in. Try again."
+export const refused = (past: Past, reason: string) => isNothing(past) ? reason : `This try did not start, but an earlier one may have. ${reason.replace(FIRST_SAID, "")}`;
+export const notSureWho = (past: Past) => isNothing(past) ? "This was not started: this page could not confirm that you are still signed in. Try again."
   : refused(past, "This page could not confirm that you are still signed in. Try again.");
 export const SENT_ALREADY = "The start had been sent already, so this may have started. Look in Research.";
 export const OUT_OF_DATE = "This page is out of date: reload it, then try again.";

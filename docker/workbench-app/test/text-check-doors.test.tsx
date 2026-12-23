@@ -167,7 +167,7 @@ const win = () => screen.queryByTestId("tc-window");
 const boxText = () => (screen.getAllByTestId("tc-text") as HTMLTextAreaElement[]).map((t) => t.value).join("\n");
 const wordsOf = (b: any): string => b.query ?? b.text ?? b.texts.map((t: any) => t.text).join("\n");
 const LONG = "How loud may a heat pump be at night? ".repeat(40).trim();
-const lost = (once: boolean) => new Response(JSON.stringify({ error: "x", code: "start_unknown", ...(once ? { once: true } : {}) }), { status: 502 });
+const lost = (once: boolean) => new Response(JSON.stringify({ error: "x", code: "start_unknown", ...(once ? { once_for_s: 900 } : {}) }), { status: 502 });
 const place = (x: any) => JSON.stringify([x.url, { ...x.body, step_id: "" }]);
 const none = (hay: string) => { for (const [d] of PLANTED) expect(hay).not.toContain(d); };
 
@@ -237,7 +237,7 @@ for (const d of DOORS) {
       mode = "500"; b.focus(); fireEvent.click(b);
       await screen.findByTestId("tc-window");
       expect(win()!.textContent).toMatch(/^This text could not be checked/);
-      expect(screen.getByTestId("tc-summary").textContent).toMatch(/did not work\. Nothing has started, and nothing has been taken out\./);
+      expect(screen.getByTestId("tc-summary").textContent).toMatch(/did not work\. It started nothing, and nothing has been taken out\./);
       expect(boxText()).toContain(CLEAN);
       fireEvent.click(screen.getByTestId("tc-retry")); // still broken: the same window
       await settle();
@@ -251,7 +251,7 @@ for (const d of DOORS) {
       await opened();
       startAnswer = () => lost(true);
       fireEvent.click(screen.getByTestId("tc-start"));
-      await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toBe("No answer came back, so this may have started. Press Start research again within 15 minutes: if it is running or has finished, it is not started a second time."));
+      await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toMatch(/^No answer came back, so this may have started\. Press Start research again before \d\d:\d\d: if it is running or has finished, it is not started a second time\.$/));
       startAnswer = () => Promise.reject(new TypeError("Failed to fetch"));
       fireEvent.click(screen.getByTestId("tc-start"));
       await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toBe("No answer came back, so this may have started. Look at Research before you start it again."));
@@ -268,7 +268,7 @@ for (const d of DOORS) {
         const b = await d.go(text);
         startAnswer = () => lost(true);
         fireEvent.click(b);
-        await waitFor(() => expect(document.body.textContent).toContain("Press the button again within 15 minutes"));
+        await waitFor(() => expect(document.body.textContent).toMatch(/Press the button again before \d\d:\d\d/));
         await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false));
         mode = "500"; startAnswer = null;
         fireEvent.click(b);
@@ -307,7 +307,7 @@ for (const d of DOORS) {
     });
     it("it started and could not be noted: said as that", async () => {
       const b = await d.go(CLEAN);
-      startAnswer = () => new Response(JSON.stringify({ error: "x", code: "start_not_noted", once: true }), { status: 502 });
+      startAnswer = () => new Response(JSON.stringify({ error: "x", code: "start_not_noted", once_for_s: 900 }), { status: 502 });
       fireEvent.click(b);
       await waitFor(() => expect(document.body.textContent).toContain("The research has started, but the workbench could not note it"));
     });
@@ -326,6 +326,24 @@ for (const d of DOORS) {
       fireEvent.click(screen.getByTestId("tc-cancel"));
       await waitFor(() => expect(win()).toBeNull());
       await waitFor(() => expect(document.body.textContent).toContain("The start had been sent already, so this may have started. Look in Research."));
+    });
+    it("Cancel before the start has left stops it: nothing is sent, and nothing says that it was", async () => {
+      // the two reads that come first: who is signed in, and for a steer the run's steering point
+      for (const held of d.name === "Use this: steer" ? [/whoami$/, /\/research\/runs\//] : [/whoami$/]) {
+        await opened();
+        let free: () => void = () => {}, waits = 0;
+        slowRead = (u) => (held.test(u) ? (waits++, new Promise<void>((r) => { free = r; })) : undefined);
+        fireEvent.click(screen.getByTestId("tc-start"));
+        await waitFor(() => expect(waits).toBeGreaterThan(0));
+        fireEvent.click(screen.getByTestId("tc-cancel"));
+        await waitFor(() => expect(win()).toBeNull());
+        slowRead = null;
+        await act(async () => { free(); });
+        await settle(); await settle();
+        expect(starts(), String(held)).toEqual([]);
+        expect(document.body.textContent).not.toMatch(/may have started/);
+        cleanup(); resetState(); sent = [];
+      }
     });
     it("a check that takes longer than a moment says that it is at work, by the button", async () => {
       const b = await d.go(CLEAN);
@@ -372,7 +390,7 @@ for (const d of DOORS) {
       const b = await d.go(CLEAN);
       mode = "500"; fireEvent.click(b);
       await screen.findByTestId("tc-window");
-      expect(screen.getByTestId("tc-summary").textContent).toContain("Nothing has started");
+      expect(screen.getByTestId("tc-summary").textContent).toContain("It started nothing");
       startAnswer = () => new Response("{}", { status: 504 });
       fireEvent.click(screen.getByTestId("tc-start"));
       await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toMatch(/may have started/));
@@ -455,17 +473,16 @@ describe("the ticked gaps", () => {
 });
 
 describe("Use this: steer", () => {
-  it("a start that is out of time before the run was read again is not sent late", async () => {
-    const real = globalThis.setTimeout;
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(((f: any, ms?: number, ...a: any[]) => real(f, ms === 25_000 ? 80 : ms, ...a)) as any); // START_MS
-    const b = await DOORS[2].go(CLEAN);
-    let reads = 0, free: () => void = () => {};
-    slowRead = (u) => (/\/research\/runs\//.test(u) && ++reads === 2 ? new Promise<void>((r) => { free = r; }) : undefined); // the second read, inside the start
+  it("the run's steering point is read again right before the start, and one that is gone sends nothing", async () => {
+    const b = await DOORS[2].go(DIRTY);
     fireEvent.click(b);
-    await waitFor(() => expect(reads).toBe(2));
-    await act(async () => { await new Promise((r) => setTimeout(r, 200)); free(); });
-    await settle();
-    expect(sent.filter((x) => DOORS[2].url.test(x.url))).toEqual([]);
+    await screen.findByTestId("tc-window");
+    const run = sent.length;
+    const read = chat.handle;
+    chat.handle = (m: string, u: string, ...a: any[]) => (m === "GET" && /\/research\/runs\/[^/?]+$/.test(u.split("?")[0]) ? { status: 404, body: { error: "x" } } : read.call(chat, m, u, ...a));
+    fireEvent.click(screen.getByTestId("tc-start"));
+    await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toBe("That run is not available."));
+    expect(sent.slice(run).filter((x) => DOORS[2].url.test(x.url))).toEqual([]);
   });
 });
 

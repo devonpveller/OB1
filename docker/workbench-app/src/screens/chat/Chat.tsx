@@ -335,16 +335,11 @@ function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: 
   };
 
   // rw-research-text-check: the answer is looked at before it becomes a steer; the window opens only when something private is found
-  const steering = useRef("");
+  const steering = useRef(""), step = useRef("");
   const check = useTextCheck({
     place: "chat", scope: room.id,
-    before: async () => { const p = await steerPoint(runId ?? ""); if (!p.ok) throw new NoPoint(p.why); },
-    start: async ([words], review, signal) => {
-      const p = await steerPoint(runId ?? ""); // asked again: the run may have moved on while the window was open
-      if (!p.ok) throw new NoPoint(p.why);
-      if (signal.aborted || stale()) throw new NoPoint("failed");
-      return await steer(runId ?? "", p.stepId, words, review, signal);
-    },
+    before: async () => { const p = await steerPoint(runId ?? ""); if (!p.ok) throw new NoPoint(p.why); step.current = p.stepId; }, // the run may move on while the window is open
+    start: ([words], review, signal) => steer(runId ?? "", step.current, words, review, signal),
     started: ({ repeated }) => setSay({ entry: steering.current, tone: "ok", text: repeated ? already(repeated, "text") : "A steer from this answer was added to the run." }),
     explain: steerProblem,
     say: (text) => setSay(text ? { entry: steering.current, tone: "err", text } : null),

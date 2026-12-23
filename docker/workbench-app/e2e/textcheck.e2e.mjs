@@ -148,7 +148,7 @@ async function fidelity(label, board, width) {
   if (width <= 760) await ev(`document.querySelectorAll('.t-win')[${board}].setAttribute('data-w','')`);
   const pic = await measure(W, 1);
   // the one sentence changed after the approval (coordinator, 2026-12-22): an error is an answer too
-  const ptext = (await ev(`${W}.innerText.replace(/\\s+/g,' ').trim()`)).replace("did not answer.", "did not work.");
+  const ptext = (await ev(`${W}.innerText.replace(/\\s+/g,' ').trim()`)).replace("did not answer.", "did not work.").replace("Nothing has started,", "It started nothing,"); // the two sentences changed since the picture
   await shot(`${label}-picture`);
   // the box's text stands twice in the app (the drawing and the real text box): innerText reads the drawing only
   ok(text === ptext, `${label}: the words are the picture's` + (text === ptext ? "" : `\n  app:     ${text}\n  picture: ${ptext}`));
@@ -249,7 +249,7 @@ for (const place of ["document", "gaps", "chat"]) {
 
   // the start's answer is lost: the run may exist, the same words carry the same reference
   await open(place); await stub("/__start/once"); await click("tc-start");
-  ok(await until(`${T("tc-problem")}?.textContent==='No answer came back, so this may have started. Press Start research again within 15 minutes: if it is running or has finished, it is not started a second time.'`), `${place}: a lost answer says so`);
+  ok(await until(`${T("tc-problem")}?.textContent.replace(/\\d\\d:\\d\\d/,'HH:MM')==='No answer came back, so this may have started. Press Start research again before HH:MM: if it is running or has finished, it is not started a second time.'`), `${place}: a lost answer says so`);
   await axe(`${place}, a lost answer`); await shot(`lost-${place}`);
   await stub("/__start/ok"); await click("tc-start"); await sleep(400);
   s = await starts();

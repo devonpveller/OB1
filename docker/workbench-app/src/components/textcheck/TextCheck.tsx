@@ -20,8 +20,10 @@ import "./textcheck.css";
 export type TextCheckOptions = {
   place: Place;
   scope: string;                                                       // what the texts belong to (a document, a chat): when it changes, all of this ends
-  before?: () => Promise<void>;                                        // throws when a start could not work anyway: said before anything is looked at
-  start: (words: string[], review: Review, signal: AbortSignal) => Promise<Repeated | undefined>; // send it; throws what the server answered
+  // throws when a start could not work: asked before anything is looked at, and again right before a start is sent
+  before?: () => Promise<void>;
+  // sends it AT ONCE (anything to be read first belongs in `before`, where Cancel still stops it); throws what the server answered
+  start: (words: string[], review: Review, signal: AbortSignal) => Promise<Repeated | undefined>;
   started: (o: { cut: boolean; repeated?: Repeated }) => void;         // it runs (repeated: it did before this click): say so, tidy up
   explain: (r: Refused) => string;                                     // the button's own words for a refusal; it says nothing of other starts
   say: (message: string) => void;                                      // where the button shows a problem ("" clears it)
@@ -45,8 +47,9 @@ export function useTextCheck(o: TextCheckOptions) {
   const [phase, setPhase] = useState<keyof typeof WORKING | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const refocus = useRef(false);
+  const sent = useRef(false);          // the click being served has sent its start: from then on Cancel cannot stop it
 
-  const end = useCallback(() => { turn.current++; working.current = false; setBusy(false); setPhase(null); setOpen(null); setProblem(""); }, []);
+  const end = useCallback(() => { turn.current++; working.current = false; sent.current = false; setBusy(false); setPhase(null); setOpen(null); setProblem(""); }, []);
   useEffect(() => { alive.current = true; return () => { alive.current = false; turn.current++; }; }, []);
   // another person, or signed out: the window, its text and any answer on its way are theirs no longer
   useEffect(() => { const epoch = stateEpoch(); return subscribeState(() => { if (stateEpoch() !== epoch) { end(); starts.current.forget(); } }); }, [end, open, busy]);
@@ -79,17 +82,29 @@ export function useTextCheck(o: TextCheckOptions) {
     const current = () => alive.current && mine === turn.current && epoch === stateEpoch();
     const tell = (m: string) => { if (inWindow) setProblem(m); else opts.current.say(m); };
     if (!(await samePerson(current, tell, inWindow))) return;
-    const ended = starts.current.begin(keyOf(words, state, opts.current.place));
-    let repeated: Repeated | undefined;
     setPhase("start");
+    if (opts.current.before) {
+      try { await within(ASK_MS, opts.current.before); } catch (e) {
+        if (!current()) return;
+        tell(refused(starts.current.past(), opts.current.explain(notSent(e))));
+        working.current = false; setBusy(false); setPhase(null);
+        return;
+      }
+    }
+    if (!current()) return; // cancelled, another person, another chat: nothing has been sent, and nothing will be
+    const key = keyOf(words, state, opts.current.place), ended = starts.current.begin(key);
+    let repeated: Repeated | undefined;
+    sent.current = true;
     try {
       repeated = await within(START_MS, (signal) => opts.current.start(words, { state }, signal));
     } catch (e) {
       ended(outcomeOf(e)); // remembered whoever is still looking
       if (!current()) return;
+      sent.current = false;
       if (needsLook(e) && !inWindow) { await look(words, mine, epoch, "refused", e); return; } // the server found what the first look did not
       const o = outcomeOf(e);
-      tell(o.kind === "unknown" ? maybe(o, inWindow) : o.kind === "started" ? notNoted(o, inWindow) : refused(starts.current.past(), opts.current.explain(o)));
+      const until = o.kind === "refused" ? null : starts.current.until(key, o.onceForS);
+      tell(o.kind === "unknown" ? maybe(o, until, inWindow) : o.kind === "started" ? notNoted(o, until, inWindow) : refused(starts.current.past(), opts.current.explain(o)));
       working.current = false; setBusy(false); setPhase(null);
       return;
     }
@@ -156,9 +171,9 @@ export function useTextCheck(o: TextCheckOptions) {
     void send(words, "shown", false, ++turn.current, stateEpoch(), true);
   };
   const cancel = () => {
-    const sent = busy && phase === "start"; // too late to stop it, and its answer finds nobody here
+    const late = sent.current; // its answer finds nobody here
     refocus.current = true; end();
-    if (sent) opts.current.say(SENT_ALREADY);
+    if (late) opts.current.say(SENT_ALREADY);
   };
   const retry = () => {
     if (working.current || !open) return;
