@@ -418,8 +418,7 @@ function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: 
                 </div>
               );
             })()}
-            {e.kind === "assistant" && runId && <p className="meta quiet-line" id={uid + "q" + e.id} data-testid="steer-quiet">{QUIET.chat}</p>}
-            {e.kind === "assistant" && runId && steering.current === e.id && <p className="meta quiet-line">{check.working}</p>}
+            {e.kind === "assistant" && runId && <p className="meta quiet-line" id={uid + "q" + e.id} data-testid="steer-quiet">{QUIET.chat}{steering.current === e.id && check.working}</p>}
             {confirm === e.id && (
               <div key={"confirm-" + e.id} className="confirm" role="group" aria-label="Confirm the new revision" data-testid="confirm-revision" data-entry={e.id}>
                 <p>This answer becomes the idea's next wording. Earlier runs stay with theirs.</p>

@@ -488,8 +488,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
               onClick={openAbout}>Discuss as a podcast</button>
             {researchErr && <span className="docs-err" role="alert" data-testid="research-err">{researchErr}</span>}
           </div>
-          <p className="meta quiet-line" id="research-quiet" data-testid="research-quiet">{QUIET.document}</p>
-          <p className="meta quiet-line">{check.working}</p>
+          <p className="meta quiet-line" id="research-quiet" data-testid="research-quiet">{QUIET.document}{check.working}</p>
           {check.dialog}
           <div className="card doc-edit"><div className="doc-editor" ref={host} data-testid="doc-editor" /></div>
           <p className="meta doc-keys" data-testid="doc-keys">Tab or Esc leaves the text box · Ctrl+] indents · Ctrl+S saves a version · Alt+Enter beside a citation opens its source · Ctrl+Alt+R researches the selection</p>

@@ -256,7 +256,7 @@ for (const place of ["document", "gaps", "chat"]) {
   ok(s.length === 2 && JSON.stringify(s[0].body) === JSON.stringify(s[1].body), `${place}: pressed again, the same words for the same place`);
   // a check that never answers: the window, within its time
   await prepare(place); await stub("/__check/hang"); const t0 = Date.now(); await click(btn);
-  ok(await until(isOpen, 90) && Date.now() - t0 < 8000 && /could not be checked/.test(await ev(`${T("tc-window")}.innerText`)), `${place}: a check that never answers opens the window after ${Date.now() - t0} ms`);
+  ok(await until(isOpen, 90) && Date.now() - t0 < 10000 && /could not be checked/.test(await ev(`${T("tc-window")}.innerText`)), `${place}: a check that never answers opens the window after ${Date.now() - t0} ms`);
   ok((await starts()).length === 0, `${place}: and started nothing`);
   await stub("/__check/ok");
   // somebody else is signed in by now

@@ -194,8 +194,7 @@ export function CoverageTab({ cov, ctx }: { cov: CoverageState; ctx: CoverageCtx
               </button>
               <button type="button" className="btn sm" data-testid="cov-recheck" disabled={busy} onClick={() => void cov.recheck()}>Check again</button>
             </div>
-            <p className="meta quiet-line" id="cov-quiet" data-testid="cov-quiet">{QUIET.gaps}</p>
-            <p className="meta quiet-line">{cov.working}</p>
+            <p className="meta quiet-line" id="cov-quiet" data-testid="cov-quiet">{QUIET.gaps}{cov.working}</p>
             {cov.dialog}
           </section>
           {going.length > 0 && (

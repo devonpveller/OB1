@@ -31,6 +31,7 @@
 .tc .tc-problem { background: var(--danger-soft); border: 1px solid var(--danger); border-radius: 8px; padding: 10px 12px; font-size: 13px; color: var(--danger); overflow-wrap: anywhere; }
 .tc .tc-foot { display: flex; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--hair); padding-top: 14px; }
 .tc .tc-wait { align-self: center; }
+.tc .tc-idle { position: absolute; }
 .tc .btn { cursor: pointer; line-height: 1.45; }
 .tc .btn.sm { height: 28px; }
 .tc .btn[aria-disabled="true"] { opacity: .55; cursor: default; }

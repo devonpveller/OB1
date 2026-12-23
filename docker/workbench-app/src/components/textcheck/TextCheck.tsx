@@ -169,20 +169,22 @@ export function useTextCheck(o: TextCheckOptions) {
   const change = (i: number, f: (d: Draft) => Draft) => setOpen((w) => (w ? { ...w, drafts: w.drafts.map((d, k) => (k === i ? f(d) : d)) } : w));
 
   const dialog: ReactNode = open
-    ? createPortal(<Window place={o.place} open={open} past={starts.current.past()} busy={busy} working={<Working phase={busy ? phase : null} />} problem={problem} change={change} onStart={start} onCancel={cancel} onRetry={retry} />, document.body)
+    ? createPortal(<Window place={o.place} open={open} past={starts.current.past()} busy={busy} working={<Working phase={busy ? phase : null} inWindow />} problem={problem} change={change} onStart={start} onCancel={cancel} onRetry={retry} />, document.body)
     : null;
   // `working`: a line for the button's place, while the window is shut; it speaks only when the wait is longer than a moment
   return { go, busy: busy || open !== null, dialog, working: <Working phase={busy && !open ? phase : null} /> };
 }
 
-function Working({ phase }: { phase: keyof typeof WORKING | null }) {
+function Working({ phase, inWindow }: { phase: keyof typeof WORKING | null; inWindow?: boolean }) {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     if (!phase) { setShown(false); return; }
     const t = setTimeout(() => setShown(true), 400);
     return () => clearTimeout(t);
   }, [phase]);
-  return <span role="status" data-testid="tc-working">{shown && phase ? ` ${WORKING[phase]}` : ""}</span>;
+  const text = shown && phase ? ` ${WORKING[phase]}` : "";
+  // in the window it stands behind the buttons, and takes no room among them while it is empty
+  return <span role="status" data-testid="tc-working" className={!inWindow ? undefined : text ? "tc-meta tc-wait" : "tc-idle"}>{text}</span>;
 }
 
 function Window({ place, open, past, busy, working, problem, change, onStart, onCancel, onRetry }: {
@@ -255,7 +257,7 @@ function Window({ place, open, past, busy, working, problem, change, onStart, on
             <button type="button" className="btn pri" data-testid="tc-start" aria-disabled={busy || empty} onClick={() => { if (!busy && !empty) onStart(); }}>Start research</button>
             {failed && <button type="button" className="btn" data-testid="tc-retry" aria-disabled={busy} onClick={onRetry}>Try again</button>}
             <button type="button" className="btn" data-testid="tc-cancel" onClick={onCancel}>Cancel</button>
-            <span className="tc-meta tc-wait">{working}</span>
+            {working}
           </div>
         </section>
       </div>
