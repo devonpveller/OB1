@@ -25,13 +25,13 @@ Clean
 $code = 1
 try {
   docker network create --label "ai-stack.harness.owner=$Owner" --internal --subnet "10.250.${Octet}.0/24" $net | Out-Null
-  docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-stub" --network $net --ip 10.250.${Octet}.20 --network-alias stub -e LAB_KEY=$labKey -v "${here}:/lab:ro" node:22-slim node /lab/review.stub.mjs | Out-Null
-  docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-app" --network $net --ip 10.250.${Octet}.10 -e WORKBENCH_URL=http://stub:9000 -e WORKBENCH_KEY=$labKey -e WIKI_VIEWER_ALLOWED_HOSTS=10.250.${Octet}.10 $Image | Out-Null
-  docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-chrome" --network $net --ip 10.250.${Octet}.30 chromedp/headless-shell:latest | Out-Null
+  docker run -d --cpus 4 --label "ai-stack.harness.owner=$Owner" --name "$Tag-stub" --network $net --ip 10.250.${Octet}.20 --network-alias stub -e LAB_KEY=$labKey -v "${here}:/lab:ro" node:22-slim node /lab/review.stub.mjs | Out-Null
+  docker run -d --cpus 4 --label "ai-stack.harness.owner=$Owner" --name "$Tag-app" --network $net --ip 10.250.${Octet}.10 -e WORKBENCH_URL=http://stub:9000 -e WORKBENCH_KEY=$labKey -e WIKI_VIEWER_ALLOWED_HOSTS=10.250.${Octet}.10 $Image | Out-Null
+  docker run -d --cpus 4 --label "ai-stack.harness.owner=$Owner" --name "$Tag-chrome" --network $net --ip 10.250.${Octet}.30 chromedp/headless-shell:latest | Out-Null
   Start-Sleep -Seconds 6
   $shots = @()
   if ($ShotDir) { New-Item -ItemType Directory -Force $ShotDir | Out-Null; $shots = @("-e", "SHOTS=1", "-v", "$((Resolve-Path $ShotDir).Path):/shots") }
-  docker run --rm --label "ai-stack.harness.owner=$Owner" --name "$Tag-driver" --network "container:$Tag-chrome" -e APP_IP=10.250.${Octet}.10 -e CH=127.0.0.1 -e LAB_KEY=$labKey @shots `
+  docker run --rm --cpus 4 --label "ai-stack.harness.owner=$Owner" --name "$Tag-driver" --network "container:$Tag-chrome" -e APP_IP=10.250.${Octet}.10 -e CH=127.0.0.1 -e LAB_KEY=$labKey @shots `
     -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" node:22-slim timeout $TimeoutSec node /lab/review.e2e.mjs
   $code = $LASTEXITCODE
 } finally {

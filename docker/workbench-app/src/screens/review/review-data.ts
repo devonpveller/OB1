@@ -77,6 +77,13 @@ export async function readChanges(path: string, state: "all" | "open" = "all"): 
 }
 
 const url = (id: string, verb = "") => `/workbench/documents/changes/${encodeURIComponent(id)}${verb}`;
+// The document's whole file text (front matter included): what the parts' line numbers count in. Used only to name where a part is (its
+// heading, its paragraph); a failed or missing read changes nothing but those labels.
+export async function readDocText(path: string): Promise<string> {
+  const { data } = await api<any>("GET", `/workbench/documents/file?path=${encodeURIComponent(path)}`);
+  if (!isObj(data) || typeof data.content !== "string") throw new Error(UNEXPECTED);
+  return data.content;
+}
 export async function readChange(id: string): Promise<Change> {
   const { data } = await api<any>("GET", url(id));
   return changeOf(data);

@@ -26,6 +26,12 @@
   --tool-hair: #f0e2c4; /* the hairlines between them */
   --danger: #9b2c1f;
   --danger-soft: #fbe9e7;
+  --ok: #1f5a2a;        /* an inserted passage (canvas v116 Review.dc.html .ins) */
+  --ok-soft: #e6f2e6;
+  --ok-line: #a9cfa9;   /* an accepted card's border (canvas .hk-acc) */
+  --rej-line: #e8b7ae;  /* a rejected card's border (canvas .hk-rej) */
+  --hair: #ece9e1;      /* a hunk card's hairline and its head rule (canvas .hunk) */
+  --del-ink: #8a2a1d;   /* struck text and a pressed Reject (canvas .del, .decR) */
   --edge-contradicts: #a33b2b;
   --focus: #0f6e6e;
   --on-accent: #ffffff;
@@ -46,6 +52,7 @@
   --line-soft: #ece9e1;
   --scrim: rgba(0, 0, 0, 0.45);
   --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "IBM Plex Serif", Georgia, "Times New Roman", serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
   color-scheme: light;
 }
@@ -73,6 +80,12 @@
     --tool-hair: #4a3612;
     --danger: #ee8a7c;
     --danger-soft: #3a1c17;
+    --ok: #8fd19a;
+    --ok-soft: #17301c;
+    --ok-line: #2f5a37;
+    --rej-line: #6b3a33;
+    --hair: #262f34;
+    --del-ink: #ee8a7c;
     --edge-contradicts: #ee8a7c;
     --focus: #7fd0cd;
     --on-accent: #0b1416;
@@ -118,6 +131,12 @@
   --tool-hair: #4a3612;
   --danger: #ee8a7c;
   --danger-soft: #3a1c17;
+  --ok: #8fd19a;
+  --ok-soft: #17301c;
+  --ok-line: #2f5a37;
+  --rej-line: #6b3a33;
+  --hair: #262f34;
+  --del-ink: #ee8a7c;
   --edge-contradicts: #ee8a7c;
   --focus: #7fd0cd;
   --on-accent: #0b1416;
