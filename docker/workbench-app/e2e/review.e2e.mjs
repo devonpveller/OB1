@@ -304,22 +304,22 @@ ok(await until(`!!document.querySelector('[data-testid=rev-no-parts]')`) && !(aw
 // 1 part
 await fidelity(I1, GWP, "1 part");
 ok(await until(`/§ Cooling · ¶1/.test(document.querySelector('[data-testid=rev-where]')?.textContent||'')`), `1 part: where reads "${await text("[data-testid=rev-where]")}"`);
-ok((await text("[data-testid=rev-what]")) === "rewords, adds a cite", `1 part: what reads "${await text("[data-testid=rev-what]")}"`);
+ok((await text("[data-testid=rev-what]")) === "changes text", `1 part: what reads "${await text("[data-testid=rev-what]")}"`);
 // 4 parts of different shapes
 await fidelity(I4, GWP, "4 parts");
 const wheres = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=rev-where]')].map(e=>e.textContent))`));
 const whats = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=rev-what]')].map(e=>e.textContent))`));
 ok(JSON.stringify(wheres) === JSON.stringify(["§ Cooling · ¶1", "§ Cooling · ¶2", "§ Cooling · list", "§ Cooling · new ¶"]), "4 parts: where " + JSON.stringify(wheres));
-ok(JSON.stringify(whats) === JSON.stringify(["rewords, adds a cite", "rewords, adds a cite", "adds a list item", "adds a paragraph"]), "4 parts: what " + JSON.stringify(whats));
+ok(JSON.stringify(whats) === JSON.stringify(["changes text", "adds text", "adds text", "adds text"]), "4 parts: what " + JSON.stringify(whats));
 ok(/The 10980XE draws far more/.test(await text("[data-testid=rev-part-0] [data-testid=rev-del]")) && /165 W more/.test(await text("[data-testid=rev-part-0] [data-testid=rev-ins]")), "4 parts: the old sentence is struck and the new one inserted");
 ok(await ev(`(()=>{const p=document.querySelector('[data-testid=rev-part-0]'); const d=p.querySelector('del'), i=p.querySelector('ins'); return getComputedStyle(d).textDecorationLine.includes('line-through') && getComputedStyle(i).textDecorationLine.includes('underline') && d.querySelector('.rev-sr').textContent==='Removed: ' && i.querySelector('.rev-sr').textContent==='Added: ' && d.querySelector('.rev-sign').textContent==='\\u2212' && i.querySelector('.rev-sign').textContent==='+'})()`), "struck and inserted differ by more than colour: strike against underline, a - against a +, and the spoken labels 'Removed:' and 'Added:'");
 
 const bare_ = (sel) => ev(`(()=>{const c=document.querySelector(${JSON.stringify(sel)}).cloneNode(true); c.querySelectorAll('[data-aux]').forEach(x=>x.remove()); return c.textContent})()`);
-// round 3 shapes on screen: a removed cite is said, a nested item keeps its indentation, an indentation-only code change shows both
+// round 3 shapes on screen: a nested item keeps its indentation, an indentation-only code change shows both
 const IR3 = await idOf("INLINE-R3");
 await fidelity(IR3, GWP, "nested item, indentation, removed cite");
 const w3 = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=rev-what]')].map(e=>e.textContent))`));
-ok(JSON.stringify(w3) === JSON.stringify(["removes a cite", "changes the text", "changes spacing only"]), "round 3 shapes: what " + JSON.stringify(w3));
+ok(JSON.stringify(w3) === JSON.stringify(["changes text", "adds text", "changes spacing or line breaks only"]), "round 3 shapes: what " + JSON.stringify(w3));
 ok((await ev(`document.querySelectorAll('[data-testid=rev-part-1] .rev-lead, [data-testid=rev-part-2] .rev-lead').length`)) === 0 && /^ {4}- a nested item/.test(await bare_('[data-testid=rev-part-1] ins')), "a nested list item keeps its four spaces; none is hidden in a zero-width box");
 ok(/^ {4}code line/.test(await bare_('[data-testid=rev-part-2] ins')) && (await ev(`document.querySelectorAll('[data-testid=rev-part-2] .rev-vis').length`)) > 0, "an indentation-only code change shows the added spaces as marks");
 await openChange(I4, GWP);

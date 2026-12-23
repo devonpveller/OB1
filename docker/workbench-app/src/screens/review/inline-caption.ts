@@ -1,0 +1,68 @@
+// The caption in the head of a part (rwr-review-inline-diff): WHAT the part does, taken from the drawn segments themselves (the struck text and the inserted text), never from a
+// parse of the document. True by construction:
+//   "adds text"        nothing is struck, something is inserted
+//   "removes text"     something is struck, nothing is inserted
+//   "changes text"     both
+//   "changes spacing or line breaks only"   the struck and the inserted text are the same but for spaces, tabs and line breaks
+//   "changes hidden characters only"        ... but for invisible characters (zero-width, no-break space, soft hyphen, ...)
+// Nothing about paragraphs, headings, sentences, list items or cites.
+import type { PartView } from "./inline-diff";
+
+const INVIS = "\\p{Cc}\\p{Cf}\\p{Zs}\\p{Zl}\\p{Zp}\\uFE00-\\uFE0F\\u034F\\u180B-\\u180D\\u115F\\u1160\\u3164\\uFFA0\\u2800";
+const STRIP = new RegExp(`[${INVIS}]`, "gu");
+const CHAR_CELLS = 1_000_000;
+const strip = (t: string) => t.replace(STRIP, "");
+const plainBlank = (c: string) => c === " " || c === "\t" || c === "\n" || c === "\r";
+
+export const CAPTIONS = ["adds text", "removes text", "changes text", "changes spacing or line breaks only", "changes hidden characters only"] as const;
+export type Caption = (typeof CAPTIONS)[number];
+
+// the characters that one text has and the other has not, by a longest-common-subsequence of the characters; null when the table would be too large
+function changedChars(a: string[], b: string[]): string[] | null {
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+  let suf = 0;
+  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+  const am = a.slice(pre, a.length - suf);
+  const bm = b.slice(pre, b.length - suf);
+  if ((am.length + 1) * (bm.length + 1) > CHAR_CELLS) return null;
+  const n = am.length;
+  const m = bm.length;
+  const w = m + 1;
+  const L = new Int32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i * w + j] = am[i] === bm[j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (am[i] === bm[j]) { i++; j++; } else if (L[(i + 1) * w + j] >= L[i * w + j + 1]) out.push(am[i++]); else out.push(bm[j++]);
+  }
+  while (i < n) out.push(am[i++]);
+  while (j < m) out.push(bm[j++]);
+  return out;
+}
+
+// struck = the text drawn struck through (all of it), inserted = the text drawn inserted
+export function captionOfTexts(struck: string, inserted: string): Caption {
+  if (struck !== inserted && strip(struck) === strip(inserted)) {
+    const ch = changedChars(Array.from(struck), Array.from(inserted));
+    if (ch && ch.length > 0) {
+      if (ch.every(plainBlank)) return "changes spacing or line breaks only";
+      if (!ch.some(plainBlank)) return "changes hidden characters only";
+    }
+  }
+  if (struck === "") return inserted === "" ? "changes text" : "adds text";
+  return inserted === "" ? "removes text" : "changes text";
+}
+
+export function captionOf(v: Pick<PartView, "mode" | "rows" | "old" | "neu">): Caption {
+  if (v.mode === "raw") return captionOfTexts(v.old, v.neu);
+  let struck = "";
+  let inserted = "";
+  for (const r of v.rows) {
+    if (r.k !== "chg") continue;
+    if (r.del) struck += r.del.map((s) => s.t).join("");
+    if (r.ins) inserted += r.ins.map((s) => s.t).join("");
+  }
+  return captionOfTexts(struck, inserted);
+}

@@ -378,7 +378,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   // closed has the plain ones.
   const changeRef = useRef<Change | null>(null);
   changeRef.current = change;
-  const labelCache = useRef(new Map<string, { where: string; whereFull: string; what: string; before: string }>());
+  const labelCache = useRef(new Map<string, { where: string; whereFull: string; before: string }>());
   const [labelsDone, setLabelsDone] = useState(0);          // how many batches of labels have landed (a render trigger)
   const usable = !!change && change.state === "open" && !change.movedOn;
   const viewsKey = change ? [change.id, change.state, change.movedOn ? "moved" : "same", change.partsList.map((p) => p.id + ":" + p.line + ":" + p.oldText.length + ":" + p.newText.length).join(","), docText === null ? "-" : docText.length].join("|") : "";
@@ -406,7 +406,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
     const step = () => {
       if (dead) return;
       const end = Math.min(parts.length, i + 6);
-      for (; i < end; i++) { const v = describeSafe(parts[i], k); labelCache.current.set(c.partsList[i].id, { where: v.where, whereFull: v.whereFull, what: v.what, before: v.before }); }
+      for (; i < end; i++) { const v = describeSafe(parts[i], k); labelCache.current.set(c.partsList[i].id, { where: v.where, whereFull: v.whereFull, before: v.before }); }
       setLabelsDone((n) => n + 1);
       if (i < parts.length) timer = window.setTimeout(step, 0);
     };

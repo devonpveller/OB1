@@ -10,8 +10,8 @@
 //      shown as prose (too large, or the self-check above fails) is returned as mode "raw": both texts whole, and `rawWhy` says so.
 //   2. NOTHING HIDDEN: no text is dropped, shortened or reordered. Context (the sentence before) is shown beside the change and is never
 //      part of the old or the new text.
-//   3. `where` and `what` are labels derived from the part and what is known of the document; they never replace the text. When nothing
-//      fits, `what` is "changes the text" and `where` is "near line N".
+//   3. `where` is derived from the part and what is known of the document; `what` is a caption taken from the drawn segments (inline-caption.ts). Neither
+//      replaces the text. When nothing is known of the document, `where` is "near line N".
 // The display text is data: this file returns strings, the component renders them as text nodes (never as HTML).
 
 export type Kind = "paragraph" | "heading" | "list" | "table" | "code" | "quote" | "front";
@@ -159,6 +159,7 @@ function marked(a: string, b: string): { del: Seg[]; ins: Seg[]; share: number }
 }
 
 import { labelsOf, headingTextAt } from "./inline-labels";
+import { captionOf } from "./inline-caption";
 
 // ── what the document is known to hold ──
 // `lines` are the base text's lines (terminators dropped), or null; `known` is what the change's own parts show of it.
@@ -239,8 +240,8 @@ function sentenceBefore(before: string, line: number, k: Known): string {
 export function describePart(p: PartIn, k: Known): PartView {
   const fe = frontEnd(k);
   const labels = labelsOf(p, k);
-  const base: PartView = { where: labels.where, whereFull: labels.whereFull, what: labels.what, before: sentenceBefore(p.before, p.line, k), mode: "prose", rows: [], rawWhy: "", old: p.oldText, neu: p.newText };
-  const raw = (why: string): PartView => ({ ...base, mode: "raw", rows: [], rawWhy: why });
+  const base: PartView = { where: labels.where, whereFull: labels.whereFull, what: "changes text", before: sentenceBefore(p.before, p.line, k), mode: "prose", rows: [], rawWhy: "", old: p.oldText, neu: p.newText };
+  const raw = (why: string): PartView => { const v: PartView = { ...base, mode: "raw", rows: [], rawWhy: why }; v.what = captionOf(v); return v; };
   if (p.oldText.length + p.newText.length > RAW_LIMIT) return raw("This part is too large to show as prose, so the full old text and the full new text are shown as they are.");
   try {
     const f0 = fenceBefore(k, p.line);
@@ -282,6 +283,7 @@ export function describePart(p: PartIn, k: Known): PartView {
     // an unchanged sentence at the start of the part already is the context line: no second grey line above it
     const r0 = rows[0];
     const view: PartView = { ...base, rows, before: r0 && r0.k === "same" && !isBlank(r0.t) ? "" : base.before };
+    view.what = captionOf(view);
     const back = rebuild(view);
     if (back.old !== p.oldText || back.neu !== p.newText) return raw("This part could not be split into sentences without a doubt, so the full old text and the full new text are shown as they are.");
     return view;
@@ -293,7 +295,7 @@ export function describePart(p: PartIn, k: Known): PartView {
 // describePart that cannot throw: whatever goes wrong inside, the part is shown raw, whole, with the reason
 export function describeSafe(p: PartIn, k: Known): PartView {
   try { return describePart(p, k); } catch {
-    return { where: `near line ${p.line}`, whereFull: `near line ${p.line}`, what: "changes the text", before: "", mode: "raw", rows: [], old: p.oldText, neu: p.newText,
+    return { where: `near line ${p.line}`, whereFull: `near line ${p.line}`, what: captionOf({ mode: "raw", rows: [], old: p.oldText, neu: p.newText }), before: "", mode: "raw", rows: [], old: p.oldText, neu: p.newText,
       rawWhy: "This part could not be shown as prose, so the full old text and the full new text are shown as they are." };
   }
 }

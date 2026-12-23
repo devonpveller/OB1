@@ -104,7 +104,7 @@ describe("sizes: 0, 1, a typical number and a large number of parts", () => {
     renderReview(c.id);
     await ready();
     await waitFor(() => expect(screen.getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1"));
-    expect(screen.getByTestId("rev-what").textContent).toBe("rewords, adds a cite");
+    expect(screen.getByTestId("rev-what").textContent).toBe("changes text");
     expect(screen.getByTestId("rev-before").textContent).toContain("Power and cooling");
     expect(screen.getByTestId("rev-del").textContent).toContain("far more");
     expect(screen.getByTestId("rev-ins").textContent).toContain("165 W");
@@ -231,7 +231,7 @@ describe("the document read that names where a part is: no answer can stop the r
       const c = PART();
       await expectReviewable(c);
       expect(screen.getByTestId("rev-where").textContent, m).toBe("near line 10");
-      expect(screen.getByTestId("rev-what").textContent, m).toBe("changes the text");
+      expect(screen.getByTestId("rev-what").textContent, m).toBe("changes text");
     }
   });
   it("never answers: the part is on screen at once, labelled plainly (near line N), and nothing waits", async () => {
@@ -388,9 +388,9 @@ describe("T8, T18, T26: order of struck and inserted, each card its own labels, 
     renderReview(plant(TWO).id);
     await ready();
     await waitFor(() => expect(within(part(0)).getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1"));
-    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("rewords");
+    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("changes text");
     expect(within(part(1)).getByTestId("rev-where").textContent).toBe("§ Power and cooling · list · end of the document");
-    expect(within(part(1)).getByTestId("rev-what").textContent).toBe("adds a list item");
+    expect(within(part(1)).getByTestId("rev-what").textContent).toBe("adds text");
   });
   it("T26: a comment on a part that was NOT sent back says 'You:' and never 'sent back to ...'", async () => {
     const c = plant(TWO.slice(0, 1));
@@ -489,7 +489,7 @@ describe("a decision does not recompute the labels (counted parses, not a timing
     parseLog.length = 0;
     renderReview(c.id);
     await ready();
-    await waitFor(() => expect(within(part(0)).getByTestId("rev-what").textContent).toBe("rewords"));
+    await waitFor(() => expect(within(part(0)).getByTestId("rev-where").textContent).toMatch(/^Before any heading/));
     await waitFor(() => expect(within(part(59)).getByTestId("rev-where").textContent).toMatch(/^Before any heading · ¶\d+$/));
     const whole = parseLog.filter((n) => n > 20_000);
     expect(whole, "whole-document parses on opening").toHaveLength(1);
@@ -534,7 +534,7 @@ describe("after a merge the labels the change had are kept; a change first read 
     fireEvent.click(screen.getByTestId("rev-merge"));
     await waitFor(() => expect(screen.getByTestId("rev-merged")).toBeTruthy());
     expect(within(part(0)).getByTestId("rev-where").textContent).toBe("§ Power and cooling · ¶1");
-    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("rewords");
+    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("changes text");
   });
   it("a change first read when it is already merged: the plain place and words (the document's text is the merged text)", async () => {
     const c = plant(TWO.slice(0, 1));
@@ -545,7 +545,7 @@ describe("after a merge the labels the change had are kept; a change first read 
     await ready();
     await waitFor(() => expect(screen.getByTestId("rev-merged")).toBeTruthy());
     expect(within(part(0)).getByTestId("rev-where").textContent).toMatch(/^near line \d+/);
-    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("changes the text");
+    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("changes text");
   });
 });
 
@@ -558,7 +558,7 @@ describe("U11: a discarded change (the document is still the base text) has the 
     await waitFor(() => expect(screen.getByTestId("rev-discarded")).toBeTruthy());
     await new Promise((r) => setTimeout(r, 200));
     expect(within(part(0)).getByTestId("rev-where").textContent).toMatch(/^near line \d+/);
-    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("changes the text");
+    expect(within(part(0)).getByTestId("rev-what").textContent).toBe("changes text");
   });
 });
 

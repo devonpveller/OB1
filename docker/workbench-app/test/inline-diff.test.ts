@@ -33,55 +33,55 @@ const DOC = [
 ].join("\n");
 const swap = (a: string, b: string) => DOC.replace(a, b);
 
-describe("the anchor's fixtures keep their labels (the allow-list contract: test/inline-labels.test.ts)", () => {
+describe("the anchor's fixtures keep their labels (where: test/inline-labels.test.ts; what: test/inline-caption.test.ts)", () => {
   it("a reword, with its heading and paragraph number", () => {
     const { views: v } = views(DOC, swap("far more than the 7820X under all-core load [3].", "about 165 W more than the 7820X [3]."));
     expect(v).toHaveLength(1);
-    expect(v[0].what).toBe("rewords");
+    expect(v[0].what).toBe("changes text");
     expect(v[0].where).toBe("§ Power and cooling · ¶1");
     expect(v[0].mode).toBe("prose");
   });
   it("an added cite; and the canvas's 'rewords, adds a cite'", () => {
-    expect(views(DOC, swap("load [3].", "load [3][4].")).views[0].what).toBe("adds a cite");
-    expect(views(DOC, swap("far more than the 7820X under all-core load [3].", "about 165 W more than the 7820X [3][4].")).views[0].what).toBe("rewords, adds a cite");
+    expect(views(DOC, swap("load [3].", "load [3][4].")).views[0].what).toBe("changes text");
+    expect(views(DOC, swap("far more than the 7820X under all-core load [3].", "about 165 W more than the 7820X [3][4].")).views[0].what).toBe("changes text");
   });
   it("a removed cite", () => {
     const withTwo = DOC.replace("load [3].", "load [3][4].");
-    expect(views(withTwo, withTwo.replace("[3][4].", "[3].")).views[0].what).toBe("removes a cite");
+    expect(views(withTwo, withTwo.replace("[3][4].", "[3].")).views[0].what).toBe("changes text");
   });
   it("a removed sentence, and an added one", () => {
     const base = DOC.replace("Last paragraph.", "Last paragraph. Gone soon.");
-    expect(views(base, base.replace(" Gone soon.", "")).views[0].what).toBe("removes a sentence");
-    expect(views(DOC, swap("Last paragraph.", "Last paragraph. Another sentence here.")).views[0].what).toBe("adds a sentence");
+    expect(views(base, base.replace(" Gone soon.", "")).views[0].what).toBe("removes text");
+    expect(views(DOC, swap("Last paragraph.", "Last paragraph. Another sentence here.")).views[0].what).toBe("adds text");
   });
   it("an added paragraph", () => {
     const { views: v } = views(DOC, swap("before buying.\n", "before buying.\n\nBoards with an 8-phase stage throttle in long runs.\n"));
-    expect(v[0].what).toBe("adds a paragraph");
+    expect(v[0].what).toBe("adds text");
     expect(v[0].where).toBe("§ Power and cooling · new ¶");
   });
   it("a part before any heading", () => {
     const { views: v } = views(DOC, swap("Intro line before any heading.", "Intro line, reworded."));
     expect(v[0].where).toMatch(/^Before any heading/);
-    expect(v[0].what).toBe("rewords");
+    expect(v[0].what).toBe("changes text");
   });
-  it("a part inside a list: the place is named, the change is not described (a list item is not a plain paragraph)", () => {
+  it("a part inside a list: the place is named", () => {
     const { views: v } = views(DOC, swap("- second item", "- the second item, reworded"));
     expect(v[0].where).toBe("§ Power and cooling · list");
-    expect(v[0].what).toBe("changes the text");
-    expect(views(DOC, swap("- second item", "- second item\n- third item")).views[0].what).toBe("adds a list item");
+    expect(v[0].what).toBe("changes text");
+    expect(views(DOC, swap("- second item", "- second item\n- third item")).views[0].what).toBe("adds text");
   });
-  it("without the document's text: the plain place, the plain words, spacing and hidden characters still said", () => {
+  it("without the document's text: the plain place; the caption does not need the text", () => {
     const { views: v } = views(DOC, swap("far more than the 7820X under all-core load [3].", "about 165 W more [3][4]."), false);
     expect(v[0].where).toBe("near line 8");
-    expect(v[0].what).toBe("changes the text");
-    expect(views(DOC, swap("far more", "far​ more"), false).views[0].what).toBe("changes hidden characters");
-    expect(views(DOC, swap("far more", "far  more"), false).views[0].what).toBe("changes spacing only");
+    expect(v[0].what).toBe("changes text");
+    expect(views(DOC, swap("far more", "far​ more"), false).views[0].what).toBe("changes hidden characters only");
+    expect(views(DOC, swap("far more", "far  more"), false).views[0].what).toBe("changes spacing or line breaks only");
   });
   it("a heading not in sight gives 'near line N', never a guess", () => {
     const parts = [P({ line: 120, oldText: "A line.\n", newText: "A new line.\n", before: "x\ny\nz\n", after: "p\nq\nr\n" })];
     const v = describePart(parts[0], knownOf(parts, null));
     expect(v.where).toBe("near line 120");
-    expect(v.what).toBe("changes the text");
+    expect(v.what).toBe("changes text");
   });
   it("the sentence before is shown exactly as it is in the text (a '# line' in code stays '# line'); a real heading is its text without the marks", () => {
     const { views: v } = views(DOC, swap("code line", "changed code line"));
@@ -95,7 +95,7 @@ describe("the anchor's fixtures keep their labels (the allow-list contract: test
   });
   it("the plain fallback when no phrase fits", () => {
     const v = describePart(P({ oldText: "same\n", newText: "same\n", before: "a\n", after: "b\n" }), knownOf([], null));
-    expect(v.what).toBe("changes the text");
+    expect(v.what).toBe("changes text");
   });
 });
 
