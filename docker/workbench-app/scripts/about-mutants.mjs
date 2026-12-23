@@ -4,8 +4,9 @@
 //   node scripts/about-mutants.mjs <name>     run one
 // Exit 0 only if EVERY mutant is killed (a test failed) and every file is back as it was.
 import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { judge, baselineProblem, vitestJson } from "./mutant-verdict.mjs";
+import { judge, baselineProblem, vitestJson, refuseIfNoneSelected, markMutation, clearMutation, restoreHint } from "./mutant-verdict.mjs";
 
 const S = "src/components/about/PodAbout.tsx", D = "src/components/about/about-data.ts", C = "src/components/about/about.css", F = "e2e/podcasts-fake.mjs", P = "src/screens/podcasts/Podcasts.tsx", E = "src/screens/document-editor/DocEditor.tsx";
 export const MUTANTS = [
@@ -158,9 +159,11 @@ const only = process.argv[2];
 const FILES = ["test/about.test.tsx", "test/about-data.test.ts", "test/about-css-scope.test.ts", "test/about-drift.test.ts", "test/about-entry.test.tsx", "test/podcasts.test.tsx"];
 const run = () => vitestJson([...FILES], process.cwd());  // vitest's json report, judged by mutant-verdict.mjs (run to the end, not bailing at the first failure: the test count must equal the baseline's)
 if (process.argv[1] && process.argv[1].endsWith("about-mutants.mjs")) {
+  refuseIfNoneSelected(MUTANTS.filter((x) => !only || x.name === only).length, "about-mutants.mjs");
   const base = run();
   const problem = baselineProblem(base.exit, base.timedOut, base.report);
-  if (problem) { console.log(`REFUSED: ${problem}; stop`); console.log(base.text.slice(-2000)); process.exit(2); }
+  if (problem) { console.log(`REFUSED: ${problem}; stop`); console.log(base.text.slice(-2000)); console.log(restoreHint("about-mutants.mjs")); process.exit(2); }
+  clearMutation("about-mutants.mjs");
   const baselineRan = base.report.ran; const baselineInc = base.report.incomplete;
   console.log(`baseline: green, ${baselineRan} test(s) ran`);
   let survived = 0;
@@ -171,6 +174,7 @@ if (process.argv[1] && process.argv[1].endsWith("about-mutants.mjs")) {
     if (edits.some(([f]) => typeof f !== "string" || !text.includes(f))) { console.log(`NOT APPLIED ${m.name}: its target text is not in ${m.file}`); survived++; continue; }
     try {
       for (const [f, t] of edits) text = text.replace(f, () => t);
+      markMutation("about-mutants.mjs", resolve(m.file));
       writeFileSync(m.file, text);
       const r = run();
       // rw-mutant-runner-align: killed = a non-zero exit AND a named failing test; a crash or a timeout (no failing test) is a MUTANT ERROR, never a kill
@@ -180,7 +184,7 @@ if (process.argv[1] && process.argv[1].endsWith("about-mutants.mjs")) {
       const by = killed ? r.report.failed.slice(0, 2).join(" | ") : "";
       console.log(`${killed ? "KILLED  " : "SURVIVED"} ${m.name}${killed ? "  (" + by + ")" : m.equivalent ? "  (equivalent: recorded, not a gap)" : ""}`);
       if (!killed && !m.equivalent) survived++;
-    } finally { writeFileSync(m.file, orig); }
+    } finally { writeFileSync(m.file, orig); clearMutation("about-mutants.mjs"); }
   }
   console.log(survived ? `${survived} mutant(s) survived or did not apply` : "all mutants killed");
   process.exit(survived ? 1 : 0);

@@ -6,7 +6,7 @@
 #
 # The mutants the unit test cannot see (the route's own-self rule, the 7-day default over a real clock, the SQL's behaviour) are killed by the
 # lab cases named in the last column of test-plans/rwr-data-export.md (E1-E12, P0-P5), not here.
-param([string]$Evidence = '')
+param([string]$Evidence = '', [string]$Only = '')
 $ErrorActionPreference = 'Continue'
 $wb = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # rw-mutant-runner-align: killed = non-zero AND a named failing test; a crash is a MUTANT ERROR
@@ -31,6 +31,8 @@ $mutants = @(
   @{ id = 'M18'; guard = 'one active export per person is a unique index'; file = '../init-data-export.sql'; find = 'CREATE UNIQUE INDEX IF NOT EXISTS uq_data_export_jobs_active'; repl = 'CREATE INDEX IF NOT EXISTS uq_data_export_jobs_active' },
   @{ id = 'M14'; guard = 'the migration refuses without slot 480'; file = '../init-data-export.sql'; find = 'ERRCODE = ''55000'''; repl = 'ERRCODE = ''00000''' }
 )
+if ($Only) { $wantIds = @($Only -split ',' | ForEach-Object { $_.Trim() }); $mutants = @($mutants | Where-Object { $wantIds -contains $_.id }) }
+Assert-MutantsSelected @($mutants).Count 'data-export-mutants.ps1'  # an empty list or a filter that keeps none judges nothing: refused before the baseline
 $out = @(); $survived = 0
 function Run-Unit([string]$tree) {
   Push-Location (Join-Path $tree 'workbench')

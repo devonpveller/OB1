@@ -52,6 +52,8 @@ def judge(exit_code, timed_out, report, baseline_ran=None, allow="", baseline_in
         return "error"
     if baseline_ran is not None and ran != baseline_ran:
         return "killed" if (allow == "uncaught" and ran < baseline_ran) else "error"
+    if allow == "uncaught":
+        return "killed"  # exit non-zero, nothing unfinished, as many tests ran as on the baseline: the run itself died of an uncaught error
     return "killed" if failed else "error"
 
 
@@ -148,3 +150,46 @@ def vitest_json(vitest_cmd, args, cwd, timeout=600):
         return run_with_report(list(vitest_cmd) + ["run"] + list(args) + ["--reporter=json", f"--outputFile={p}"], cwd, parse_vitest_json, p, timeout)
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def refuse_if_none_selected(count, runner):
+    """round 5: an empty mutant list, or a filter that keeps none, judges nothing and must never read as a pass. Returns an exit code
+    (2) to return when nothing is selected, else None. Call it right after choosing the mutants, BEFORE the baseline run."""
+    if count > 0:
+        return None
+    print(f"REFUSED: no mutant was selected in {runner} (an empty list, or a filter that keeps none): nothing would be judged, and that is not a pass")
+    return 2
+
+
+def _marker(runner):
+    return os.path.join(tempfile.gettempdir(), "mutant-in-progress-" + re.sub(r"[^A-Za-z0-9_.-]", "_", runner) + ".txt")
+
+
+def mark_mutation(runner, path):
+    """call right BEFORE a source file is mutated in place; clear_mutation() right after it is restored. A hard kill (taskkill /F, power loss)
+    in between leaves the file mutated and this marker behind, so the next run can say which file."""
+    try:
+        with open(_marker(runner), "w", encoding="utf-8") as f:
+            f.write(path)
+    except OSError:
+        pass
+
+
+def clear_mutation(runner):
+    try:
+        os.remove(_marker(runner))
+    except OSError:
+        pass
+
+
+def restore_hint(runner):
+    """text for the 'unmutated tree is not green' refusal: names the file a hard-killed earlier run left mutated and the command to restore it."""
+    try:
+        with open(_marker(runner), encoding="utf-8") as f:
+            path = f.read().strip()
+    except OSError:
+        path = ""
+    if path:
+        return (f"A previous run of {runner} was killed hard while it had changed {path}: that file is still mutated, which is why the unmutated tree is red. "
+                f"Restore it with:  git checkout -- {path}   (then run again; the marker {_marker(runner)} goes away on a green baseline)")
+    return "If an earlier run of this runner was killed hard it may have left a source file mutated: look at `git status --short` and restore it with `git checkout -- <file>`."

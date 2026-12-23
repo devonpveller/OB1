@@ -8,6 +8,7 @@ $ct = $PSScriptRoot
 $wb = Split-Path -Parent $ct
 . (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # rw-mutant-runner-align: killed = non-zero AND a named failing test; a crash is a MUTANT ERROR
 $mut = Get-Content -Raw (Join-Path $ct 'chat-subjects-mutants.json') | ConvertFrom-Json
+Assert-MutantsSelected @($mut | Where-Object { -not $Only.Count -or $Only -contains $_.name }).Count 'run-chat-subjects-mutants.ps1'  # an empty list or a filter that keeps none judges nothing: refused before the baseline
 $tmp = Join-Path $env:TEMP ("csm-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $lines = @(); $survived = 0

@@ -19,7 +19,10 @@ def self_test():
     print("all checks passed" if not badc else f"{len(badc)} check(s) FAILED"); sys.exit(1 if badc else 0)
 if "--self-test" in sys.argv: self_test()
 bad = 0
-for m in json.load(open(os.path.join(here, "mutants.gap.json"), encoding="utf-8")):
+muts = json.load(open(os.path.join(here, "mutants.gap.json"), encoding="utf-8"))
+_none = mutant_verdict.refuse_if_none_selected(len(muts), "run-mutants.py")
+if _none: sys.exit(_none)
+for m in muts:
     src = os.path.normpath(os.path.join(here, m.get("dir", ".")))
     root = tempfile.mkdtemp()
     d = os.path.join(root, "integrations", os.path.basename(src)); os.makedirs(d)

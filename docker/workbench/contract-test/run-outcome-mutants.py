@@ -27,28 +27,31 @@ def main():
     unknown = sorted(want - {m["name"] for m in muts})
     if unknown:
         print(f"no mutant named: {', '.join(unknown)}"); return 1
+    selected = [m for m in muts if (not want or m["name"] in want) and not (m.get("lab") and not want)]  # lab-flagged rows need the real database
+    rc_none = mutant_verdict.refuse_if_none_selected(len(selected), "run-outcome-mutants.py")
+    if rc_none:
+        return rc_none
     code0, to0, rep0, text0 = mutant_verdict.deno_junit(DENO_ARGS, wb)
     problem = mutant_verdict.baseline_problem(code0, to0, rep0)
     if problem:
-        print(f"REFUSED: {problem}; no mutant can be judged"); print(chr(10).join(text0.splitlines()[-15:])); return 2
+        print(f"REFUSED: {problem}; no mutant can be judged"); print(chr(10).join(text0.splitlines()[-15:])); print(mutant_verdict.restore_hint("run-outcome-mutants.py")); return 2
+    mutant_verdict.clear_mutation("run-outcome-mutants.py")
     baseline = rep0["ran"]; baseline_inc = rep0["incomplete"]
     print(f"baseline: green, {baseline} test(s) ran")
     bad = judged = 0
-    for m in muts:
-        if want and m["name"] not in want:
-            continue
-        if m.get("lab") and not want:
-            continue  # needs the real database: contract-test/run-import-outcome-tests.ps1 -Mutant <name>
+    for m in selected:
         p = os.path.join(wb, m["file"])
         orig = open(p, encoding="utf-8", newline="").read()
         norm = orig.replace("\r\n", "\n")
         if m["from"] not in norm:
             print(f"{m['name']}: DOES NOT APPLY"); bad += 1; continue
+        mutant_verdict.mark_mutation("run-outcome-mutants.py", os.path.abspath(p))
         open(p, "w", encoding="utf-8", newline="").write(norm.replace(m["from"], m["to"], 1))
         try:
             code, timed_out, report, out = mutant_verdict.deno_junit(DENO_ARGS, wb)
         finally:
             open(p, "w", encoding="utf-8", newline="").write(orig)
+            mutant_verdict.clear_mutation("run-outcome-mutants.py")
         judged += 1
         allow = "hang" if m["name"] in EXPECT_HANG else ("uncaught" if m["name"] in EXPECT_UNCAUGHT else "")
         kind = mutant_verdict.judge(code, timed_out, report, baseline, allow, baseline_inc)

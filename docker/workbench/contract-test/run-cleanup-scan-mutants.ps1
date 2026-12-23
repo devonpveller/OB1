@@ -18,6 +18,7 @@ foreach ($ln in (Get-Content (Join-Path $PSScriptRoot 'cleanup-scan-mutants.txt'
   $rows += , @{ name = $c[0]; file = $c[1]; from = $c[2].Replace('\n', "`n"); to = $c[3].Replace('\n', "`n"); by = $c[4] }
 }
 if ($Only) { $rows = @($rows | Where-Object { $_.name -eq $Only }) }
+Assert-MutantsSelected @($rows).Count 'run-cleanup-scan-mutants.ps1'  # an empty list or a filter that keeps none judges nothing: refused before the baseline
 $tests = @('src/contracts/suggestions_logic_test.ts', 'src/contracts/suggestions_test.ts')
 $work = Join-Path $env:TEMP "rwscn-mut-$(Get-Random)"
 $out = @()

@@ -142,13 +142,18 @@ def main():
     only = {x for x in a.only.split(",") if x}
     lines = []
     bad = 0
+    rc_none = mutant_verdict.refuse_if_none_selected(len([x for x in MUTANTS if not only or x[0] in only]), os.path.basename(__file__))
+    if rc_none:
+        return rc_none
     code, timed_out, report, out = run_unit()
     problem = mutant_verdict.baseline_problem(code, timed_out, report)
     lines.append(f"baseline: {'GREEN' if problem is None else 'RED'}")
     if problem:
         print(f"REFUSED: {problem}; fix the tests first")
         print(out[-2000:])
+        print(mutant_verdict.restore_hint(os.path.basename(__file__)))
         return 2
+    mutant_verdict.clear_mutation(os.path.basename(__file__))
     baseline_ran = report["ran"]; baseline_inc = report["incomplete"]
     for mid, path, old, new, what, killer, lab in MUTANTS:
         if only and mid not in only:
@@ -162,6 +167,7 @@ def main():
             bad += 1
             continue
         mutated = norm.replace(old, new, 1).replace("\n", nl)
+        mutant_verdict.mark_mutation(os.path.basename(__file__), os.path.abspath(path))
         try:
             with open(path, "wb") as f:
                 f.write(mutated.encode("utf-8"))
@@ -169,6 +175,7 @@ def main():
         finally:
             with open(path, "wb") as f:
                 f.write(orig)
+            mutant_verdict.clear_mutation(os.path.basename(__file__))
         kind = mutant_verdict.judge(code, timed_out, report, baseline_ran, "", baseline_inc)
         failed = sorted({n.split(":")[0].split()[0] for n in report["failed"] if n.split(":")[0].split()}) if report else []
         if kind == "killed":  # rw-mutant-runner-align: a test ran and failed, as many tests ran as on the baseline

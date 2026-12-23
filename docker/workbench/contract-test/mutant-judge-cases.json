@@ -345,6 +345,180 @@
       "baseline_incomplete": 8,
       "allow": "",
       "expect": "survived"
+    },
+    {
+      "name": "a failed test AND an unfinished test, as many tests ran as the baseline: an unfinished test is never a kill",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 3,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 1
+      },
+      "baseline_ran": 3,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "uncaught error AFTER every test passed (all tests ran, exit non-zero, nothing failed), a mutant the runner names",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "uncaught",
+      "expect": "killed"
+    },
+    {
+      "name": "the 'uncaught' allowance never covers a test that did not finish",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 4,
+        "failed": [],
+        "incomplete": 1
+      },
+      "baseline_ran": 5,
+      "allow": "uncaught",
+      "expect": "error"
+    },
+    {
+      "name": "the 'uncaught' allowance never turns exit 0 into a kill",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "uncaught",
+      "expect": "survived"
+    },
+    {
+      "name": "the 'hang' allowance never turns exit 0 into a kill",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "hang",
+      "expect": "survived"
+    },
+    {
+      "name": "the 'hang' allowance needs a test that did not finish (exit non-zero, all tests ran, nothing failed)",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "hang",
+      "expect": "error"
+    },
+    {
+      "name": "the baseline ran 0 tests (a broken baseline): nothing can be judged, even if the run now shows a failing test",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 0,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 0
+      },
+      "baseline_ran": 0,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "a baseline of one test, one failing test in the mutant run: a real kill",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 1,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 0
+      },
+      "baseline_ran": 1,
+      "allow": "",
+      "expect": "killed"
+    },
+    {
+      "name": "fewer tests skipped than the baseline skipped (a skipped test now ran, or is missing)",
+      "exit": 1,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 7
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error",
+      "baseline_incomplete": 8
+    },
+    {
+      "name": "exit 0 but one test never finished (as many ran as the baseline)",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 1
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "a baseline of one test, exit 0, the test passed: survived",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 1,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 1,
+      "allow": "",
+      "expect": "survived"
+    },
+    {
+      "name": "exit 0, fewer tests than the baseline, nothing failed",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 4,
+        "failed": [],
+        "incomplete": 0
+      },
+      "baseline_ran": 5,
+      "allow": "",
+      "expect": "error"
+    },
+    {
+      "name": "no report at all for a mutant the runner names as 'uncaught': a missing report is never a kill",
+      "exit": 1,
+      "timed_out": false,
+      "report": null,
+      "baseline_ran": 5,
+      "allow": "uncaught",
+      "expect": "error"
     }
   ],
   "baseline": [
@@ -433,6 +607,30 @@
         "incomplete": 8
       },
       "expect": "ok"
+    },
+    {
+      "name": "baseline exit 0 and green, but the run timed out",
+      "exit": 0,
+      "timed_out": true,
+      "report": {
+        "ran": 5,
+        "failed": [],
+        "incomplete": 0
+      },
+      "expect": "refuse"
+    },
+    {
+      "name": "baseline exit 0 but the report lists a failed test (inconsistent)",
+      "exit": 0,
+      "timed_out": false,
+      "report": {
+        "ran": 5,
+        "failed": [
+          "case A"
+        ],
+        "incomplete": 0
+      },
+      "expect": "refuse"
     }
   ]
 }

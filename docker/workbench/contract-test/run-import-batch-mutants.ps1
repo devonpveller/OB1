@@ -17,6 +17,7 @@ foreach ($ln in (Get-Content (Join-Path $PSScriptRoot 'import-batch-mutants.txt'
   $rows += , @{ name = $c[0]; file = $c[1]; from = $c[2].Replace('\n', "`n"); to = $c[3].Replace('\n', "`n"); by = $c[4] }
 }
 if ($Only) { $rows = @($rows | Where-Object { $_.name -eq $Only }) }
+Assert-MutantsSelected @($rows).Count 'run-import-batch-mutants.ps1'  # an empty list or a filter that keeps none judges nothing: refused before the baseline
 $tests = @('src/batch/batch_test.ts', 'src/batch/file_score_test.ts', 'src/batch/override_test.ts', 'src/middleware/body_limit_test.ts')
 # rw-import-file-score: rows whose file starts with rs/ mutate the research service's copy and run its file-score.test.ts
 $rsTests = @('file-score.test.ts')

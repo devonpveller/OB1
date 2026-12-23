@@ -18,27 +18,32 @@ def self_test():
     print("all checks passed" if not badc else f"{len(badc)} check(s) FAILED"); sys.exit(1 if badc else 0)
 if "--self-test" in sys.argv: self_test()
 muts = json.load(open(os.path.join(app, "e2e", "joinup-mutants.json"), encoding="utf-8"))
-want = set(sys.argv[1:]); bad = 0
+want = set(a for a in sys.argv[1:] if not a.startswith("--")); bad = 0
+selected = [m for m in muts if not want or m["name"] in want]
+_none = mutant_verdict.refuse_if_none_selected(len(selected), "run-joinup-mutants.py")
+if _none: sys.exit(_none)
 VITEST = [os.path.join(app, "node_modules", "vitest", "vitest.mjs")]
 NODE = [shutil.which("node") or "node"]
 FILES = ["test/imports-joinup.test.tsx"]
 code0, to0, rep0, text0 = mutant_verdict.vitest_json(NODE + VITEST, FILES, app)
 problem = mutant_verdict.baseline_problem(code0, to0, rep0)
 if problem:
-    print(f"REFUSED: {problem}; no mutant can be judged"); print(chr(10).join(text0.splitlines()[-15:])); sys.exit(2)
+    print(f"REFUSED: {problem}; no mutant can be judged"); print(chr(10).join(text0.splitlines()[-15:])); print(mutant_verdict.restore_hint("run-joinup-mutants.py")); sys.exit(2)
+mutant_verdict.clear_mutation("run-joinup-mutants.py")
 baseline = rep0["ran"]; baseline_inc = rep0["incomplete"]
 print(f"baseline: green, {baseline} test(s) ran")
-for m in muts:
-    if want and m["name"] not in want: continue
+for m in selected:
     p = os.path.join(app, m["file"])
     orig = open(p, encoding="utf-8", newline="").read(); norm = orig.replace(chr(13) + chr(10), chr(10))
     if m["from"] not in norm:
         print(f"{m['name']}: DOES NOT APPLY"); bad += 1; continue
+    mutant_verdict.mark_mutation("run-joinup-mutants.py", os.path.abspath(p))
     open(p, "w", encoding="utf-8", newline="").write(norm.replace(m["from"], m["to"], 1))
     try:
         code, timed_out, report, text = mutant_verdict.vitest_json(NODE + VITEST, FILES, app)
     finally:
         open(p, "w", encoding="utf-8", newline="").write(orig)
+        mutant_verdict.clear_mutation("run-joinup-mutants.py")
     verdict = mutant_verdict.judge(code, timed_out, report, baseline, "", baseline_inc)
     if verdict == "error":
         print(f"{m['name']}: MUTANT ERROR (exit {code}, {'no report' if report is None else report}): not a kill"); bad += 1; continue

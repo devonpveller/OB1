@@ -23,8 +23,17 @@ $tests = @('src/contracts/topics_cache_test.ts', 'src/contracts/topics_cache_att
 # rw-mutant-runner-align round 4: deno's JUNIT report (a file) is what is judged, never printed text. The runner NAMES the mutants that are expected
 # to die by a hang (U1: the time limit is never armed, the awaited read never answers: deno ends 'Promise resolution is still pending') or by an
 # uncaught module error (U14, P-1, P-4: a dangling rejection or timer in a test module): any other mutant that does so is a MUTANT ERROR.
-$expectHang = @('U1')
-$expectUncaught = @('U14', 'P-1', 'P-4')
+$mutsAll = @(Get-Content -Raw (Join-Path $ct 'topics-cache-unit-mutants.json') | ConvertFrom-Json | ForEach-Object { $_ })  # (ConvertFrom-Json hands an array over as ONE object on 5.1: enumerate it, so an empty list counts 0)
+Assert-MutantsSelected $mutsAll.Count 'run-topics-cache-unit-mutants.ps1'  # an empty list judges nothing: refused before the baseline
+# Measured on the real mutants (round 5): U1 hangs a test in topics_cache_test.ts; P-1 and P-4 hang the FIRST test of db_abandon_test.ts ("a silent connection
+# hangs for good" is the very behaviour that test exists to catch: the mutant removes the abandon, so the test never finishes and deno ends the run with
+# 'Promise resolution is still pending'; 99 tests of that file never run). That is the HANG shape, not an uncaught error. A hang is accepted only if the
+# FIRST unfinished test is in the file that guards it (the report names it). U14 (an unhandled rejection on a background tick) is the one UNCAUGHT mutant:
+# deno ends the run with exit 1 although every test passed (or with that module's tests missing); the junit report cannot name the error (deno prints
+# only 'error: Test failed'), so it is accepted only as exit non-zero + nothing failed + nothing unfinished, and only for U14.
+$expectHang = @('U1', 'P-1', 'P-4')
+$expectHangIn = @{ 'U1' = 'topics_cache_test.ts'; 'P-1' = 'db_abandon_test.ts'; 'P-4' = 'db_abandon_test.ts' }
+$expectUncaught = @('U14')
 function Run-Units([string]$dir) {
   if ($DenoImage) {
     $jd = Join-Path $env:TEMP "rwtc-junit-$rand"; New-Item -ItemType Directory -Force $jd | Out-Null
@@ -50,7 +59,7 @@ try {
       if (-not $script:origs.ContainsKey($rel)) { $script:origs[$rel] = [System.IO.File]::ReadAllText((Join-Path $work ('src\' + ($rel -replace '/', '\')))) -replace "`r`n", "`n" }
       return $script:origs[$rel]
     }
-    $muts = Get-Content -Raw (Join-Path $ct 'topics-cache-unit-mutants.json') | ConvertFrom-Json
+    $muts = $mutsAll
     foreach ($m in $muts) {
       $new = @{}
       $ok = $true
@@ -65,12 +74,17 @@ try {
       $mid = ($m.name -split ' ')[0]
       $allow = if ($expectHang -contains $mid) { 'hang' } elseif ($expectUncaught -contains $mid) { 'uncaught' } else { '' }
       $kind = Get-MutantJudgement $rm.rc $rm.timedOut $rm.report $baselineRan $allow $baselineInc
+      $evidenceProblem = ''
+      if ($kind -eq 'killed' -and $allow -eq 'hang') {
+        $firstUnfinished = if ($rm.report -and @($rm.report.incompleteNames).Count) { @($rm.report.incompleteNames)[0] } else { '' }
+        if (-not $firstUnfinished.Contains($expectHangIn[$mid])) { $kind = 'error'; $evidenceProblem = "the first unfinished test is not in $($expectHangIn[$mid]) (it is: '$firstUnfinished')" }
+      }
       if ($kind -eq 'killed') { Note "  PASS  killed - $($m.name) (red: $(if ($rm.report -and @($rm.report.failed).Count) { (@($rm.report.failed) | Select-Object -Unique) -join ' | ' } else { "expected $allow, as named by the runner" }))" }
       elseif ($kind -eq 'survived') { Note "  FAIL  SURVIVED - $($m.name)"; $script:fail++ }
       else {
         $raw = Join-Path $env:TEMP "topics-cache-mutant-$($m.name -replace '[^A-Za-z0-9]+', '-')-$rand.log"
         [System.IO.File]::WriteAllText($raw, $rm.out, $utf8)
-        Note "  FAIL  MUTANT ERROR - $($m.name) (exit $($rm.rc), $(if ($rm.report) { "ran $($rm.report.ran) of $baselineRan, failed $(@($rm.report.failed).Count), unfinished $($rm.report.incomplete)" } else { 'no report' })): the run broke, a suite did not load or a test did not finish, or the test count differs from the baseline; this is not a kill; raw output kept: $raw"
+        Note "  FAIL  MUTANT ERROR - $($m.name) (exit $($rm.rc), $(if ($rm.report) { "ran $($rm.report.ran) of $baselineRan, failed $(@($rm.report.failed).Count), unfinished $($rm.report.incomplete)" } else { 'no report' })): the run broke, a suite did not load or a test did not finish, or the test count differs from the baseline; this is not a kill$(if ($evidenceProblem) { "; $evidenceProblem" }); raw output kept: $raw"
         foreach ($ln in @(($rm.out -split "`n") | Select-Object -Last 30)) { Note "    | $ln" }
         $script:fail++
       }

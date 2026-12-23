@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # rw-mutant-runner-align: judged from deno's junit report, after the unmutated copy ran green
 $ob1 = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 $spec = Get-Content -Raw (Join-Path $PSScriptRoot 'personal-reports-mutants.json') | ConvertFrom-Json
+Assert-MutantsSelected @($spec.unit).Count 'run-personal-reports-mutants.ps1'  # an empty list judges nothing: refused
 $fail = 0; $lines = @()
 function Run-Deno([string]$dir, [string]$test) {
   $d = Invoke-DenoJunit (Get-Command deno).Source $dir @('--allow-read', '--no-check', $test) 900

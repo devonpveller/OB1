@@ -11,7 +11,7 @@
 // report = null (no readable report) or { ran, failed: [names], incomplete }.
 // The same table of cases (contract-test/mutant-judge-cases.json) is run against the python judge (mutant_verdict.py) and the
 // PowerShell judge (mutant-verdict.ps1). Self test: node scripts/mutant-verdict.test.mjs
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,6 +32,7 @@ export function judge(exitCode, timedOut, report, baselineRan = null, allow = ""
   if (allow === "hang" && incomplete > 0) return "killed";
   if (incomplete > 0) return "error";
   if (hasBase && ran !== baselineRan) return allow === "uncaught" && ran < baselineRan ? "killed" : "error";
+  if (allow === "uncaught") return "killed";  // exit non-zero, nothing unfinished, as many tests ran as on the baseline: the run itself died of an uncaught error
   return failed.length ? "killed" : "error";
 }
 
@@ -108,4 +109,22 @@ export function denoJunit(args, cwd, timeoutMs = 600000) {
 // run the tool a mutant row names ({ tool: 'vitest' | 'deno', args }) -> same shape as above
 export function runTool(tool, args, cwd, timeoutMs) {
   return tool === "deno" ? denoJunit(args, cwd, timeoutMs) : vitestJson(args, cwd, timeoutMs);
+}
+
+// round 5: an empty mutant list, or a filter that keeps none, judges nothing and must never read as a pass. Call it right after choosing the mutants,
+// BEFORE the baseline run. Exits 2 when nothing is selected.
+export function refuseIfNoneSelected(count, runner) {
+  if (count > 0) return;
+  console.log(`REFUSED: no mutant was selected in ${runner} (an empty list, or a filter that keeps none): nothing would be judged, and that is not a pass`);
+  process.exit(2);
+}
+// a hard kill (taskkill /F, power loss) while a source file is mutated in place leaves it mutated; the marker names the file for the next run
+const markerPath = (runner) => join(tmpdir(), "mutant-in-progress-" + runner.replace(/[^A-Za-z0-9_.-]/g, "_") + ".txt");
+export function markMutation(runner, path) { try { writeFileSync(markerPath(runner), path); } catch { /* none */ } }
+export function clearMutation(runner) { try { rmSync(markerPath(runner), { force: true }); } catch { /* none */ } }
+export function restoreHint(runner) {
+  let path = "";
+  try { path = readFileSync(markerPath(runner), "utf8").trim(); } catch { /* none */ }
+  if (path) return `A previous run of ${runner} was killed hard while it had changed ${path}: that file is still mutated, which is why the unmutated tree is red. Restore it with:  git checkout -- ${path}   (then run again; the marker ${markerPath(runner)} goes away on a green baseline)`;
+  return "If an earlier run of this runner was killed hard it may have left a source file mutated: look at `git status --short` and restore it with `git checkout -- <file>`.";
 }

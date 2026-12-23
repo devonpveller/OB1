@@ -38,6 +38,7 @@ $crash = Mut 'C crashes with no failing test' '42 +* ;'
 $dangle = Mut 'U14 a mutant the runner names as dying by an uncaught error' '42; setTimeout(() => { throw new Error("dangling"); }, 0);'
 $dangleUnnamed = Mut 'X9 the same uncaught error, a mutant the runner does NOT name' '42; setTimeout(() => { throw new Error("dangling"); }, 0);'
 $hang = @{ name = 'U1 a mutant the runner names as hanging'; edits = @(@{ file = 'contracts/logic/val.ts'; find = 'Promise.resolve()'; replace = 'new Promise<void>(() => {})' }) }
+$hangWrongFile = @{ name = 'P-1 named as hanging in db_abandon_test.ts, but this one hangs in topics_cache_test.ts'; edits = @(@{ file = 'contracts/logic/val.ts'; find = 'Promise.resolve()'; replace = 'new Promise<void>(() => {})' }) }
 $hangUnnamed = @{ name = 'H9 the same hang, a mutant the runner does NOT name'; edits = @(@{ file = 'contracts/logic/val.ts'; find = 'Promise.resolve()'; replace = 'new Promise<void>(() => {})' }) }
 $survive = @{ name = 'S survives'; edits = @(@{ file = 'contracts/logic/val.ts'; find = 'answer = () =>'; replace = 'answer = (): number =>' }) }
 
@@ -50,6 +51,8 @@ $r = Run-Scratch @($dangleUnnamed)
 Expect ($r.rc -ne 0 -and $r.out.Contains('MUTANT ERROR - X9') -and -not $r.out.Contains('PASS  killed - X9')) 'the same uncaught error from a mutant the runner does not name is a MUTANT ERROR'
 $r = Run-Scratch @($hang)
 Expect ($r.rc -eq 0 -and $r.out.Contains('PASS  killed - U1 a mutant the runner names') -and -not $r.out.Contains('MUTANT ERROR')) 'a test that never finishes is a kill ONLY for a mutant the runner names (U1)'
+$r = Run-Scratch @($hangWrongFile)
+Expect ($r.rc -ne 0 -and $r.out.Contains('MUTANT ERROR - P-1') -and $r.out.Contains('the first unfinished test is not in db_abandon_test.ts') -and -not $r.out.Contains('PASS  killed - P-1')) 'a hang is accepted for a named mutant only when the FIRST unfinished test is in the file that guards it (the report names it)'
 $r = Run-Scratch @($hangUnnamed)
 Expect ($r.rc -ne 0 -and $r.out.Contains('MUTANT ERROR - H9') -and -not $r.out.Contains('PASS  killed - H9')) 'the same hang from a mutant the runner does not name is a MUTANT ERROR'
 $red = @{ 'db_abandon_test.ts' = "Deno.test('always red', () => { throw new Error('red'); });`n" }

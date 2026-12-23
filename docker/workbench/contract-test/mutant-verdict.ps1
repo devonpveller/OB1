@@ -51,13 +51,13 @@ function ConvertFrom-JunitReport([string]$Path) {
   if (-not (Test-Path -LiteralPath $Path)) { return $null }
   try { [xml]$x = Get-Content -Raw -LiteralPath $Path -Encoding UTF8 } catch { return $null }
   if ($null -eq $x -or $null -eq $x.testsuites) { return $null }
-  $ran = 0; $inc = 0; $failed = @()
+  $ran = 0; $inc = 0; $failed = @(); $incNames = @()
   foreach ($tc in @($x.SelectNodes('//testcase'))) {
     if ($tc.SelectSingleNode('failure') -or $tc.SelectSingleNode('error')) { $ran++; $failed += [string]$tc.GetAttribute('name') }
-    elseif ($tc.SelectSingleNode('skipped')) { $inc++ }
+    elseif ($tc.SelectSingleNode('skipped')) { $inc++; $incNames += ([string]$tc.GetAttribute('classname') + ' :: ' + [string]$tc.GetAttribute('name')) }
     else { $ran++ }
   }
-  [pscustomobject]@{ ran = $ran; failed = @($failed); incomplete = $inc }
+  [pscustomobject]@{ ran = $ran; failed = @($failed); incomplete = $inc; incompleteNames = @($incNames) }
 }
 function Get-MutantJudgement([int]$ExitCode, [bool]$TimedOut, $Report, $BaselineRan = $null, [string]$Allow = '', [int]$BaselineIncomplete = 0) {
   $hasBase = ($null -ne $BaselineRan)
@@ -74,6 +74,7 @@ function Get-MutantJudgement([int]$ExitCode, [bool]$TimedOut, $Report, $Baseline
   if ($Allow -eq 'hang' -and $inc -gt 0) { return 'killed' }
   if ($inc -gt 0) { return 'error' }
   if ($hasBase -and $ran -ne [int]$BaselineRan) { if ($Allow -eq 'uncaught' -and $ran -lt [int]$BaselineRan) { return 'killed' } else { return 'error' } }
+  if ($Allow -eq 'uncaught') { return 'killed' }  # exit non-zero, nothing unfinished, as many tests ran as on the baseline: the run itself died of an uncaught error
   if ($nf -gt 0) { return 'killed' }
   return 'error'
 }
@@ -104,3 +105,12 @@ function Invoke-DenoJunit([string]$DenoExe, [string]$Dir, [string[]]$DenoArgs, [
     return @{ rc = $rc; timedOut = $timedOut; report = (ConvertFrom-JunitReport $rep); out = [string]$text }
   } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
 }
+
+# rw-mutant-runner-align round 5: an EMPTY mutant list, or a filter that keeps none, judges nothing and must never read as a pass (the same hole as the
+# -MutantFilter that matched nothing, N4). Every converted runner calls this right after it has chosen its mutants and BEFORE it runs the baseline.
+function Assert-MutantsSelected([int]$Count, [string]$Runner) {
+  if ($Count -gt 0) { return }
+  Write-Host "REFUSED: no mutant was selected in $Runner (an empty list, or a filter that keeps none): nothing would be judged, and that is not a pass"
+  exit 2
+}
+# (the PowerShell runners mutate a COPY of the tree: a hard kill leaves nothing mutated in the source; the runners that mutate the real tree are the python and node ones, which keep a marker)

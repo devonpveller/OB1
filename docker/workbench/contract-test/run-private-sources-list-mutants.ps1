@@ -11,6 +11,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $mut = Get-Content -Raw (Join-Path $ct 'private-sources-list-mutants.json') | ConvertFrom-Json
 $want = if ($Only) { @($Only -split ',' | ForEach-Object { $_.Trim() }) } else { @($mut | ForEach-Object { $_.name }) }
 $killed = 0; $survived = @(); $bad = @()
+Assert-MutantsSelected @($mut | Where-Object { $want -contains $_.name }).Count 'run-private-sources-list-mutants.ps1'  # an empty list or a filter that keeps none judges nothing: refused before the baseline
 $stage = Join-Path $env:TEMP ("psl-mut-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $pslTests = @('src/contracts/private_sources_list_test.ts', 'src/contracts/private_cursor_forged_test.ts', 'src/middleware/private_no_store_test.ts', 'src/middleware/private_no_store_app_test.ts')
 try {

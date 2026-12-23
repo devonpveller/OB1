@@ -4,7 +4,7 @@
 // (needs `deno` on PATH; never touches a database).
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { judge, baselineProblem, runTool } from "./mutant-verdict.mjs";
+import { judge, baselineProblem, runTool, refuseIfNoneSelected, markMutation, clearMutation, restoreHint } from "./mutant-verdict.mjs";
 import { resolve } from "node:path";
 
 const APP = resolve(import.meta.dirname, "..");
@@ -47,6 +47,7 @@ let survived = 0;
 // the structured run of one row's command: vitest (json report) or deno (junit report); the UNMUTATED tree runs first, once per command
 const structured = (m) => (m.run[0] === "deno" ? runTool("deno", m.run.slice(2), m.cwd, 600000) : runTool("vitest", m.run.slice(3), m.cwd, 600000));
 const baselines = new Map();
+refuseIfNoneSelected(M.filter((x) => !want.length || want.includes(x.id)).length, "attention-mutants.mjs");
 for (const m of M) {
   if (want.length && !want.includes(m.id)) continue;
   const path = resolve(m.cwd, m.file);
@@ -62,13 +63,16 @@ for (const m of M) {
     baselines.set(key, { problem: baselineProblem(b.exit, b.timedOut, b.report), ran: b.report?.ran, inc: b.report?.incomplete ?? 0, text: b.text });
   }
   const base = baselines.get(key);
-  if (base.problem) { console.log(`M-${m.id}: REFUSED - ${base.problem}; nothing can be judged`); console.log(base.text.slice(-1500)); survived++; continue; }
+  if (base.problem) { console.log(`M-${m.id}: REFUSED - ${base.problem}; nothing can be judged`); console.log(base.text.slice(-1500)); console.log(restoreHint("attention-mutants.mjs")); survived++; continue; }
+  clearMutation("attention-mutants.mjs");
+  markMutation("attention-mutants.mjs", path);
   writeFileSync(path, mutated);
   let r;
   try {
     r = structured(m);
   } finally {
     writeFileSync(path, orig);
+    clearMutation("attention-mutants.mjs");
   }
   // rw-mutant-runner-align: judged from the tool's structured report: a test ran and failed, as many tests ran as on the baseline
   const verdict = judge(r.exit, r.timedOut, r.report, base.ran, "", base.inc);
