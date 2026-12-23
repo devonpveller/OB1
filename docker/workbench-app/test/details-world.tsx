@@ -33,6 +33,7 @@ export function makeWorld() {
     hubs: [] as any[], near: [] as any[],
     garbage: {} as Partial<Record<Name, unknown>>,
     runsLimit: 1000,
+    nearFailSlug: "" as string, // the neighbours of this one topic answer 500, the others answer
     ignoreAbort: false, // a fake server (or a proxy) that answers whatever the page did: the app must still not show an answer to a read it gave up
   };
   w.hubs = [hub("Workstation hardware"), hub("Local inference performance")];
@@ -81,7 +82,10 @@ export function install(w: World) {
       const n: Name = w.mode.sessions !== "ok" ? "sessions" : "hubs";
       return answer(n, init, () => ({ path: PATH, computed_at: new Date().toISOString(), hubs: w.hubs, sessions: w.model.coverageSessions(OWNER, PATH, w.refineryOfDoc) }));
     }
-    if (p === "/workbench/contract/neighbours") return answer("near", init, () => ({ nodes: w.near }));
+    if (p === "/workbench/contract/neighbours") {
+      if (w.nearFailSlug && u.includes(encodeURIComponent(w.nearFailSlug))) { w.calls.near++; return json({ error: "no" }, 500); }
+      return answer("near", init, () => ({ nodes: w.near }));
+    }
     return json({ error: "no fake" }, 404);
   });
 }

@@ -232,6 +232,15 @@ describe("1: the sections, at every size", () => {
     expect(txt("dtl-topics")).toContain("Workstation hardware, Local inference performance");
     expect(has("dtl-topics-failed")).toBe(false);
   });
+  it("the neighbours of one topic failing cost only that topic's nearby pages: the others' are shown, and the topics stay (E8)", async () => {
+    w.hubs = [hub("Alpha"), hub("Beta")];
+    w.nearFailSlug = "content/alpha";
+    w.near = [{ id: "content/x", title: "Nearby of the working one", distance: 1 }];
+    mount();
+    await waitFor(() => expect(txt("dtl-topics")).toContain("and nearby: Nearby of the working one"));
+    expect(txt("dtl-topics")).toContain("Alpha, Beta");
+    expect(has("dtl-topics-failed")).toBe(false);
+  });
   it("neighbours that never answer cost only 'and nearby': the topics are on screen at once and stay (E8)", async () => {
     vi.useFakeTimers();
     w.mode.near = "hang";
