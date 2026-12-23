@@ -1,10 +1,11 @@
 // What's shifting, the lane-and-card screen (rwr-shift-lanes): the numbers equal the data at several sizes, lanes and the pane,
 // scope, filters, groups, the Library's time strip, the person guard (a mutant for each check), destructive confirms per target.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
+import { RemovalsScreen } from "../src/screens/removals/Removals";
 
 // a failed assertion must not print 300 cards of DOM (the worker ran out of memory): keep the dump short
 process.env.DEBUG_PRINT_LIMIT = "300";
@@ -17,6 +18,10 @@ let SRC: any[], TRAIL: any[], ACTS: any[], DOCS: any[], IDEAS: any[], DTRAIL: an
 let calls: { method: string; url: string; body: any }[];
 let whoamiSub = "u-alice";
 let settingsPuts: any[];
+let tombDelayMs = 0; // slows the who-erased-it read, as a loaded host does
+let tombHandler: ((id: string) => Promise<Response>) | null = null; // replaces the who-erased-it read (fail, hang, answer late)
+let trailFails = false;
+let eraseMarker = false; // an erase through the fake leaves a marker (t9) in the trail, as the real server does
 
 // n sources: every 3rd may be erased (needs you), every 4th is alice's own action; n/6 documents; n/10 ideas; extra restored lines;
 // every 12th source has a run of cut connections (one Settled card each: ceil(n/12))
@@ -51,7 +56,9 @@ function stub() {
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user" });
     if (path === "/workbench/settings") return j({ admin: false, settings: [{ key: "library.timeline_span", value: "this_week", version: 1 }] });
     if (path === "/workbench/settings/library.timeline_span" && method === "PUT") { settingsPuts.push(body); return j({ version: 2 }); }
-    if (path === "/workbench/contract/tombstones/t1") return j({ id: "t1", lifted_at: null, may_lift: true, erased_by_you: true });
+    if (path.startsWith("/workbench/contract/tombstones/") && tombHandler) return tombHandler(path.split("/").pop()!);
+    if (path === "/workbench/contract/trail" && trailFails) return j({ error: "boom" }, 500);
+    if (path === "/workbench/contract/tombstones/t1") { if (tombDelayMs) await new Promise((r) => setTimeout(r, tombDelayMs)); return j({ id: "t1", lifted_at: null, may_lift: true, erased_by_you: true }); }
     if (path === "/workbench/contract/cleanup/sources") return j({ sources: SRC, total: SRC.length });
     if (path === "/workbench/contract/trail") return j({ entries: TRAIL, leads: [] });
     if (path === "/workbench/contract/cleanup/actions") return j({ actions: ACTS });
@@ -61,7 +68,7 @@ function stub() {
     let m = path.match(/^\/workbench\/sources\/([^/]+)\/restore$/);
     if (m && method === "POST") { SRC = SRC.filter((s) => s.id !== m![1]); return j({ source: { id: m[1] } }); }
     m = path.match(/^\/workbench\/contract\/cleanup\/sources\/([^/]+)\/erase$/);
-    if (m && method === "POST") { SRC = SRC.filter((s) => s.id !== m![1]); return j({ tombstone_id: "t1" }); }
+    if (m && method === "POST") { SRC = SRC.filter((s) => s.id !== m![1]); if (eraseMarker) TRAIL.push({ kind: "erased", source_id: m[1], tombstone_id: "t9", state: "erased", reason: "x", context: { title: "Gen source 0", url: null }, at: iso(60_000), lifecycle: "erased", counts_as_evidence: false }); return j({ tombstone_id: eraseMarker ? "t9" : "t1" }); }
     return j({ error: "not found" }, 404);
   });
 }
@@ -80,7 +87,7 @@ const open = async (scope: "all" | "mine" = "all") => {
 const posts = () => calls.filter((c) => c.method === "POST");
 
 beforeEach(() => { cleanup(); clearRequestLog(); resetState(); build(7); stub(); });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); tombDelayMs = 0; tombHandler = null; trailFails = false; eraseMarker = false; vi.useRealTimers(); });
 
 describe("the lane counts, the 'N shown' line and the number of cards equal the data, at every size", () => {
   for (const [n, extra] of [[0, 0], [1, 0], [7, 5], [12, 12], [60, 40], [300, 200]] as const) {
@@ -126,7 +133,15 @@ describe("lanes, the pane beside the list, scope", () => {
     expect(laneN("needs") + laneN("under") + laneN("settled")).toBe(w.mine);
     fireEvent.click(screen.getByTestId("scope-all"));
     expect(laneN("needs") + laneN("under") + laneN("settled")).toBe(w.total);
+    expect(Number(screen.getByTestId("scope-all-n").textContent)).toBe(w.total);
+    expect(Number(screen.getByTestId("scope-mine-n").textContent)).toBe(w.mine);
     expect(screen.getByTestId("scope-all").getAttribute("aria-checked")).toBe("true");
+  });
+  it("My work counts are final the moment the screen stops loading, even when the who-erased-it read is slow", async () => {
+    const w = build(7); stub(); tombDelayMs = 150;
+    await open("mine");
+    expect(laneN("needs") + laneN("under") + laneN("settled")).toBe(w.mine); // read at once: no waitFor
+    expect(Number(screen.getByTestId("scope-mine-n").textContent)).toBe(w.mine);
   });
   it("in My work, 'N other changes don't touch your work' shows them on request", async () => {
     await open("mine");
@@ -137,6 +152,172 @@ describe("lanes, the pane beside the list, scope", () => {
     expect(laneN("needs") + laneN("under")).toBeGreaterThan(before);
   });
 });
+
+describe("the who-erased-it answers: failures and a hang never leave the screen loading (fix round 1)", () => {
+  const addErased = (id: string, n: number) => { TRAIL.push({ kind: "erased", source_id: "gone" + id, tombstone_id: id, state: "erased", reason: "x", context: { title: "Erased " + id, url: null }, at: iso(n * 24 * H), lifecycle: "erased", counts_as_evidence: false }); };
+  const ok = (id: string, byYou = true) => j({ id, lifted_at: null, may_lift: true, erased_by_you: byYou });
+  const sum = () => laneN("needs") + laneN("under") + laneN("settled");
+  it("a failing who-erased-it read still shows the list; that card's author is unknown, so it is not 'mine'", async () => {
+    const w = build(7); stub(); tombHandler = async () => j({ error: "boom" }, 500);
+    await open("mine");
+    expect(screen.queryByTestId("loading")).toBeNull();
+    expect(sum()).toBe(w.mine - 1);
+    fireEvent.click(screen.getByTestId("scope-all"));
+    expect(sum()).toBe(w.total);
+  });
+  it("one of several failing: the others still count (you, failed, someone else)", async () => {
+    const w = build(7); addErased("t2", 31); addErased("t3", 32); addErased("t4", 33); stub();
+    tombHandler = async (id) => id === "t3" ? j({ e: 1 }, 500) : id === "t4" ? ok(id, false) : ok(id);
+    await open("mine");
+    expect(sum()).toBe(w.mine + 1); // t1 and t2 are yours; t3 unknown; t4 someone else's
+    expect(Number(screen.getByTestId("scope-mine-n").textContent)).toBe(w.mine + 1);
+  });
+  it("a failed trail read shows its failure card and does not load for ever", async () => {
+    build(7); stub(); trailFails = true;
+    window.history.pushState({}, "", "/removals"); render(<App />);
+    await waitFor(() => expect(screen.getByTestId("removals")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByTestId("loading")).toBeNull(), { timeout: 3000, onTimeout: () => new Error("still Loading... after the trail read failed") }); // no DOM dump in the failure
+    expect(screen.queryByTestId("failed-trail")).not.toBeNull();
+  }, 10_000);
+  it("the bound's timer is cleared when the screen goes away (no timer left behind, no late write)", async () => {
+    build(7); stub(); tombHandler = () => new Promise<Response>(() => {});
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    window.history.pushState({}, "", "/removals"); const r = render(<App />);
+    for (let i = 0; i < 400 && !calls.some((c) => c.url.includes("/tombstones/")); i++) await act(async () => { await new Promise((q) => setImmediate(q)); });
+    expect(calls.some((c) => c.url.includes("/tombstones/"))).toBe(true);
+    r.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  }, 10_000);
+  it("a read that never answers: after the bound (4 s, all batches together) the list shows, the unanswered card's author unknown; a late answer updates it", async () => {
+    const w = build(7); for (let i = 0; i < 20; i++) addErased("e" + i, 40 + i); stub();
+    let late: (r: Response) => void = () => {};
+    let asked = false;
+    tombHandler = (id) => id === "e3" ? new Promise<Response>((r) => { asked = true; late = r; }) : Promise.resolve(ok(id));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    window.history.pushState({}, "", "/removals"); render(<App />);
+    for (let i = 0; i < 400 && !asked; i++) await act(async () => { await new Promise((r) => setImmediate(r)); }); // real I/O turns: the reads land
+    expect(asked).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+    expect(screen.queryByTestId("loading")).not.toBeNull(); // still inside the bound
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.queryByTestId("loading")).toBeNull();
+    const before = sum();
+    await act(async () => { late(ok("e3")); await vi.advanceTimersByTimeAsync(10); });
+    expect(sum()).toBe(before + 14); // e3 is yours, and the 13 erased cards queued behind it (batch 2 and 3: 21 markers in all) are now asked and are yours too
+    expect(w.mine).toBeGreaterThan(0);
+  });
+});
+
+// ---- the lifecycle table (fix round 2): what the who-erased-it facts do at each event, for each way the read can go.
+// RULE: a fact known for a card still listed changes only on a NEW answer for that card (a failed read is an answer; no answer changes nothing).
+// Rows = events; columns = outcomes of the re-read. Each cell: loading line, My work count, the lane sum equal to it, and each erased card's author,
+// at 1 s, 5 s and 7 s after the event (the late answer lands at 6 s; the first wait is bounded at 4 s).
+// FACTS_TABLE_DUMP=1 prints the observations as JSON (run the same file on the base Removals.tsx to compare).
+describe("the lifecycle table: events x read outcomes (fake timers)", () => {
+  type Mode = "fast" | "late" | "fail" | "never" | "one";
+  const OUTCOMES: Mode[] = ["fast", "late", "fail", "never", "one"];
+  const EVENTS = ["first load", "action refresh", "trail retry", "a new erase", "person change"] as const;
+  const sum = () => laneN("needs") + laneN("under") + laneN("settled");
+  const turn = () => act(async () => { await new Promise((r) => setImmediate(r)); });
+  const until = async (c: () => boolean) => { for (let i = 0; i < 600 && !c(); i++) await turn(); };
+  const adv = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const addErased = (id: string, n: number) => { TRAIL.push({ kind: "erased", source_id: "gone" + id, tombstone_id: id, state: "erased", reason: "x", context: { title: "Erased " + id, url: null }, at: iso(n * 24 * H), lifecycle: "erased", counts_as_evidence: false }); };
+  const handlerFor = (mode: Mode) => (id: string): Promise<Response> => {
+    const okR = () => j({ id, lifted_at: null, may_lift: true, erased_by_you: id !== "t2" }); // t2 was erased by someone else
+    if (mode === "fast") return Promise.resolve(okR());
+    if (mode === "late") return new Promise((r) => setTimeout(() => r(okR()), 6000));
+    if (mode === "fail") return Promise.resolve(j({ error: "boom" }, 500));
+    if (mode === "never") return new Promise(() => {});
+    return id === "t3" ? new Promise(() => {}) : Promise.resolve(okR()); // one of several hangs
+  };
+  const observe = () => {
+    if (screen.queryByTestId("loading")) return { loading: true };
+    const mineN = Number(screen.getByTestId("scope-mine-n").textContent);
+    const mineSum = sum();
+    fireEvent.click(screen.getByTestId("scope-all"));
+    goLane("settled");
+    const who: string[] = [];
+    for (const c of within(screen.getByTestId("list")).queryAllByTestId("row-erased")) who.push(within(c).getByTestId("card-title").textContent + "=" + within(c).getByTestId("card-meta").textContent!.split("·")[1].trim());
+    const allEq = Number(screen.getByTestId("scope-all-n").textContent) === sum();
+    fireEvent.click(screen.getByTestId("scope-mine"));
+    return { loading: false, mine: mineN, equal: mineN === mineSum && allEq, erased: who.sort().join(" | ") };
+  };
+  const loaded = async () => { await until(() => screen.queryByTestId("list") !== null && !screen.queryByTestId("loading")); await adv(50); };
+  const restoreOne = async () => { // an action on another card: a source goes back, the screen re-reads everything
+    fireEvent.click(screen.getByTestId("scope-all")); goLane("under");
+    const row = cards().find((c) => within(c).queryByText("Gen source 1") !== null)!;
+    fireEvent.click(within(row).getByTestId("show-again"));
+    await until(() => posts().length === 1);
+    fireEvent.click(screen.getByTestId("scope-mine"));
+  };
+  const asked = () => calls.some((c) => c.url.includes("/tombstones/"));
+  const three = async (obs: any) => { await adv(1000); obs.s1 = observe(); await adv(4000); obs.s5 = observe(); await adv(2000); obs.s7 = observe(); };
+  for (const ev of EVENTS) for (const mode of OUTCOMES) {
+    it(`${ev} / ${mode}`, async () => {
+      build(7); addErased("t2", 31); addErased("t3", 32); stub();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const fastH = handlerFor("fast"), modeH = handlerFor(mode);
+      const obs: any = {};
+      if (ev === "first load") {
+        tombHandler = modeH; window.history.pushState({}, "", "/removals"); render(<App />);
+        await until(() => screen.queryByTestId("removals") !== null && asked()); await three(obs);
+      } else if (ev === "action refresh" || ev === "a new erase") {
+        tombHandler = fastH; window.history.pushState({}, "", "/removals"); render(<App />); await loaded();
+        obs.before = observe();
+        tombHandler = modeH;
+        if (ev === "a new erase") {
+          eraseMarker = true; fireEvent.click(screen.getByTestId("scope-all")); goLane("needs");
+          const row = cards().find((c) => within(c).queryByText("Gen source 0") !== null)!;
+          fireEvent.click(within(row).getByTestId("erase")); fireEvent.change(screen.getByTestId("typed-input"), { target: { value: "ERASE" } }); fireEvent.click(screen.getByTestId("typed-ok"));
+          await until(() => posts().length === 1); fireEvent.click(screen.getByTestId("scope-mine"));
+        } else await restoreOne();
+        await three(obs);
+      } else if (ev === "trail retry") {
+        trailFails = true; tombHandler = modeH; window.history.pushState({}, "", "/removals"); render(<App />);
+        await until(() => screen.queryByTestId("failed-trail") !== null); await adv(50);
+        trailFails = false; fireEvent.click(within(screen.getByTestId("failed-trail")).getByTestId("fc-retry"));
+        await until(asked); await three(obs);
+      } else { // person change: alice's read is in flight, then bob is signed in; bob's reads answer fast; alice's late answers must not touch bob's screen
+        tombHandler = modeH;
+        const scr = (who: string) => <RemovalsScreen {...({ route: "removals", params: {} } as any)} subject={who} whoAnswered={true} />;
+        window.history.pushState({}, "", "/removals"); const r = render(scr("u-alice"));
+        await until(asked); await adv(1000);
+        tombHandler = fastH; r.rerender(scr("u-bob")); await loaded();
+        obs.s1 = observe(); await adv(6500); obs.s7 = observe();
+      }
+      if (process.env.FACTS_TABLE_DUMP) console.log("CELL " + JSON.stringify([`${ev} / ${mode}`, obs]));
+      expect(obs).toEqual(WANT[`${ev} / ${mode}`]);
+    }, 30_000);
+  }
+});
+// the tip's observations; equal to base cell for cell except the longer first loading line (s1: loading) and first load / one (3 -> 4, better)
+const WANT: Record<string, any> = {
+  "first load / fast": {"s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s5": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "first load / late": {"s1": {"loading": true}, "s5": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "first load / fail": {"s1": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}, "s5": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}, "s7": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}},
+  "first load / never": {"s1": {"loading": true}, "s5": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}, "s7": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}},
+  "first load / one": {"s1": {"loading": true}, "s5": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=Not known | Gen erased source=You"}, "s7": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=Not known | Gen erased source=You"}},
+  "action refresh / fast": {"before": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s5": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "action refresh / late": {"before": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s5": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "action refresh / fail": {"before": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s1": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}, "s5": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}, "s7": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}},
+  "action refresh / never": {"before": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s5": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "action refresh / one": {"before": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s5": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "trail retry / fast": {"s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s5": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "trail retry / late": {"s1": {"loading": true}, "s5": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "trail retry / fail": {"s1": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}, "s5": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}, "s7": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}},
+  "trail retry / never": {"s1": {"loading": true}, "s5": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}, "s7": {"loading": false, "mine": 3, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known"}},
+  "trail retry / one": {"s1": {"loading": true}, "s5": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=Not known | Gen erased source=You"}, "s7": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=Not known | Gen erased source=You"}},
+  "a new erase / fast": {"before": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=You"}, "s5": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=You"}},
+  "a new erase / late": {"before": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s1": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=Not known"}, "s5": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=Not known"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=You"}},
+  "a new erase / fail": {"before": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s1": {"loading": false, "mine": 2, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known | Gen source 0=Not known"}, "s5": {"loading": false, "mine": 2, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known | Gen source 0=Not known"}, "s7": {"loading": false, "mine": 2, "equal": true, "erased": "Erased t2=Not known | Erased t3=Not known | Gen erased source=Not known | Gen source 0=Not known"}},
+  "a new erase / never": {"before": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s1": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=Not known"}, "s5": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=Not known"}, "s7": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=Not known"}},
+  "a new erase / one": {"before": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s1": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=Not known"}, "s5": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=Not known"}, "s7": {"loading": false, "mine": 4, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You | Gen source 0=Not known"}},
+  "person change / fast": {"s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "person change / late": {"s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "person change / fail": {"s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "person change / never": {"s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+  "person change / one": {"s1": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}, "s7": {"loading": false, "mine": 5, "equal": true, "erased": "Erased t2=Someone else | Erased t3=You | Gen erased source=You"}},
+};
 
 describe("filters and groups", () => {
   const apply = (...ids: string[]) => { fireEvent.click(screen.getByTestId("open-filters")); for (const id of ids) fireEvent.click(screen.getByTestId(id)); fireEvent.click(screen.getByTestId("draft-apply")); };
