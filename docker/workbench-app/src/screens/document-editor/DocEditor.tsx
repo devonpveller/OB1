@@ -138,6 +138,9 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
     readPending(path).then((r) => { if (on && !queuedSeen.current) setQueued(r.total); }, () => {});
     return () => { on = false; };
   }, [path, subject]);
+  // rwr-doc-details-fid: what the Details tool must hear about: research queued on this page, and a save (or an adopted version) confirmed
+  const [runTick, setRunTick] = useState(0);
+  const [saves, setSaves] = useState(0); // goes up at every confirmed save and every adopted version (not at the first read of the version)
   const tabGo = useRef<((t: TabId) => void) | null>(null); // rwr-doc-details-export: the Details rows open the tab that holds the thing
 
   // ── the saving machine ──
@@ -169,6 +172,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
       uncommitted.current = commit ? false : true;
       if (!alive.current) return true;
       setSavedAt(new Date().toISOString());
+      setSaves((n) => n + 1);
       setStatus(dirty.current ? "dirty" : "saved");
       if (!r.listingOk) setNote("Saved. The list of documents could not be updated yet; it catches up by itself.");
       if (commit) readVersion(path).then((v) => { if (alive.current) setVersion(v); }, () => {});
@@ -264,6 +268,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
     const q = text.slice(0, RESEARCH_CAP);
     ifSamePerson(() => queueResearch(path, q)).then((r) => {
       if (!r.ran) { if (alive.current) setResearchErr(NOT_SAME); return; }
+      if (alive.current) setRunTick((n) => n + 1);
       if (alive.current) toast({ message: text.length > RESEARCH_CAP ? `Research queued on the first ${RESEARCH_CAP} characters of the selection.` : "Research queued on the selected text." });
     }).catch((e) => { if (alive.current) setResearchErr(researchProblem(e)); });
   }, [path, toast, ifSamePerson]);
@@ -334,7 +339,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
       try { if (v) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: other.body } }); } // undoable: Ctrl+Z brings your text back
       finally { replacing.current = false; }
       setStatus("saved"); setAsking(false); setError(""); setNote("The other version is loaded. Undo (Ctrl+Z) brings your text back into the box.");
-      readVersion(path).then((x) => { if (alive.current) { setVersion(x); setSavedAt(x.at); } }, () => {});
+      readVersion(path).then((x) => { if (alive.current) { setVersion(x); setSavedAt(x.at); setSaves((n) => n + 1); } }, () => {});
     } catch (e) {
       setAsking(false);
       setNote(problem(e, "The other version could not be loaded."));
@@ -392,7 +397,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
     try { if (v) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: other.body } }); }
     finally { replacing.current = false; }
     setStatus("saved"); setError(""); setNote("");
-    readVersion(path).then((x) => { if (alive.current) { setVersion(x); setSavedAt(x.at); } }, () => {});
+    readVersion(path).then((x) => { if (alive.current) { setVersion(x); setSavedAt(x.at); setSaves((n) => n + 1); } }, () => {});
     return "replaced";
   }, [path, save]);
 
@@ -486,7 +491,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
           <div className="card doc-edit"><div className="doc-editor" ref={host} data-testid="doc-editor" /></div>
           <p className="meta doc-keys" data-testid="doc-keys">Tab or Esc leaves the text box · Ctrl+] indents · Ctrl+S saves a version · Alt+Enter beside a citation opens its source · Ctrl+Alt+R researches the selection</p>
         </div>
-        <InThisDoc panels={{ references: <ReferencesTab key="refs" mode="refs" onQueued={reportQueued} path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, find: <ReferencesTab key="find" mode="find" onQueued={reportQueued} path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} release={endHold} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} docRef={docRef} changes={changes} />, details: <DetailsTab path={path} subject={subject} getBody={() => body.current} cov={cov} pending={changes.count} go={(t) => tabGo.current?.(t)} />, export: <ExportTab path={path} subject={subject} settle={settleForHistory} release={endHold} ifSamePerson={ifSamePerson} /> }} badges={{ references: queued, coverage: cov.open, history: changes.count }} goto={tabGo} />
+        <InThisDoc panels={{ references: <ReferencesTab key="refs" mode="refs" onQueued={reportQueued} path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, find: <ReferencesTab key="find" mode="find" onQueued={reportQueued} path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} release={endHold} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} docRef={docRef} changes={changes} />, details: <DetailsTab path={path} subject={subject} getBody={() => body.current} cov={cov} pending={changes.count} queued={queued} saveTick={saves} runTick={runTick} go={(t) => tabGo.current?.(t)} />, export: <ExportTab path={path} subject={subject} settle={settleForHistory} release={endHold} ifSamePerson={ifSamePerson} /> }} badges={{ references: queued, coverage: cov.open, history: changes.count }} goto={tabGo} />
       </div>
       {about && <PodAbout kind="document" id={path} label={title} subject={subject} highlight={about.highlight} section={about.section} sectionRepeats={about.repeats} unsaved={() => dirty.current} onClose={() => setAbout(null)} />}
       {drawer && <SourceDrawer key={drawer.kind + drawer.id} target={drawer} docPath={path} subject={subject} onClose={() => { setDrawer(null); view.current?.focus(); }} />}
