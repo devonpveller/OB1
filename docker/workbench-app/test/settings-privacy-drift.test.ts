@@ -136,26 +136,43 @@ describe("the stance is only what a test of the behaviour backs", () => {
 
 const slash = (x: string) => x.split("\\").join("/");
 
-// "Start research and Ideas first check the question": a new call inside those two screens that sends something to a write route of research or ideas fails here until
-// it is listed and says what happens to its text. The calls are found through the app's one function, api(); a call whose method is not a literal is found too.
-const writeCalls = (src: string): string[] => [...src.matchAll(/(?<![A-Za-z0-9_])api(?:<[^>]*>)?\(\s*(?:"(POST|PUT|PATCH|DELETE)"|(?!"GET")([^",)]+))\s*,\s*(["`][^"`]*["`])/g)].map((m) => `${m[1] ?? "?"} ${m[3].slice(1, -1)}`);
+// "Start research and Ideas first check the question": a new call inside those two screens that sends something to a write route fails here until it is listed and says
+// what happens to its text. EVERY api(...) call whose method is not the literal "GET" is counted, whatever its address looks like (a literal, a template, the name of a
+// constant, a variable method); the two editor functions that send unchecked text to research may not be used there at all.
+const writeCalls = (src: string): string[] => {
+  const out: string[] = [];
+  for (const m of src.matchAll(/(?<![A-Za-z0-9_])api(?:<[^>]*>)?\(/g)) {
+    const args = [""]; let depth = 0, q = "";
+    for (let i = m.index! + m[0].length; i < src.length; i++) {
+      const c = src[i];
+      if (q) { if (c === q) q = ""; } else if ("\"'`".includes(c)) q = c;
+      else if ("([{".includes(c)) depth++;
+      else if (")]}".includes(c)) { if (depth === 0) break; depth--; }
+      else if (c === "," && depth === 0) { if (args.length === 2) break; args.push(""); continue; }
+      args[args.length - 1] += c;
+    }
+    if (args[0].trim() !== '"GET"') out.push(`${args[0].trim()} ${(args[1] ?? "").trim()}`);
+  }
+  return out;
+};
 const WRITES: Record<string, string[]> = {
-  "screens/research-start/start-data.ts": ["POST /workbench/research/preview", "POST /workbench/research"],                   // the preview forms the question and starts nothing; the start is checked
-  "screens/ideas/ideas-data.ts": ["POST /workbench/ideas/", "POST /workbench/ideas/", "POST /workbench/ideas/", "POST /workbench/ideas/", "POST /workbench/documents/seed", "POST /workbench/ideas"], // research-now (checked), edit, archive, reopen: idea writes; seed a document; create
+  "screens/research-start/start-data.ts": ['"POST" "/workbench/research/preview"', '"POST" "/workbench/research"'],           // the preview forms the question and starts nothing; the start is checked
+  "screens/ideas/ideas-data.ts": ['"POST" "/workbench/ideas/" + enc(id) + "/research-now"', '"POST" "/workbench/ideas/" + enc(id) + "/edit"', '"POST" "/workbench/ideas/" + enc(id) + "/archive"', '"POST" "/workbench/ideas/" + enc(id) + "/reopen"', '"POST" "/workbench/documents/seed"', '"POST" "/workbench/ideas"'], // research-now is checked by the research service's gate; edit, archive, reopen, create and seed a document are writes to ideas and documents, not to research
 };
 describe("a new write call inside Start research or Ideas is listed first", () => {
+  const files = () => ["research-start", "ideas"].flatMap((dir) => readdirSync(resolve(APP, "src/screens", dir)).filter((e) => /\.tsx?$/.test(e)).map((e) => ({ rel: `screens/${dir}/${e}`, src: read(resolve(APP, "src/screens", dir, e)) })));
   it("the write calls of the two screens are exactly the listed ones", () => {
     const found: Record<string, string[]> = {};
-    for (const dir of ["research-start", "ideas"]) for (const e of readdirSync(resolve(APP, "src/screens", dir))) {
-      if (!/\.tsx?$/.test(e)) continue;
-      const w = writeCalls(read(resolve(APP, "src/screens", dir, e)));
-      if (w.length) found[`screens/${dir}/${e}`] = w;
-    }
+    for (const f of files()) { const w = writeCalls(f.src); if (w.length) found[f.rel] = w; }
     expect(found).toEqual(WRITES);
   });
-  it("the finder sees a new call, a call through a variable method and a template address", () => {
-    expect(writeCalls('await api("POST", "/workbench/research/again", { id });')).toEqual(["POST /workbench/research/again"]);
-    expect(writeCalls("await api(method, `/workbench/research/x`, b);")).toEqual(["? /workbench/research/x"]);
+  it("neither screen uses the editor's functions that send unchecked text to research (queueResearch, researchGaps)", () => {
+    for (const f of files()) expect(f.src, f.rel).not.toMatch(/\b(queueResearch|researchGaps)\b/);
+  });
+  it("the finder sees the tester's two forms: an address held in a constant, and a variable method", () => {
+    expect(writeCalls('await api("POST", AGAIN_URL, { id });')).toEqual(['"POST" AGAIN_URL']);
+    expect(writeCalls('const r = await api<any>("PUT", `/workbench/research/${id}`, b);')).toEqual(['"PUT" `/workbench/research/${id}`']);
+    expect(writeCalls("await api(method, BASE + '/x', b);")).toEqual(["method BASE + '/x'"]);
     expect(writeCalls('await api("GET", "/workbench/research/options");')).toEqual([]);
   });
 });
