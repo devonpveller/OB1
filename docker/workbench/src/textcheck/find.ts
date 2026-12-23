@@ -465,7 +465,7 @@ export function find(text: string, o: Opts = {}): Part[] {
     while (bare().length > 1 && NOT_NAME.has(bare().at(-1)!.toLowerCase())) v = v.replace(/\s+\S+$/, "");
     const ws = bare();
     if (NOT_NAME.has(ws[0].toLowerCase()) || !titled && (ORG.test(v) || PLACE2.test(v))) return;
-    if (plain && ws.every(known)) return;
+    if (plain && (ws.length < 2 || ws.every(known))) return;
     if (put(a, a + v.length, "name")) taken.push(...ws.filter((w) => /^\p{Lu}/u.test(w) && w.length >= 3));
   };
   const nm = (rx: RegExp, plain = false) => each(rx, (m, a) => nameAt(grp(m, a, m[1])[0], m[1], plain));
