@@ -69,6 +69,8 @@ Deno.test("a steer sent twice with one reference is one branch, and both answers
 
 Deno.test("the same words again: one run while it waits, works, or ended well a short while ago; a new one after that, or when it failed or was stopped", async () => {
   assertEquals(TWICE_WITHIN, "15 minutes"); // the page says this number (workbench-app words.ts)
+  // the fake below imitates this condition, so the condition itself is pinned here
+  assertEquals(IS_THERE("j"), "(j.status IN ('queued', 'running') OR (j.status = 'done' AND j.created_at > now() - interval '15 minutes'))");
   for (const [status, old, again] of [["queued", false, false], ["running", true, false], ["done", false, false], ["done", true, true], ["error", false, true], ["cancelled", false, true]] as const) {
     const f = fakeDb();
     const go = (stepId: string) => createSteer(f.c, { parentId: "p", stepId, text: "heat pumps at night", actorSub: "alice", requestRef: REF }, () => null);

@@ -156,6 +156,7 @@ for (const d of DOORS) {
         await settle();
         expect(starts()).toEqual([]);
         expect(sent.filter((x) => x.url === "/workbench/text-check").length).toBe(1);
+        if (m !== "never") expect(screen.getByTestId("tc-window").textContent).toMatch(/could not be checked/); // and no half-read answer is shown as found
       });
     }
   });

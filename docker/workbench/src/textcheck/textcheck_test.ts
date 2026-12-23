@@ -142,6 +142,9 @@ Deno.test("speed: no text a door can send holds the thread for 200 ms", async ()
 const COLD = `
 const { check } = await import(${JSON.stringify(new URL("./rule.ts", import.meta.url).href)});
 const texts = ["How loud may a heat pump be?", "Does it cost 400 € a year?", "Le cœur du problème", "Ile kosztuje pompa ciepła w Łodzi?", "Is it \u{1F600} loud?", "日本の法律"];
+const { heat } = await import(${JSON.stringify(new URL("./find.ts", import.meta.url).href)});
+let unbuilt; // what was still to be built when the clock of the very first look started
+await check(["How loud?"], { now: () => { if (unbuilt === undefined) { const s = performance.now(); for (const _ of heat()); unbuilt = performance.now() - s; } return performance.now(); } });
 const out = [];
 let last = performance.now(), gap = 0;
 const beat = setInterval(() => { const n = performance.now(); gap = Math.max(gap, n - last); last = n; }, 1);
@@ -151,15 +154,16 @@ await new Promise((r) => setTimeout(r, 5));
 const start = gap; gap = 0; last = performance.now();
 for (let i = 0; i < 2; i++) { for (let k = 0; k < 40; k++) globalThis.gc(); await new Promise((r) => setTimeout(r, 20)); await round("after the patterns were dropped"); }
 clearInterval(beat);
-console.log(JSON.stringify({ out, gap, start }));`;
+console.log(JSON.stringify({ out, gap, start, unbuilt }));`;
 Deno.test({ name: "cold: the first look after a start and after the patterns were dropped is answered, for every kind of character", ignore: (await Deno.permissions.query({ name: "run", command: Deno.execPath() })).state !== "granted", fn: async () => {
   const r = await new Deno.Command(Deno.execPath(), { args: ["run", "--no-lock", "--no-check", "--allow-read", "--v8-flags=--expose-gc", "-"], stdin: "piped", stdout: "piped", stderr: "piped" }).spawn();
   const w = r.stdin.getWriter(); await w.write(new TextEncoder().encode(COLD)); await w.close();
   const o = await r.output(), said = new TextDecoder().decode(o.stdout);
   assert(o.success, new TextDecoder().decode(o.stderr));
-  const got = JSON.parse(said) as { out: { name: string; t: string; ok: boolean; ms: number }[]; gap: number; start: number };
+  const got = JSON.parse(said) as { out: { name: string; t: string; ok: boolean; ms: number }[]; gap: number; start: number; unbuilt: number };
   assertEquals(got.out.filter((x) => !x.ok), []);
   assert(got.out.length === 18);
+  assert(got.unbuilt < 100, `${got.unbuilt} ms of building was left for the time a look may take`);
   assert(got.start < 700, `the thread was held for ${got.start} ms at the start`); // one pattern takes up to 0.1 s here; all of them 1 s
   const slow = got.out.filter((x) => x.name !== "after a start" && x.ms > 500);
   assertEquals(slow, [], "a look after a quiet spell is as quick as any");
