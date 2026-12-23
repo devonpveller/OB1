@@ -106,7 +106,7 @@ describe("every value the panel writes is pinned", () => {
       expect(off("act-coverage")).toBe(true);
     }
   });
-  it("a claim's words are sent whole (never the 300-character title); at 2,000 or more nothing is sent, the row says so and stays ticked", async () => {
+  it("a claim's words are sent whole (never the 300-character title); above 2,000 characters nothing is sent, the row says so and stays ticked", async () => {
     const set = fake.hook("plant-set", { n: 1, claims: 2, prefix: "LONG" }) as { sources: string[]; claims: string[] };
     const long513 = "L".repeat(500) + " tail words 1";
     fake.refs.state().claims.get(set.claims[0]).text = long513;
@@ -122,8 +122,8 @@ describe("every value the panel writes is pinned", () => {
     fireEvent.click(btn("act-coverage"));
     await screen.findByTestId("used-failure");
     expect(bodiesOf(/contract\/gaps$/)).toEqual([{ path: fake.CPU, text: long513, origin: "user" }]); // whole, not cut; the 2,300-character claim was not sent at all
-    expect(screen.getByTestId("used-failure").textContent).toMatch(/2,000 characters or longer/);
-    expect(within(c2).getByTestId("used-row-line").textContent).toMatch(/2,000 characters or longer/);
+    expect(screen.getByTestId("used-failure").textContent).toMatch(/longer than the 2,000 characters Coverage takes/);
+    expect(within(c2).getByTestId("used-row-line").textContent).toMatch(/longer than the 2,000 characters Coverage takes/);
     expect(ticked().map((r) => r.getAttribute("data-key"))).toEqual([c2.getAttribute("data-key")]);
     expect(within(screen.getByTestId("used-failure")).queryByTestId("fc-retry")).toBeNull();
   });
@@ -165,7 +165,7 @@ describe("a flag is never doubled", () => {
     fireEvent.click(within(card).getByTestId("fc-retry"));
     await waitFor(() => expect(fake.flags.rows().length).toBe(1));
   });
-  it("Retry whose read of the person's flags fails sends nothing and says so", async () => {
+  it("Retry whose read of the person's flags fails sends nothing and says so (and not 'the connection dropped')", async () => {
     const row = await oneRow();
     fake.hook("inject", { method: "POST", url: "contract/flags", after: true, times: 1 });
     fireEvent.click(tickOf(row)); fireEvent.click(btn("act-flag"));
@@ -173,11 +173,10 @@ describe("a flag is never doubled", () => {
     fake.hook("inject", { method: "GET", url: "contract/flags", status: 500 });
     clearRequestLog();
     fireEvent.click(within(card).getByTestId("fc-retry"));
-    await screen.findByTestId("used-flags-failure");
-    expect(screen.getByTestId("used-note").textContent).toMatch(/could not be read, so nothing was sent/);
+    await waitFor(() => expect(screen.getByTestId("used-failure").textContent).toMatch(/your own flags could not be read first/));
+    expect(screen.getByTestId("used-failure").textContent).not.toMatch(/dropped connection/);
     expect(requestLog().filter((r) => r.method === "POST").length).toBe(0);
     expect(fake.flags.rows().length).toBe(1);
-    expect(off("act-flag")).toBe(true);
   });
   it("leaving the chat and coming back: the row says Flagged, and a second flag is not made", async () => {
     const row = await oneRow();
@@ -195,24 +194,21 @@ describe("a flag is never doubled", () => {
     expect(requestLog().filter((r) => r.method === "POST" && /flags$/.test(r.url)).length).toBe(0);
     expect(fake.flags.rows().length).toBe(1);
   });
-  it("the person's flags cannot be read when the chat opens: the panel says so, offers no blind flag, and the other buttons still work", async () => {
-    fake.hook("inject", { method: "GET", url: "contract/flags", status: 500, times: 1 });
+  it("the person's flags cannot be read at all: Flag it is still offered, but each press reads first, sends nothing and says so; once they can be read it flags once", async () => {
     const set = fake.hook("plant-set", { n: 1, claims: 0, prefix: "FLX" }) as { sources: string[] };
     plantAnswer(ids.rLibrary, ctx(set.sources));
+    fake.hook("inject", { method: "GET", url: "contract/flags", status: 500 });
     await boot(ids.rLibrary);
-    const card = await screen.findByTestId("used-flags-failure");
     await waitTitles();
     const row = rowsIn("used-sources")[0];
-    fireEvent.click(tickOf(row));
-    expect(off("act-flag")).toBe(true);
-    expect(within(row).getByTestId("used-flag").getAttribute("aria-disabled")).toBe("true");
     clearRequestLog();
-    fireEvent.click(btn("act-flag")); fireEvent.click(within(row).getByTestId("used-flag"));
+    fireEvent.click(within(row).getByTestId("used-flag"));
+    const card = await screen.findByTestId("used-failure");
+    expect(card.textContent).toMatch(/your own flags could not be read first/);
     expect(requestLog().filter((r) => r.method === "POST").length).toBe(0);
-    expect(off("act-save")).toBe(false);
+    fake.hook("inject-clear");
     fireEvent.click(within(card).getByTestId("fc-retry"));
-    await waitFor(() => expect(screen.queryByTestId("used-flags-failure")).toBeNull());
-    expect(off("act-flag")).toBe(false);
+    await waitFor(() => expect(fake.flags.rows().length).toBe(1));
   });
   it("references, Coverage and Save with a lost answer: the server makes a repeat harmless (one row each), and Retry reports it as already done", async () => {
     const set = fake.hook("plant-set", { n: 1, claims: 1, prefix: "REP" }) as { sources: string[] };

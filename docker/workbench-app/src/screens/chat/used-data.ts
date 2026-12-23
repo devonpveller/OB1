@@ -9,12 +9,10 @@
 // A route that does not exist is NOT invented: the chat records which SOURCES an answer cited, not which claims; the claims listed are the
 // ones placed in the cited passages (see used-model.ts). A route that said "the claims this answer used" would replace that derivation.
 import { api, ApiError } from "../../lib/api";
-import { readReader } from "../source/source-data";
 import { addToPlace } from "../library/library-data";
 import { addGap, cleanText, GAP_MAX, chars } from "../document-editor/coverage-data";
 import { saveItem } from "../saved/saved-data";
-import { readMyFlags } from "../../components/flag/flag-data";
-import { readIdea } from "../ideas/ideas-data";
+import { NotAvailable, readIdea } from "../ideas/ideas-data";
 import type { ClaimsRead, UsedRow } from "./used-model";
 
 export const READ_CONCURRENCY = 3;
@@ -22,21 +20,28 @@ export type Action = "refs" | "coverage" | "save" | "flag";
 export const ACTION_WORD: Record<Action, string> = { refs: "Add to references", coverage: "Add to Coverage", save: "Save for reading", flag: "Flag it" };
 
 // why one row did not go through, in the app's own words' keys
-export type Why = "maybe" | "too-long" | "gone" | "full" | "no-document" | "refused" | "failed" | "not-claim" | "changed" | "signed-out" | "unknown";
+export type Why = "flags-unread" | "flags-incomplete" | "maybe" | "too-long" | "gone" | "full" | "no-document" | "refused" | "failed" | "not-claim" | "changed" | "signed-out" | "unknown";
 export type Out = { ok: true; already: boolean } | { ok: false; why: Why };
 const OK: Out = { ok: true, already: false };
 const ALREADY: Out = { ok: true, already: true };
 
-// the claims placed in each passage of one shared source; a 404 is "gone" (not there for this person: one answer whatever the reason)
+// The claims placed in each passage of one shared source; a 404 is "gone" (not there for this person: one answer whatever the reason).
+// Read here and NOT through source-data's readReader, which cuts a claim to 2,000 UTF-16 units: a claim's words are carried WHOLE from the route to the
+// write (the reader route itself cuts nothing), and the one rule about how long a text Coverage takes is coverageText() below.
 export async function readClaimsOf(sourceId: string): Promise<ClaimsRead> {
   try {
-    const r = await readReader(sourceId);
-    if (!r) return { state: "gone" };
-    if (r.isPrivate) return { state: "gone" }; // a private source is named by state only: its claims are never listed
+    const { data } = await api<any>("GET", `/workbench/contract/sources/${encodeURIComponent(sourceId)}/reader`);
+    if (!data || typeof data !== "object" || !Array.isArray(data.chunks)) return { state: "failed" };
+    if (data.private === true) return { state: "gone" }; // a private source is named by state only: its claims are never listed
     const byChunk = new Map<number, { id: string; text: string }[]>();
-    for (const c of r.chunks) if (c.claims.length) byChunk.set(c.idx, c.claims.map((x) => ({ id: x.claimId, text: x.text })));
+    for (const c of data.chunks) {
+      if (!c || !Number.isInteger(c.idx) || !Array.isArray(c.claims)) return { state: "failed" };
+      const list: { id: string; text: string }[] = [];
+      for (const x of c.claims) if (x && typeof x.claim_id === "string" && typeof x.text === "string" && !list.some((y) => y.id === x.claim_id)) list.push({ id: x.claim_id, text: x.text });
+      if (list.length) byChunk.set(c.idx, list);
+    }
     return { state: "ok", byChunk };
-  } catch { return { state: "failed" }; }
+  } catch (e) { return e instanceof ApiError && e.status === 404 ? { state: "gone" } : { state: "failed" }; }
 }
 
 // at most `limit` reads at once; each result is reported when the WHOLE batch is in (the panel changes once per answer, never row by row)
@@ -60,14 +65,20 @@ export async function writeRefs(path: string, r: UsedRow): Promise<Out> {
   if (o === "already") return ALREADY;
   return { ok: false, why: o === "full" ? "full" : o === "gone" ? "gone" : o === "no-document" ? "no-document" : "failed" };
 }
+// THE one rule for the text Coverage is sent (schemas/gaps.ts TEXT: 2000 CHARACTERS, counted as code points, on the text the route trims): the claim's whole
+// words, control characters as spaces, trimmed. A text longer than that is refused, never cut.
+export const COVERAGE_MAX = GAP_MAX;
+export function coverageText(raw: string): { text: string } | { why: "refused" | "too-long" } {
+  const text = cleanText(raw);
+  if (!text) return { why: "refused" };
+  if (chars(text) > COVERAGE_MAX) return { why: "too-long" };
+  return { text };
+}
 export async function writeCoverage(path: string, r: UsedRow): Promise<Out> {
   if (r.kind !== "claim") return { ok: false, why: "not-claim" };
-  // the claim's FULL words, never the shortened title. At or above what the route takes (the reader hands over at most 2000 characters, so a text of
-  // exactly that length may itself have been cut) nothing is sent: the row says so and stays ticked
-  const text = cleanText(r.text);
-  if (!text) return { ok: false, why: "refused" };
-  if (chars(text) >= GAP_MAX) return { ok: false, why: "too-long" };
-  try { await addGap(path, text, "user"); return OK; } catch (e) {
+  const t = coverageText(r.text);
+  if ("why" in t) return { ok: false, why: t.why };
+  try { await addGap(path, t.text, "user"); return OK; } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 409) return ALREADY;
       if (e.status === 404) return { ok: false, why: "no-document" };
@@ -81,9 +92,33 @@ export async function writeSave(r: UsedRow): Promise<Out> {
   if (o.kind === "saved") return OK; // the server keeps one row per item and kind: saving twice is the same row
   return { ok: false, why: o.kind };
 }
-// A flag has no dedupe on the server (flags.ts inserts; init-flags.sql has no unique rule), so an answer that never came back is NOT "not flagged":
-// a network failure or a 5xx is "maybe" (the server may have saved it), and the retry reads the person's own flags first (readFlagged).
-export async function writeFlag(r: UsedRow, from: { kind: "document" | "source"; ref: string }): Promise<Out> {
+// ── Flag it: ONE function (flagOnce) is the only way to flag, for the bar, the row and Retry ──
+// A flag has no dedupe on the server (flags.ts inserts; init-flags.sql has no unique rule), so just before EACH write the person's own OPEN flags are read
+// (the route filters by state and by item kind; it has no paging and no item filter, so the newest 500 of one kind are what can be read) and only what is
+// not there is sent. The read has the same person and epoch check as a write, before it starts and before its answer is used. A read that fails or is
+// incomplete (more open flags of that kind than the route returns) sends nothing and says which. What this cannot close is a flag made elsewhere between
+// the read and the write (another tab, a late landing): that needs a server rule (findings).
+export const FLAG_READ_LIMIT = 500;
+type FlagRead = { ok: true; has: ReadonlySet<string> } | { ok: false; why: Why | "stale" };
+export async function readOpenFlags(kind: "source" | "claim", guard: Guard): Promise<FlagRead> {
+  const g1 = await guard();
+  if (g1 !== "ok") return { ok: false, why: g1 };
+  let data: any;
+  try { data = (await api<any>("GET", `/workbench/contract/flags?state=open&item_kind=${kind}&limit=${FLAG_READ_LIMIT}`)).data; } catch { return { ok: false, why: "flags-unread" }; }
+  const g2 = await guard(); // the answer is used only for the person it was asked for
+  if (g2 !== "ok") return { ok: false, why: g2 };
+  if (!data || !Array.isArray(data.flags) || typeof data.total !== "number") return { ok: false, why: "flags-unread" };
+  if (data.total > data.flags.length) return { ok: false, why: "flags-incomplete" };
+  const has = new Set<string>();
+  for (const f of data.flags) if (f && f.state === "open" && f.item_kind === kind && typeof f.item_id === "string") has.add(`${kind}:${f.item_id.toLowerCase()}`);
+  return { ok: true, has };
+}
+// what the person has flagged already, for the rows' labels only (never used to decide a write)
+export async function readFlaggedForDisplay(guard: Guard): Promise<Set<string> | null> {
+  const a = await readOpenFlags("source", guard), b = await readOpenFlags("claim", guard);
+  return a.ok && b.ok ? new Set([...a.has, ...b.has]) : null;
+}
+async function postFlag(r: UsedRow, from: { kind: "document" | "source"; ref: string }): Promise<Out> {
   try {
     const { data } = await api<any>("POST", "/workbench/contract/flags", { item_kind: r.kind, item_id: r.id, reason: "other", from: { kind: from.kind, ref: from.ref } });
     return data && typeof data.id === "string" ? OK : { ok: false, why: "maybe" };
@@ -93,26 +128,20 @@ export async function writeFlag(r: UsedRow, from: { kind: "document" | "source";
       if (e.status === 400 || e.status === 422) return { ok: false, why: "refused" };
       return { ok: false, why: "failed" }; // another refusal (401, 403, 409 ...): the server answered, so nothing was saved
     }
-    return { ok: false, why: "maybe" };
+    return { ok: false, why: "maybe" }; // a lost answer or a 5xx: the server may have saved it
   }
 }
-
-// The person's own open flags, by row key ("source:<id>" / "claim:<id>", ids lower-cased): what they have already flagged, also from an earlier visit.
-// null = it could not be read (or not all of it was read): the panel then offers no flag it cannot tell from a second one.
-export async function readFlagged(): Promise<Set<string> | null> {
-  try {
-    const r = await readMyFlags(500);
-    if (r.total > r.flags.length) return null;
-    const out = new Set<string>();
-    for (const f of r.flags) if (f.state === "open" && (f.item.kind === "source" || f.item.kind === "claim")) out.add(`${f.item.kind}:${String(f.item.id).toLowerCase()}`);
-    return out;
-  } catch { return null; }
+export async function flagOnce(r: UsedRow, from: { kind: "document" | "source"; ref: string }, guard: Guard): Promise<Out> {
+  const read = await readOpenFlags(r.kind, guard);
+  if (!read.ok) return { ok: false, why: read.why === "stale" ? "unknown" : read.why }; // a stale page is dropped by the batch's own guard right after
+  if (read.has.has(`${r.kind}:${r.id.toLowerCase()}`)) return ALREADY;
+  return postFlag(r, from);
 }
 
 // the idea's own document (an idea chat's references and Coverage go there), or null: it has none yet, or it could not be read
-// a read that failed is NOT "no document": it is "failed" (the panel then shows a card with Retry)
-export async function ideaDocument(id: string): Promise<{ path: string; title: string } | null | "failed"> {
-  try { return (await readIdea(id)).document; } catch { return "failed"; }
+// a read that failed is NOT "no document": it is "failed" (a card with Retry); a 404 is "gone" (the idea itself is not there: no Retry can help)
+export async function ideaDocument(id: string): Promise<{ path: string; title: string } | null | "failed" | "gone"> {
+  try { return (await readIdea(id)).document; } catch (e) { return e instanceof NotAvailable ? "gone" : "failed"; }
 }
 
 export type Guard = () => Promise<"ok" | "stale" | "changed" | "signed-out" | "unknown">;

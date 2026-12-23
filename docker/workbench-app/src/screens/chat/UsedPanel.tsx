@@ -23,18 +23,18 @@ import { FailureCard, words, wordsTable } from "../../components/failure";
 import type { FailureCardProps } from "../../components/failure";
 import type { Entry, Room } from "./chat-data";
 import {
-  ACTION_WORD, readClaimsBatch, readFlagged, runBatch, writeCoverage, writeFlag, writeRefs, writeSave,
+  ACTION_WORD, flagOnce, readClaimsBatch, readFlaggedForDisplay, runBatch, writeCoverage, writeRefs, writeSave,
   type Action, type Guard, type RowResult, type Why,
 } from "./used-data";
 import { came, claimRows, keepTicks, sharedSourceIds, sourceRows, type ClaimsRead, type StateOf, type UsedRow } from "./used-model";
 
 type Doc = { path: string; title: string };
 type Placed = { action: Action; state: RowResult["state"]; why?: Why };
-type Last = { action: Action; target: Doc | null; keys: string[]; why: Why };
+type Last = { action: Action; target: Doc | null; keys: string[]; why: Why; bound: boolean };
 
 const ROW_WHY: Record<Why, string> = {
   gone: "it is no longer available", full: "that list is full", "no-document": "that document is not available", refused: "it was not accepted",
-  failed: "it could not be sent just now", maybe: "the answer was lost, so it is not known whether it was saved", "too-long": "this claim is 2,000 characters or longer, so it may be longer than Coverage takes: nothing was sent", "not-claim": "only claims go to Coverage", changed: "not sent: the person signed in changed",
+  failed: "it could not be sent just now", maybe: "the answer was lost, so it is not known whether it was saved", "too-long": "this claim is longer than the 2,000 characters Coverage takes: nothing was sent", "flags-unread": "your own flags could not be read first, so nothing was sent", "flags-incomplete": "you have more open flags of this kind than the page can read, so nothing was sent", "not-claim": "only claims go to Coverage", changed: "not sent: the person signed in changed",
   "signed-out": "not sent: you are signed out", unknown: "not sent: could not tell who is signed in",
 };
 const ALREADY_WORD: Record<Action, string> = { refs: "already there", coverage: "already on its list", save: "already saved for reading", flag: "already flagged" };
@@ -47,7 +47,11 @@ const WHAT = wordsTable({
   "save:failed": words("Some of the ticked items were not saved for reading: the server did not take them just now."),
   "flag:failed": words("Some of the ticked items were not flagged: the server did not take them just now."),
   "flag:maybe": words("Some of the ticked items may or may not have been flagged: the answer did not come back."),
-  "coverage:too-long": words("Some of the ticked claims are 2,000 characters or longer, so they may be longer than Coverage takes and were not sent."),
+  "coverage:too-long": words("Some of the ticked claims are longer than the 2,000 characters Coverage takes, so they were not sent."),
+  "flag:flags-unread": words("Some of the ticked items were not flagged: your own flags could not be read first, so a second flag could not be told from the first."),
+  "flag:flags-incomplete": words("Some of the ticked items were not flagged: you have more open flags of this kind than the page can read (the newest 500), so it cannot tell whether they are already flagged."),
+  "refs:no-document-bound": words("This chat's document is no longer available, so the ticked items were not added to it. Nothing is sent to another document."),
+  "coverage:no-document-bound": words("This chat's document is no longer available, so the ticked claims were not added to its Coverage. Nothing is sent to another document."),
   "refs:gone": words("Some of the ticked items are no longer available, so they were not added to the references."),
   "coverage:gone": words("Some of the ticked claims are no longer available, so they were not added to Coverage."),
   "save:gone": words("Some of the ticked items are no longer available, so they were not saved for reading."),
@@ -77,6 +81,9 @@ const NO_FIX = wordsTable({
   failed: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
   maybe: words("No. It is not something in your settings: the connection dropped or the server was busy, and the server may have saved the flag."),
   "too-long": words("No. Coverage takes shorter texts; this claim cannot be added there from here."),
+  "flags-unread": words("No. It is not something in your settings: the server did not answer the read of your flags, or answered with something the page could not use."),
+  "flags-incomplete": words("No. The page reads at most the newest 500 of your open flags of one kind, and the server does not page them."),
+  "no-document-bound": words("No. The document may have been moved or removed; this chat stays bound to it."),
   gone: words("No. Those items are gone, or were never yours to use."),
   full: words("Not from here. Make room first (place or remove some references in that document's References tab, or take items off your Saved list), then press the button again."),
   "no-document": words("No. The document may have been moved or removed."),
@@ -89,6 +96,9 @@ const NEXT = wordsTable({
   failed: words("The ones that went through are done and are not sent again. The rest stay ticked; Retry sends only those."),
   maybe: words("Retry first reads your own flags and sends only the ones that are not there; if your flags cannot be read, it sends nothing."),
   "too-long": words("Nothing was cut and sent in its place. The rows stay ticked; untick them."),
+  "flags-unread": words("Nothing was sent. The rows stay ticked; Retry reads your flags again first."),
+  "flags-incomplete": words("Nothing was sent. The rows stay ticked; untick them, or take back some of your open flags."),
+  "no-document-bound": words("Nothing more can be added from this chat. The rows stay ticked."),
   gone: words("They stay ticked so you can see which. Untick them: Retry would not bring them back."),
   full: words("The ones that fitted are done. The rest stay ticked; add them again once there is room."),
   "no-document": words("Nothing more was sent. The rows stay ticked; choose another document and try again."),
@@ -97,7 +107,7 @@ const NEXT = wordsTable({
   "signed-out": words("Nothing more was sent. The rest stay ticked; Retry checks again once you are signed in."),
   unknown: words("Nothing more was sent. The rest stay ticked; Retry checks again."),
 }, words("The rest stay ticked."));
-const RETRYABLE = new Set<Why>(["failed", "maybe", "signed-out", "unknown"]);
+const RETRYABLE = new Set<Why>(["failed", "maybe", "flags-unread", "signed-out", "unknown"]);
 
 function CheckBox({ on, label, disabled, onToggle, id }: { on: boolean; label: string; disabled?: boolean; onToggle: () => void; id: string }) {
   return (
@@ -108,7 +118,7 @@ function CheckBox({ on, label, disabled, onToggle, id }: { on: boolean; label: s
 
 export const rowDomId = (key: string) => "used-" + key.replace(/[^A-Za-z0-9_-]/g, "_");
 
-export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaDoc, stateOf, retryStates, stale }: { room: Room; entries: Entry[]; subject: string; titleOf: Record<string, string | null>; ideaDoc: "loading" | "failed" | Doc | null; retryIdeaDoc: () => void; stateOf: StateOf; retryStates: () => void; stale: () => boolean }) {
+export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaDoc, stateOf, retryStates, stale }: { room: Room; entries: Entry[]; subject: string; titleOf: Record<string, string | null>; ideaDoc: "loading" | "failed" | "gone" | Doc | null; retryIdeaDoc: () => void; stateOf: StateOf; retryStates: () => void; stale: () => boolean }) {
   const uid = useId();
   const [ticked, setTicked] = useState<Set<string>>(() => new Set());
   const [claims, setClaims] = useState<ReadonlyMap<string, ClaimsRead>>(() => new Map());
@@ -125,13 +135,18 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
   const [docs, setDocs] = useState<Doc[] | "failed" | null>(null);
   const [open, setOpen] = useState(true);
   const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
-  const [flagsRead, setFlagsRead] = useState<"loading" | "ok" | "failed">("loading");
+  const [vanished, setVanished] = useState(false); // the document this chat is bound to was found missing while the panel was open
+  // focus after Retry: when a card (and the button that had the focus) goes away, focus goes to the card's own control (data-return), never to the page body
+  const returnTo = useRef<string | null>(null);
+  const panelEl = useRef<HTMLElement | null>(null);
+  useEffect(() => { const clear = () => { returnTo.current = null; }; document.addEventListener("pointerdown", clear, true); return () => document.removeEventListener("pointerdown", clear, true); }, []);
+  useEffect(() => { const ret = returnTo.current; if (!ret) return; const a = document.activeElement; if (!a || a === document.body) { panelEl.current?.querySelector<HTMLElement>(`[data-testid="${ret}"]`)?.focus(); returnTo.current = null; } });
   const manualPick = useRef(false);
   const lastAction = useRef<Action | null>(null);
   const barEls = useRef<Partial<Record<Action, HTMLButtonElement | null>>>({});
   const askSearchEl = useRef<HTMLInputElement | null>(null);
   const [focusReq, setFocusReq] = useState<{ a: Action; n: number } | null>(null);
-  const doneRef = useRef<Set<string>>(new Set());
+  const doneRef = useRef<Set<string>>(new Set()); // rows that went through, for references, Coverage and Save (a flag has no memory here: flagOnce asks the server)
   const inflight = useRef<Set<string>>(new Set());
   const locked = useSyncExternalStore(subscribeState, getLockedDocument);
 
@@ -169,9 +184,9 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
 
   // what the person has already flagged (from this visit or an earlier one): read once here, and again before a retry. The page's memory of its own
   // writes goes with the panel; the server's list does not.
-  const seedFlags = (s: Set<string>) => { s.forEach((k) => doneRef.current.add("flag|" + k)); setFlagged((f) => new Set([...f, ...s])); setFlagsRead("ok"); };
-  const readFlagsNow = () => { setFlagsRead("loading"); void readFlagged().then((s) => { if (stale()) return; if (s) seedFlags(s); else setFlagsRead("failed"); }); };
-  useEffect(() => { readFlagsNow(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  // For the rows' labels only (a write never uses this: flagOnce reads for itself): what the person has flagged already, from this visit or an earlier one.
+  const seedFlags = (f: Set<string>) => setFlagged((cur) => new Set([...cur, ...f]));
+  useEffect(() => { void readFlaggedForDisplay(guard).then((f) => { if (f && !stale()) seedFlags(f); }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
   // keyboard: focus goes somewhere sensible after the question, Cancel and the note's OK
   useEffect(() => { if (focusReq) { barEls.current[focusReq.a]?.focus(); setFocusReq(null); } }, [focusReq]);
@@ -183,24 +198,26 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
   // asks, with the locked one chosen for the person; a run, choice or source chat asks and has no Coverage)
   const own: Doc | null = room.kind === "document" && room.subject.path ? { path: room.subject.path, title: room.subject.title } : null;
   const ideaD: Doc | null = typeof ideaDoc === "object" && ideaDoc ? ideaDoc : null;
-  const docBlocked = room.kind === "document" && !own; // the chat's own document is gone: nothing goes to it, and nothing goes to another document from here
+  const docBlocked = (room.kind === "document" && (!own || vanished)) || (room.kind === "idea" && vanished); // the document this chat is bound to is gone: nothing goes to it, and nothing goes to another document from here
   const ideaFailed = room.kind === "idea" && ideaDoc === "failed";
-  const refsTarget: Doc | null = own ?? (room.kind === "idea" ? ideaD : null);
+  const ideaGone = room.kind === "idea" && ideaDoc === "gone";
+  const blocked = docBlocked || ideaGone;
+  const refsTarget: Doc | null = blocked ? null : (own ?? (room.kind === "idea" ? ideaD : null));
   const lockedDoc: Doc | null = locked ? { path: locked.id, title: locked.title } : null;
-  const covTarget: Doc | null = own ?? (room.kind === "idea" ? ideaD : room.kind === "library" ? lockedDoc : null);
+  const covTarget: Doc | null = blocked ? null : (own ?? (room.kind === "idea" ? ideaD : room.kind === "library" ? lockedDoc : null));
   const refsWaiting = room.kind === "idea" && ideaDoc === "loading";
 
   // ── the hint and which buttons are on ──
   const off = {
-    refs: nT === 0 || refsWaiting || docBlocked, coverage: nClaims === 0 || !covTarget, save: nT === 0, flag: nT === 0 || flagsRead !== "ok",
+    refs: nT === 0 || refsWaiting || blocked, coverage: nClaims === 0 || !covTarget, save: nT === 0, flag: nT === 0,
   } satisfies Record<Action, boolean>;
   const hint = nT === 0 ? "Tick sources or claims; the buttons act on the ticked ones only."
     : refsWaiting ? "Looking up the idea's document..."
-      : docBlocked ? "This chat's document is no longer available, so nothing can be added to it from here, and nothing is sent to another document."
+      : ideaGone ? "This idea is no longer available, so nothing can be added to its document from here, and nothing is sent to another document."
+       : docBlocked ? (room.kind === "idea" ? "The idea's document is no longer available, so nothing can be added to it from here, and nothing is sent to another document." : "This chat's document is no longer available, so nothing can be added to it from here, and nothing is sent to another document.")
         : ideaFailed ? "The idea's document could not be read, so Add to Coverage is off. Retry reads it again."
           : !covTarget ? "Add to Coverage needs a document: this chat has none, so it is off."
-            : flagsRead === "failed" ? "Flag it is off: your own flags could not be read, so a second flag could not be told from the first."
-              : nClaims === 0 ? "Add to Coverage works on ticked claims." : `Ready: acting on ${nT} ticked.`;
+            : nClaims === 0 ? "Add to Coverage works on ticked claims." : `Ready: acting on ${nT} ticked.`;
 
   // ── the guard and the one write path ──
   const guard: Guard = async () => {
@@ -214,9 +231,9 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
   const run = async (action: Action, rows: UsedRow[], target: Doc | null): Promise<void> => {
     if (busyRef.current || rows.length === 0) return; // locked from the first press (a ref: two presses in one tick cannot both start)
     busyRef.current = action; lastAction.current = action; setBusy(action); setNote("");
-    const write = (r: UsedRow) => action === "refs" ? writeRefs(target!.path, r) : action === "coverage" ? writeCoverage(target!.path, r) : action === "save" ? writeSave(r) : writeFlag(r, fromOf(r));
+    const write = (r: UsedRow) => action === "refs" ? writeRefs(target!.path, r) : action === "coverage" ? writeCoverage(target!.path, r) : action === "save" ? writeSave(r) : flagOnce(r, fromOf(r), guard);
     const tag = action === "refs" ? "refs|" + target!.path : action === "coverage" ? "cov|" + target!.path : action;
-    const res = await runBatch(rows, write, guard, doneRef.current, tag);
+    const res = await runBatch(rows, write, guard, action === "flag" ? new Set<string>() : doneRef.current, tag); // flags: the server's own list decides, not a memory here
     busyRef.current = null; setBusy(null);
     if (res.stale) return; // the person changed or the chat was left: nothing is shown from this run (the panel is dropped)
     let done = 0, already = 0;
@@ -240,7 +257,9 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
     if (done && action === "flag") bits.push("See Cleanup, Flagged by you.");
     if (already) bits.push(`${plural(already, "item")} ${already === 1 ? "was" : "were"} ${ALREADY_WORD[action]}.`);
     setNote(bits.join(" "));
-    setLasts(() => [...fails.entries()].map(([why, keys]) => ({ action, target, keys, why })));
+    const bound = !!target && (target.path === own?.path || target.path === ideaD?.path);
+    if (bound && fails.has("no-document")) setVanished(true); // a bound document that answers "not there" is gone for this chat: no other document is offered
+    setLasts(() => [...fails.entries()].map(([why, keys]) => ({ action, target, keys, why, bound })));
   };
 
   const keysToRows = (keys: string[]) => all.filter((r) => keys.includes(r.key));
@@ -253,17 +272,8 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
     }
     void run(action, rows, action === "coverage" ? covTarget : null);
   };
-  const flagOne = (r: UsedRow) => { if (!busyRef.current && flagsRead === "ok" && !flagged.has(r.key)) void run("flag", [r], null); };
-  // a flag has no dedupe on the server: before a retry the person's own flags are read, and only the rows that are not there are sent again
-  const retry = async (l: Last) => {
-    if (l.action === "flag") {
-      const s = await readFlagged();
-      if (stale()) return;
-      if (!s) { setFlagsRead("failed"); setNote("Your own flags could not be read, so nothing was sent: a second flag could not be told from the first."); return; }
-      seedFlags(s);
-    }
-    return run(l.action, keysToRows(l.keys), l.target);
-  };
+  const flagOne = (r: UsedRow) => { if (!busyRef.current && !flagged.has(r.key)) void run("flag", [r], null); };
+  const retry = (l: Last) => run(l.action, keysToRows(l.keys), l.target);
 
   // ── the document question ──
   useEffect(() => {
@@ -299,7 +309,7 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
           {p && p.state !== "done" && p.state !== "already" && <span className="used-line err" data-testid="used-row-line">{ACTION_WORD[p.action]}: {ROW_WHY[p.why ?? "failed"]}.</span>}
           {p && (p.state === "done" || p.state === "already") && <span className="used-line meta" data-testid="used-row-line">{p.state === "already" ? "Already " : ""}{p.action === "refs" ? "added to references" : p.action === "coverage" ? "added to Coverage" : p.action === "save" ? "saved for reading" : "flagged"}.</span>}
         </span>
-        {!r.priv && <button type="button" className="fl used-flag" data-testid="used-flag" aria-disabled={busy !== null || flagsRead !== "ok" || flagged.has(r.key) ? true : undefined}
+        {!r.priv && <button type="button" className="fl used-flag" data-testid="used-flag" aria-disabled={busy !== null || flagged.has(r.key) ? true : undefined}
           aria-label={`${flagged.has(r.key) ? "Flagged ✓" : "Flag it"}: ${r.title}`} onClick={() => flagOne(r)}>{flagged.has(r.key) ? "Flagged ✓" : "Flag it"}</button>}
       </li>
     );
@@ -312,13 +322,13 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
   // the card's props are built as an object (what, noFixLine and next come from the literal tables above), so no variable sits in a what= attribute
   const failCards = lasts.map((l) => {
     const props: FailureCardProps = {
-      what: WHAT(`${l.action}:${l.why}`), fixable: false, noFixLine: NO_FIX(l.why), next: NEXT(l.why), testid: "used-failure",
+      what: WHAT(`${l.action}:${l.why}${l.bound && l.why === "no-document" ? "-bound" : ""}`), fixable: false, noFixLine: NO_FIX(l.bound && l.why === "no-document" ? "no-document-bound" : l.why), next: NEXT(l.bound && l.why === "no-document" ? "no-document-bound" : l.why), testid: "used-failure",
       onRetry: RETRYABLE.has(l.why) ? () => retry(l) : undefined,
     };
-    return <FailureCard key={l.action + l.why} {...props} />;
+    return <div key={l.action + l.why} data-return={"act-" + l.action}><FailureCard {...props} /></div>;
   });
   return (
-    <section className={"card used" + (open ? "" : " used-collapsed")} aria-label="Used in this chat" data-testid="used" data-busy={busy ?? undefined}>
+    <section ref={panelEl} onFocusCapture={(e) => { const w = (e.target as HTMLElement).closest("[data-return]"); returnTo.current = w ? w.getAttribute("data-return") : null; }} className={"card used" + (open ? "" : " used-collapsed")} aria-label="Used in this chat" data-testid="used" data-busy={busy ?? undefined}>
       <div className="used-head">
         <span className="used-title-h">Used in this chat</span>
         <span className="meta used-count" data-testid="used-count">{nT ? `${nT} ticked` : "nothing ticked"}</span>
@@ -368,16 +378,7 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
             next: words("Add to references asks which document in the meantime. Retry reads the idea's document again."),
             testid: "used-idea-failure", onRetry: async () => retryIdeaDoc(),
           };
-          return <FailureCard {...props} />;
-        })()}
-        {flagsRead === "failed" && (() => {
-          const props: FailureCardProps = {
-            what: words("Your own flags could not be read, so Flag it is off: a second flag could not be told from the first."), fixable: false,
-            noFixLine: words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy."),
-            next: words("Nothing was flagged. Retry reads your flags again; the other buttons are not affected."),
-            testid: "used-flags-failure", onRetry: async () => { setFlagsRead("loading"); const s = await readFlagged(); if (!stale()) { if (s) seedFlags(s); else setFlagsRead("failed"); } },
-          };
-          return <FailureCard {...props} />;
+          return <div data-return="act-refs"><FailureCard {...props} /></div>;
         })()}
         <div className="used-lists" data-testid="used-lists" tabIndex={-1}>
           <span className="lab">Sources {"·"} <span data-testid="used-n-sources">{sources.length}</span></span>
@@ -388,9 +389,9 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
           {claimList.length === 0 && reading === 0 && failedReads.length === 0 && <span className="meta used-empty" data-testid="used-no-claims">No claim used yet.</span>}
           {reading > 0 && <span className="meta used-empty" role="status" data-testid="used-reading">Reading the claims of the cited sources...</span>}
           {failedReads.length > 0 && reading === 0 && (
-            <FailureCard testid="used-claims-failure" what={words("The claims of some cited sources could not be read.")} fixable={false}
+            <div data-return="used-lists"><FailureCard testid="used-claims-failure" what={words("The claims of some cited sources could not be read.")} fixable={false}
               noFixLine={words("No. It is not something in your settings: it is usually a dropped connection or a server that is busy.")}
-              next={words("The sources are listed and can be used; only their claims are missing here. Retry reads them again.")} onRetry={retryReads} />
+              next={words("The sources are listed and can be used; only their claims are missing here. Retry reads them again.")} onRetry={retryReads} /></div>
           )}
         </div>
         {unknownStates.length > 0 && (() => {
@@ -400,7 +401,7 @@ export function UsedPanel({ room, entries, subject, titleOf, ideaDoc, retryIdeaD
             next: words("The sources are listed and can still be ticked; the server checks each one again when you act on it. Retry checks them again."),
             testid: "used-states-failure", onRetry: async () => retryStates(),
           };
-          return <FailureCard {...props} />;
+          return <div data-return="used-lists"><FailureCard {...props} /></div>;
         })()}
         <span className="meta used-foot">Nothing is ticked for you. The lists grow as the chat goes on; the bar stays here.</span>
       </div>

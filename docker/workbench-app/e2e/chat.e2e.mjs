@@ -232,7 +232,7 @@ ok(await waitFor(`!!document.querySelector('[data-testid=used-failure]')`), "one
 const card = await ev(`document.querySelector('[data-testid=used-failure]').innerText`);
 ok(/What happened:/.test(card) && /Can you fix it\?/.test(card) && /What happens next:/.test(card) && /not saved for reading/.test(card), `the card says what happened, whether you can fix it and what happens next: ${JSON.stringify(card.slice(0, 160))}`);
 ok((await ev(`document.querySelectorAll('[data-testid=used-tick][aria-checked=true]').length`)) === 1 && (await stub("/__state")).saved === savedBefore + 2, "the two that went through are un-ticked; the failed one is still ticked");
-await pin("the failure card inside the panel", [["[data-testid=used-failure]", { w: 310 }]]);
+ok(await ev(`(()=>{const w=document.querySelector('[data-testid=used-failure]').getBoundingClientRect().width; return w===310 || w===295})()`), "the failure card fills the panel (310 px as on the canvas, 295 px when the panel scrolls and its scrollbar takes 15 px)");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} the panel with a failure card`); }
 await scheme("light");
 const logN = (await stub("/__log")).length;
@@ -303,6 +303,42 @@ await viewport(1440, 900);
   await sleep(600);
   ok((await ev(`document.querySelector('[data-testid=used-tick][aria-checked=true]')?.closest('[data-testid=used-row]').getAttribute('data-key')`)) === key && (await ev(`document.querySelector('[data-testid=used-lists]').scrollTop`)) === top0, "a new answer leaves the ticked row ticked (the same item) and does not move the list under the person's eye");
 }
+// ---- 4d. every combination of the document question, a failure card and a note, at both widths and at 600 px height: the lists keep a height, the footer stays inside the panel
+const measure = (label, w, h, want) => ev(`(()=>{const l=document.querySelector('[data-testid=used-lists]'); const f=document.querySelector('.used-foot'); f.scrollIntoView({block:'end'}); const fb=f.getBoundingClientRect(), pb=document.querySelector('[data-testid=used]').getBoundingClientRect(); return JSON.stringify({listH:Math.round(l.getBoundingClientRect().height), footInside: fb.bottom<=pb.bottom+1 && fb.top>=pb.top-1, q:!!document.querySelector('[data-testid=used-ask]'), card:!!document.querySelector('[data-testid=used-failure]'), note:!!document.querySelector('[data-testid=used-note]')})})()`).then(JSON.parse).then(async (g) => {
+  const bad = await ev(overflowExpr({ scroll: "any", edge: "right" }));
+  ok(g.listH >= 100 && g.footInside && g.q === want[0] && g.card === want[1] && g.note === want[2] && bad.length === 0, `${label} at ${w} x ${h}: lists ${g.listH} px, footer inside the panel, nothing overflows sideways (${JSON.stringify(g)})` + (bad.length ? " " + JSON.stringify(bad) : ""));
+});
+let vi = 0;
+for (const [w, h] of [[1440, 900], [1440, 600], [400, 800], [400, 600]]) {
+  vi++;
+  await viewport(w, h);
+  await go(`/chat?room=${ids.rChoice}`);
+  await waitFor(`document.querySelectorAll('[data-testid=used-row]').length>=18 && !document.querySelector('[data-testid=used-reading]')`, 20000);
+  await hook("inject-clear");
+  const allKeys = await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=used-sources] [data-testid=used-row]')].slice(0, 12).map(r=>r.getAttribute('data-key')))`).then(JSON.parse);
+  const tickRows = async (ks) => { for (const k of ks) await ev(`(()=>{const t=document.querySelector('[data-key="${k}"] [data-testid=used-tick]'); if (t.getAttribute('aria-checked')!=='true') t.click()})()`); };
+  const openQ = async () => { await click("[data-testid=act-refs]"); await waitFor(`!!document.querySelector('[data-testid=used-ask]') && document.querySelectorAll('[data-testid=used-doc]').length>0`); };
+  const closeQ = async () => { await click("[data-testid=used-ask-cancel]"); await waitFor(`!document.querySelector('[data-testid=used-ask]')`); };
+  const E = allKeys[7 + vi]; // a row not flagged in an earlier pass
+  const P1 = allKeys.slice(0, 2).filter((k) => k !== E);
+  await tickRows(P1);
+  await openQ(); await measure("question only", w, h, [true, false, false]); await closeQ();
+  await hook("inject", { method: "POST", url: "contract/saved", status: 503 });
+  await click("[data-testid=act-save]"); await waitFor(`!!document.querySelector('[data-testid=used-failure]')`);
+  await measure("failure card only", w, h, [false, true, false]);
+  await openQ(); await measure("failure card + question", w, h, [true, true, false]); await closeQ();
+  await hook("inject-clear");
+  await ev(`document.querySelector('[data-key="${E}"] [data-testid=used-flag]').click()`); await waitFor(`!document.querySelector('[data-testid=used-failure]') && !!document.querySelector('[data-testid=used-note]')`);
+  await measure("note only", w, h, [false, false, true]);
+  await openQ(); await measure("note + question", w, h, [true, false, true]); await closeQ();
+  await hook("inject", { method: "POST", url: "contract/saved", body: P1[0].split(":")[1], status: 503, times: 1 });
+  await click("[data-testid=act-save]"); await waitFor(`!!document.querySelector('[data-testid=used-failure]') && !!document.querySelector('[data-testid=used-note]')`);
+  await measure("failure card + note", w, h, [false, true, true]);
+  await openQ(); await measure("question + failure card + note", w, h, [true, true, true]);
+  if (w === 1440 && h === 600) { await axe("light the panel with the question, a card and a note at 600 px height"); await scheme("dark"); await axe("dark the same"); await scheme("light"); }
+}
+await viewport(1440, 900);
+
 // ---- 5. Use this: steer lands on the choice chat's run only; a research-run chat has none
 await openRoom(ids.rSession); await askAndWait("narrow it");
 ok(!(await ev(`!!document.querySelector('[data-testid=act-steer]')`)), "a research-run chat has no Use this: steer (the canvas draws it on the choice chat only)");

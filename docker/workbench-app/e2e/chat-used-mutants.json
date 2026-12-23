@@ -1,6 +1,6 @@
 {
   "_howto": "rwr-chat-used-panel mutants. Each one edits ONE file of src/ (find -> replace, find must occur exactly once), runs the named vitest cases and must make at least one of them go RED. node e2e/run-chat-used-mutants.mjs [id ...]  (from OB1/docker/workbench-app; restores every file, also on a crash). A mutant that hangs the run is not a pass: each run has a hard time limit.",
-  "tests": "test/chat-used.test.tsx test/chat-used-r2.test.tsx test/chat.test.tsx test/chat-css-scope.test.ts",
+  "tests": "test/chat-used.test.tsx test/chat-used-r2.test.tsx test/chat-used-r3.test.tsx test/chat.test.tsx test/chat-css-scope.test.ts",
   "mutants": [
     {
       "id": "M-epoch",
@@ -114,26 +114,11 @@
       "expect": "nothing already known"
     },
     {
-      "id": "M-flag-twice",
-      "why": "a row's Flag is sent again after it was flagged (both the row guard and the page's memory of what went through are gone: either alone is covered by the other)",
-      "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "  const flagOne = (r: UsedRow) => { if (!busyRef.current && flagsRead === \"ok\" && !flagged.has(r.key)) void run(\"flag\", [r], null); };",
-      "replace": "  const flagOne = (r: UsedRow) => { if (!busyRef.current && flagsRead === \"ok\") void run(\"flag\", [r], null); };",
-      "expect": "never twice",
-      "also": [
-        {
-          "file": "src/screens/chat/used-data.ts",
-          "find": "    if (done.has(k)) { res.set(r.key, { state: \"already\" }); continue; }",
-          "replace": ""
-        }
-      ]
-    },
-    {
       "id": "M-failcard-false-retry",
       "why": "a gone item offers Retry (it would not help)",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "const RETRYABLE = new Set<Why>([\"failed\", \"maybe\", \"signed-out\", \"unknown\"]);",
-      "replace": "const RETRYABLE = new Set<Why>([\"failed\", \"maybe\", \"signed-out\", \"unknown\", \"gone\", \"full\"]);",
+      "find": "const RETRYABLE = new Set<Why>([\"failed\", \"maybe\", \"flags-unread\", \"signed-out\", \"unknown\"]);",
+      "replace": "const RETRYABLE = new Set<Why>([\"failed\", \"maybe\", \"flags-unread\", \"signed-out\", \"unknown\", \"gone\", \"full\"]);",
       "expect": "gone item"
     },
     {
@@ -179,22 +164,22 @@
       "id": "T-doc-locked-wins",
       "why": "a document chat's references go to the LOCKED document",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "const refsTarget: Doc | null = own ?? (",
-      "replace": "const refsTarget: Doc | null = (room.kind === \"document\" && locked ? { path: locked.id, title: locked.title } : null) ?? own ?? ("
+      "find": "const refsTarget: Doc | null = blocked ? null : (own ??",
+      "replace": "const refsTarget: Doc | null = blocked ? null : ((room.kind === \"document\" && locked ? { path: locked.id, title: locked.title } : null) ?? own ??"
     },
     {
       "id": "T-doc-cov-locked-wins",
       "why": "a document chat's Coverage goes to the LOCKED document",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "const covTarget: Doc | null = own ?? (",
-      "replace": "const covTarget: Doc | null = (room.kind === \"document\" ? lockedDoc : null) ?? own ?? ("
+      "find": "blocked ? null : (own ?? (room.kind === \"idea\" ? ideaD : room.kind === \"library\"",
+      "replace": "blocked ? null : ((room.kind === \"document\" ? lockedDoc : null) ?? own ?? (room.kind === \"idea\" ? ideaD : room.kind === \"library\""
     },
     {
       "id": "T-run-cov",
       "why": "a run or source chat offers Coverage to the locked document",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "room.kind === \"library\" ? lockedDoc : null);",
-      "replace": "lockedDoc);"
+      "find": "room.kind === \"library\" ? lockedDoc : null));",
+      "replace": "lockedDoc));"
     },
     {
       "id": "T-idea-wait",
@@ -242,7 +227,7 @@
       "id": "T-private-reader",
       "why": "the claims of a reader answer marked private are listed",
       "file": "src/screens/chat/used-data.ts",
-      "find": "    if (r.isPrivate) return { state: \"gone\" }; // a private source is named by state only: its claims are never listed\n",
+      "find": "    if (data.private === true) return { state: \"gone\" }; // a private source is named by state only: its claims are never listed\n",
       "replace": ""
     },
     {
@@ -298,42 +283,21 @@
       "id": "R2-maybe-as-failed",
       "why": "a lost answer is told as 'not flagged' (a plain failure)",
       "file": "src/screens/chat/used-data.ts",
-      "find": "    return { ok: false, why: \"maybe\" };\n  }\n}",
-      "replace": "    return { ok: false, why: \"failed\" };\n  }\n}"
-    },
-    {
-      "id": "R2-retry-no-read",
-      "why": "Retry sends the flag again without reading the person's own flags",
-      "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "      const s = await readFlagged();\n      if (stale()) return;",
-      "replace": "      const s = new Set<string>();\n      if (stale()) return;"
-    },
-    {
-      "id": "R2-flags-not-seeded",
-      "why": "flags read from the server are not remembered as done (the bar flags them again)",
-      "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "s.forEach((k) => doneRef.current.add(\"flag|\" + k)); ",
-      "replace": ""
-    },
-    {
-      "id": "R2-flags-unread-ok",
-      "why": "a failed read of the person's flags leaves Flag it on",
-      "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "flag: nT === 0 || flagsRead !== \"ok\",",
-      "replace": "flag: nT === 0,"
+      "find": "    return { ok: false, why: \"maybe\" }; // a lost answer or a 5xx: the server may have saved it",
+      "replace": "    return { ok: false, why: \"failed\" };"
     },
     {
       "id": "R2-cov-title",
       "why": "Coverage is sent the shortened title",
       "file": "src/screens/chat/used-data.ts",
-      "find": "const text = cleanText(r.text);",
-      "replace": "const text = cleanText(r.title);"
+      "find": "const t = coverageText(r.text);",
+      "replace": "const t = coverageText(r.title);"
     },
     {
       "id": "R2-cov-long",
       "why": "a claim at 2,000 characters or more is sent (cut by the reader)",
       "file": "src/screens/chat/used-data.ts",
-      "find": "  if (chars(text) >= GAP_MAX) return { ok: false, why: \"too-long\" };",
+      "find": "  if (chars(text) > COVERAGE_MAX) return { why: \"too-long\" };\n",
       "replace": ""
     },
     {
@@ -347,14 +311,14 @@
       "id": "R2-idea-failed-as-none",
       "why": "an unreadable idea document is shown as 'none'",
       "file": "src/screens/chat/used-data.ts",
-      "find": "catch { return \"failed\"; }",
+      "find": "catch (e) { return e instanceof NotAvailable ? \"gone\" : \"failed\"; }",
       "replace": "catch { return null; }"
     },
     {
       "id": "R2-gone-not-blocked",
       "why": "a gone document does not stop references",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "const docBlocked = room.kind === \"document\" && !own;",
+      "find": "const docBlocked = (room.kind === \"document\" && (!own || vanished)) || (room.kind === \"idea\" && vanished);",
       "replace": "const docBlocked = false;"
     },
     {
@@ -414,11 +378,144 @@
       "replace": "`${r.title}: only you can see this, so it cannot be ticked`"
     },
     {
-      "id": "R2-flagged-blind",
-      "why": "a row can be flagged while the flags are unread",
+      "id": "R3-flag-no-read",
+      "why": "a flag is sent without reading the person's own flags first",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  const read = await readOpenFlags(r.kind, guard);\n  if (!read.ok) return { ok: false, why: read.why === \"stale\" ? \"unknown\" : read.why }; // a stale page is dropped by the batch's own guard right after\n  if (read.has.has(`${r.kind}:${r.id.toLowerCase()}`)) return ALREADY;\n",
+      "replace": ""
+    },
+    {
+      "id": "R3-flag-limit",
+      "why": "only the newest 100 flags are asked for",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "limit=${FLAG_READ_LIMIT}`",
+      "replace": "limit=100`"
+    },
+    {
+      "id": "R3-flag-state",
+      "why": "the read asks for flags of every state (withdrawn ones count and 500 of them can block)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "?state=open&item_kind=${kind}&limit",
+      "replace": "?item_kind=${kind}&limit"
+    },
+    {
+      "id": "R3-flag-partial",
+      "why": "a list of flags that was cut short is taken as the whole list",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  if (data.total > data.flags.length) return { ok: false, why: \"flags-incomplete\" };\n",
+      "replace": ""
+    },
+    {
+      "id": "R3-flag-withdrawn",
+      "why": "a withdrawn flag counts as flagged",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (f && f.state === \"open\" && f.item_kind === kind",
+      "replace": "if (f && f.item_kind === kind"
+    },
+    {
+      "id": "R3-flag-refkind",
+      "why": "a flag on a reference counts for a source",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "f.item_kind === kind && typeof f.item_id",
+      "replace": "typeof f.item_id"
+    },
+    {
+      "id": "R3-flag-case",
+      "why": "the flags' ids are compared case-sensitively",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "has.add(`${kind}:${f.item_id.toLowerCase()}`)",
+      "replace": "has.add(`${kind}:${f.item_id}`)"
+    },
+    {
+      "id": "R3-flag-guard-before",
+      "why": "the person is not checked before the flags are read",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  const g1 = await guard();\n  if (g1 !== \"ok\") return { ok: false, why: g1 };\n",
+      "replace": ""
+    },
+    {
+      "id": "R3-flag-guard-after",
+      "why": "the person is not checked before the flags answer is used",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  const g2 = await guard(); // the answer is used only for the person it was asked for\n  if (g2 !== \"ok\") return { ok: false, why: g2 };\n",
+      "replace": ""
+    },
+    {
+      "id": "R3-cov-cut",
+      "why": "Coverage is sent the claim cut at 2,000 units",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  return { text };\n}\nexport async function writeCoverage",
+      "replace": "  return { text: text.slice(0, 2000) };\n}\nexport async function writeCoverage"
+    },
+    {
+      "id": "R3-cov-exact",
+      "why": "a claim of exactly 2,000 characters is refused",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (chars(text) > COVERAGE_MAX)",
+      "replace": "if (chars(text) >= COVERAGE_MAX)"
+    },
+    {
+      "id": "R3-cov-count",
+      "why": "the length is counted in UTF-16 units, not characters",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (chars(text) > COVERAGE_MAX)",
+      "replace": "if (text.length > COVERAGE_MAX)"
+    },
+    {
+      "id": "R3-reader-cut",
+      "why": "the reader's claim text is cut at 2,000 units",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "list.push({ id: x.claim_id, text: x.text })",
+      "replace": "list.push({ id: x.claim_id, text: x.text.slice(0, 2000) })"
+    },
+    {
+      "id": "R3-bound-words",
+      "why": "a bound document that vanished says choose another document",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "flagsRead === \"ok\" && !flagged.has(r.key)",
-      "replace": "!flagged.has(r.key)"
+      "find": "${l.bound && l.why === \"no-document\" ? \"-bound\" : \"\"}",
+      "replace": ""
+    },
+    {
+      "id": "R3-vanished",
+      "why": "a bound document that vanished is still offered",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "setVanished(true);",
+      "replace": "void 0;"
+    },
+    {
+      "id": "R3-idea-gone-failed",
+      "why": "a deleted idea is treated as a dropped connection",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "e instanceof NotAvailable ? \"gone\" : \"failed\"",
+      "replace": "\"failed\""
+    },
+    {
+      "id": "R3-focus-return",
+      "why": "focus is not handed back after a card closes",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "if (!a || a === document.body) { panelEl.current?.querySelector<HTMLElement>(`[data-testid=\"${ret}\"]`)?.focus(); returnTo.current = null; }",
+      "replace": ""
+    },
+    {
+      "id": "R3-min-height",
+      "why": "the lists can shrink to nothing",
+      "file": "src/screens/chat/chat.css",
+      "find": ".chat .used-lists { flex: 1 0 140px; min-height: 140px;",
+      "replace": ".chat .used-lists { flex: 1; min-height: 0;"
+    },
+    {
+      "id": "R3-body-scroll",
+      "why": "the panel does not scroll",
+      "file": "src/screens/chat/chat.css",
+      "find": "flex: 1; overflow-y: auto; }",
+      "replace": "flex: 1; }"
+    },
+    {
+      "id": "R3-person-pick",
+      "why": "the person's pick is remembered for the next question",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "manualPick.current = false; setAskRef(true);",
+      "replace": "setAskRef(true);"
     }
   ]
 }

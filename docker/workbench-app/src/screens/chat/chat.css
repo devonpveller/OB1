@@ -84,7 +84,7 @@
 .chat .used-title-h { font-weight: 600; }
 .chat .used-count { margin-left: auto; }
 .chat .used-toggle { display: none; }
-.chat .used-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; flex: 1; }
+.chat .used-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; flex: 1; overflow-y: auto; }
 .chat .used-bar { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .chat .used-bar .btn { white-space: normal; height: auto; min-height: 30px; }
 .chat .used-bar .btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
@@ -100,7 +100,7 @@
 .chat .used-ask-actions .btn { white-space: normal; height: auto; min-height: 30px; text-align: left; overflow-wrap: anywhere; }
 .chat .used-note { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--note-line); background: var(--note-bg); min-width: 0; }
 .chat .used-note span { flex: 1; font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
-.chat .used-lists { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chat .used-lists { flex: 1 0 140px; min-height: 140px; overflow: auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .chat .used-lists:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .chat .lab { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding-top: 2px; }
 .chat .used-lab-2 { padding-top: 10px; }

@@ -287,7 +287,7 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
   const [entries, setEntries] = useState<Entry[]>(room.entries);
   const [titleOf, setTitleOf] = useState<Record<string, string | null>>({});
   const locked = useSyncExternalStore(subscribeState, getLockedDocument);
-  const [ideaDoc, setIdeaDoc] = useState<"loading" | "failed" | { path: string; title: string } | null>(room.kind === "idea" ? "loading" : null);
+  const [ideaDoc, setIdeaDoc] = useState<"loading" | "failed" | "gone" | { path: string; title: string } | null>(room.kind === "idea" ? "loading" : null);
   const [ideaTick, setIdeaTick] = useState(0);
   useEffect(() => {
     if (room.kind !== "idea" || !room.subject.id) { setIdeaDoc(null); return; }
