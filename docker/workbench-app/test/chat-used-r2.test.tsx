@@ -165,7 +165,7 @@ describe("a flag is never doubled", () => {
     fireEvent.click(within(card).getByTestId("fc-retry"));
     await waitFor(() => expect(fake.flags.rows().length).toBe(1));
   });
-  it("Retry whose read of the person's flags fails sends nothing and says so (and not 'the connection dropped')", async () => {
+  it("Retry whose read of the person's flags fails sends nothing; the row is still 'may or may not' (nothing was answered), never 'not flagged' (and not 'the connection dropped')", async () => {
     const row = await oneRow();
     fake.hook("inject", { method: "POST", url: "contract/flags", after: true, times: 1 });
     fireEvent.click(tickOf(row)); fireEvent.click(btn("act-flag"));
@@ -173,8 +173,9 @@ describe("a flag is never doubled", () => {
     fake.hook("inject", { method: "GET", url: "contract/flags", status: 500 });
     clearRequestLog();
     fireEvent.click(within(card).getByTestId("fc-retry"));
-    await waitFor(() => expect(screen.getByTestId("used-failure").textContent).toMatch(/your own flags could not be read first/));
-    expect(screen.getByTestId("used-failure").textContent).not.toMatch(/dropped connection/);
+    await waitFor(() => expect(screen.getByTestId("used-note").textContent).toMatch(/1 item may or may not have been flagged/));
+    expect(screen.getByTestId("used-failure").textContent).toMatch(/may or may not have been flagged/);
+    expect(screen.getByTestId("used-failure").textContent).not.toMatch(/dropped connection|were not flagged/);
     expect(requestLog().filter((r) => r.method === "POST").length).toBe(0);
     expect(fake.flags.rows().length).toBe(1);
   });
