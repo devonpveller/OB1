@@ -17,9 +17,11 @@ import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREF
 import { identityOf } from "../../middleware/identity.ts";
 import { card, flow, isAdmin, sessions, stepKind } from "../../sessions/repo.ts";
 import { owuiBase } from "../../sessions/cards.ts";
-import { type ResearchActions, researchActions } from "../../sessions/client.ts";
+import { codeOf, type ResearchActions, researchActions } from "../../sessions/client.ts";
 import { refetchClient } from "../../documents/clients.ts";
 import { audit } from "../../identity/store.ts";
+import { reviewOf, reviewText, RuleRefused } from "../../textcheck/rule.ts";
+import { StartRefused, StartUnknown } from "../../textcheck/start.ts";
 import type { Loaded, Who } from "../../sessions/repo.ts";
 
 // Round 2 (07-MULTI-USER: every admin action goes to the append-only audit log): an admin acting on a
@@ -41,7 +43,7 @@ export function steerFailure(r: { status: number; body: Record<string, unknown> 
   if (r.status === 400 || r.status === 409) {
     return { status: r.status, error: String(r.body.detail ?? r.body.error ?? `the research service answered ${r.status}`) };
   }
-  logRefusal("sessions.steer: upstream", `[sessions.steer] the research service answered ${r.status}: ${String(r.body.detail ?? r.body.error ?? "").slice(0, 300)}`);
+  logRefusal("sessions.steer: upstream", `[sessions.steer] the research service answered ${r.status}: ${codeOf(r.body)}`);
   return { status: 502, error: `the research service could not steer this session (it answered ${r.status})` };
 }
 const AUDIT_FAILED = "this admin action could not be recorded in the admin audit log, so it was not run";
@@ -101,7 +103,8 @@ export function registerSessions(app: ContractApp, deps: ContractDeps, s: Sessio
     description: "Opens a P4a branch rooted at the step (a STEERING stage only: a due-process step is 409). The answer " +
       "carries the card with the new branch pending. `contract` narrows (never widens) the parent's; `add_source` " +
       "seeds the branch with a source (its text, or fetched through the egress proxy). The research service records " +
-      "the actor (research_steers.actor_sub). 404 when the viewer may not act on the job.",
+      "the actor (research_steers.actor_sub). 404 when the viewer may not act on the job. The text becomes internet searches, so " +
+      "`review` says how it was looked at: checked, shown or typed; without it 409 text_not_reviewed.",
     "x-appendix-call": "steer",
     request: { params: idParam, body: body(SteerRequest, EX.steerRequest) },
     responses: { 201: json(SteerResult, EX.steerResult, "the branch, and the card with it pending"), ...errors,
@@ -120,6 +123,8 @@ export function registerSessions(app: ContractApp, deps: ContractDeps, s: Sessio
       const kind = await stepKind(deps.db, id, b.step_id);
       if (kind === null) return c.json({ error: "this session has no such step" }, 400);
       if (kind !== "steering") return c.json({ error: "not a steering point: a due-process stage is not steered", detail: { step_id: b.step_id, kind } }, 409);
+      // rw-research-text-check: an answer used as a steer is checked or was shown; a steer typed by hand says so
+      const steer = await reviewText(who, reviewOf(b.review, { typed: true }), `steer:${id}:${b.step_id}`, b.text);
       let seeds: { url: string; title: string; content: string }[] | undefined;
       if (b.add_source) {
         let content = b.add_source.content ?? "";
@@ -135,10 +140,11 @@ export function registerSessions(app: ContractApp, deps: ContractDeps, s: Sessio
       }
       if (!(await auditAdminAct(deps, who, before, "session.steer", `${PREFIX}/sessions/${id}/steer`))) return c.json({ error: AUDIT_FAILED }, 503);
       const r = await s.research.steer(id, {
-        step_id: b.step_id, text: b.text, ...(b.contract ? { contract: b.contract } : {}),
+        step_id: b.step_id, text: steer.text, request_ref: steer.requestRef, ...(b.contract ? { contract: b.contract } : {}),
         ...(b.context_snapshot ? { context_snapshot: b.context_snapshot } : {}), ...(seeds ? { seed_sources: seeds } : {}),
       }, { sub: who.sub, actor: who.actor, admin: isAdmin(who) });
       if (r.status === 404) return c.json({ error: "no session with this id" }, 404);
+      if (r.status >= 500) throw await s.research.unknown(); // a server error may have come after the branch was written
       if (r.status !== 201) {
         const f = steerFailure(r);
         return c.json({ error: f.error }, f.status as 400);
@@ -150,6 +156,7 @@ export function registerSessions(app: ContractApp, deps: ContractDeps, s: Sessio
         card: after!.card,
       }, 201);
     } catch (e) {
+      if (e instanceof RuleRefused || e instanceof StartUnknown || e instanceof StartRefused) return c.json(e.body, e.status);
       return fail(c, e);
     }
   });

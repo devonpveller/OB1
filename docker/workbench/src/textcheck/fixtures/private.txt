@@ -1,0 +1,96 @@
+Is the {{address|14 Elm Street}}, Springfield, IL {{postcode|62704}} in a flood zone?
+Noise rules for a heat pump at {{address|27 Harbour Lane}}, Cork
+my neighbour at {{address|14 elm street}} has a loud heat pump, what are the rules
+We live at {{address|221 West 34th Street, Apt 5B}}, New York, NY {{postcode|10001}}. Is the lead pipe rule in force?
+Radon levels near {{address|Flat 3, 48 Kingsley Road}}, Bristol {{postcode|BS6 5TX}}
+What is a fair price for a two bedroom flat in {{postcode|M14 5RT}}?
+Letters for the council go to {{address|PO Box 4471}}, Leeds.
+The roof of {{address|Lindenstraße 12a}}, {{postcode|10969}} Berlin leaks. Who pays in a rented flat?
+Schall einer Wärmepumpe, {{address|Am Alten Markt 7}}, {{postcode|50667}} Köln
+Is asbestos likely in {{address|Kerkstraat 113}}, {{postcode|1017 GC}} Amsterdam, built 1962?
+Travaux au {{address|12 bis rue des Lilas}}, {{postcode|69003}} Lyon: quelles aides?
+Reforma en {{address|Calle Mayor 45, 3º B}}, {{postcode|28013}} Madrid
+Ristrutturare in {{address|Via Garibaldi 18}}, {{postcode|40124}} Bologna
+Insulation of a block at {{address|ul. Długa 5/7}}, {{postcode|31-147}} Kraków
+Solceller på {{address|Storgatan 24}}, {{postcode|411 24}} Göteborg
+Heat network at {{address|Vesterbrogade 88}}, {{postcode|1620}} København
+Condominium rules at {{address|Rua das Flores, 123}}, São Paulo, {{postcode|01310-100}}
+Bushfire risk for {{address|8 Banksia Crescent}}, Katoomba NSW {{postcode|2780}}
+Snow load on {{address|1190 Maple Avenue}}, Toronto, ON {{postcode|M4W 1L5}}
+Water supply at {{address|Flat 204, 17 MG Road}}, Bengaluru {{postcode|560001}}
+I live on {{address|Birchwood Close}} and the council wants to cut the trees. What can we do?
+Write to {{email|anna.kowalska@example.com}} for the raw data. Is the method sound?
+Which provider hosts {{email|j_weber+shop@mail.example.org}} and is it safe?
+Contact {{email|info.pietersen@example.nl}} or call {{phone|06-12345678}}.
+email me: {{email|bob [at] example [dot] com}}
+The landlord's number is {{phone|+44 7700 900123}}. Can he raise the rent?
+Call {{phone|(555) 010-4477}} after 6 pm about the boiler.
+Reach me on {{phone|555-010-4477}}
+Tel. {{phone|030 23125 001}} Berlin office hours
+Appelez le {{phone|06 39 98 12 34}} pour le devis
+Mobile {{phone|0412 345 678}}, best price for solar in Perth?
+my number is {{phone|5550104477}}
+Kontakt: {{phone|+48 512 345 678}} w sprawie dachu
+Móvil {{phone|612 345 678}}, presupuesto de ventanas
+{{phone|+91 98765 43210}} is the builder's phone, what does a borewell cost?
+{{phone|090-1234-5678}} is the mobile of the shop in Osaka
+WhatsApp {{phone|(11) 91234-5678}} para orçamento
+Is IBAN {{id|DE89 3704 0044 0532 0130 00}} valid for SEPA instant payments?
+Pay to {{id|GB82WEST12345698765432}} before Friday, how long does it take?
+Card {{id|4111 1111 1111 1111}} was declined abroad. Why?
+American card {{id|378282246310005}} fees
+My SSN {{id|123-45-6789}} was in the breach. What should I do?
+National Insurance {{id|QQ 12 34 56 C}} missing years
+Passport no. {{id|X1234567}} expires in May: can I still go to Japan?
+BSN {{id|123456782}} and the 30% ruling
+Steuer-ID {{id|12 345 678 903}} and moving abroad
+DNI {{id|12345678Z}} renewal from abroad
+Codice fiscale {{id|RSSMRA85T10A562S}} for a foreign buyer
+PESEL {{id|44051401359}} and voting abroad
+Personnummer {{id|811218-9876}} and changing bank
+CPR {{id|070761-4285}} when moving to Denmark
+CPF {{id|529.982.247-25}} for foreigners
+Aadhaar {{id|2345 6789 0124}} linked to the bank account
+NIR {{id|1 85 05 78 006 084 36}} et retraite à l'étranger
+Policy number {{id|HX-20391144}}: does it cover storm damage?
+Patient ID {{id|88301275}} MRI report shows a 4 mm lesion in L5
+Account number {{id|12345678}} sort code {{id|12-34-56}} standing order limits
+Medicare number {{id|2123 45670 1}} cover for physio
+Tracking of customer no. {{id|K-5529018}} heating contract, price rise of 18%
+SIN {{id|046 454 286}} for a new job in Canada
+See {{url|https://docs.google.com/document/d/1aBcD3fGhIjKlMn/edit}} for my numbers. Are they plausible?
+The clip is at {{url|https://www.dropbox.com/s/9xkq2h1abcd/roof.mp4}}, what bird is it?
+{{url|https://shop.example.com/reset?email=anna.k%40example.com&token=8f3a9c}} phishing or real?
+{{url|https://alice:hunter2@files.example.org/plans}} is basic auth safe?
+{{url|https://www.linkedin.com/in/marta-example-9912}} says she worked on perovskite cells
+Join {{url|https://us02web.zoom.us/j/83214567890?pwd=abcd}} for the talk on peat
+{{url|https://www.facebook.com/profile.php?id=100012345678901}} sells peat free compost
+{{url|https://calendar.example.com/feed?key=ab12cd34ef56}} is not loading in Thunderbird
+Date of birth: {{birthdate|03/05/1987}}. What pension age applies?
+DOB {{birthdate|1987-05-03}} and claims for asthma
+born on {{birthdate|3 May 1987}} in Gdynia, am I a Polish citizen by descent?
+geboren am {{birthdate|3. Mai 1987}} in Bonn, Rentenbeginn?
+née le {{birthdate|12 février 1990}}, droit à la retraite
+My daughter was born on {{birthdate|June 14, 2019}}. When does school start in Bavaria?
+nacido el {{birthdate|3 de mayo de 1987}} en Vigo
+my birthday is {{birthdate|3 May}}, which trains are free that day?
+My neighbour {{name|Marisol Featherstone}} says the hedge may be 3 m high. Is that so?
+my wife {{name|Agnieszka}} has gestational diabetes. What diet helps?
+My landlord {{name|Mr Dale Pemberton}} kept the deposit. What are my rights?
+I told {{name|Oluwaseun Adeyemi}} that heat pumps work at -20. Was I right?
+Patient: {{name|Ingrid Halvorsen}}, 4 mm lesion in L5. What is the outlook?
+Tenant {{name|Pieter van der Berg}}, {{address|Kerkstraat 113}}, {{postcode|1017 GC}} Amsterdam owes three months of rent.
+{{name|Jonas Weber}}, {{address|Lindenstraße 12a}}, {{postcode|10969}} Berlin, {{phone|+49 30 23125 001}}: heat pump offer 28,400 EUR
+Dear {{name|Mrs Okonkwo}}, thank you for the quote for the loft. Are 14,500 pounds fair?
+Kind regards, {{name|Tomasz Zieliński}}. PS what does a survey cost?
+my son {{name|Liam}} is 7 and cannot read yet. Which tests are useful?
+Does {{name|Rebecca Lindqvist}} ({{email|rebecca.l@example.se}}) use the right statistic?
+my boss {{name|Fernando Ruiz}} wants us back 5 days a week. What does research say?
+Name: {{name|Yuki Tanabe}}. Diagnosis: ADHD, inattentive. Which drugs work for adults?
+Met with {{name|Hans-Peter Vogel}} and his lawyer about the wall. Who owns a shared wall in Hesse?
+our cleaner {{name|Danuta}} fell on the stairs: who pays?
+My ex-husband {{name|Craig Donnelly}} stopped paying child support. What can I do in Ohio?
+I met {{name|Siobhan Gallagher}} at the clinic. She takes 20 mg of sertraline. Is that a low dose?
+My name is {{name|Farid Haddadi}} and I want to know how asylum appeals work.
+{{name|Marisol}} emailed me that the hedge is on her side. How are boundaries proved?
+Report for {{name|Chloe Marchetti}}, {{address|9 Orchard Way}}, Bath {{postcode|BA2 4QT}}. Damp in the north wall, 22% wood moisture.

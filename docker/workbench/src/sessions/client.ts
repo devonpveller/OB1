@@ -7,6 +7,7 @@
 // (x-actor-sub = actor_sub; an admin while impersonating differs from the subject) and, when the actor
 // is an admin, x-actor-admin: 1. The research service accepts the last two from this key alone
 // (viewer.ts actorOf) and records the actor on the steer (research_steers.actor_sub).
+import { type StartUnknown, unknownStart } from "../textcheck/start.ts";
 import { logRefusal } from "../identity/refusal_log.ts";
 
 export interface Acting {
@@ -17,8 +18,13 @@ export interface Acting {
 
 export interface ResearchActions {
   steer(jobId: string, body: Record<string, unknown>, who: Acting): Promise<{ status: number; body: Record<string, unknown> }>;
+  /** what a steer without a clear answer is thrown as (textcheck/start.ts) */
+  unknown(): Promise<StartUnknown>;
   cancel(jobId: string, reason: string | null, who: Acting): Promise<{ status: number; body: Record<string, unknown> }>;
 }
+
+// rw-research-text-check: the code only. A detail can quote the steer, which may hold what the person took out of it
+export const codeOf = (j: Record<string, unknown> | null | undefined) => (typeof j?.error === "string" && /^[a-z0-9_]{1,40}$/.test(j.error) ? j.error : "no code");
 
 export function researchActions(env = (k: string) => Deno.env.get(k)): ResearchActions | null {
   const base = (env("RESEARCH_URL") ?? "").replace(/\/+$/, "");
@@ -40,13 +46,19 @@ export function researchActions(env = (k: string) => Deno.env.get(k)): ResearchA
     // their body; any other non-2xx (a 5xx's detail is an exception message) becomes a fixed code, the real
     // answer goes to the log here.
     if (!r.ok && ![400, 404, 409, 422].includes(r.status)) {
-      logRefusal("research: upstream", `[research ${path.split("/").pop()}] the research service answered ${r.status}: ${JSON.stringify(j).slice(0, 300)}`);
+      logRefusal("research: upstream", `[research ${path.split("/").pop()}] the research service answered ${r.status}: ${codeOf(j)}`);
       return { status: r.status, body: { error: "upstream_error" } };
     }
     return { status: r.status, body: (j ?? {}) as Record<string, unknown> };
   };
   return {
-    steer: (id, body, who) => call(`/research/jobs/${encodeURIComponent(id)}/steer`, body, who),
+    steer: async (id, body, who) => {
+      try { return await call(`/research/jobs/${encodeURIComponent(id)}/steer`, body, who); } catch (e) {
+        logRefusal("research: no answer", `[research steer] no answer (${(e as Error)?.name ?? "error"})`);
+        throw await unknownStart(base); // the branch may have been written all the same
+      }
+    },
+    unknown: () => unknownStart(base),
     cancel: (id, reason, who) => call(`/research/jobs/${encodeURIComponent(id)}/cancel`, reason ? { reason } : {}, who),
   };
 }

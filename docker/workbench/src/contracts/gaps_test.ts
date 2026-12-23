@@ -16,6 +16,9 @@ const DOC = "documents/user-a/notes.md";
 const G1 = "9a900000-0000-4000-8000-000000000001";
 const G2 = "9a900000-0000-4000-8000-000000000002";
 const JOB = "9a900000-0000-4000-8000-0000000000a1";
+// rw-research-text-check: every start says how its text was looked at (textcheck/doors_test.ts tests that rule)
+const CHECKED = { state: "checked", ref: JOB } as const;
+const GAPS_READ = /^SELECT .* FROM public\.document_gaps WHERE id = ANY/;
 
 const entry = (registry: string, key: string) => ({ registry, key, version: 1, label: key, definition: {}, retired_at: null, superseded_by: null });
 const REG = [
@@ -82,10 +85,10 @@ Deno.test("a dismissed gap of the same origin is looked up as a blocker (it neve
 Deno.test("research these: ONE run for two ticked gaps, queued once, both marked researching with that job id", async () => {
   const calls: { path: string; query: string }[] = [];
   const { db, log } = recorder((s) => {
-    if (/FOR UPDATE/.test(s)) return [raw(G1, { text: "first need" }), raw(G2, { text: "second need" })];
+    if (GAPS_READ.test(s)) return [raw(G1, { text: "first need" }), raw(G2, { text: "second need" })];
     if (/WHERE job_id = \$1/.test(s)) return [raw(G1, { state: "researching", job_id: JOB }), raw(G2, { state: "researching", job_id: JOB })];
   });
-  const out = await researchGaps(db, (path, query) => { calls.push({ path, query }); return Promise.resolve({ job_id: JOB }); }, WHO, [G1, G2, G1]);
+  const out = await researchGaps(db, (path, query) => { calls.push({ path, query: query.text }); return Promise.resolve({ job_id: JOB }); }, WHO, [G1, G2, G1], CHECKED);
   assertEquals(calls.length, 1);
   assertEquals(calls[0].path, DOC);
   assert(calls[0].query.includes("1. first need") && calls[0].query.includes("2. second need"));
@@ -95,27 +98,27 @@ Deno.test("research these: ONE run for two ticked gaps, queued once, both marked
 });
 
 Deno.test("research these: a run that cannot be queued puts the gaps back to open", async () => {
-  const { db, log } = recorder((s) => /FOR UPDATE/.test(s) ? [raw(G1)] : undefined);
-  await assertRejects(() => researchGaps(db, () => Promise.reject(new ResearchUnavailable("down")), WHO, [G1]), ResearchUnavailable);
+  const { db, log } = recorder((s) => GAPS_READ.test(s) ? [raw(G1)] : undefined);
+  await assertRejects(() => researchGaps(db, () => Promise.reject(new ResearchUnavailable("down")), WHO, [G1], CHECKED), ResearchUnavailable);
   assert(log.some((l) => /SET state = 'open'/.test(l) && /job_id IS NULL/.test(l)));
-  await assertRejects(() => researchGaps(db, undefined, WHO, [G1]), ResearchUnavailable);
+  await assertRejects(() => researchGaps(db, undefined, WHO, [G1], CHECKED), ResearchUnavailable);
 });
 
 Deno.test("research these: another user's gap and a missing one are refused in the same words", async () => {
   // the database answers no row for a gap that is not the caller's: whether it is another's or does not exist
   const { db } = recorder(() => []);
-  const a = await assertRejects(() => researchGaps(db, () => Promise.resolve({ job_id: JOB }), WHO, [G1]), NotFound);
-  const b = await assertRejects(() => researchGaps(db, () => Promise.resolve({ job_id: JOB }), WHO, ["9a900000-0000-4000-8000-0000000000ff"]), NotFound);
+  const a = await assertRejects(() => researchGaps(db, () => Promise.resolve({ job_id: JOB }), WHO, [G1], CHECKED), NotFound);
+  const b = await assertRejects(() => researchGaps(db, () => Promise.resolve({ job_id: JOB }), WHO, ["9a900000-0000-4000-8000-0000000000ff"], CHECKED), NotFound);
   assertEquals(a.message, b.message);
   assertEquals(a.message, "no such gap");
 });
 
 Deno.test("research these: only open gaps, of one document", async () => {
   const q = () => Promise.resolve({ job_id: JOB });
-  let r = recorder((s) => /FOR UPDATE/.test(s) ? [raw(G1), raw(G2, { state: "researching" })] : undefined);
-  await assertRejects(() => researchGaps(r.db, q, WHO, [G1, G2]), Conflict);
-  r = recorder((s) => /FOR UPDATE/.test(s) ? [raw(G1), raw(G2, { doc_path: "documents/user-a/other.md" })] : undefined);
-  await assertRejects(() => researchGaps(r.db, q, WHO, [G1, G2]));
+  let r = recorder((s) => GAPS_READ.test(s) ? [raw(G1), raw(G2, { state: "researching" })] : undefined);
+  await assertRejects(() => researchGaps(r.db, q, WHO, [G1, G2], CHECKED), Conflict);
+  r = recorder((s) => GAPS_READ.test(s) ? [raw(G1), raw(G2, { doc_path: "documents/user-a/other.md" })] : undefined);
+  await assertRejects(() => researchGaps(r.db, q, WHO, [G1, G2], CHECKED));
 });
 
 Deno.test("a gap cannot be set to researching by hand", async () => {
@@ -271,8 +274,8 @@ Deno.test("N3: GAP_COVER_MIN_SIM is range-checked; 0 is a value; a typo refuses 
 });
 
 Deno.test("N1/N2: the writes carry their state guards", async () => {
-  const { db, log } = recorder((s) => /FOR UPDATE/.test(s) ? [raw(G1)] : undefined);
-  await researchGaps(db, () => Promise.resolve({ job_id: JOB }), WHO, [G1]).catch(() => {});
+  const { db, log } = recorder((s) => GAPS_READ.test(s) ? [raw(G1)] : undefined);
+  await researchGaps(db, () => Promise.resolve({ job_id: JOB }), WHO, [G1], CHECKED).catch(() => {});
   assert(log.some((l) => /SET job_id = \$3/.test(l) && /AND job_id IS NULL/.test(l)), "the job id is set only on a gap with none");
   const d = recorder((s) => /SELECT .* FROM public\.document_gaps WHERE id = \$1 AND owner_sub/.test(s) ? [raw(G1)] : undefined);
   await assertRejects(() => import("./repo/gaps.ts").then((m) => m.deleteGap(d.db, WHO, G1)), Conflict);

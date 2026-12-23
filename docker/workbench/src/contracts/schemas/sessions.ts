@@ -1,7 +1,7 @@
 // Research sessions (research_jobs), their stream, steer (P4b: the P4a door) and the jobs queue view.
 import { z } from "../deps.ts";
 import { REGISTRY, registryValue } from "../registry.ts";
-import { Iso, Json, recordState, StateDetail, uuid } from "./common.ts";
+import { Iso, Json, recordState, ReviewMark, StateDetail, uuid } from "./common.ts";
 import { FX } from "./fixtures.ts";
 
 export const Session = z.object({
@@ -95,6 +95,7 @@ export const StreamEvent = z.object({
 export const SteerRequest = z.object({
   step_id: z.string().min(1),
   text: z.string().min(1),
+  review: ReviewMark.optional(),
   context_snapshot: Json.optional(),
   // P4b: narrow (a contract that can only narrow the parent's: P4a narrowContract) and add-source
   contract: Json.optional(),

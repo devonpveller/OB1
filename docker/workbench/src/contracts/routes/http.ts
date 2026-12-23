@@ -39,7 +39,7 @@ export interface ContractDeps {
   // rwr-doc-gaps-api: queue ONE gap-kind research run for a document of the signed-in owner, through the existing
   // research path (documents/refinery.ts queueResearch, local model, the workspace caller key). Injected by src/app.ts
   // for the same reason as readOwnDocument; absent = the stated 503.
-  queueGapResearch?: (path: string, query: string, who: import("../../middleware/identity.ts").Identity) => Promise<{ job_id: string }>;
+  queueGapResearch?: (path: string, query: import("../../textcheck/rule.ts").Reviewed, who: import("../../middleware/identity.ts").Identity) => Promise<{ job_id: string }>;
   // rwr-upload-sessions: the caller's upload sessions (src/uploads/sessions.ts), built by src/app.ts with the intake add path
   // injected; absent = the upload routes answer 503
   uploads?: import("../../uploads/sessions.ts").UploadSessions;

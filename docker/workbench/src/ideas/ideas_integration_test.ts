@@ -272,7 +272,7 @@ t("I7: the refinery's members - every session, podcast and chat engaged from ins
   const { path, id } = await docRefinery(A, `members ${rnd()}`);
   const now = await call("POST", `/workbench/ideas/${id}/research-now`, {});
   assertEquals(now.status, 202, now.text);
-  const q = await call("POST", "/workbench/documents/research", { path, query: "a question from the document", kind: "research" });
+  const q = await call("POST", "/workbench/documents/research", { path, query: "a question from the document", kind: "research", review: { state: "shown", ref: crypto.randomUUID() } });
   assertEquals(q.status, 202, q.text);
   const room = await call("POST", "/workbench/rooms", { subject_kind: "idea", subject_id: id });
   const team = `team-${rnd()}`;
@@ -333,7 +333,7 @@ t("I8: hide/unhide narrows the refinery's own context only; search re-sorts a hi
 // ── acceptance 3: archive deletes nothing ────────────────────────────────────────────────────────────────
 t("I9: archive deletes nothing; engagement skips it and no notification lands; opening it from its document reopens the same one", async () => {
   const { path, id } = await docRefinery(A, `archive ${rnd()}`);
-  const q = await call("POST", "/workbench/documents/research", { path, query: "archived refinery question", kind: "research" });
+  const q = await call("POST", "/workbench/documents/research", { path, query: "archived refinery question", kind: "research", review: { state: "shown", ref: crypto.randomUUID() } });
   const roomId = (await call("POST", "/workbench/rooms", { subject_kind: "idea", subject_id: id })).json.room.id;
   const before = (await idea(id)).json.refinery.members;
   const ar = await call("POST", "/workbench/documents/refinery/archive", { path });
@@ -579,7 +579,7 @@ t("I14 (review RV1): found_via lists only the viewer's own admissions - another 
   await sql(`INSERT INTO public.sources (id, url, title, content) VALUES ($1, $2, 'shared S', 's')`, [S, `https://example.org/shared/${S}`]);
   await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status) VALUES ($1, $2, 'active')`, [a.id, S]);
   const jobOf = async (who: Record<string, string>, path: string) => {
-    const r = await call("POST", "/workbench/documents/research", { path, query: `via q ${rnd()}`, kind: "research" }, who);
+    const r = await call("POST", "/workbench/documents/research", { path, query: `via q ${rnd()}`, kind: "research", review: { state: "shown", ref: crypto.randomUUID() } }, who);
     assertEquals(r.status, 202, r.text);
     return r.json.job_id as string;
   };
