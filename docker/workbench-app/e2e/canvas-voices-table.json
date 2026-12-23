@@ -1,0 +1,1335 @@
+{
+ "_source": "project/Voices.dc.html, canvas version 116 (artifact WTmcoK9TCqnEkj5PjbGXkP, file sha256 770e5d12234d857ff4e1d9dffc644e9c6b6d4d767c27bb3a09c8350d0e667613), measured in Chrome 1440x900 by canvas-table.mjs (computed styles and boxes of every .f row, heading and footer of the three states)",
+ "presenters": {
+  "h2": {
+   "font-size": "18px",
+   "font-weight": "600"
+  },
+  "rows": [
+   {
+    "label": "Name",
+    "hint": "",
+    "row": {
+     "y": 63,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "INPUT",
+     "cls": "inp",
+     "w": 320,
+     "h": 32,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "0px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "0px"
+    }
+   },
+   {
+    "label": "Role in a discussion",
+    "hint": "What they do when the team talks.",
+    "row": {
+     "y": 118,
+     "h": 74,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "BUTTON",
+     "cls": "sg sgon",
+     "w": 51,
+     "h": 30,
+     "font-size": "12.5px",
+     "font-weight": "400",
+     "line-height": "18.125px",
+     "padding-top": "6px",
+     "padding-right": "12px",
+     "padding-left": "12px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "0px",
+     "background-color": "rgb(15, 110, 110)",
+     "color": "rgb(255, 255, 255)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Personality",
+    "hint": "How they come across.",
+    "row": {
+     "y": 193,
+     "h": 90,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "TEXTAREA",
+     "cls": "ta",
+     "w": 558,
+     "h": 62,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "8px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "62px"
+    }
+   },
+   {
+    "label": "Backstory",
+    "hint": "Where their knowledge comes from.",
+    "row": {
+     "y": 283,
+     "h": 126,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "TEXTAREA",
+     "cls": "ta",
+     "w": 558,
+     "h": 62,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "8px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "62px"
+    }
+   },
+   {
+    "label": "Grounded in",
+    "hint": "Read first whenever they speak in a discussion, so their points come from your library.",
+    "row": {
+     "y": 409,
+     "h": 109,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "DIV",
+     "cls": "gr",
+     "w": 558,
+     "h": 40,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "5px",
+     "padding-right": "0px",
+     "padding-left": "0px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "0px",
+     "background-color": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 35, 39)",
+     "min-height": "0px"
+    }
+   },
+   {
+    "label": "Focus and field",
+    "hint": "What they pay attention to.",
+    "row": {
+     "y": 519,
+     "h": 74,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "SPAN",
+     "cls": "chip",
+     "w": 101,
+     "h": 25,
+     "font-size": "12px",
+     "font-weight": "400",
+     "line-height": "17.4px",
+     "padding-top": "3px",
+     "padding-right": "9px",
+     "padding-left": "9px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "999px",
+     "background-color": "rgb(240, 238, 232)",
+     "color": "rgb(29, 35, 39)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Stance",
+    "hint": "",
+    "row": {
+     "y": 593,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "BUTTON",
+     "cls": "sg ",
+     "w": 86,
+     "h": 30,
+     "font-size": "12.5px",
+     "font-weight": "400",
+     "line-height": "18.125px",
+     "padding-top": "6px",
+     "padding-right": "12px",
+     "padding-left": "12px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "0px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Tone",
+    "hint": "",
+    "row": {
+     "y": 648,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "BUTTON",
+     "cls": "sg ",
+     "w": 54,
+     "h": 30,
+     "font-size": "12.5px",
+     "font-weight": "400",
+     "line-height": "18.125px",
+     "padding-top": "6px",
+     "padding-right": "12px",
+     "padding-left": "12px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "0px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Speaking style",
+    "hint": "",
+    "row": {
+     "y": 703,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "BUTTON",
+     "cls": "dd",
+     "w": 240,
+     "h": 32,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "0px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Language",
+    "hint": "",
+    "row": {
+     "y": 758,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "BUTTON",
+     "cls": "dd",
+     "w": 240,
+     "h": 32,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "0px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Voice",
+    "hint": "Made on this server (Kokoro).",
+    "row": {
+     "y": 813,
+     "h": 73,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "DIV",
+     "cls": "ctl",
+     "w": 558,
+     "h": 32,
+     "font-size": "14px",
+     "font-weight": "400",
+     "line-height": "20.3px",
+     "padding-top": "0px",
+     "padding-right": "0px",
+     "padding-left": "0px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "0px",
+     "background-color": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 35, 39)",
+     "min-height": "0px"
+    }
+   },
+   {
+    "label": "Speed",
+    "hint": "",
+    "row": {
+     "y": 886,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "BUTTON",
+     "cls": "sg ",
+     "w": 51,
+     "h": 30,
+     "font-size": "12.5px",
+     "font-weight": "400",
+     "line-height": "18.125px",
+     "padding-top": "6px",
+     "padding-right": "12px",
+     "padding-left": "12px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "0px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Pitch",
+    "hint": "",
+    "row": {
+     "y": 941,
+     "h": 77,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "DIV",
+     "cls": "seg",
+     "w": 189,
+     "h": 32,
+     "font-size": "14px",
+     "font-weight": "400",
+     "line-height": "20.3px",
+     "padding-top": "0px",
+     "padding-right": "0px",
+     "padding-left": "0px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "8px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(29, 35, 39)",
+     "min-height": "0px"
+    }
+   },
+   {
+    "label": "Model that writes their lines",
+    "hint": "Today the format's model writes every line.",
+    "row": {
+     "y": 1017,
+     "h": 118,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "BUTTON",
+     "cls": "dd",
+     "w": 240,
+     "h": 32,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "0px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "System prompt",
+    "hint": "What the model is told before writing their lines.",
+    "row": {
+     "y": 1135,
+     "h": 168,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "DIV",
+     "cls": "",
+     "w": 558,
+     "h": 30,
+     "font-size": "14px",
+     "font-weight": "400",
+     "line-height": "20.3px",
+     "padding-top": "0px",
+     "padding-right": "0px",
+     "padding-left": "0px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "0px",
+     "background-color": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 35, 39)",
+     "min-height": "0px"
+    }
+   },
+   {
+    "label": "Notes from last episode",
+    "hint": "What you noticed. Feeding a note into the profile changes how they speak next time.",
+    "row": {
+     "y": 1304,
+     "h": 126,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "TEXTAREA",
+     "cls": "ta",
+     "w": 558,
+     "h": 62,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "8px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "62px"
+    }
+   }
+  ],
+  "before": [
+   {
+    "cls": "",
+    "text": "MaraHost\n                \n                Auditioned \u2605\u2605\u2605\u2605\u2605\n ",
+    "h": 40,
+    "y": 6,
+    "font-size": "14px",
+    "padding-top": "10px",
+    "padding-bottom": "4px"
+   },
+   {
+    "cls": "meta",
+    "text": "In: Workbench discussion, Daily digest, Solo briefing",
+    "h": 17,
+    "y": 46,
+    "font-size": "12px",
+    "padding-top": "0px",
+    "padding-bottom": "0px"
+   }
+  ],
+  "after": [
+   {
+    "cls": "",
+    "y": 1430,
+    "h": 94,
+    "padding-top": "14px",
+    "gap": "8px",
+    "buttons": [
+     {
+      "text": "Save",
+      "h": 36,
+      "fs": "13px",
+      "cls": "btn pri"
+     },
+     {
+      "text": "Audition again",
+      "h": 36,
+      "fs": "13px",
+      "cls": "btn"
+     },
+     {
+      "text": "Share\u2026",
+      "h": 36,
+      "fs": "13px",
+      "cls": "btn"
+     },
+     {
+      "text": "Delete presenter\u2026",
+      "h": 36,
+      "fs": "13px",
+      "cls": "btn dng"
+     }
+    ]
+   }
+  ]
+ },
+ "teams": {
+  "h2": {
+   "font-size": "18px",
+   "font-weight": "600"
+  },
+  "rows": [
+   {
+    "label": "Name",
+    "hint": "",
+    "row": {
+     "y": 108,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "INPUT",
+     "cls": "inp",
+     "w": 320,
+     "h": 32,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "0px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "0px"
+    }
+   },
+   {
+    "label": "Description",
+    "hint": "",
+    "row": {
+     "y": 163,
+     "h": 90,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "TEXTAREA",
+     "cls": "ta",
+     "w": 558,
+     "h": 62,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "8px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "62px"
+    }
+   },
+   {
+    "label": "Who's in it, in speaking order",
+    "hint": "Up to 26 presenters.",
+    "row": {
+     "y": 254,
+     "h": 217,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "DIV",
+     "cls": "ctl",
+     "w": 558,
+     "h": 32,
+     "font-size": "14px",
+     "font-weight": "400",
+     "line-height": "20.3px",
+     "padding-top": "0px",
+     "padding-right": "0px",
+     "padding-left": "0px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "0px",
+     "background-color": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 35, 39)",
+     "min-height": "0px"
+    }
+   },
+   {
+    "label": "A seat for you",
+    "hint": "In a live discussion you can speak, and they answer you.",
+    "row": {
+     "y": 471,
+     "h": 92,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "BUTTON",
+     "cls": "sw swon",
+     "w": 40,
+     "h": 22,
+     "font-size": "13.3333px",
+     "font-weight": "400",
+     "line-height": "normal",
+     "padding-top": "0px",
+     "padding-right": "0px",
+     "padding-left": "0px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "999px",
+     "background-color": "rgb(15, 110, 110)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   }
+  ],
+  "before": [
+   {
+    "cls": "",
+    "text": "Workbench discussionMade by you",
+    "h": 40,
+    "y": 6,
+    "font-size": "14px",
+    "padding-top": "10px",
+    "padding-bottom": "4px"
+   },
+   {
+    "cls": "meta",
+    "text": "Used by: Workbench discussion",
+    "h": 17,
+    "y": 46,
+    "font-size": "12px",
+    "padding-top": "0px",
+    "padding-bottom": "0px"
+   },
+   {
+    "cls": "prov provq",
+    "text": "Dev hasn't been auditioned. Run an audition from their profi",
+    "h": 37,
+    "y": 71,
+    "font-size": "13px",
+    "padding-top": "8px",
+    "padding-bottom": "8px"
+   }
+  ],
+  "after": [
+   {
+    "cls": "",
+    "y": 562,
+    "h": 50,
+    "padding-top": "14px",
+    "gap": "8px",
+    "buttons": [
+     {
+      "text": "Save",
+      "h": 36,
+      "fs": "13px",
+      "cls": "btn pri"
+     },
+     {
+      "text": "Share\u2026",
+      "h": 36,
+      "fs": "13px",
+      "cls": "btn"
+     }
+    ]
+   }
+  ]
+ },
+ "formats": {
+  "h2": {
+   "font-size": "18px",
+   "font-weight": "600"
+  },
+  "rows": [
+   {
+    "label": "Name",
+    "hint": "",
+    "row": {
+     "y": 46,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "INPUT",
+     "cls": "inp",
+     "w": 320,
+     "h": 32,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "0px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "0px"
+    }
+   },
+   {
+    "label": "Description",
+    "hint": "",
+    "row": {
+     "y": 101,
+     "h": 90,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "TEXTAREA",
+     "cls": "ta",
+     "w": 558,
+     "h": 62,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "8px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "62px"
+    }
+   },
+   {
+    "label": "Kind",
+    "hint": "",
+    "row": {
+     "y": 191,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "BUTTON",
+     "cls": "sg sgon",
+     "w": 85,
+     "h": 30,
+     "font-size": "12.5px",
+     "font-weight": "400",
+     "line-height": "18.125px",
+     "padding-top": "6px",
+     "padding-right": "12px",
+     "padding-left": "12px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "0px",
+     "background-color": "rgb(15, 110, 110)",
+     "color": "rgb(255, 255, 255)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Team",
+    "hint": "",
+    "row": {
+     "y": 247,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "BUTTON",
+     "cls": "dd",
+     "w": 240,
+     "h": 32,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "0px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Briefing",
+    "hint": "The instructions every episode in this format starts from.",
+    "row": {
+     "y": 302,
+     "h": 118,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "TEXTAREA",
+     "cls": "ta",
+     "w": 558,
+     "h": 90,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "8px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "90px"
+    }
+   },
+   {
+    "label": "Segments",
+    "hint": "About 2 minutes each.",
+    "row": {
+     "y": 420,
+     "h": 73,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": {
+     "font-size": "12px",
+     "line-height": "17.4px",
+     "color": "rgb(91, 102, 112)",
+     "font-weight": "400"
+    },
+    "first": {
+     "tag": "BUTTON",
+     "cls": "dd",
+     "w": 240,
+     "h": 32,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "0px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Language",
+    "hint": "",
+    "row": {
+     "y": 493,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "BUTTON",
+     "cls": "dd",
+     "w": 240,
+     "h": 32,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "0px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Model that writes the script",
+    "hint": "",
+    "row": {
+     "y": 548,
+     "h": 55,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "BUTTON",
+     "cls": "dd",
+     "w": 240,
+     "h": 32,
+     "font-size": "13px",
+     "font-weight": "400",
+     "line-height": "18.85px",
+     "padding-top": "0px",
+     "padding-right": "10px",
+     "padding-left": "10px",
+     "border-top-width": "1px",
+     "border-top-left-radius": "6px",
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(0, 0, 0)",
+     "min-height": "auto"
+    }
+   },
+   {
+    "label": "Use it for",
+    "hint": "",
+    "row": {
+     "y": 603,
+     "h": 92,
+     "padding-top": "11px",
+     "padding-bottom": "11px",
+     "border-bottom-width": "1px",
+     "grid-template-columns": "220px 558px",
+     "gap": "16px"
+    },
+    "fl": {
+     "font-size": "14px",
+     "font-weight": "500",
+     "line-height": "20.3px",
+     "color": "rgb(29, 35, 39)",
+     "padding-top": "6px"
+    },
+    "fh": null,
+    "first": {
+     "tag": "DIV",
+     "cls": "",
+     "w": 558,
+     "h": 19,
+     "font-size": "14px",
+     "font-weight": "400",
+     "line-height": "20.3px",
+     "padding-top": "0px",
+     "padding-right": "0px",
+     "padding-left": "0px",
+     "border-top-width": "0px",
+     "border-top-left-radius": "0px",
+     "background-color": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 35, 39)",
+     "min-height": "auto"
+    }
+   }
+  ],
+  "before": [
+   {
+    "cls": "",
+    "text": "Workbench discussionMade by youyour default",
+    "h": 40,
+    "y": 6,
+    "font-size": "14px",
+    "padding-top": "10px",
+    "padding-bottom": "4px"
+   }
+  ],
+  "after": [
+   {
+    "cls": "",
+    "y": 694,
+    "h": 50,
+    "padding-top": "14px",
+    "gap": "8px",
+    "buttons": [
+     {
+      "text": "Save",
+      "h": 36,
+      "fs": "13px",
+      "cls": "btn pri"
+     },
+     {
+      "text": "Make it my default",
+      "h": 36,
+      "fs": "13px",
+      "cls": "btn"
+     }
+    ]
+   }
+  ]
+ }
+}
