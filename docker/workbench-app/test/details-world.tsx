@@ -33,6 +33,7 @@ export function makeWorld() {
     hubs: [] as any[], near: [] as any[],
     garbage: {} as Partial<Record<Name, unknown>>,
     runsLimit: 1000,
+    hangSlug: "" as string, // the neighbours of this one topic never answer
     nearFailSlug: "" as string, // the neighbours of this one topic answer 500, the others answer
     ignoreAbort: false, // a fake server (or a proxy) that answers whatever the page did: the app must still not show an answer to a read it gave up
   };
@@ -84,6 +85,7 @@ export function install(w: World) {
     }
     if (p === "/workbench/contract/neighbours") {
       if (w.nearFailSlug && u.includes(encodeURIComponent(w.nearFailSlug))) { w.calls.near++; return json({ error: "no" }, 500); }
+      if (w.hangSlug && u.includes(encodeURIComponent(w.hangSlug))) { const save = w.mode.near; w.mode.near = "hang"; try { return answer("near", init, () => ({ nodes: w.near })); } finally { w.mode.near = save; } }
       return answer("near", init, () => ({ nodes: w.near }));
     }
     return json({ error: "no fake" }, 404);
