@@ -300,10 +300,10 @@ try {
     Check ($script:rc -eq 0) 'revert twice: no error'
     # rw-flag-once: slot 823 refuses (nothing changed) while slot 500's table is missing, then runs on the empty table after it
     $null = Dk cp (Join-Path $dockerDir 'init-flag-once.sql') "${db}:/tmp/init-823.sql"
-    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-823.sql
+    $o = Dk exec $db sh -c 'psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql 2>&1'
     Check (($script:rc -ne 0) -and ($o -match 'user_flags is missing')) 'slot 823 refuses without slot 500 (the table is gone)'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-flags.sql
-    $o = Dk exec $db psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql
+    $o = Dk exec $db sh -c 'psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql 2>&1'
     Check (($script:rc -eq 0) -and ($o -match '0 person/item group\(s\).*0 extra open flag\(s\) withdrawn.*open flags before 0 after 0')) "slot 823 on an empty table: runs, prints 0 / 0 ($($o -replace '\s+',' '))"
     $d2 = & $dumpF (Get-Dump $db $dump)
     if ($d2 -ne $d1) { Save 'schema-diff.log' ((Compare-Object ($d1 -split "`n") ($d2 -split "`n") | Out-String)) }
@@ -374,7 +374,7 @@ try {
     $stateSql = "select string_agg(id::text || ':' || state || ':' || note, ',' order by id) from public.user_flags where owner_sub like 'dbl-%'"
     $textSql = "select string_agg(id::text || ':' || note || ':' || reason || ':' || from_ref, ',' order by id) from public.user_flags where owner_sub like 'dbl-%'"
     $textBefore = (Dk exec $db psql -U postgres -d openbrain -tAc $textSql).Trim()
-    $o = Dk exec $db psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql
+    $o = Dk exec $db sh -c 'psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql 2>&1'
     Save 'slot-823-doubled.log' $o
     Check (($script:rc -eq 0) -and ($o -match '1 person/item group\(s\) held more than one open flag; 2 extra open flag\(s\) withdrawn \(none deleted\); open flags before 4 after 2')) "the numbers are printed: $((($o -split "`n") | Where-Object { $_ -match 'flag-once' }) -join ' ')"
     $st = (Dk exec $db psql -U postgres -d openbrain -tAc $stateSql).Trim()
@@ -383,7 +383,7 @@ try {
     Check ((Dk exec $db psql -U postgres -d openbrain -tAc "select count(*) from public.user_flags where owner_sub like 'dbl-%'").Trim() -eq '6') 'none was deleted (6 rows)'
     Check ((Dk exec $db psql -U postgres -d openbrain -tAc $textSql).Trim() -eq $textBefore) 'no note, reason or place changed'
     Check ((& $chk823) -match 'check: OK') 'the check passes after the slot ran on the doubled rows'
-    $o = Dk exec $db psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql
+    $o = Dk exec $db sh -c 'psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql 2>&1'
     Check (($script:rc -eq 0) -and ($o -match '0 person/item group\(s\).*0 extra open flag\(s\) withdrawn')) 'a second run on the folded rows: 0 / 0'
     Check ((Dk exec $db psql -U postgres -d openbrain -tAc $stateSql).Trim() -eq $st) '...and the rows are the same'
     # the new server, running, before the slot: drop the index under it

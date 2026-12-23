@@ -98,13 +98,13 @@ SELECT owner_sub, owner_sub, kind, item, (ARRAY['wrong_claim','low_quality','dup
   $null = Dk cp (Join-Path $dockerDir 'init-flag-once.sql') "${db}:/tmp/init-823.sql"
   $null = Dk cp (Join-Path $dockerDir 'check-flag-once.sql') "${db}:/tmp/check-823.sql"
   $sw = [Diagnostics.Stopwatch]::StartNew()
-  $o = Dk exec $db psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql
+  $o = Dk exec $db sh -c 'psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql 2>&1'
   $sw.Stop()
   Check ($script:rc -eq 0) "init-flag-once.sql ran at $Rows rows in $([int]$sw.ElapsedMilliseconds) ms (the table is locked against writes for about that long)"
   $notice = (($o -split "`n") | Where-Object { $_ -match 'flag-once' }) -join ' '
   Out-Line "  printed: $notice"
   Check ($notice -match "$grp0 person/item group") 'the printed group count is the one counted before'
-  $sw.Restart(); $o2 = Dk exec $db psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql; $sw.Stop()
+  $sw.Restart(); $o2 = Dk exec $db sh -c 'psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/init-823.sql 2>&1'; $sw.Stop()
   Check (($script:rc -eq 0) -and ($o2 -match '0 person/item group\(s\).*0 extra open flag\(s\) withdrawn')) "a second run: 0 / 0 in $([int]$sw.ElapsedMilliseconds) ms"
 
   # 5. checks
