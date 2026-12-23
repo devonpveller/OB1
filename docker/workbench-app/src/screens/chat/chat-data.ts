@@ -15,7 +15,9 @@
 import { api, ApiError } from "../../lib/api";
 import { addToPlace, type AddOutcome } from "../library/library-data";
 import { readRun } from "../research/runs-data";
-import { outOfDate, type Review } from "../../components/textcheck/check-data";
+import type { Review } from "../../components/textcheck/check-data";
+import { outOfDate, type Refused as NotStarted, type Repeated, repeatedOf } from "../../components/textcheck/known";
+import { OUT_OF_DATE } from "../../components/textcheck/words";
 import { revise } from "../ideas/ideas-data";
 import { readState } from "../documents/docs-data";
 
@@ -214,16 +216,17 @@ export async function steerPoint(runId: string): Promise<SteerRead> {
   } catch { return { ok: false, why: "failed" }; }
 }
 // rw-research-text-check: a steer throws what the server answered, so that a refusal, a second look and a lost answer are told apart
-export async function steer(runId: string, stepId: string, text: string, review: Review, signal?: AbortSignal): Promise<void> {
-  await api("POST", `/workbench/contract/sessions/${encodeURIComponent(runId)}/steer`, { step_id: stepId, text, review }, { signal });
+export async function steer(runId: string, stepId: string, text: string, review: Review, signal?: AbortSignal): Promise<Repeated | undefined> {
+  const { data } = await api<unknown>("POST", `/workbench/contract/sessions/${encodeURIComponent(runId)}/steer`, { step_id: stepId, text, review }, { signal });
+  return repeatedOf(data);
 }
 /** The run could not be steered: nothing was sent. */
 export class NoPoint extends ApiError {
   constructor(public why: "gone" | "no-point" | "cannot" | "failed") { super(409, { code: "no_point" }); }
 }
-export function steerProblem(e: unknown): string {
+export function steerProblem({ error: e }: NotStarted): string {
   if (e instanceof NoPoint) return e.why === "gone" ? "That run is not available." : e.why === "cannot" ? "You cannot steer that run." : e.why === "no-point" ? "That run has no point to steer from right now." : "Could not read the run. Try again.";
-  if (outOfDate(e)) return "Nothing was started. This page is out of date: reload it, then try again.";
+  if (outOfDate(e)) return OUT_OF_DATE;
   return "The steer was not added. " + (e instanceof ApiError && e.status === 409 ? "The run has moved on; try again." : "Try again.");
 }
 export const saveRevision = revise;

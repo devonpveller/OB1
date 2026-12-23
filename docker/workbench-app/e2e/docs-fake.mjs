@@ -28,7 +28,7 @@
 // person's id, a deleted one and a made-up one are the same 404 (repo.ts documentById).
 // The fake is not the server: the server's own isolation is tested by its lab (run-docs-lifecycle-tests.ps1).
 import { createHash } from "node:crypto";
-import { MAX_SHOWN, RESEARCH_CAP, reviewRefusal, textCheck } from "./text-check-fake.mjs";
+import { MAX_SHOWN, RESEARCH_CAP, reviewRefusal, sameWords, textCheck } from "./text-check-fake.mjs";
 
 export const PEOPLE = {
   alice: { sub: "u-alice", key: "k-a", name: "Alice Lab" },
@@ -280,12 +280,14 @@ export function createFake(opts = {}) {
     if (p === "/workbench/documents/research") {
       if (!String(body.query ?? "").trim()) return { status: 400, body: { error: "query is required" } };
       // rw-research-text-check: the rule comes first (routes/documents.ts reviewText), then the document
-      const q0 = String(body.query).trim(), no = reviewRefusal(body.review, [q0], { cut: RESEARCH_CAP });
+      const q0 = sameWords(body.query), no = reviewRefusal(body.review, [q0], { cut: RESEARCH_CAP });
       if (no) return no;
       if (body.review.state === "shown" && q0.length > MAX_SHOWN) return { status: 400, body: { error: `Nothing was started. The text is longer than ${MAX_SHOWN} characters.`, code: "text_refused" } };
       const words = body.review.state === "checked" ? q0.slice(0, RESEARCH_CAP).trim() : q0;
       if (!mine(rel(body.path, who), who)) return NO;
       const kind = body.kind === "gap" ? "gap" : "research";
+      const there = db.research.find((j) => j.owner === who.sub && j.path === rel(body.path, who) && j.query === words); // start-ref.ts: one research, one run
+      if (there) return { status: 202, body: { job_id: there.job_id, refinery_id: null, kind, repeated: "running" } };
       const job = { job_id: `j-${db.research.length + 1}`, owner: who.sub, path: rel(body.path, who), query: words, kind };
       db.research.push(job);
       return { status: 202, body: { job_id: job.job_id, refinery_id: null, kind } };

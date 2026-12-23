@@ -1,7 +1,9 @@
 // EVERY word a person reads about the text check (rw-research-text-check), in one place: the window as the operator approved it
 // on 2026-12-22 (plan store research-text-check/mock.html), the quiet lines, and what is said when something goes wrong.
 // test/text-check-words.test.ts holds the approved sentences and the states in which each one is true.
+// A sentence that says that nothing has started asks for what is known (known.ts), and says something else when that is not known.
 import type { Row } from "./edit";
+import { isNothing, type Past, type Repeated, type Started, type Unknown } from "./known";
 
 export type Place = "document" | "gaps" | "chat";
 
@@ -17,9 +19,9 @@ export const heading = (place: Place, n: number, failed: boolean) =>
     : place === "chat" ? "Check this answer before it goes to the internet"
     : place === "document" ? "Check this text before it goes to the internet"
     : n > 1 ? "Check these gaps before they go to the internet" : "Check this gap before it goes to the internet";
-export const FAILED = "The check for private details did not work. Nothing has started, and nothing has been taken out. Read the text yourself, or try the check again.";
-// after a Start without a clear answer "nothing has started" is no longer known
-export const FAILED_TRIED = "The check for private details did not work, and nothing has been taken out. Read the text yourself, or try the check again.";
+export const failedCheck = (past: Past) => isNothing(past)
+  ? "The check for private details did not work. Nothing has started, and nothing has been taken out. Read the text yourself, or try the check again."
+  : "The check for private details did not work, and nothing has been taken out. An earlier try may have started. Read the text yourself, or try the check again.";
 export const KEEPS: Record<Place, string> = {
   document: "You can edit it. Your document doesn't change.",
   gaps: "You can edit it. Your list keeps the gaps as you wrote them.",
@@ -51,8 +53,27 @@ export function summary(rows: Row[], texts: number, where: number): string {
 export const gapLine = (i: number, of: number, found: number, out: number, failed: boolean) =>
   `Gap ${i + 1} of ${of}` + (failed ? "" : found === 0 ? ": nothing found" : `: ${found} ${found === 1 ? "detail" : "details"} ${out === found ? "taken out" : "found"}`);
 
-// after Start, or after a click that needed no window. `once`: the server knows that the research service starts one text only once
-export const maybe = (once: boolean, inWindow: boolean) =>
-  once ? `No answer came back, so this may have started. Press ${inWindow ? "Start research" : "the button"} again: the same text starts only once.`
+// ── after a start was sent (or could not be) ──
+/** While it takes longer than a moment. */
+export const WORKING = { check: "Checking the text for private details...", start: "Starting the research..." };
+const again = (inWindow: boolean) => `Press ${inWindow ? "Start research" : "the button"} again within 15 minutes`; // start-ref.ts TWICE_WITHIN
+/** No answer. `once`: the server knows that the research service in use answers the same research with the run it has. */
+export const maybe = (o: Unknown, inWindow: boolean) =>
+  o.once ? `No answer came back, so this may have started. ${again(inWindow)}: if it is running or has finished, it is not started a second time.`
     : "No answer came back, so this may have started. Look at Research before you start it again.";
-export const NOT_SURE_WHO = "Nothing was started: this page could not confirm that you are still signed in. Try again.";
+/** It runs, and the workbench could not write down whose it is. */
+export const notNoted = (o: Started, inWindow: boolean) =>
+  o.once ? `The research has started, but the workbench could not note it, so it may be missing from your lists. ${again(inWindow)} to repair that: it is not started a second time.`
+    : "The research has started, but the workbench could not note it, so it may be missing from your lists. Do not start it again.";
+/** The server's answer that this research was there already. */
+export const already = (r: Repeated, what: "text" | "gaps") => {
+  const it = what === "gaps" ? "These gaps are" : "This text is", was = what === "gaps" ? "These gaps were" : "This text was";
+  return r === "running" ? `${it} being researched already, so no second run was started. Look in Research.`
+    : `${was} researched a few minutes ago, so no second run was started. Look in Research. You can start it again 15 minutes after that run began.`;
+};
+/** A refusal, in the button's own words; with an earlier start that may be running, that comes first. */
+export const refused = (past: Past, reason: string) => isNothing(past) ? reason : `This try did not start, but an earlier one may have. ${reason.replace(/^Nothing was started\. /, "")}`;
+export const notSureWho = (past: Past) => isNothing(past) ? "Nothing was started: this page could not confirm that you are still signed in. Try again."
+  : refused(past, "This page could not confirm that you are still signed in. Try again.");
+export const SENT_ALREADY = "The start had been sent already, so this may have started. Look in Research.";
+export const OUT_OF_DATE = "This page is out of date: reload it, then try again.";

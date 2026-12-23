@@ -1,21 +1,24 @@
 // rw-research-text-check: the words of the window against the picture the operator approved (2026-12-22), each in the state in which
 // it is true and in the nearest one in which it is not; the editing model with random typing; the fake server against the real rule.
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { FAILED, gapLine, heading, KEEPS, maybe, NOTE, QUIET, rowText, summary } from "../src/components/textcheck/words";
-import { cutText, draftOf, pieces, toggle, typed, type Draft, type Row } from "../src/components/textcheck/edit";
-import { MAX_SHOWN, mayHaveStarted, needsLook, outOfDate, refKeeper, RESEARCH_CAP, startsOnce } from "../src/components/textcheck/check-data";
+import { readdirSync, readFileSync } from "node:fs";
+import { already, failedCheck, gapLine, heading, KEEPS, maybe, NOTE, notNoted, notSureWho, QUIET, refused, rowText, summary } from "../src/components/textcheck/words";
+import { cutText, draftOf, pieces, sameWords, toggle, typed, type Draft, type Row } from "../src/components/textcheck/edit";
+import { MAX_SHOWN, RESEARCH_CAP } from "../src/components/textcheck/check-data";
+import { isNothing, needsLook, type Nothing, outcomeOf, outOfDate, type Past, repeatedOf, Starts } from "../src/components/textcheck/known";
 import { ApiError } from "../src/lib/api";
 import { NEEDS_LOOK, NOT_REVIEWED, partsOf } from "../e2e/text-check-fake.mjs";
 
 const T = "My neighbour Marisol Featherstone at 14 Elm Street, Springfield, IL 62704, wants to put a heat pump next to our fence.";
 const row = (state: Row["state"]): Row => ({ id: "x" + Math.random(), kind: "name", word: "a person", original: "Marisol", state, start: 0, end: 8 });
+const NOTHING = new Starts().past();
+const PERHAPS = (() => { const s = new Starts(); s.begin("x"); return s.past(); })();
 const rows = (s: string) => [...s].map((c) => row(c === "o" ? "out" : c === "i" ? "in" : "changed"));
 
 describe("the approved words", () => {
   it("the note, the failed check and the quiet lines are as approved", () => {
     expect(NOTE).toBe("This text becomes searches on the internet, and others may see it there. A model on this server writes the searches. If that fails, the text itself is searched. Leave out anything you want to keep private.");
-    expect(FAILED).toBe("The check for private details did not work. Nothing has started, and nothing has been taken out. Read the text yourself, or try the check again.");
+    expect(failedCheck(NOTHING)).toBe("The check for private details did not work. Nothing has started, and nothing has been taken out. Read the text yourself, or try the check again.");
     expect([QUIET.document, QUIET.gaps, QUIET.chat]).toEqual(["Research turns the selected text into internet searches.", "Research turns the ticked gaps into internet searches.", "Steering turns this answer into internet searches."]);
     expect(Object.values(KEEPS)).toEqual(["You can edit it. Your document doesn't change.", "You can edit it. Your list keeps the gaps as you wrote them.", "You can edit it. The chat doesn't change."]);
     expect([heading("document", 1, false), heading("gaps", 3, false), heading("chat", 1, false), heading("chat", 1, true)])
@@ -40,14 +43,61 @@ describe("the approved words", () => {
     expect([gapLine(0, 3, 0, 0, false), gapLine(1, 3, 2, 2, false), gapLine(1, 3, 2, 1, false), gapLine(2, 3, 1, 1, false), gapLine(0, 3, 0, 0, true)])
       .toEqual(["Gap 1 of 3: nothing found", "Gap 2 of 3: 2 details taken out", "Gap 2 of 3: 2 details found", "Gap 3 of 3: 1 detail taken out", "Gap 1 of 3"]);
   });
-  it("'only once' is said on the server's word alone; a refusal is never 'may have started'", () => {
-    expect(maybe(true, true)).toBe("No answer came back, so this may have started. Press Start research again: the same text starts only once.");
-    expect(maybe(false, true)).toBe("No answer came back, so this may have started. Look at Research before you start it again.");
+  it("'not a second time' is said on the server's word alone", () => {
+    expect(maybe({ kind: "unknown", once: true }, true)).toBe("No answer came back, so this may have started. Press Start research again within 15 minutes: if it is running or has finished, it is not started a second time.");
+    expect(maybe({ kind: "unknown", once: true }, false)).toContain("Press the button again within 15 minutes");
+    expect(maybe({ kind: "unknown", once: false }, true)).toBe("No answer came back, so this may have started. Look at Research before you start it again.");
+    expect(notNoted({ kind: "started", once: true }, false)).toBe("The research has started, but the workbench could not note it, so it may be missing from your lists. Press the button again within 15 minutes to repair that: it is not started a second time.");
+    expect(notNoted({ kind: "started", once: false }, false)).toMatch(/^The research has started, .*Do not start it again\.$/);
+    expect(already("running", "text")).toBe("This text is being researched already, so no second run was started. Look in Research.");
+    expect(already("done", "gaps")).toBe("These gaps were researched a few minutes ago, so no second run was started. Look in Research. You can start it again 15 minutes after that run began.");
+    expect([repeatedOf({ repeated: "running" }), repeatedOf({ repeated: "done" }), repeatedOf({ repeated: true }), repeatedOf({}), repeatedOf(null)]).toEqual(["running", "done", undefined, undefined, undefined]);
+  });
+  it("an answer is a refusal only when the server says no; a bare server error, a proxy's or none at all is not known", () => {
     const e = (status: number, body = {}) => new ApiError(status, body);
-    for (const x of [new TypeError("Failed to fetch"), new Error("no answer in time"), e(502, { code: "start_unknown" }), e(500), e(504)]) expect(mayHaveStarted(x)).toBe(true);
-    for (const x of [e(400), e(404), e(409, { code: "text_needs_look" }), e(503), e(502, { code: "start_refused" })]) expect(mayHaveStarted(x)).toBe(false);
-    expect([startsOnce(e(502, { code: "start_unknown", once: true })), startsOnce(e(502, { code: "start_unknown" })), startsOnce(new Error("x")), startsOnce(e(502, { once: "true" }))]).toEqual([true, false, false, false]);
+    const kind = (x: unknown) => outcomeOf(x).kind;
+    for (const x of [new TypeError("Failed to fetch"), new Error("no answer in time"), e(502, { code: "start_unknown" }), e(500), e(502), e(503), e(504), e(408), e(499), e(0)]) expect(kind(x), JSON.stringify(x)).toBe("unknown");
+    for (const x of [e(400), e(401), e(404), e(409, { code: "text_needs_look" }), e(503, { code: "not_started" }), e(502, { code: "start_refused" })]) expect(kind(x), JSON.stringify(x)).toBe("refused");
+    expect(outcomeOf(e(502, { code: "start_not_noted", once: true }))).toEqual({ kind: "started", once: true });
+    expect([{ code: "start_unknown", once: true }, { code: "start_unknown" }, { once: "true" }].map((b) => (outcomeOf(e(502, b)) as { once: boolean }).once)).toEqual([true, false, false]);
     expect([needsLook(e(409, { code: "text_not_checked" })), needsLook(e(409)), outOfDate(e(409, { code: "text_not_reviewed" }))]).toEqual([true, false, true]);
+  });
+  it("with an earlier start open, no sentence says that nothing has started", () => {
+    expect(notSureWho(NOTHING)).toBe("Nothing was started: this page could not confirm that you are still signed in. Try again.");
+    expect(refused(NOTHING, "The run has moved on.")).toBe("The run has moved on.");
+    const said = [failedCheck(PERHAPS), notSureWho(PERHAPS), refused(PERHAPS, "Nothing was started. The text is empty.")];
+    for (const t of said) { expect(t).toMatch(/earlier (try|one) may have/); expect(t).not.toMatch(/nothing (has|was) started/i); }
+    expect(said[2]).toBe("This try did not start, but an earlier one may have. The text is empty.");
+  });
+  it("what is known: a start is open from the moment it is sent until its words are known to run", () => {
+    const s = new Starts(), known = () => isNothing(s.past());
+    expect(known()).toBe(true);
+    const one = s.begin("a"); expect(known()).toBe(false); // on its way
+    one({ kind: "refused", error: null }); expect(known()).toBe(true);
+    s.begin("a")({ kind: "unknown", once: true }); expect(known()).toBe(false);
+    s.begin("a")({ kind: "refused", error: null }); expect(known()).toBe(false); // a refusal now says nothing of the one before
+    s.begin("b")("runs"); expect(known()).toBe(false);                           // nor do other words
+    s.begin("a")("runs"); expect(known()).toBe(true);
+    s.begin("a")({ kind: "started", once: true }); expect(known()).toBe(false);
+    const old = s.begin("c"); s.forget(); expect(known()).toBe(true);
+    s.begin("c"); old("runs"); expect(known()).toBe(false); // an answer for the person before
+  });
+  it("only Starts can say 'nothing', by type", () => {
+    // @ts-expect-error a Nothing cannot be written down
+    const a: Nothing = {};
+    // @ts-expect-error an outcome is not one, whichever it is
+    const b: Past = outcomeOf(new Error("x"));
+    // @ts-expect-error the sentence asks for what is known
+    failedCheck();
+    // @ts-expect-error a refusal is no unknown answer
+    expect(() => maybe({ kind: "refused", error: null }, true)).not.toThrow();
+    expect([a, b].length).toBe(2);
+  });
+  it("at the three buttons and the typed steer, no other file says that nothing has started", () => {
+    const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? files(`${d}/${f.name}`) : /\.tsx?$/.test(f.name) ? [`${d}/${f.name}`] : []));
+    const said = files("src").filter((f) => /["'`][^"'`\n]*nothing (?:has|was) started/i.test(readFileSync(f, "utf8").replace(/^\s*\/\/.*$/gm, "")));
+    // (the Start research page has a check and sentences of its own)
+    expect(said.filter((f) => f !== "src/screens/research-start/StartResearch.tsx")).toEqual(["src/components/textcheck/words.ts"]);
   });
 });
 
@@ -100,21 +150,22 @@ describe("the text in the window", () => {
     expect(draftOf(after, partsOf(after), RESEARCH_CAP)).toEqual({ text: after.slice(0, 1000), rows: [] });
     expect(cutText("a".repeat(999) + "\u{1F600}", 1000)).toBe("a".repeat(999));
   });
-  it("one reference for the same words, another for other words or after an answer", () => {
-    const k = refKeeper(), a = k.of("one");
-    expect(k.of("one")).toBe(a);
-    expect(k.of("two")).not.toBe(a);
-    const b = k.of("one"); k.done();
-    expect(k.of("one")).not.toBe(b);
-    expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  it("one way to write a text, as the server has it", () => {
+    expect([sameWords(" a\r\nb\rc\n "), sameWords("a  b")]).toEqual(["a\nb\nc", "a  b"]);
   });
 });
 
 describe("the fake and the limits are the server's", () => {
+  it("the 15 minutes are the research service's", () => {
+    let ref: string;
+    try { ref = readFileSync("../../integrations/research-service/start-ref.ts", "utf8"); } catch { return; }
+    expect(ref).toContain('TWICE_WITHIN = "15 minutes"');
+  });
   it("rule.ts has the same sentences, codes and numbers", () => {
     let rule: string;
     try { rule = readFileSync("../workbench/src/textcheck/rule.ts", "utf8"); } catch { return; } // not in the app image's build context
     for (const s of [NOT_REVIEWED, NEEDS_LOOK, '"text_not_reviewed"', '"text_needs_look"', '"text_not_checked"', `RESEARCH_CAP = ${RESEARCH_CAP};`, `MAX_SHOWN = ${MAX_SHOWN};`, "PAST_THE_CUT = 300;", "MAX_TEXT = 10_000;", "MAX_TEXTS = 50;"]) expect(rule, s).toContain(s);
+    expect(rule).toContain(String.raw`export const sameWords = (t: string): string => t.replace(/\r\n?/g, "\n").trim();`);
     const contract = readFileSync("../workbench/src/textcheck/contract.ts", "utf8");
     for (const [, kind, word] of [["", "name", "a person"], ["", "address", "an address"], ["", "postcode", "a postcode"], ["", "email", "an e-mail address"], ["", "phone", "a phone number"]]) expect(contract).toContain(`${kind}: { word: "${word}"`);
   });

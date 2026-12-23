@@ -256,6 +256,28 @@ describe("steer, follow-up and stop (acceptance 2)", () => {
     expect((await screen.findByTestId("run-note")).textContent).toMatch(/did not work|cannot be done/);
     expect(fake.find(LIVE).nodes.length).toBe(1);
   });
+  it("rw-research-text-check: a steer whose answer is lost may have started; a refusal after it does not say 'nothing was changed'; the same words again are one branch", async () => {
+    const orig = fake.handle;
+    let answer: ((r: any) => any) | null = (r) => { void r; return { status: 502, body: { error: "x", code: "start_unknown", once: true } }; }; // the branch IS written
+    fake.handle = ((m: string, u: string, b: any, sub: string) => { const r = orig.call(fake, m, u, b, sub); return answer && u.endsWith("/steer") ? answer(r) : r; }) as typeof orig;
+    try {
+      await openAt("/research?run=" + LIVE);
+      await screen.findByTestId("run");
+      fireEvent.click(screen.getByTestId("act-steer"));
+      fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA look at idle power" } });
+      const press = async (says: RegExp) => { await waitFor(() => expect((screen.getByTestId("steer-send") as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(screen.getByTestId("steer-send")); await waitFor(() => expect(screen.getByTestId("run-note").textContent).toMatch(says)); };
+      await press(/may have started\. Press the button again within 15 minutes/);
+      expect(screen.getByTestId("run-note").textContent).not.toMatch(/Nothing was changed/);
+      answer = () => ({ status: 409, body: { error: "x" } });
+      await press(/This try did not start, but an earlier one may have\./);
+      expect(screen.getByTestId("run-note").textContent).not.toMatch(/Nothing was changed/);
+      answer = null;
+      await waitFor(() => expect((screen.getByTestId("steer-send") as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(screen.getByTestId("steer-send"));
+      await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/being researched already, so no second run was started/));
+      expect(fake.find(LIVE).nodes.length).toBe(2);
+    } finally { fake.handle = orig; }
+  });
   it("Stop asks first; Keep it going changes nothing; Stop it cancels the run", async () => {
     await openAt("/research?run=" + LIVE);
     await screen.findByTestId("run");

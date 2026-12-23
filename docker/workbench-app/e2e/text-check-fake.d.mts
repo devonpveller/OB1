@@ -5,4 +5,5 @@ export const RESEARCH_CAP: number, MAX_TEXT: number, MAX_TEXTS: number, MAX_SHOW
 export const NOT_REVIEWED: string, NEEDS_LOOK: string;
 export function partsOf(text: string): FakePart[];
 export function textCheck(body: any): { status: number; body: any };
+export function sameWords(t: string): string;
 export function reviewRefusal(review: any, texts: string[], o?: { typed?: boolean; cut?: number }): { status: number; body: any } | null;

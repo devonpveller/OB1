@@ -365,7 +365,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
   });
   it("research on a document that is not saved yet has its own words (the fake models the server's 409), and the gap stays open", async () => {
     gaps.plantGap(A, { path: "documents/k-a/unsaved-new.md", text: "ALPHA on an unsaved page" });
-    expect(gaps.handle(A, "POST", "/workbench/contract/gaps/research", { ids: [gaps.rows()[0].id], review: { state: "checked", ref: "9a900000-0000-4000-8000-00000000000f" } })).toEqual({ status: 409, body: { error: "the document is not listed yet; save it first", detail: {} } });
+    expect(gaps.handle(A, "POST", "/workbench/contract/gaps/research", { ids: [gaps.rows()[0].id], review: { state: "checked" } })).toEqual({ status: 409, body: { error: "the document is not listed yet; save it first", detail: {} } });
     expect(gaps.rows()[0].state).toBe("open");
     expect(gapProblem(new ApiError(409, { error: "the document is not listed yet; save it first" }), "research")).toMatch(/has not been saved yet/);
     expect(gapProblem(new ApiError(409, { error: "only open gaps can be researched" }), "research")).toMatch(/A gap changed/);

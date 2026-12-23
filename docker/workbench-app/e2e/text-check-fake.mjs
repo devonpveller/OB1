@@ -1,6 +1,6 @@
 // The server's text check and its rule at the three doors, for the app's tests and labs (rw-research-text-check). The rule is the
 // real one's (docker/workbench/src/textcheck/rule.ts, routes.ts): the same codes, statuses and sentences, compared with that file by
-// test/text-check-fake.test.ts. WHAT is private is not the real rules: only the invented details planted here, so a screen test
+// test/text-check-words.test.ts. WHAT is private is not the real rules: only the invented details planted here, so a screen test
 // never depends on a pattern.
 export const PLANTED = [
   ["Marisol Featherstone", "name", "a person"], ["Mrs Okonkwo", "name", "a person"], ["Chloe Marchetti", "name", "a person"],
@@ -10,7 +10,8 @@ export const PLANTED = [
 export const RESEARCH_CAP = 1000, MAX_TEXT = 10000, MAX_TEXTS = 50, MAX_SHOWN = 2000;
 export const NOT_REVIEWED = "Nothing was started. This page is out of date: reload it, then try again.";
 export const NEEDS_LOOK = "Nothing was started. This text holds something that looks private, so look at it first.";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// one way to write a text (rule.ts sameWords): what makes two starts the same research, with the person and the place
+export const sameWords = (t) => String(t).replace(/\r\n?/g, "\n").trim();
 
 export function partsOf(text) {
   const out = [];
@@ -31,7 +32,7 @@ export function textCheck(body) {
 
 /** The refusal of a start, or null. `texts`: what the server would check. */
 export function reviewRefusal(review, texts, { typed = false, cut } = {}) {
-  const ok = review && (review.state === "checked" || review.state === "shown" || (typed && review.state === "typed")) && UUID.test(String(review.ref ?? ""));
+  const ok = review && (review.state === "checked" || review.state === "shown" || (typed && review.state === "typed"));
   if (!ok) return { status: 409, body: { error: NOT_REVIEWED, code: "text_not_reviewed" } };
   if (review.state === "checked" && texts.some((t) => inCut(t, cut).length)) return { status: 409, body: { error: NEEDS_LOOK, code: "text_needs_look" } };
   return null;

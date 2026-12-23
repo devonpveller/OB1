@@ -249,11 +249,11 @@ for (const place of ["document", "gaps", "chat"]) {
 
   // the start's answer is lost: the run may exist, the same words carry the same reference
   await open(place); await stub("/__start/once"); await click("tc-start");
-  ok(await until(`${T("tc-problem")}?.textContent==='No answer came back, so this may have started. Press Start research again: the same text starts only once.'`), `${place}: a lost answer says so`);
+  ok(await until(`${T("tc-problem")}?.textContent==='No answer came back, so this may have started. Press Start research again within 15 minutes: if it is running or has finished, it is not started a second time.'`), `${place}: a lost answer says so`);
   await axe(`${place}, a lost answer`); await shot(`lost-${place}`);
   await stub("/__start/ok"); await click("tc-start"); await sleep(400);
   s = await starts();
-  ok(s.length === 2 && s[0].body.review.ref === s[1].body.review.ref, `${place}: pressed again, the same reference`);
+  ok(s.length === 2 && JSON.stringify(s[0].body) === JSON.stringify(s[1].body), `${place}: pressed again, the same words for the same place`);
   // a check that never answers: the window, within its time
   await prepare(place); await stub("/__check/hang"); const t0 = Date.now(); await click(btn);
   ok(await until(isOpen, 90) && Date.now() - t0 < 8000 && /could not be checked/.test(await ev(`${T("tc-window")}.innerText`)), `${place}: a check that never answers opens the window after ${Date.now() - t0} ms`);

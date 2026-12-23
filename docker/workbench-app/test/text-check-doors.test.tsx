@@ -7,6 +7,7 @@ import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
+import { cutText, sameWords } from "../src/components/textcheck/edit";
 import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createGapsFake } from "../e2e/gaps-fake.mjs";
 import { createChatFake, plant } from "../e2e/chat-fake.mjs";
@@ -15,9 +16,8 @@ const PLANTED: [string, string, string][] = [["Marisol Featherstone", "name", "a
 const DIRTY = "My neighbour Marisol Featherstone at 14 Elm Street (marisol@example.com, +44 7700 900123) has a loud heat pump.";
 const CLEAN = "How loud may a heat pump be at night?";
 const CPU = "documents/k-a/Hardware/cpu.md";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-type Mode = "ok" | "500" | "422" | "dropped" | "never" | "garbage";
+type Mode = "ok" | "500" | "422" | "dropped" | "never" | "garbage" | "overlap";
 let mode: Mode = "ok";
 let sent: { method: string; url: string; body: any }[] = [];
 let docs: any, gaps: any, chat: any, ids: Record<string, string>;
@@ -25,6 +25,7 @@ let late: () => void = () => {}; // lets a check that never answered answer afte
 let whoami: "same" | "other" | "out" | "500" | "never" = "same";
 // what the next starts are answered with, before the fake back end hears of them (null: let it answer)
 let startAnswer: (() => Response | Promise<Response>) | null = null;
+let slowRead: ((path: string) => Promise<void> | undefined) | null = null;
 const NOW = Date.now();
 
 function checkAnswer(body: any): Response | Promise<Response> {
@@ -33,6 +34,7 @@ function checkAnswer(body: any): Response | Promise<Response> {
   if (mode === "dropped") return Promise.reject(new TypeError("Failed to fetch"));
   if (mode === "never") return new Promise((r) => { late = () => { mode = "ok"; r(checkAnswer(body)); }; });
   if (mode === "garbage") return new Response(JSON.stringify({ items: null }), { status: 200 });
+  if (mode === "overlap") return new Response(JSON.stringify({ items: body.texts.map(() => ({ parts: [{ start: 0, end: 6, kind: "name", word: "a person" }, { start: 4, end: 9, kind: "name", word: "a person" }] })) }), { status: 200 });
   return new Response(JSON.stringify({
     items: body.texts.map((t: string) => ({
       parts: PLANTED.flatMap(([d, kind, word]) => (t.includes(d) ? [{ start: t.indexOf(d), end: t.indexOf(d) + d.length, kind, word }] : [])).sort((a, b) => a.start - b.start),
@@ -45,6 +47,7 @@ function stub(chatScreen: boolean) {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
     if (method !== "GET") sent.push({ method, url: path, body });
+    await slowRead?.(path);
     if (path === "/workbench/text-check") return checkAnswer(body);
     if (path === "/workbench/workspace/whoami" && whoami !== "same") return whoami === "never" ? new Promise<Response>(() => {}) : whoami === "500" ? j({ error: "internal" }, 500) : whoami === "out" ? j({ error: "sign in" }, 401) : j({ subject_sub: "sub-bob-someone-else", actor_sub: "sub-bob-someone-else", name: "Bob" });
     if (method === "POST" && startAnswer && DOORS.some((d) => d.url.test(path))) return startAnswer();
@@ -63,7 +66,7 @@ function stub(chatScreen: boolean) {
   });
 }
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); sent = []; mode = "ok"; whoami = "same"; startAnswer = null;
+  cleanup(); clearRequestLog(); resetState(); sent = []; mode = "ok"; whoami = "same"; startAnswer = null; slowRead = null;
   docs = createFake({ now: () => NOW });
   gaps = createGapsFake({ ownsDocument: (w: any, p: string) => docs.db().docs.get(p)?.owner === w.sub, isListed: (_w: any, p: string) => docs.db().docs.has(p), now: () => NOW });
   chat = createChatFake(); ids = plant(chat) as Record<string, string>;
@@ -134,8 +137,7 @@ for (const d of DOORS) {
     it("nothing found: one click starts, and the start says that the text was checked", async () => {
       fireEvent.click(await d.go(CLEAN));
       await waitFor(() => expect(starts().length).toBe(1));
-      expect(starts()[0].body.review?.state).toBe("checked");
-      expect(starts()[0].body.review?.ref).toMatch(UUID);
+      expect(starts()[0].body.review).toEqual({ state: "checked" });
       expect(sent.findIndex((x) => x.url === "/workbench/text-check")).toBeLessThan(sent.findIndex((x) => d.url.test(x.url)));
     });
     it("two quick clicks are one start", async () => {
@@ -146,7 +148,7 @@ for (const d of DOORS) {
       expect(starts().length).toBe(1);
       expect(sent.filter((x) => x.url === "/workbench/text-check").length).toBe(1);
     });
-    for (const m of ["500", "422", "dropped", "never", "garbage"] as Mode[]) {
+    for (const m of ["500", "422", "dropped", "never", "garbage", "overlap"] as Mode[]) {
       it(`the check ${m === "never" ? "never answers" : "fails (" + m + ")"}: research does not start by itself`, async () => {
         const b = await d.go(CLEAN);
         mode = m;
@@ -163,6 +165,9 @@ const TAKEN_OUT = "My neighbour a person at an address (an e-mail address, a pho
 const win = () => screen.queryByTestId("tc-window");
 const boxText = () => (screen.getAllByTestId("tc-text") as HTMLTextAreaElement[]).map((t) => t.value).join("\n");
 const wordsOf = (b: any): string => b.query ?? b.text ?? b.texts.map((t: any) => t.text).join("\n");
+const LONG = "How loud may a heat pump be at night? ".repeat(40).trim();
+const lost = (once: boolean) => new Response(JSON.stringify({ error: "x", code: "start_unknown", ...(once ? { once: true } : {}) }), { status: 502 });
+const place = (x: any) => JSON.stringify([x.url, { ...x.body, step_id: "" }]);
 const none = (hay: string) => { for (const [d] of PLANTED) expect(hay).not.toContain(d); };
 
 for (const d of DOORS) {
@@ -241,34 +246,105 @@ for (const d of DOORS) {
       await waitFor(() => expect(win()).toBeNull());
       expect(starts().map((x) => x.body.review.state)).toEqual(["shown"]);
     });
-    it("no answer to Start: it may have started; the same words again carry the same reference, other words another", async () => {
+    it("no answer to Start: it may have started, and what to do depends on the server's word; pressed again it sends the very same", async () => {
       await opened();
-      startAnswer = () => new Response(JSON.stringify({ error: "x", code: "start_unknown", once: true }), { status: 502 });
+      startAnswer = () => lost(true);
       fireEvent.click(screen.getByTestId("tc-start"));
-      await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toBe("No answer came back, so this may have started. Press Start research again: the same text starts only once."));
+      await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toBe("No answer came back, so this may have started. Press Start research again within 15 minutes: if it is running or has finished, it is not started a second time."));
       startAnswer = () => Promise.reject(new TypeError("Failed to fetch"));
       fireEvent.click(screen.getByTestId("tc-start"));
       await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toBe("No answer came back, so this may have started. Look at Research before you start it again."));
-      const t = screen.getByTestId("tc-text") as HTMLTextAreaElement;
-      fireEvent.change(t, { target: { value: t.value + " And by day?" } });
       startAnswer = null;
       fireEvent.click(screen.getByTestId("tc-start"));
       await waitFor(() => expect(win()).toBeNull());
-      const refs = starts().map((x) => x.body.review.ref);
-      expect(refs.length).toBe(3);
-      expect(refs[1]).toBe(refs[0]);
-      expect(refs[2]).not.toBe(refs[0]);
+      const s = starts();
+      expect(s.length).toBe(3);
+      expect([place(s[1]), place(s[2])]).toEqual([place(s[0]), place(s[0])]);
     });
-    it("no answer to a start without a window: said beside the button, and pressing again carries the same reference", async () => {
+    // the server knows the research by the person, the place and the words, so every way back to the button has to send the same ones
+    for (const [what, text] of [["a long text", LONG], ["a text that ends in a line break", CLEAN + "\n"]] as const) {
+      it(`${what}: the answer is lost, the check fails the next time, Start: the same words as the first time`, async () => {
+        const b = await d.go(text);
+        startAnswer = () => lost(true);
+        fireEvent.click(b);
+        await waitFor(() => expect(document.body.textContent).toContain("Press the button again within 15 minutes"));
+        await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false));
+        mode = "500"; startAnswer = null;
+        fireEvent.click(b);
+        await screen.findByTestId("tc-window");
+        expect(screen.getByTestId("tc-summary").textContent).toBe("The check for private details did not work, and nothing has been taken out. An earlier try may have started. Read the text yourself, or try the check again.");
+        fireEvent.click(screen.getByTestId("tc-start"));
+        await waitFor(() => expect(starts().length).toBe(2));
+        const [one, two] = starts();
+        // "checked" goes with a little more than the cut, and the server cuts it (rule.ts reviewText)
+        const out = (x: any) => (d.name === "Research this" ? cutText(sameWords(wordsOf(x.body)), 1000).trim() : x.body.texts || x.body.text ? sameWords(wordsOf(x.body)) : sameWords(text));
+        expect(out(two)).toBe(out(one));
+      });
+    }
+    it("lost, then refused, then not sure who: none of them says that nothing has started", async () => {
       const b = await d.go(CLEAN);
-      startAnswer = () => new Response(JSON.stringify({ error: "x", code: "start_unknown", once: true }), { status: 502 });
+      const again = async (answer: () => Response) => { startAnswer = answer; const n = starts().length; await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(b); if (whoami === "same") await waitFor(() => expect(starts().length).toBe(n + 1)); await settle(); };
+      await again(() => lost(true));
+      await again(() => new Response(JSON.stringify({ error: "x", code: "start_refused" }), { status: 502 }));
+      expect(document.body.textContent).toContain("This try did not start, but an earlier one may have.");
+      expect(document.body.textContent).not.toMatch(/nothing (was|has) (started|sent)/i);
+      whoami = "500";
+      await again(() => lost(true));
+      expect(document.body.textContent).toContain("This try did not start, but an earlier one may have. This page could not confirm that you are still signed in.");
+      whoami = "same"; startAnswer = null;
+      await again(() => null as never);
+    });
+    it("a bare server error, 503 too, is not a no", async () => {
+      for (const status of [500, 503]) {
+        const b = await d.go(CLEAN);
+        startAnswer = () => new Response(JSON.stringify({ error: "internal" }), { status });
+        fireEvent.click(b);
+        await waitFor(() => expect(document.body.textContent).toContain("so this may have started"));
+        expect(document.body.textContent).not.toMatch(/unchanged|not set up|could not be/);
+        cleanup(); resetState();
+      }
+    });
+    it("it started and could not be noted: said as that", async () => {
+      const b = await d.go(CLEAN);
+      startAnswer = () => new Response(JSON.stringify({ error: "x", code: "start_not_noted", once: true }), { status: 502 });
       fireEvent.click(b);
-      await waitFor(() => expect(document.body.textContent).toContain("Press the button again: the same text starts only once."));
-      startAnswer = null;
-      await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect(document.body.textContent).toContain("The research has started, but the workbench could not note it"));
+    });
+    it("this research was there already: the answer says so, and not that a new one started", async () => {
+      const b = await d.go(CLEAN);
+      startAnswer = () => new Response(JSON.stringify({ job_id: "j", gaps: [{}], repeated: "running" }), { status: 202 });
       fireEvent.click(b);
-      await waitFor(() => expect(starts().length).toBe(2));
-      expect(starts()[1].body.review.ref).toBe(starts()[0].body.review.ref);
+      await waitFor(() => expect(document.body.textContent).toMatch(/(This text is|These gaps are) being researched already, so no second run was started\./));
+      expect(document.body.textContent).not.toMatch(/Research queued|Research started|was added to the run/);
+    });
+    it("Cancel while the start is on its way: it cannot be called back, and the page says so", async () => {
+      await opened();
+      startAnswer = () => new Promise<Response>(() => {});
+      fireEvent.click(screen.getByTestId("tc-start"));
+      await waitFor(() => expect(starts().length).toBe(1));
+      fireEvent.click(screen.getByTestId("tc-cancel"));
+      await waitFor(() => expect(win()).toBeNull());
+      await waitFor(() => expect(document.body.textContent).toContain("The start had been sent already, so this may have started. Look in Research."));
+    });
+    it("a check that takes longer than a moment says that it is at work, by the button", async () => {
+      const b = await d.go(CLEAN);
+      mode = "never";
+      fireEvent.click(b);
+      const line = () => screen.queryAllByTestId("tc-working").map((x) => x.textContent).join(""); // (the document's own button has one too)
+      await waitFor(() => expect(line()).toBe(" Checking the text for private details..."));
+      expect(screen.getAllByTestId("tc-working").every((x) => x.getAttribute("role") === "status")).toBe(true);
+      await act(async () => { late(); });
+      await waitFor(() => expect(starts().length).toBe(1));
+      await waitFor(() => expect(line()).toBe(""));
+    });
+    it("Tab goes round inside the window, both ways", async () => {
+      await opened();
+      const f = [...win()!.querySelectorAll<HTMLElement>("button, textarea")], first = f[0], last = f.at(-1)!;
+      last.focus();
+      expect(fireEvent.keyDown(last, { key: "Tab" })).toBe(false); // the browser's own step is stopped
+      expect(document.activeElement).toBe(first);
+      expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(last);
     });
     it("another person signed in before the click: the first person's text goes nowhere, not even to the check", async () => {
       const b = await d.go(DIRTY);
@@ -299,7 +375,7 @@ for (const d of DOORS) {
       startAnswer = () => new Response("{}", { status: 504 });
       fireEvent.click(screen.getByTestId("tc-start"));
       await waitFor(() => expect(screen.getByTestId("tc-problem").textContent).toMatch(/may have started/));
-      expect(screen.getByTestId("tc-summary").textContent).not.toMatch(/started/);
+      expect(screen.getByTestId("tc-summary").textContent).toContain("An earlier try may have started.");
     });
     it("another person signed in between the check and Start: nothing starts and nothing of the first person stays", async () => {
       await opened();
@@ -374,6 +450,21 @@ describe("the ticked gaps", () => {
     expect(new Set(b.texts.map((t: any) => t.id))).toEqual(new Set(b.ids));
     await waitFor(() => expect(screen.getByTestId("cov-researching").textContent).toContain("Marisol Featherstone")); // the person's own list
     await waitFor(() => expect(document.activeElement?.id).toBe("cov-h-mine"));
+  });
+});
+
+describe("Use this: steer", () => {
+  it("a start that is out of time before the run was read again is not sent late", async () => {
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((f: any, ms?: number, ...a: any[]) => real(f, ms === 25_000 ? 80 : ms, ...a)) as any); // START_MS
+    const b = await DOORS[2].go(CLEAN);
+    let reads = 0, free: () => void = () => {};
+    slowRead = (u) => (/\/research\/runs\//.test(u) && ++reads === 2 ? new Promise<void>((r) => { free = r; }) : undefined); // the second read, inside the start
+    fireEvent.click(b);
+    await waitFor(() => expect(reads).toBe(2));
+    await act(async () => { await new Promise((r) => setTimeout(r, 200)); free(); });
+    await settle();
+    expect(sent.filter((x) => DOORS[2].url.test(x.url))).toEqual([]);
   });
 });
 

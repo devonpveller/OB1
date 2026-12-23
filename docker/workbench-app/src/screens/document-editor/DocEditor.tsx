@@ -14,7 +14,7 @@
 //     person changes (the parent is keyed by the subject) or the screen closes.
 import { useTextCheck, withContext } from "../../components/textcheck/TextCheck";
 import { PAST_THE_CUT, RESEARCH_CAP } from "../../components/textcheck/check-data";
-import { QUIET } from "../../components/textcheck/words";
+import { already, QUIET } from "../../components/textcheck/words";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { EditorView } from "@codemirror/view";
 import { Link } from "../../shell/Link";
@@ -263,7 +263,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
   const check = useTextCheck({
     place: "document", scope: path + "\n" + subject, notSame: NOT_SAME,
     start: ([words], review, signal) => queueResearch(path, words, review, signal),
-    started: ({ cut }) => toast({ message: cut ? `Research queued on the first ${RESEARCH_CAP} characters of the selection.` : "Research queued on the selected text." }),
+    started: ({ cut, repeated }) => toast({ message: repeated ? already(repeated, "text") : cut ? `Research queued on the first ${RESEARCH_CAP} characters of the selection.` : "Research queued on the selected text." }),
     explain: researchProblem,
     say: setResearchErr,
   });
@@ -489,6 +489,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
             {researchErr && <span className="docs-err" role="alert" data-testid="research-err">{researchErr}</span>}
           </div>
           <p className="meta quiet-line" id="research-quiet" data-testid="research-quiet">{QUIET.document}</p>
+          <p className="meta quiet-line">{check.working}</p>
           {check.dialog}
           <div className="card doc-edit"><div className="doc-editor" ref={host} data-testid="doc-editor" /></div>
           <p className="meta doc-keys" data-testid="doc-keys">Tab or Esc leaves the text box · Ctrl+] indents · Ctrl+S saves a version · Alt+Enter beside a citation opens its source · Ctrl+Alt+R researches the selection</p>

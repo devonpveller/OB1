@@ -3,6 +3,7 @@
 // storage, no cache, no module state): a run's question is its owner's text. A 200 that is not the route's shape is a FAILED
 // read, never an empty list.
 import type { Review } from "../../components/textcheck/check-data";
+import { outcomeOf, type Refused, type Repeated, repeatedOf, type Started, type Unknown } from "../../components/textcheck/known";
 import { api, apiStream, ApiError } from "../../lib/api";
 import { statusDetails, type Details } from "./details";
 
@@ -76,24 +77,29 @@ export async function readRun(id: string): Promise<RunDetail | null> {
 
 // status: the HTTP status the server answered (0 = no answer), for the failure's "Show details"
 export type Outcome = { ok: true } | { ok: false; kind: "gone" | "conflict" | "bad" | "unavailable" | "failed"; status: number };
-async function post(url: string, body?: unknown): Promise<{ out: Outcome; data: any }> {
+async function post(url: string, body?: unknown): Promise<{ out: Outcome; data: any; error?: unknown }> {
   try {
     const { data } = await api("POST", url, body);
     return { out: { ok: true }, data };
   } catch (e) {
     if (e instanceof ApiError) {
       const kind = e.status === 404 ? "gone" : e.status === 409 ? "conflict" : e.status === 400 ? "bad" : e.status === 503 ? "unavailable" : "failed";
-      return { out: { ok: false, kind, status: e.status }, data: null };
+      return { out: { ok: false, kind, status: e.status }, data: null, error: e };
     }
-    return { out: { ok: false, kind: "failed", status: 0 }, data: null };
+    return { out: { ok: false, kind: "failed", status: 0 }, data: null, error: e };
   }
 }
 export const archiveRun = async (id: string) => (await post(`${BASE}/${encodeURIComponent(id)}/archive`)).out;
 export const unarchiveRun = async (id: string) => (await post(`${BASE}/${encodeURIComponent(id)}/unarchive`)).out;
 export const cancelRun = async (id: string) => (await post(`/workbench/contract/sessions/${encodeURIComponent(id)}/cancel`, {})).out;
 // steer and "add a follow-up" are ONE route: a branch rooted at the run's next steering point, with the person's words
-// rw-research-text-check: `review` says how the text was looked at; a steer typed by hand says so
-export const steerRun = async (id: string, stepId: string, text: string, review: Review) => (await post(`/workbench/contract/sessions/${encodeURIComponent(id)}/steer`, { step_id: stepId, text, review })).out;
+// rw-research-text-check: a steer typed by hand says so. A start that failed also says what is known of it (textcheck/known.ts)
+export type Steered = { out: Outcome; repeated?: Repeated; known?: Refused | Unknown | Started };
+export async function steerRun(id: string, stepId: string, text: string): Promise<Steered> {
+  const review: Review = { state: "typed" };
+  const { out, data, error } = await post(`/workbench/contract/sessions/${encodeURIComponent(id)}/steer`, { step_id: stepId, text, review });
+  return out.ok ? { out, repeated: repeatedOf(data) } : { out, known: outcomeOf(error) };
+}
 export async function reportAsDocument(id: string): Promise<Outcome & { path?: string }> {
   const { out, data } = await post(`${BASE}/${encodeURIComponent(id)}/document`);
   if (!out.ok) return out;

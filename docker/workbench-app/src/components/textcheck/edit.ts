@@ -5,6 +5,10 @@ export type Part = { start: number; end: number; kind: string; word: string };
 export type Row = { id: string; kind: string; word: string; original: string; state: "out" | "in" | "changed"; start: number; end: number };
 export type Draft = { text: string; rows: Row[] };
 
+/** One way to write a text: line ends as \n, nothing around it (the server's sameWords). A text sent as it was selected and the same
+ *  text confirmed in the window are then one text, and one research. */
+export const sameWords = (t: string): string => t.replace(/\r\n?/g, "\n").trim();
+
 /** The first `cap` characters, never half of a two-unit one (the server's cutText). */
 export const cutText = (t: string, cap: number) => {
   if (t.length <= cap) return t;

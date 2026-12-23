@@ -6,7 +6,7 @@
 // shown here and nowhere else: not in the page title, the URL, a toast or the browser's storage (the screen keeps nothing).
 // A refusal (a chat that is missing, someone else's, or refused for this identity) is ONE message, never an empty chat.
 import { useTextCheck } from "../../components/textcheck/TextCheck";
-import { QUIET } from "../../components/textcheck/words";
+import { already, QUIET } from "../../components/textcheck/words";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "../../shell/Link";
 import { navigate, replaceUrl, useRoute } from "../../lib/router";
@@ -343,9 +343,9 @@ function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: 
       const p = await steerPoint(runId ?? ""); // asked again: the run may have moved on while the window was open
       if (!p.ok) throw new NoPoint(p.why);
       if (signal.aborted || stale()) throw new NoPoint("failed");
-      await steer(runId ?? "", p.stepId, words, review, signal);
+      return await steer(runId ?? "", p.stepId, words, review, signal);
     },
-    started: () => setSay({ entry: steering.current, tone: "ok", text: "A steer from this answer was added to the run." }),
+    started: ({ repeated }) => setSay({ entry: steering.current, tone: "ok", text: repeated ? already(repeated, "text") : "A steer from this answer was added to the run." }),
     explain: steerProblem,
     say: (text) => setSay(text ? { entry: steering.current, tone: "err", text } : null),
   });
@@ -419,6 +419,7 @@ function OpenChat({ room, onChange, onAsked, onStart }: { room: Room; onChange: 
               );
             })()}
             {e.kind === "assistant" && runId && <p className="meta quiet-line" id={uid + "q" + e.id} data-testid="steer-quiet">{QUIET.chat}</p>}
+            {e.kind === "assistant" && runId && steering.current === e.id && <p className="meta quiet-line">{check.working}</p>}
             {confirm === e.id && (
               <div key={"confirm-" + e.id} className="confirm" role="group" aria-label="Confirm the new revision" data-testid="confirm-revision" data-entry={e.id}>
                 <p>This answer becomes the idea's next wording. Earlier runs stay with theirs.</p>

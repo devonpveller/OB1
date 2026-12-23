@@ -193,10 +193,11 @@ export function createGapsFake({ ownsDocument, isListed, now = () => Date.now() 
       if (looked.length !== want.length) return NO_GAP;
       const found = reviewRefusal(body.review, looked.map((r) => r.text));
       if (found) return found;
-      if (queue === "off") return { status: 503, body: { error: "the research service is not available for the workbench" } };
+      if (queue === "off") return { status: 503, body: { error: "the research service is not available for the workbench", code: "not_started" } };
       const held = mine(who).filter((r) => want.includes(r.id));
       if (held.length !== want.length) return NO_GAP; // another user's gap and a missing one: the same refusal
       if (new Set(held.map((r) => r.path)).size !== 1) return bad("tick gaps of one document");
+      if (held[0].job_id && held.every((r) => r.state === "researching" && r.job_id === held[0].job_id)) return { status: 202, body: { job_id: held[0].job_id, gaps: held.map(shape), repeated: "running" } };
       if (held.some((r) => r.state !== "open")) return { status: 409, body: { error: "only open gaps can be researched", detail: {} } };
       // queueResearch (documents/refinery.ts): a document with no listing row cannot be researched; the gaps are put back to open
       if (isListed && !isListed(who, held[0].path)) return { status: 409, body: { error: "the document is not listed yet; save it first", detail: {} } };

@@ -3,30 +3,34 @@
 // anything found - or a check that did not work - opens the window, and only its Start button starts.
 //   - what the window's boxes hold is exactly what is sent (edit.ts); the page keeps none of it after it closes
 //   - one start at a time, from the first click; a change of person, document or chat in between starts nothing and closes it
-//   - a start without a clear answer keeps its reference, so pressing again with the same words makes no second run
+//   - a start without a clear answer is remembered (known.ts) until the same words are known to run: until then nothing here says that
+//     nothing has started. Pressing again makes no second run: the server knows the research by its words
 // The words are in words.ts.
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { pageSubject } from "../../lib/page-subject";
 import { stateEpoch, subscribeState } from "../../lib/state";
 import { signedState } from "../../screens/document-editor/editor-data";
-import { askCheck, CHECK_MS, MAX_SHOWN, mayHaveStarted, needsLook, refKeeper, RESEARCH_CAP, type Review, START_MS, startsOnce, within } from "./check-data";
-import { cutText, type Draft, draftOf, type Part, pieces, toggle, typed } from "./edit";
-import { FAILED, FAILED_TRIED, gapLine, heading, KEEPS, maybe, NOT_SURE_WHO, NOTE, type Place, rowText, summary } from "./words";
+import { ASK_MS, askCheck, MAX_SHOWN, RESEARCH_CAP, type Review, START_MS, within } from "./check-data";
+import { cutText, type Draft, draftOf, type Part, pieces, sameWords, toggle, typed } from "./edit";
+import { isNothing, needsLook, notSent, outcomeOf, type Past, type Refused, type Repeated, Starts } from "./known";
+import { failedCheck, gapLine, heading, KEEPS, maybe, NOTE, notNoted, notSureWho, type Place, refused, rowText, SENT_ALREADY, summary, WORKING } from "./words";
 import "./textcheck.css";
 
 export type TextCheckOptions = {
   place: Place;
   scope: string;                                                       // what the texts belong to (a document, a chat): when it changes, all of this ends
   before?: () => Promise<void>;                                        // throws when a start could not work anyway: said before anything is looked at
-  start: (words: string[], review: Review, signal: AbortSignal) => Promise<void>; // send it; throws what the server answered
-  started: (o: { cut: boolean }) => void;                              // it started: say so, tidy up
-  explain: (e: unknown) => string;                                     // the button's own words for a refusal
+  start: (words: string[], review: Review, signal: AbortSignal) => Promise<Repeated | undefined>; // send it; throws what the server answered
+  started: (o: { cut: boolean; repeated?: Repeated }) => void;         // it runs (repeated: it did before this click): say so, tidy up
+  explain: (r: Refused) => string;                                     // the button's own words for a refusal; it says nothing of other starts
   say: (message: string) => void;                                      // where the button shows a problem ("" clears it)
-  notSame?: string;                                                    // the screen's own sentence for "not sure who is signed in"
+  notSame?: string;                                                    // the screen's own sentence for "not sure who is signed in", beside the button
   fallback?: () => HTMLElement | null;                                 // where the focus goes when the button itself cannot take it
 };
-type Open = { drafts: Draft[]; failed: boolean; tried?: boolean }; // tried: a Start without a clear answer
+type Open = { drafts: Draft[]; failed: boolean };
+/** What a start is remembered by here: its words as they go out (a checked selection is cut by the server). */
+const keyOf = (words: string[], state: "checked" | "shown", place: Place) => JSON.stringify(state === "checked" && place === "document" ? words.map((w) => cutText(w, RESEARCH_CAP).trim()) : words);
 
 export function useTextCheck(o: TextCheckOptions) {
   const opts = useRef(o);
@@ -37,15 +41,16 @@ export function useTextCheck(o: TextCheckOptions) {
   const alive = useRef(true);
   const turn = useRef(0);              // the click being served; anything older is dropped
   const working = useRef(false);
-  const refs = useRef(refKeeper());
+  const starts = useRef(new Starts());
+  const [phase, setPhase] = useState<keyof typeof WORKING | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const refocus = useRef(false);
 
-  const end = useCallback(() => { turn.current++; working.current = false; setBusy(false); setOpen(null); setProblem(""); }, []);
+  const end = useCallback(() => { turn.current++; working.current = false; setBusy(false); setPhase(null); setOpen(null); setProblem(""); }, []);
   useEffect(() => { alive.current = true; return () => { alive.current = false; turn.current++; }; }, []);
   // another person, or signed out: the window, its text and any answer on its way are theirs no longer
-  useEffect(() => { const epoch = stateEpoch(); return subscribeState(() => { if (stateEpoch() !== epoch) end(); }); }, [end, open, busy]);
-  useEffect(() => () => { end(); refs.current.done(); }, [o.scope, end]);
+  useEffect(() => { const epoch = stateEpoch(); return subscribeState(() => { if (stateEpoch() !== epoch) { end(); starts.current.forget(); } }); }, [end, open, busy]);
+  useEffect(() => () => { end(); starts.current.forget(); }, [o.scope, end]);
 
   // the focus goes back to the button once it can take it (it is off while a start is out)
   useEffect(() => {
@@ -60,76 +65,82 @@ export function useTextCheck(o: TextCheckOptions) {
 
   // Every request that carries the text (the check too) goes out only for the person this page is for: the shell notices a change of
   // person late, and until then a request would leave under the next person's sign-in. True = go on.
-  const samePerson = async (current: () => boolean, tell: (m: string) => void): Promise<boolean> => {
+  const samePerson = async (current: () => boolean, tell: (m: string) => void, inWindow: boolean): Promise<boolean> => {
     const subject = pageSubject();
-    const who = subject === null ? "unknown" : await within(CHECK_MS, () => signedState(subject)).catch(() => "unknown" as const);
+    const who = subject === null ? "unknown" : await within(ASK_MS, () => signedState(subject)).catch(() => "unknown" as const);
     if (!current()) return false;
     if (who === "same") return true;
-    const words = opts.current.notSame ?? NOT_SURE_WHO;
-    if (who === "other") { end(); opts.current.say(words); } else { tell(words); working.current = false; setBusy(false); }
+    const past = starts.current.past();
+    const words = !inWindow && isNothing(past) && opts.current.notSame ? opts.current.notSame : notSureWho(past);
+    if (who === "other") { end(); starts.current.forget(); opts.current.say(words); } else { tell(words); working.current = false; setBusy(false); }
     return false;
   };
   const send = async (words: string[], state: "checked" | "shown", cut: boolean, mine: number, epoch: number, inWindow: boolean): Promise<void> => {
     const current = () => alive.current && mine === turn.current && epoch === stateEpoch();
     const tell = (m: string) => { if (inWindow) setProblem(m); else opts.current.say(m); };
-    if (!(await samePerson(current, tell))) return;
-    const review: Review = { state, ref: refs.current.of(JSON.stringify(words)) };
+    if (!(await samePerson(current, tell, inWindow))) return;
+    const ended = starts.current.begin(keyOf(words, state, opts.current.place));
+    let repeated: Repeated | undefined;
+    setPhase("start");
     try {
-      await within(START_MS, (signal) => opts.current.start(words, review, signal));
+      repeated = await within(START_MS, (signal) => opts.current.start(words, { state }, signal));
     } catch (e) {
+      ended(outcomeOf(e)); // remembered whoever is still looking
       if (!current()) return;
       if (needsLook(e) && !inWindow) { await look(words, mine, epoch, "refused", e); return; } // the server found what the first look did not
-      if (!mayHaveStarted(e)) refs.current.done();
-      if (mayHaveStarted(e)) setOpen((w) => (w ? { ...w, tried: true } : w));
-      tell(mayHaveStarted(e) ? maybe(startsOnce(e), inWindow) : opts.current.explain(e));
-      working.current = false; setBusy(false);
+      const o = outcomeOf(e);
+      tell(o.kind === "unknown" ? maybe(o, inWindow) : o.kind === "started" ? notNoted(o, inWindow) : refused(starts.current.past(), opts.current.explain(o)));
+      working.current = false; setBusy(false); setPhase(null);
       return;
     }
-    refs.current.done();
+    ended("runs");
     if (!current()) return;
     refocus.current = true;
     end();
-    opts.current.started({ cut });
+    opts.current.started({ cut, repeated });
   };
 
   // first: the button; refused: the server would not start what the first look passed; retry: "Try again" in the window
   const look = async (texts: string[], mine: number, epoch: number, why: "first" | "refused" | "retry" = "first", refusal?: unknown): Promise<void> => {
     const place = opts.current.place;
     const current = () => alive.current && mine === turn.current && epoch === stateEpoch();
-    if (!(await samePerson(current, (m) => { if (why === "retry") setProblem(m); else opts.current.say(m); }))) return;
+    if (!(await samePerson(current, (m) => { if (why === "retry") setProblem(m); else opts.current.say(m); }, why === "retry"))) return;
     if (why === "first" && opts.current.before) {
-      try { await within(CHECK_MS, opts.current.before); } catch (e) {
+      try { await within(ASK_MS, opts.current.before); } catch (e) {
         if (!current()) return;
-        opts.current.say(opts.current.explain(e));
+        opts.current.say(refused(starts.current.past(), opts.current.explain(notSent(e))));
         working.current = false;
-        setBusy(false);
+        setBusy(false); setPhase(null);
         return;
       }
       if (!current()) return;
     }
-    const found = await askCheck(place, texts);
+    setPhase("check");
+    // in the window the whole text goes, however long the person made it: it is read whole ("chat" is the place without a cut)
+    const found = await askCheck(why === "retry" && place === "document" ? "chat" : place, texts);
     if (!current()) return;
-    const cap = place === "document" ? RESEARCH_CAP : undefined;
+    const cap = place === "document" && why !== "retry" ? RESEARCH_CAP : undefined;
     const drafts = texts.map((t, i) => draftOf(t, found?.[i] ?? ([] as Part[]), cap));
     if (found && drafts.every((d) => !d.rows.length)) {
       // the server reads past the cut too, so it gets the text as it was looked at and cuts it itself
       if (why === "first") return await send(texts, "checked", cap !== undefined && texts[0].length > cap, mine, epoch, false);
       // the window shows exactly these words, and the check has now passed them: the same as a click that finds nothing
-      if (why === "retry") return await send(drafts.map((d) => d.text.trim()), "shown", false, mine, epoch, true);
+      if (why === "retry") return await send(drafts.map((d) => sameWords(d.text)), "shown", false, mine, epoch, true);
       // what the server read is not what this page holds (a gap reworded elsewhere): say so, there is nothing to show
-      opts.current.say(opts.current.explain(refusal));
+      opts.current.say(refused(starts.current.past(), opts.current.explain(notSent(refusal))));
       working.current = false;
-      setBusy(false);
+      setBusy(false); setPhase(null);
       return;
     }
     working.current = false;
-    setBusy(false);
+    setBusy(false); setPhase(null);
     setOpen({ drafts, failed: !found });
   };
 
   /** The button was pressed with these texts. */
-  const go = (texts: string[], from: HTMLElement | null) => {
-    if (working.current || open || !texts.length || texts.some((t) => !t.trim())) return;
+  const go = (raw: string[], from: HTMLElement | null) => {
+    const texts = raw.map(sameWords);
+    if (working.current || open || !texts.length || texts.some((t) => !t)) return;
     working.current = true;
     opener.current = from ?? (document.activeElement as HTMLElement | null);
     refocus.current = true;
@@ -138,13 +149,17 @@ export function useTextCheck(o: TextCheckOptions) {
   };
   const start = () => {
     if (working.current || !open) return;
-    const words = open.drafts.map((d) => d.text.trim());
+    const words = open.drafts.map((d) => sameWords(d.text));
     if (words.some((w) => !w)) return;
     working.current = true;
     setProblem(""); setBusy(true);
     void send(words, "shown", false, ++turn.current, stateEpoch(), true);
   };
-  const cancel = () => { refocus.current = true; end(); };
+  const cancel = () => {
+    const sent = busy && phase === "start"; // too late to stop it, and its answer finds nobody here
+    refocus.current = true; end();
+    if (sent) opts.current.say(SENT_ALREADY);
+  };
   const retry = () => {
     if (working.current || !open) return;
     working.current = true;
@@ -154,13 +169,24 @@ export function useTextCheck(o: TextCheckOptions) {
   const change = (i: number, f: (d: Draft) => Draft) => setOpen((w) => (w ? { ...w, drafts: w.drafts.map((d, k) => (k === i ? f(d) : d)) } : w));
 
   const dialog: ReactNode = open
-    ? createPortal(<Window place={o.place} open={open} busy={busy} problem={problem} change={change} onStart={start} onCancel={cancel} onRetry={retry} />, document.body)
+    ? createPortal(<Window place={o.place} open={open} past={starts.current.past()} busy={busy} working={<Working phase={busy ? phase : null} />} problem={problem} change={change} onStart={start} onCancel={cancel} onRetry={retry} />, document.body)
     : null;
-  return { go, busy: busy || open !== null, dialog };
+  // `working`: a line for the button's place, while the window is shut; it speaks only when the wait is longer than a moment
+  return { go, busy: busy || open !== null, dialog, working: <Working phase={busy && !open ? phase : null} /> };
 }
 
-function Window({ place, open, busy, problem, change, onStart, onCancel, onRetry }: {
-  place: Place; open: Open; busy: boolean; problem: string; change: (i: number, f: (d: Draft) => Draft) => void; onStart: () => void; onCancel: () => void; onRetry: () => void;
+function Working({ phase }: { phase: keyof typeof WORKING | null }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!phase) { setShown(false); return; }
+    const t = setTimeout(() => setShown(true), 400);
+    return () => clearTimeout(t);
+  }, [phase]);
+  return <span role="status" data-testid="tc-working">{shown && phase ? ` ${WORKING[phase]}` : ""}</span>;
+}
+
+function Window({ place, open, past, busy, working, problem, change, onStart, onCancel, onRetry }: {
+  place: Place; open: Open; past: Past; busy: boolean; working: ReactNode; problem: string; change: (i: number, f: (d: Draft) => Draft) => void; onStart: () => void; onCancel: () => void; onRetry: () => void;
 }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -202,7 +228,7 @@ function Window({ place, open, busy, problem, change, onStart, onCancel, onRetry
       <div className="tc-back">
         <section className="tc-win" role="dialog" aria-modal="true" aria-labelledby={id + "h"} aria-describedby={id + "s"} data-testid="tc-window">
           <h2 id={id + "h"} tabIndex={-1}>{heading(place, n, failed)}</h2>
-          <p id={id + "s"} role="status" data-testid="tc-summary">{failed ? (open.tried ? FAILED_TRIED : FAILED) : summary(rows, n, holding)}</p>
+          <p id={id + "s"} role="status" data-testid="tc-summary">{failed ? failedCheck(past) : summary(rows, n, holding)}</p>
           {many ? (
             <>
               <div className="tc-top"><h3>The text that will be used</h3><span className="tc-meta">{KEEPS[place]}</span></div>
@@ -229,6 +255,7 @@ function Window({ place, open, busy, problem, change, onStart, onCancel, onRetry
             <button type="button" className="btn pri" data-testid="tc-start" aria-disabled={busy || empty} onClick={() => { if (!busy && !empty) onStart(); }}>Start research</button>
             {failed && <button type="button" className="btn" data-testid="tc-retry" aria-disabled={busy} onClick={onRetry}>Try again</button>}
             <button type="button" className="btn" data-testid="tc-cancel" onClick={onCancel}>Cancel</button>
+            <span className="tc-meta tc-wait">{working}</span>
           </div>
         </section>
       </div>

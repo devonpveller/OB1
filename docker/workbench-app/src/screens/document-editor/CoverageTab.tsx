@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "../../shell/Toast";
 import { isSamePerson } from "./editor-data";
 import { useTextCheck } from "../../components/textcheck/TextCheck";
-import { QUIET } from "../../components/textcheck/words";
+import { already, QUIET } from "../../components/textcheck/words";
 import {
   addGap, chars, SESSIONS_READ, cleanText, gapProblem, GAP_MAX, markGap, normalizeGapText, POLL_MS, readFound, readGaps, removeGap, researchGaps, runLabel,
   type Found, type Gap, type GapList, type Shown,
@@ -113,13 +113,13 @@ export function useCoverage(ctx: CoverageCtx | null) {
   const n = useRef(0);
   const check = useTextCheck({
     place: "gaps", scope: path + "\n" + subject, notSame: NOT_SAME,
-    start: async (words, review, signal) => { n.current = (await researchGaps(asked.current, review, words, signal)).n; },
-    started: () => {
+    start: async (words, review, signal) => { const r = await researchGaps(asked.current, review, words, signal); n.current = r.n; return r.repeated; },
+    started: ({ repeated }) => {
       setTicked([]);
-      toastRef.current({ message: `Research started on ${n.current} ${n.current === 1 ? "gap" : "gaps"} in one run.` });
+      toastRef.current({ message: repeated ? already(repeated, "gaps") : `Research started on ${n.current} ${n.current === 1 ? "gap" : "gaps"} in one run.` });
       void load();
     },
-    explain: (e) => { void load(); return gapProblem(e, "research"); },
+    explain: (r) => { void load(); return gapProblem(r.error, "research"); },
     say: setErr,
     fallback: () => document.getElementById("cov-h-mine"), // nothing is ticked any more, so the button is off
   });
@@ -134,7 +134,7 @@ export function useCoverage(ctx: CoverageCtx | null) {
   // a number only while it is known: a failed re-read leaves the list on screen but no number on the tab
   const open = read.s === "ready" && !read.stale ? read.list.counts.open : null;
   const recheck = () => { setFoundTick((n) => n + 1); return load(); };
-  return { read, load, recheck, foundTick, ticked, tick, err, setErr, busy: busy || check.busy, dialog: check.dialog, removing, setRemoving, add, mark, remove, research, open };
+  return { read, load, recheck, foundTick, ticked, tick, err, setErr, busy: busy || check.busy, dialog: check.dialog, working: check.working, removing, setRemoving, add, mark, remove, research, open };
 }
 export type CoverageState = ReturnType<typeof useCoverage>;
 
@@ -195,6 +195,7 @@ export function CoverageTab({ cov, ctx }: { cov: CoverageState; ctx: CoverageCtx
               <button type="button" className="btn sm" data-testid="cov-recheck" disabled={busy} onClick={() => void cov.recheck()}>Check again</button>
             </div>
             <p className="meta quiet-line" id="cov-quiet" data-testid="cov-quiet">{QUIET.gaps}</p>
+            <p className="meta quiet-line">{cov.working}</p>
             {cov.dialog}
           </section>
           {going.length > 0 && (
