@@ -123,3 +123,27 @@ it("W9 Appearance: saving a named theme clears the head when it starts", async (
   expect(head()).toBe("");
   open(); gate = null; await settle(150);
 });
+
+// review 1c: a second refusal while the first message still stands, then another row saves
+const start = () => within(screen.getByTestId("setting-ui.start_screen")).getAllByRole("radio") as HTMLInputElement[];
+const nameIt = async (n: string) => { fireEvent.change(screen.getByRole("textbox"), { target: { value: n } }); fireEvent.click(screen.getByRole("button", { name: "Save as theme" })); await settle(200); };
+it("Y1 theme refused, named theme refused too, then the start screen saves", async () => {
+  render(<Settings subject="u-alice" whoAnswered />); await screen.findByTestId("spanel"); await go("Appearance");
+  refuse = () => true; fireEvent.click(within(screen.getByTestId("ap-theme")).getByRole("radio", { name: /dark/i })); await settle(200);
+  await nameIt("Mine"); refuse = () => false;
+  fireEvent.click(start().find((x) => !x.checked)!); await settle(250);
+  expect(screen.queryByTestId("ap-error")).toBeTruthy(); expect(head()).toBe("");
+});
+it("Y2 the same name twice, then the start screen saves", async () => {
+  render(<Settings subject="u-alice" whoAnswered />); await screen.findByTestId("spanel"); await go("Appearance");
+  await nameIt("Mine"); await nameIt("Mine"); await nameIt("mine");
+  fireEvent.click(start().find((x) => !x.checked)!); await settle(250);
+  expect(screen.queryByTestId("ap-error")).toBeTruthy(); expect(head()).toBe("");
+});
+it("Y3 after all errors are gone the head says Saved again", async () => {
+  render(<Settings subject="u-alice" whoAnswered />); await screen.findByTestId("spanel"); await go("Appearance");
+  refuse = () => true; fireEvent.click(within(screen.getByTestId("ap-theme")).getByRole("radio", { name: /dark/i })); await settle(200);
+  refuse = () => false; fireEvent.click(within(screen.getByTestId("ap-theme")).getByRole("radio", { name: /light/i })); await settle(200);
+  fireEvent.click(start().find((x) => !x.checked)!); await settle(250);
+  expect(screen.queryByTestId("ap-error")).toBeNull(); expect(head()).toBe("Saved");
+});

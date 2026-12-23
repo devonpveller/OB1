@@ -454,7 +454,7 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
   const onRowSaved = useCallback((r: Setting) => { onRow(r); setSavedIn(curId); }, [onRow, curId]);
   const [refused, setRefused] = useState<Record<string, true>>({});
   const onRowState = useCallback<RowState>((key, kind) => {
-    if (kind === "saving") setSavedIn(null);
+    if (kind === "saving") { setSavedIn(null); return; } // a refusal still shown stays known until its writer says it is gone
     setRefused((m) => { const has = key in m; if (kind === "error" ? has : !has) return m; const n = { ...m }; if (kind === "error") n[key] = true; else delete n[key]; return n; });
   }, []);
   useEffect(() => { setSavedIn(null); setRefused({}); }, [curId, subject]);
