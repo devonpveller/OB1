@@ -1,4 +1,4 @@
-/** rw-link-lookup-repair: the ONE table of name-lookup cases (lookup-cases.json), run against the research service's
+/** rw-link-lookup-repair: the ONE table of name-lookup cases (fixtures/lookup-cases.json), run against the research service's
  *  resolver (dohResolver + lookupAddress). The search gate runs the same rows in Python (search/gateway/tests/
  *  test_lookup_cases.py) against its own copy; test_lookup_table_parity.py fails when the two files differ.
  *  Run: deno test --allow-read lookup-cases.test.ts */

@@ -83,7 +83,9 @@ Deno.test("setting: the default is Cloudflare then Mullvad; a set list replaces 
   assertEquals(parseDohList("https://a.test https://b.test https://c.test https://d.test https://e.test", DEFAULT_DOH_URLS).urls.length, 4);
 });
 
-Deno.test("setting: the compose file, the env example and the README say the same default as the code", async () => {
+// the research image holds this folder only (Dockerfile COPY *.ts, fixtures): the repository files below are not in it
+const IN_REPO = await Deno.stat(new URL("../../docker/docker-compose.yml", import.meta.url)).then(() => true, () => false);
+Deno.test({ name: "setting: the compose file, the env example and the README say the same default as the code", ignore: !IN_REPO, fn: async () => {
   const def = DEFAULT_DOH_URLS.join(",");
   const root = new URL("../../", import.meta.url);
   for (const f of ["docker/docker-compose.yml", "docker/.env.example"]) {
@@ -94,7 +96,7 @@ Deno.test("setting: the compose file, the env example and the README say the sam
   assert(compose.includes("INTAKE_DOH_URLS: ${RESEARCH_INTAKE_DOH_URLS:-"), "the research service reads INTAKE_DOH_URLS from the compose file");
   const readme = await Deno.readTextFile(new URL("integrations/research-service/README.md", root));
   assert(readme.includes(`\`https://cloudflare-dns.com/dns-query,https://dns.mullvad.net/dns-query\``) && readme.includes("INTAKE_DOH_URLS"), "the README says the same");
-});
+}});
 
 // ── the three outcomes up to the refusal reason ───────────────────────────────────────────────────────────
 Deno.test("outcome: a failed lookup is neither public nor not_public; publicAddress stays false (fail closed)", async () => {

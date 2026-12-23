@@ -8,7 +8,7 @@ export interface Case {
   services: { a: Script; aaaa: Script }[];
   expect: { outcome: "public" | "not_public" | "lookup_failed"; asked: number[] };
 }
-export const CASES: Case[] = JSON.parse(await Deno.readTextFile(new URL("./lookup-cases.json", import.meta.url))).cases;
+export const CASES: Case[] = JSON.parse(await Deno.readTextFile(new URL("./fixtures/lookup-cases.json", import.meta.url))).cases;
 export const CLIENT = { proxy: "http://vpn:8888" };
 export const urlOf = (i: number) => `https://doh${i}.test/dns-query`;
 
