@@ -8,12 +8,15 @@
 export const STDERR_TAIL = 600;
 const min = (ms) => (ms / 60_000).toFixed(1);
 
-export function describeChildFailure(e, { step, elapsedMs, limitMs }) {
+export function describeChildFailure(e, { step, elapsedMs, limitMs, stuckMs = 0 }) {
   let kind;
   let why;
   if (e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
     kind = "output";
     why = "stopped: it wrote more output than the service accepts";
+  } else if (e?.killed && stuckMs) {
+    kind = "time-limit";
+    why = `killed by the time limit: nothing had moved for ${min(stuckMs)} min (after ${min(elapsedMs)} min, signal ${e.signal || "unknown"})`;
   } else if (e?.killed) {
     kind = "time-limit";
     why = `killed by the time limit after ${min(elapsedMs)} min (limit ${min(limitMs)} min, signal ${e.signal || "unknown"})`;
@@ -38,5 +41,5 @@ export function describeChildFailure(e, { step, elapsedMs, limitMs }) {
 /** The error a failed step throws: message = the whole text, `failure` = its parts (status, notice), `stderr` = the child's. */
 export function childError(e, ctx) {
   const failure = describeChildFailure(e, ctx);
-  return Object.assign(new Error(failure.text), { failure, stderr: String(e?.stderr || "") });
+  return Object.assign(new Error(failure.text), { failure, stderr: String(e?.stderr || ""), stdout: String(e?.stdout || "") });
 }

@@ -385,10 +385,16 @@ function recordHeld(slugs) {
 // apart: a completed run still advances the watermark and the rest of the
 // cycle (synthesis, sweeps, planned manifest, reconcile, commit) runs.
 export const EXIT_COMPLETED_WITH_FAILURES = 3;
+// A portion that could not write everything it cites because the database was away (generate-wiki endRun): run it again.
+export const EXIT_UNFINISHED = 4;
 
 // ── the run's write queue and its unsynced ledger ──────────────────────────
 const _queue = new Map();     // slug -> row (last write wins)
 const _unsynced = new Map();  // slug -> error (the page's file exists; its row did not land)
+// Rows an EARLIER run of this process reported and recorded for the retry: the record owns them, the next run does not report
+// them again. In the long-lived service one failed write used to make every later compile say "page rows did not land".
+const _handedOver = new Set();
+function markUnsynced(slug, error) { _unsynced.set(slug, error); _handedOver.delete(slug); }
 const _pathOf = new Map();    // slug -> the absolute path it was queued from (round 2: staged files)
 const _unchanged = new Map(); // slug -> { row, absPath }: file unchanged; queued only if the DB row is missing or differs
 let _skippedRun = 0;   // unchanged pages whose row was already current this run (not sent)
@@ -425,7 +431,7 @@ export function queueWikiPage(absPath, markdown) {
   } catch (e) {
     const slug = rel.replace(/\.md$/i, "");
     commitStaged(absPath, null); // no row will land: the file goes in place now (it reads stale, as it is)
-    _unsynced.set(slug, `row build failed: ${e?.message || e}`);
+    markUnsynced(slug, `row build failed: ${e?.message || e}`);
     console.error(`[wiki-pages] row build failed for ${slug}: ${e?.message || e}`);
     return null;
   }
@@ -657,7 +663,7 @@ export async function flushWikiPages() {
     if (rep.failed.length) {
       const err = rep.failed[0].error;
       failed += rep.failed.length;
-      for (const f of rep.failed) { _unsynced.set(f.slug, f.error); commitStaged(_pathOf.get(f.slug), null); _pathOf.delete(f.slug); }
+      for (const f of rep.failed) { markUnsynced(f.slug, f.error); commitStaged(_pathOf.get(f.slug), null); _pathOf.delete(f.slug); }
       console.error(`[wiki-pages] row flush FAILED for ${rep.failed.length} page(s) after one retry: ${err}`);
     }
     {
@@ -673,7 +679,7 @@ export async function flushWikiPages() {
       // overwritten, not deleted), and the run ends EXIT_COMPLETED_WITH_FAILURES.
       for (const r of part) if (hid.has(r.slug)) {
         failed += 1; _hiddenRun += 1;
-        _unsynced.set(r.slug, "the row was not returned and no guard reported withholding it (row-level security? a guard whose count did not arrive?); nothing was written");
+        markUnsynced(r.slug, "the row was not returned and no guard reported withholding it (row-level security? a guard whose count did not arrive?); nothing was written");
         const p = _pathOf.get(r.slug);
         const tmp = p && _staged.get(p);
         if (tmp) { _staged.delete(p); try { fs.unlinkSync(tmp); } catch { /* gone */ } }
@@ -715,6 +721,8 @@ export function unsyncedWikiPages() {
 export async function finishWikiPages(tag = "compile", { outDir } = {}) {
   if (outDir) _ledgerDir = outDir;
   await flushWikiPages();
+  for (const slug of _handedOver) _unsynced.delete(slug);
+  _handedOver.clear();
   _createPending = false;
   commitAllStagedWikiPages(); // anything staged but never queued (none expected): in place now
   const u = unsyncedWikiPages();
@@ -741,6 +749,7 @@ export async function finishWikiPages(tag = "compile", { outDir } = {}) {
   if (transient.length) {
     try {
       const n = rememberUnsyncedRows(outDir, transient, tag);
+      for (const x of transient) _handedOver.add(x.slug);
       console.error(`[wiki-pages] ${tag}: ${transient.length} row(s) failed because the database was unavailable; ` +
         `recorded for the next cycle's retry (${n} pending in ${UNSYNCED_FILE})`);
     } catch (e) {
@@ -855,7 +864,8 @@ export function rememberUnsyncedRows(outDir, list, tag) {
     for (const x of list) {
       // The send may still be running on the server (the abort only closes the connection): count it as outstanding and back off.
       const attempts = (rows[x.slug]?.attempts || 0) + 1;
-      rows[x.slug] = { error: String(x.error).slice(0, 300), tag, at, attempts, nextAt: Date.now() + backoffMs(attempts) };
+      // since: the first time this row did not land; kept until it does (the viewer's health measures from it)
+      rows[x.slug] = { error: String(x.error).slice(0, 300), tag, at, since: rows[x.slug]?.since || at, attempts, nextAt: Date.now() + backoffMs(attempts) };
     }
     return Object.keys(rows).length;
   });
@@ -877,7 +887,7 @@ export function recordDriftedRows(outDir, slugs, { vaultDir = process.env.WIKI_G
       if (rows[slug]) continue;
       let mtimeMs = 0;
       try { mtimeMs = fs.statSync(nodePath.join(vaultDir, `${slug}.md`)).mtimeMs; } catch { continue; }
-      rows[slug] = { error: "the reconciliation found its row missing or older than its file", tag: "reconcile", at, attempts: 0, nextAt: Math.round(mtimeMs) + backoffMs(1) };
+      rows[slug] = { error: "the reconciliation found its row missing or older than its file", tag: "reconcile", at, since: at, attempts: 0, nextAt: Math.round(mtimeMs) + backoffMs(1) };
       added++;
     }
     return added;
@@ -994,6 +1004,7 @@ export async function retryUnsyncedRows({ outDir, vaultDir = process.env.WIKI_GI
   // meanwhile keeps its newer entry); entries recorded meanwhile stay.
   updateUnsynced(file, (rows) => {
     const same = (slug) => rows[slug] && seen[slug] && rows[slug].at === seen[slug].at;
+    for (const slug of [...landedSlugs, ...gone, ...heldSlugs, ...knownHeld]) _unsynced.delete(slug);
     for (const slug of [...landedSlugs, ...gone, ...rejected, ...heldSlugs, ...knownHeld]) if (same(slug)) delete rows[slug];
     for (const [slug, error] of failedAgain) {
       if (!rows[slug]) continue;
@@ -1017,8 +1028,17 @@ export function _resetWikiPagesForTests() {
   _unsynced.clear();
   _unchanged.clear();
   _withheld.clear();
+  _handedOver.clear();
   _synced = 0; _skippedRun = 0; _repairedRun = 0; _unverifiedRun = 0; _outstandingRun = 0; _ledgerDir = undefined;
   warnedKinds.clear();
+}
+
+/** slug -> when its row first failed to land (the retry record; {} when there is none). */
+export function rowsBehindSince(outDir) {
+  try {
+    const rows = readUnsynced(unsyncedFile(outDir));
+    return Object.fromEntries(Object.entries(rows).map(([s, e]) => [s, Date.parse(e?.since || e?.at)]).filter(([, t]) => Number.isFinite(t)));
+  } catch { return {}; }
 }
 
 // Delete rows for swept/removed pages. Chunked so a big sweep cannot build a

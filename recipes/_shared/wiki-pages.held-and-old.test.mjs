@@ -39,7 +39,7 @@ process.env.WIKI_GIT_DIR = vault;
 const outDir = join(vault, "content");
 mkdirSync(join(outDir, "person"), { recursive: true });
 const m = await import("./wiki-pages.mjs");
-const { reconcile, judgeDrift, HEAL_MS, HEAL_MAX, compileOwns } = await import("./reconcile-wiki-pages.mjs");
+const { reconcile, judgeDrift, trackDrift, HEAL_MS, HEAL_MAX, compileOwns } = await import("./reconcile-wiki-pages.mjs");
 const FILE = join(outDir, m.UNSYNCED_FILE);
 const md = (t) => `---\ntitle: ${t}\n---\n# ${t}\n\nA page.\n`;
 const put = (slug, t) => { const f = join(vault, `${slug}.md`); writeFileSync(f, md(t)); return f; };
@@ -77,6 +77,12 @@ test("a row saved after its request timed out reads as stale for ever: the retry
   assert.deepEqual(posts, [], "its content is right: not sent again");
   assert.equal(statSync(f).mtimeMs, Date.parse(saved));
   assert.deepEqual((await reconcile({ vault })).stale, []);
+  // a file that is OLDER than its row keeps its time
+  const early = new Date("2026-12-19T00:00:00Z");
+  utimesSync(f, early, early);
+  m.recordDriftedRows(outDir, [slug], { vaultDir: vault });
+  await m.retryUnsyncedRows({ outDir, vaultDir: vault, log: () => {} });
+  assert.equal(statSync(f).mtimeMs, early.getTime());
 });
 
 test("an old row with other content and a missing one are written again; a file from a moment ago waits for the first back-off", async () => {
@@ -94,6 +100,45 @@ test("an old row with other content and a missing one are written again; a file 
   assert.deepEqual(posts.sort(), [norow, old]);
   assert.deepEqual(Object.keys(record()), [fresh]);
   assert.equal((await reconcile({ vault })).drift, 1);
+});
+
+test("a page that is written again every hour and whose row never lands is a fault after two hours, not never", () => {
+  const s = "content/person/person-0";
+  const H = 3600_000;
+  let since = {};
+  let faults = 0;
+  for (let t = 0; t < 30 * 24 * H; t += 300_000) {
+    const r = { missing: [], stale: [s], empty: [], orphan: [], failed: [], future: [], fileMs: { [s]: 1e12 + t - (t % H) } };
+    since = trackDrift(since, r, { now: 1e12 + t });
+    if (judgeDrift(r, { now: 1e12 + t, since }).fault.length) faults++;
+    else assert.ok(t <= HEAL_MS);
+  }
+  assert.ok(faults > 8600);
+  const r = { missing: [s], stale: [], empty: [], orphan: [], failed: [], future: [], fileMs: { [s]: 9e12 } };
+  assert.equal(trackDrift({}, r, { now: 1e12 })[s], 1e12, "a file dated in the future counts from now");
+  assert.equal(trackDrift({}, r, { now: 1e12, recorded: { [s]: 5 } })[s], 5, "the retry record outlives a restart of the viewer");
+  assert.deepEqual(trackDrift({ [s]: 1 }, { ...r, missing: [] }, { now: 1e12 }), {}, "a row that landed starts anew");
+});
+
+test("the retry record keeps the first time a row did not land, over any number of tries", async () => {
+  const s = "content/person/person-since";
+  m.rememberUnsyncedRows(outDir, [{ slug: s, error: "timeout" }], "a");
+  const t = m.rowsBehindSince(outDir)[s];
+  await new Promise((r) => setTimeout(r, 15));
+  m.rememberUnsyncedRows(outDir, [{ slug: s, error: "timeout" }], "b");
+  assert.ok(Number.isFinite(t));
+  assert.equal(m.rowsBehindSince(outDir)[s], t);
+});
+
+test("one failed write does not make every later run of the same process report it", async () => {
+  const url = process.env.OPEN_BRAIN_URL;
+  process.env.OPEN_BRAIN_URL = "http://127.0.0.1:9";
+  m.writeWikiPage(join(outDir, "person/person-once.md"), md("Once"));
+  assert.notEqual(await m.finishWikiPages("t", { outDir }), 0);
+  assert.notEqual(m.unsyncedWikiPages().length, 0);
+  process.env.OPEN_BRAIN_URL = url;
+  assert.equal(await m.finishWikiPages("t", { outDir }), 0, "the retry record owns it");
+  assert.ok("content/person/person-once" in record());
 });
 
 test("which drift is a fault: the rule and its numbers", () => {

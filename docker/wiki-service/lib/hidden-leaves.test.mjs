@@ -104,17 +104,14 @@ test("entities citing a source hidden since the last compile are dirty (every ch
   assert.equal(entitiesOfSourcesQuery([V, H1]), `source_entities?select=entity_id&source_id=in.(${V},${H1})`);
 });
 
-test("race: the change watermark is taken before the dirty set / sweeps read the database, never at the end of the compile", () => {
+test("race: the change watch's watermark is taken before anything of the compile reads the database, never at its end", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
   const mark = src.indexOf("const compileWatermarkIso = new Date().toISOString();");
-  const dirty = src.indexOf("const rows = await readChanged(");
+  const loop = src.indexOf("const run = await runCatchUp({");
   const sweep = src.indexOf("await sweepHiddenSourceLeaves(");
   const state = src.indexOf("watch_iso: compileWatermarkIso");
-  assert.ok(mark > 0 && dirty > mark && sweep > dirty && state > sweep, "mark < changed set < hidden sweep < saved for the watch");
-  assert.ok(!/(last_compile_iso|watch_iso|hidden_iso):\s*new Date\(\)/.test(src), "no mark is stamped with the time of the save");
-  // rw-wiki-compile-portions: the hidden-source baseline is taken before its own read, too
-  const wd = src.slice(src.indexOf("const withdrawHidden = async"), src.indexOf("const recipeFailures"));
-  assert.ok(wd.indexOf("const at = new Date()") < wd.indexOf("await runHiddenPrelude(") && wd.indexOf("await runHiddenPrelude(") < wd.indexOf("hidden_iso: at"));
+  assert.ok(mark > 0 && loop > mark && sweep > loop && state > sweep, "mark < the pages < hidden sweep < saved for the watch");
+  assert.ok(!/(last_compile_iso|watch_iso):\s*new Date\(\)/.test(src), "no mark is stamped with the time of the save");
 });
 
 test("fail closed: pages of entities citing a newly hidden source are withdrawn (file + row), pinned slug or canonical, every chunk", async () => {
@@ -140,15 +137,13 @@ test("fail closed: pages of entities citing a newly hidden source are withdrawn 
 
 test("fail closed order: the prelude (read + withdraw) runs BEFORE the dirty set and the recipe, and is not inside a try/catch", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
-  const fn = src.indexOf("function runHiddenPrelude("); const pre = src.indexOf("      await withdrawHidden();");
-  const dirty = src.indexOf("const rows = await readChanged(");
-  const run = src.indexOf("ms = await runPortion(ids,");
-  const loop = src.indexOf("for (let n = 1; ; n++) {");
-  assert.ok(loop > 0 && pre > loop && src.slice(loop, pre).split("\n").length === 2, "the withdrawal is the first statement of EVERY portion");
+  const fn = src.indexOf("function runHiddenPrelude("); const pre = src.indexOf("const citing = d.fresh.length ? await runHiddenPrelude(");
+  const dirty = src.indexOf("withdraw: withdrawHidden,"); // compile-loop.mjs calls it before every child: compile-loop.test.mjs plays that
+  const run = src.indexOf("write: writePages,");
   const wd = src.indexOf("withdraw: (ids) => withdrawEntityPages(");
   assert.ok(fn > 0 && wd > fn && pre > wd && dirty > pre && run > dirty, "prelude (with its withdrawal) < dirty set < recipe run");
   const between = src.slice(pre - 400, pre);
-  assert.ok(!/\btry\s*\{\s*$/.test(between.trimEnd()) && !/catch/.test(src.slice(pre, dirty)), "no catch between the prelude and the dirty set (no full-rebuild fallback)");
+  assert.ok(!/\btry\s*\{\s*$/.test(between.trimEnd()) && !/catch/.test(src.slice(pre, src.indexOf("const recipeFailures = [];"))), "no catch between the prelude and the dirty set (no full-rebuild fallback)");
   assert.equal(src.split("entitiesCitingNewlyHidden").length - 1, 0, "the service reads the citing set only through hiddenPrelude");
 });
 
@@ -172,6 +167,74 @@ test("FAIL CLOSED: a failing citing / hidden read fails the compile before anyth
   assert.deepEqual(events, ["withdraw 1", "recipe", "writeState"], "a good read withdraws first, then the recipe, then the watermark");
   // a failure while withdrawing also fails the compile (nothing after it runs)
   await assert.rejects(() => hiddenPrelude({ sinceIso: "x", fetchHiddenSince: async () => [{ id: uuid(2) }], fetchEntityIds: async () => [{ entity_id: 2 }], withdraw: async () => { throw new Error("rm failed"); } }), /rm failed/);
+});
+
+// ── rw-wiki-compile-portions: by state, not by time ──
+import { diffHidden, hiddenListQuery, allSourcesQuery, readById, citedIn, standingSources, judgeStanding, ERASED_MAX } from "./hidden-leaves.mjs";
+const at = (id, t) => ({ id, retraction_committed_at: t });
+
+test("a hide is found whatever its time stamp says: a transaction that began before the last look and ended after it", () => {
+  let d = diffHidden({}, []);
+  d = diffHidden(d.seen, [at(uuid(1), "2026-12-24T10:00:00+00:00")]);
+  assert.deepEqual(d.fresh, [uuid(1)]);
+  d = diffHidden(d.seen, [at(uuid(1), "2026-12-24T10:00:00+00:00"), at(uuid(2), "2026-12-20T00:00:00+00:00")]); // stamped days ago, seen now
+  assert.deepEqual([d.fresh, d.restored], [[uuid(2)], []]);
+  assert.deepEqual(diffHidden(d.seen, [at(uuid(1), "2026-12-24T10:00:00+00:00"), at(uuid(2), "2026-12-20T00:00:00+00:00")]).fresh, [], "once");
+});
+
+test("shown again, and hidden again", () => {
+  const a = diffHidden({}, [at(uuid(1), "t1")]);
+  const b = diffHidden(a.seen, []);
+  assert.deepEqual([b.fresh, b.restored], [[], [uuid(1)]], "its entities are written again, with it");
+  assert.deepEqual(diffHidden(b.seen, [at(uuid(1), "t2")]).fresh, [uuid(1)]);
+  assert.deepEqual(diffHidden(a.seen, [at(uuid(1), "t2")]).fresh, [uuid(1)], "both between two looks: the stamp differs");
+});
+
+test("no list yet: with no mark every hidden source, with the old service's mark those from a day before it", () => {
+  const rows = [at(uuid(1), "2026-11-01T00:00:00Z"), at(uuid(2), "2026-12-23T12:00:00Z")];
+  assert.deepEqual(diffHidden(undefined, rows).fresh, [uuid(1), uuid(2)]);
+  const d = diffHidden(undefined, rows, "2026-12-24T00:00:00Z");
+  assert.deepEqual(d.fresh, [uuid(2)]);
+  assert.deepEqual(Object.keys(d.seen), [uuid(1), uuid(2)]);
+  assert.deepEqual(diffHidden(undefined, [at(uuid(3), "no date")], "2026-12-24T00:00:00Z").fresh, [uuid(3)], "a stamp that is no date counts as new");
+});
+
+test("the lists are read by id until an empty page", async () => {
+  const all = Array.from({ length: 7 }, (_, i) => at(uuid(i + 1), "t"));
+  const asked = [];
+  const got = await readById(async (q) => { asked.push(q); const g = /id=gt\.([0-9a-f-]+)/.exec(q); return all.filter((r) => !g || r.id > g[1]).slice(0, 3); }, hiddenListQuery);
+  assert.equal(got.length, 7);
+  assert.ok(asked.every((q) => /retraction_committed_at=not\.is\.null/.test(q) && /order=id\.asc/.test(q)));
+  assert.ok(!/not\.is\.null/.test(allSourcesQuery()));
+  await assert.rejects(() => readById(async () => ({ message: "x" }), hiddenListQuery), /could not be read/);
+});
+
+test("what stands on a page counts, in the file or in the row: hidden, and no longer there", () => {
+  const [vis, hid, gone, U] = [uuid(1), uuid(2), uuid(3), uuid(4).toUpperCase()];
+  assert.deepEqual([...citedIn(`a [[content/source/${vis}|x]] [[source/${U}]] content/source/${gone}`)], [vis, U.toLowerCase()], "links, any case; not bare text");
+  assert.deepEqual([...citedIn(`content/source/${hid}`)], [hid], "a row's link");
+  const list = standingSources({
+    files: new Map([["content/tool/a", new Set([vis])], ["content/tool/b", new Set([vis, hid])], ["notes/n", new Set([hid])], ["content/thought/5", new Set([hid])]]),
+    rows: new Map([["content/tool/a", new Set([gone])], ["content/tool/c", new Set([hid])], [`content/source/${vis}`, new Set([hid])], [`content/source/${hid}`, new Set()], [`content/source/${gone}`, new Set()]]),
+    sources: new Map([[vis, false], [hid, true]]), isRegenerable: regen,
+  });
+  assert.deepEqual(list.map((e) => [e.slug, e.hidden, e.erased]), [
+    [`content/source/${hid}`, [hid], []], [`content/source/${gone}`, [], [gone]],
+    ["content/tool/a", [], [gone]], ["content/tool/b", [hid], []], ["content/tool/c", [hid], []],
+  ], "a report's page may link hidden ids (ids only); notes and thoughts are not the compile's");
+});
+
+test("a page that is back with the same ids: hidden = withdrawn and set aside, erased = left; many erased ones at a time", () => {
+  const e = (slug, hidden, erased) => ({ slug, hidden, erased });
+  const a = judgeStanding([e("h", ["1"], []), e("g", [], ["2"])]);
+  assert.deepEqual([a.withdraw, a.aside], [["h", "g"], []]);
+  const b = judgeStanding([e("h", ["1"], []), e("g", [], ["2"])], a.next);
+  assert.deepEqual([b.withdraw, b.aside], [["h"], ["h"]]);
+  assert.deepEqual(judgeStanding([e("h", ["1"], [])], {}).aside, [], "not back in between: a new case");
+  const many = Array.from({ length: ERASED_MAX + 5 }, (_, i) => e(`p${i}`, [], ["9"]));
+  const c = judgeStanding([...many, e("z", ["1"], [])]);
+  assert.equal(c.withdraw.length, ERASED_MAX + 1, "hidden ones are never held back");
+  assert.equal(judgeStanding(many, c.next).withdraw.length, 5, "the rest in the next compile");
 });
 
 const regen = (rel) => /^content\/(tool|person)\/[^/]+\.md$/.test(rel) || /^content\/notebooks\/([^/]+)\/\1\.md$/.test(rel) || rel === "content/notebooks/index.md";
@@ -280,7 +343,7 @@ test("round 5 ledger: an entry is retried until the page is back, and not for ev
 
 test("round 5 order: the page withdrawal is part of the prelude (before the dirty set and the recipe), the ledger feeds the watch, the compile logs what is left", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
-  const fn = src.indexOf("function runHiddenPrelude("), ws = src.indexOf("withdrawSlugs: (slugs) => withdrawSlugPages("), pre = src.indexOf("      await withdrawHidden();"), dirty = src.indexOf("const rows = await readChanged(");
+  const fn = src.indexOf("function runHiddenPrelude("), ws = src.indexOf("withdrawSlugs: (slugs) => withdrawSlugPages("), pre = src.indexOf("await runHiddenPrelude("), dirty = src.indexOf("withdraw: withdrawHidden,");
   assert.ok(fn > 0 && ws > fn && pre > ws && dirty > pre);
   assert.ok(/pendingWithdrawnPages\(\)\)\.length/.test(src), "failedLedgerCount counts withdrawn pages still absent");
   assert.ok(/withdrawn page\(s\) not regenerated this compile/.test(src));

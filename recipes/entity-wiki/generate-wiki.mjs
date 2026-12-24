@@ -52,7 +52,7 @@ import { writeIfChanged, writeIfChangedStable } from "../_shared/write-if-change
 // Compile writes the page's file AND its wiki_pages row; the row is what the
 // viewer presents (research-workbench D13). Rows are flushed PER BATCH during
 // the run and the run exits non-zero when any written page's row did not land.
-import { queueWikiPage, writeWikiPage, readWikiPageFile, wikiPageExists, maybeFlushWikiPages, finishWikiPages, vaultRel, isDatabaseUnavailableError, EXIT_COMPLETED_WITH_FAILURES } from "../_shared/wiki-pages.mjs";
+import { queueWikiPage, writeWikiPage, readWikiPageFile, wikiPageExists, maybeFlushWikiPages, finishWikiPages, vaultRel, isDatabaseUnavailableError, EXIT_COMPLETED_WITH_FAILURES, EXIT_UNFINISHED } from "../_shared/wiki-pages.mjs";
 // D13 item 6: an open structural failure is not retried until its inputs
 // change, and is notified once per distinct failure (not once per cycle).
 import {
@@ -106,6 +106,8 @@ function parseArgs(argv) {
     graphLimit: 5000,
     notebook: null,
     clearStructural: null,
+    setAside: null,
+    reason: "",
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -146,6 +148,8 @@ function parseArgs(argv) {
     else if (a.startsWith("--notebook=")) args.notebook = a.slice(11);
     else if (a === "--clear-structural") args.clearStructural = next();
     else if (a.startsWith("--clear-structural=")) args.clearStructural = a.slice(19);
+    else if (a === "--set-aside") args.setAside = Number(next());
+    else if (a === "--reason") args.reason = next();
     else if (a === "--help" || a === "-h") {
       args.help = true;
     }
@@ -1548,6 +1552,8 @@ async function generateForEntity(sb, env, entity, args, run = { citedThoughtIds:
     try {
       sources = await fetchLinkedSources(sb, entity.id, args.maxSources, notebook);
     } catch (err) {
+      // the database is away: a page written now would stand without its sources and count as done
+      if (isDatabaseUnavailableError(err.message)) throw err;
       console.error(`[wiki] linked-source fetch failed for #${entity.id}: ${err.message}`);
     }
   }
@@ -1666,6 +1672,7 @@ async function main() {
     return 0;
   }
   if (args.clearStructural) return clearStructuralCli(args, process.env);
+  if (args.setAside !== null) return setAsideCli(args, process.env);
   if (!args.batch && !args.id && !args.entity && args.ids === null) {
     printUsage();
     process.exit(2);
@@ -1732,7 +1739,7 @@ async function main() {
     const res = await runEntities(sb, env, args, ids.map((id) => () => resolveEntityById(sb, id)), ids);
     console.log(`[wiki] incremental: ${res.ok} regenerated, ${res.failedIds.length} transient failure(s) (ledgered), ` +
       `${res.structural.length} structural failure(s), ${res.skipped} skipped (open structural failure) (of ${ids.length} dirty)`);
-    return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR);
+    return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR, res.unfinished);
   }
 
   if (args.batch) {
@@ -1741,7 +1748,7 @@ async function main() {
     const res = await runEntities(sb, env, args, candidates.map((c) => () => resolveEntityById(sb, c.id)), candidates.map((c) => c.id));
     console.log(`[wiki] batch done: ${res.ok} ok, ${res.failedIds.length} transient failure(s) (ledgered), ` +
       `${res.structural.length} structural failure(s), ${res.skipped} skipped (open structural failure)`);
-    return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR);
+    return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR, res.unfinished);
   }
 
   let entity = null;
@@ -1757,8 +1764,8 @@ async function main() {
   // has an open structural failure (a manual retry), and the outcome updates
   // the ledgers like any run.
   const res = await runEntities(sb, env, args, [async () => entity], [entity.id], { manual: true });
-  if (res.failedIds.length) return Math.max(EXIT_COMPLETED_WITH_FAILURES, await endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR));
-  return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR);
+  if (res.failedIds.length) return Math.max(EXIT_COMPLETED_WITH_FAILURES, await endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR, res.unfinished));
+  return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR, res.unfinished);
 }
 
 // One run over a list of entities (incremental ids, a batch, or one entity):
@@ -1771,6 +1778,7 @@ export async function runEntities(sb, env, args, loaders, requestedIds, { manual
   const failedIds = [];
   const resolvedIds = [];
   const structural = [];
+  let unfinished = null;
   let ok = 0;
   for (let i = 0; i < loaders.length; i++) {
     const entity = await loaders[i]();
@@ -1796,11 +1804,18 @@ export async function runEntities(sb, env, args, loaders, requestedIds, { manual
   if (args.outputMode === "file" && !args.dryRun) {
     recordFailedEntityIds(outDir, failedIds, resolvedIds);
     finishStructural(sctx);
-    // P1.1 — emit the leaves cited by the pages regenerated this run.
-    try {
-      await emitLeafPages(sb, outDir, run);
-    } catch (err) {
-      console.error(`[wiki] leaf-page emission failed: ${err.message}`);
+    // P1.1 — emit the leaves cited by the pages regenerated this run. rw-wiki-compile-portions: nothing else ever writes a
+    // leaf that failed here, so a database that is away is waited for a little, and then the run ends UNFINISHED.
+    for (let i = 0; ; i++) {
+      try {
+        await emitLeafPages(sb, outDir, run);
+        break;
+      } catch (err) {
+        console.error(`[wiki] leaf-page emission failed: ${err.message}`);
+        if (!isDatabaseUnavailableError(err.message)) break;
+        if (i >= 3) { unfinished = err.message; break; }
+        await new Promise((r) => setTimeout(r, LEAF_RETRY_MS() * 2 ** i));
+      }
     }
     if (args.graph) {
       try {
@@ -1811,7 +1826,7 @@ export async function runEntities(sb, env, args, loaders, requestedIds, { manual
       }
     }
   }
-  return { ok, failedIds, structural, skipped: sctx ? sctx.skipped.length : 0 };
+  return { ok, failedIds, structural, skipped: sctx ? sctx.skipped.length : 0, unfinished };
 }
 
 // --clear-structural <ids|all>: a manual clear of open structural failures,
@@ -1830,14 +1845,35 @@ export function clearStructuralCli(args, env) {
   return 0;
 }
 
+// --set-aside <id> --reason <text>: the wiki-service's record of a page that ends its process again and again (it hangs, or the
+// process dies on it). An OPEN structural failure like any other: loud once, skipped until the entity, the model or the code
+// changes, listed by the reconciliation. It leaves the failed-page ledger, whose pages are retried in every compile.
+export async function setAsideCli(args, env, sb = createSupabase(env)) {
+  const outDir = args.outDir || env.OB_WIKI_OUT_DIR || "./wikis";
+  const entity = await resolveEntityById(sb, args.setAside);
+  if (entity) {
+    await recordEntityFailure(entity, new CompileError("structural", args.reason || "the page ends its process"), outDir, [], [], structuralContext(args, env, outDir));
+  }
+  recordFailedEntityIds(outDir, [], [args.setAside]);
+  console.log(`[wiki] #${args.setAside} set aside${entity ? "" : " (no such entity any more)"}`);
+  return 0;
+}
+
+const LEAF_RETRY_MS = () => Math.max(0, Number(process.env.WIKI_LEAF_RETRY_MS ?? "3000")); // 3, 6, 12 s
+
 // End of a run (D13 item 1): flush what is left, report unsynced rows, and
 // end with EXIT_COMPLETED_WITH_FAILURES on any unsynced row or NEW structural
 // failure (the run completed; the wiki-service keeps the cycle going).
-async function endRun(structural, outDir) {
+// EXIT_UNFINISHED: pages this run cites could not be written (the database was away); the same ids must be run again.
+async function endRun(structural, outDir, unfinished = null) {
   const rowsCode = await finishWikiPages("generate-wiki", { outDir });
   if (structural.length) {
     console.error(`[wiki] run FAILED: ${structural.length} structural failure(s); first: ` +
       structural.slice(0, 5).map((x) => `${x.slug} (${x.error.slice(0, 120)})`).join("; "));
+  }
+  if (unfinished) {
+    console.error(`[wiki] run UNFINISHED: the source pages it cites could not be written (${String(unfinished).slice(0, 200)})`);
+    return EXIT_UNFINISHED;
   }
   return structural.length || rowsCode ? EXIT_COMPLETED_WITH_FAILURES : 0;
 }

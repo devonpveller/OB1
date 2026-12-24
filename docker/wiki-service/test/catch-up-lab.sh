@@ -10,7 +10,7 @@
 #        | psql "<sql>" | killchild [SIG] | log [n] | node <args> | down
 #   LAB_VIEWER  for case G7: a wiki-viewer image, or a folder with its files, node_modules and lib/shared
 #        | all            red on the tree LAB_BASE (when set), then every green case; ends "LAB: n passed, m failed"
-#        | red | mutants
+#        | red
 set -uo pipefail
 export MSYS_NO_PATHCONV=1
 P="${LAB_PREFIX:-wt-wcp-lab}"; SUBNET="${LAB_SUBNET:-10.250.103.0/24}"; IMG="${LAB_IMG:-openbrain-wiki:wt-wiki-compile-portions}"; N="${LAB_N:-2600}"
@@ -48,7 +48,7 @@ c_ws() {
     -v "$SRC/docker/wiki-service/wiki-service.mjs:/app/wiki-service.mjs:ro" -v "$SRC/docker/wiki-service/lib:/app/lib:ro" \
     -e OPEN_BRAIN_URL=http://openbrain-rest -e OPEN_BRAIN_SERVICE_KEY="$TOK" -e OPEN_BRAIN_REST_TOKEN="$TOK" -e MCP_ACCESS_KEY=lab-key -e LLM_API_KEY=stub -e LLM_BASE_URL=http://llm-stub:8080/v1 -e LLM_MODEL=stub-model \
     -e LLM_RETRY_BACKOFF_MS=50 -e WIKI_GIT_DIR=/wiki -e WIKI_OUT_DIR=/wiki/content -e DRAIN_BEFORE_COMPILE=false -e WORKER_URL=http://127.0.0.1:9 -e WORKBENCH_URL=http://127.0.0.1:9 \
-    -e WIKI_WATCH_INTERVAL_MIN=1 -e WIKI_RETRY_BASE_MIN=0.2 -e WIKI_RETRY_MAX_MIN=1 -e WIKI_BACKFILL_SUPERVISOR_MIN=0 -e WIKI_BACKFILL_CONTINUE_MIN=0 -e WIKI_COMPILE_TIMEOUT_MIN=1 -e TZ=UTC \
+    -e WIKI_WATCH_INTERVAL_MIN=1 -e WIKI_RETRY_BASE_MIN=0.2 -e WIKI_RETRY_MAX_MIN=1 -e WIKI_BACKFILL_SUPERVISOR_MIN=0 -e WIKI_BACKFILL_CONTINUE_MIN=0 -e WIKI_COMPILE_TIMEOUT_MIN=1 -e WIKI_SETTLE_S=2 -e TZ=UTC \
     ${WS_ENV:-} "$IMG" >/dev/null
 }
 c_mode() { node_ /lab/catch-up-lab.mjs get http://llm-stub:8080/mode POST "$1"; }
@@ -62,6 +62,8 @@ c_killchild() { docker exec "$P-ws" sh -c 'p=$(pgrep -f generate-wiki.mjs | head
 state_() { docker run --rm -v "$P-vault:/wiki:ro" --entrypoint cat "$IMG" /wiki/.wikistate.json 2>/dev/null; }
 c_waitidle() { local i=0; until c_status 2>/dev/null | grep -q '"running":false'; do i=$((i+3)); [ $i -gt "${1:-300}" ] && { say "still running"; return 1; }; sleep 3; done; }
 c_waitdone() { local i=0; until docker logs --since "${T0:-1h}" "$P-ws" 2>&1 | grep -q " 0 waiting" && state_ | grep -q '"unfinished": false'; do i=$((i+4)); [ $i -gt "${1:-900}" ] && { say "not done after ${1:-900} s"; return 1; }; sleep 4; done; }
+# rows whose request failed wait out their back-off (6 minutes and more); then the change watch writes them, though nothing is to be compiled
+c_waitrows() { local i=0; until ! docker exec "$P-ws" grep -q '"content/' /wiki/content/.unsynced-rows.json 2>/dev/null; do i=$((i+5)); [ $i -gt "${1:-900}" ] && { say "rows still on the retry record"; return 1; }; sleep 5; done; }
 
 pass=0; fail=0
 ok() { if eval "$2"; then pass=$((pass+1)); echo "ok   $1"; else fail=$((fail+1)); echo "FAIL $1"; fi; }
@@ -99,7 +101,7 @@ green() {
   sleep 14; c_killchild KILL; psql_ -c "SELECT lab_change(10000+i) FROM generate_series(1000, 1010) i, lab_change(12599)" >/dev/null
   sleep 20; echo "     database stopped for 20 s"; docker stop -t 2 "$P-db" >/dev/null; sleep 20; docker start "$P-db" >/dev/null
   sleep 25; c_killchild TERM
-  c_waitdone 1500; v; local big; big="$(docker logs "$P-ws" 2>&1 | grep -oE 'portion [0-9]+: [0-9]+' | grep -oE '[0-9]+$' | sort -n | tail -1)"
+  c_waitdone 1500; v; echo "     rows on the retry record: $(docker exec "$P-ws" grep -c '"content/' /wiki/content/.unsynced-rows.json 2>/dev/null)"; c_waitrows 900; v; local big; big="$(docker logs "$P-ws" 2>&1 | grep -oE 'portion [0-9]+: [0-9]+' | grep -oE '[0-9]+$' | sort -n | tail -1)"
   ok "G2a every entity's page shows its last change" '[ "$(f not_current)" = 0 ]'
   ok "G2b pages written twice: at most the portions that were stopped (6 stops, largest portion $big)" '[ "$(f repeated_calls)" -le $((6*big)) ]'
   ok "G2c the log names the signal" 'docker logs "$P-ws" 2>&1 | grep -q "killed by signal SIGKILL"'
@@ -109,8 +111,8 @@ green() {
   c_waitdone 1200; v; docker logs "$P-ws" 2>&1 | grep -E "compile FAILED" | head -2 | cut -c1-330
   ok "G3a only the hanging page is not current" '[ "$(f not_current)" = 1 ] && [ "$(f last_not_current)" = 5 ]'
   ok "G3b the log names the time limit with elapsed time and limit" 'docker logs "$P-ws" 2>&1 | grep -qE "killed by the time limit after 1\.[0-9] min \(limit 1\.0 min, signal SIGTERM\)"'
-  ok "G3c so does the notice" 'node_ -e "console.log(require(\"fs\").readFileSync(\"/wiki/content/.compile-notifications.jsonl\",\"utf8\"))" | grep -q "compile stopped before it was done.*killed by the time limit"'
-  c_mode '{"hang":""}' >/dev/null; c_recompile >/dev/null; sleep 5; c_waitidle 200; c_recompile >/dev/null; sleep 5; c_waitidle 200; v; ok "G3d it is written from the failed-page ledger once it answers" '[ "$(f not_current)" = 0 ]'
+  ok "G3c so does the notice" 'node_ -e "console.log(require(\"fs\").readFileSync(\"/wiki/content/.compile-notifications.jsonl\",\"utf8\"))" | grep -q "part of a compile stopped: time limit.*killed by the time limit"'
+  c_mode '{"hang":""}' >/dev/null; psql_ -c "SELECT lab_change(10005)" >/dev/null; sleep 3; c_recompile >/dev/null; sleep 5; c_waitidle 200; c_recompile >/dev/null; sleep 5; c_waitidle 200; v; ok "G3d it was set aside, and is written again when it changes" '[ "$(f not_current)" = 0 ]'
 
   echo "== G4: the model is down for a while"
   c_up >/dev/null || return 1; c_mode '{"fail":true}' >/dev/null; T0="$(now_)"; c_ws; sleep 45; c_mode '{"fail":false}' >/dev/null; c_waitdone 600; sleep 5; c_recompile >/dev/null; sleep 5; c_waitidle 100; v
@@ -152,32 +154,5 @@ green() {
 health_() { node_ --input-type=module -e "const r=await fetch('http://$P-viewer:8080/__health');const j=await r.json();console.log(r.status,j.reconcile.drift,j.reconcile.healing.length,j.reasons.join(' | '))"; }
 c_all() { [ -n "${LAB_BASE:-}" ] && red; green; [ -n "${LAB_LEAVE:-}" ] || c_down; echo "LAB: $pass passed, $fail failed"; [ "$fail" = 0 ]; }
 c_red() { red; c_down; echo "LAB: $pass passed, $fail failed"; }
-# two short cases for the lab mutants: the service killed in the middle of a portion, twice; a page that hangs
-quick_kill() {
-  N=150; c_up >/dev/null || return 1; c_mode '{"delayMs":150}' >/dev/null
-  node_ -e "const f='/wiki/.wikistate.json',fs=require('fs');fs.writeFileSync(f,JSON.stringify({...JSON.parse(fs.readFileSync(f)),sec_per_page:0.5}))"
-  T0="$(now_)"; WS_ENV="-e WIKI_PORTION_MIN=0.2" c_ws; local k i
-  for k in 1 2; do
-    i=0; until docker exec "$P-ws" pgrep -f generate-wiki.mjs >/dev/null 2>&1; do i=$((i+1)); [ $i -gt 60 ] && break; sleep 0.5; done
-    sleep 2; docker kill -s KILL "$P-ws" >/dev/null; docker start "$P-ws" >/dev/null
-  done
-  c_waitdone 150; v; [ "$(f not_current)" = 0 ] && [ "$(f repeated_calls)" -le 48 ]
-}
-quick_hang() {
-  N=30; c_up >/dev/null || return 1; c_mode '{"hang":"Lab 1"}' >/dev/null; T0="$(now_)"; WS_ENV="-e WIKI_PORTION_MIN=0.4" c_ws
-  c_waitdone 300; v; [ "$(f not_current)" = 1 ]
-}
-c_mutants() {
-  local id run t killed=0 keep="$SRC"; t="$(mktemp -d)"
-  for id in none:kill none:hang L1:kill L2:kill L3:hang; do
-    run="quick_${id#*:}"; id="${id%:*}"; rm -rf "$t/$id"
-    local w; mkdir -p "$t/$id"; w="$(cd "$t/$id" && (pwd -W 2>/dev/null || pwd))"
-    echo "== $id: $(node "$HERE/catch-up-mutants.mjs" make "$id" "$w")"; SRC="$w"
-    if $run; then [ "$id" = none ] && echo "baseline green ($run)" || echo "SURVIVED $id"
-    elif [ "$id" = none ]; then echo "BASELINE RED ($run)"; SRC="$keep"; c_down; return 2
-    else killed=$((killed+1)); echo "killed   $id"; fi
-  done
-  SRC="$keep"; c_down; rm -rf "$t"; echo "LAB MUTANTS: $killed of 3 killed"; [ "$killed" = 3 ]
-}
 c="${1:-}"; shift || true
-case "$c" in up|ws|mode|verify|status|recompile|waitidle|waitdone|psql|killchild|log|node|down|all|red|mutants) "c_$c" "$@" ;; *) sed -n '2,18p' "$0"; exit 2 ;; esac
+case "$c" in up|ws|mode|verify|status|recompile|waitidle|waitdone|psql|killchild|log|node|down|all|red) "c_$c" "$@" ;; *) sed -n '2,18p' "$0"; exit 2 ;; esac

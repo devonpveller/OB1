@@ -39,7 +39,7 @@ viewer (openbrain-wiki-viewer, node:22; NO Quartz in the image since P1c -
   container builds anything (no builder, no snapshot loop, no nightly rebuild,
   no /srv volume). The site index is warmed at start, not by the first reader.
   HEALTH: /__health (200 ok | 503 degraded: site index warming, database not
-  up, reconciliation drift, a broken page class, a render error) = the
+  up, drift that does not heal by itself (judgeDrift), a broken page class, a render error) = the
   Docker/compose healthcheck.
   client bundle + static assets: the FROZEN bundle (D7, P1c) - bundle/ in this
   directory (index.css, prescript.js, postscript.js, static/), committed byte

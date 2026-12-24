@@ -74,6 +74,17 @@ export function portionSize({ secPerPage = DEFAULT_SEC_PER_PAGE, targetMs, limit
   return Math.max(1, Math.min(n, MAX_PORTION, cap || MAX_PORTION));
 }
 
+/**
+ * The time limits of one portion's child: the whole portion gets six times what it needs at the measured speed, between
+ * PORTION_FLOOR and the configured limit; and a child that prints nothing for STUCK_MS is stuck (each page prints a line, and
+ * so does every failed try of the model call, which has its own limit of 10 minutes).
+ */
+export const PORTION_FLOOR_MS = 30 * 60_000;
+export const STUCK_MS = 15 * 60_000;
+export function portionLimit({ pages, secPerPage, limitMs }) {
+  return Math.min(limitMs, Math.max(PORTION_FLOOR_MS, 6000 * pages * (secPerPage || DEFAULT_SEC_PER_PAGE)));
+}
+
 /** The running speed: half old, half new. A portion under 5 pages is mostly start-up time: it can only show that pages are FASTER. */
 export function learnSpeed(prev, pages, elapsedMs) {
   const now = elapsedMs / 1000 / pages;

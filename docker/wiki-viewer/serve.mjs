@@ -48,7 +48,8 @@ import { Worker } from "node:worker_threads";
 import { renderLive, routeErrors, isKnownPageUrl } from "./lib/live-route.mjs";
 import { loadPageClassDir, pageClasses, brokenPageClasses } from "./lib/page-classes.mjs";
 import { dbState, onConnect, startProbe, probe } from "./lib/wiki-db.mjs";
-import { reconcile, formatReport, judgeDrift } from "./lib/shared/reconcile-wiki-pages.mjs";
+import { reconcile, formatReport, judgeDrift, trackDrift } from "./lib/shared/reconcile-wiki-pages.mjs";
+import { rowsBehindSince } from "./lib/shared/wiki-pages.mjs";
 import { isWorkbenchPath, proxyConfig, proxyWorkbench } from "./lib/workbench-proxy.mjs";
 import { allowSameOriginFraming, withSecurityHeaders } from "./lib/security-headers.mjs";
 
@@ -174,6 +175,7 @@ const baseHeaders = (st, ext) => ({
 const RECONCILE_MS = Math.max(5_000, Number(process.env.WIKI_RECONCILE_INTERVAL_MS || "300000"));
 const REPAIR = process.env.WIKI_RECONCILE_REPAIR !== "0";
 let _reconcile = { report: null, at: null, error: null, running: null };
+let _driftSince = {}; // slug -> since when its row has been behind (trackDrift)
 function runReconcile(why, repair) {
   if (_reconcile.running) return _reconcile.running;
   _reconcile.running = (async () => {
@@ -181,6 +183,7 @@ function runReconcile(why, repair) {
       const r = await reconcile({ vault: VAULT, repair, log: (m) => console.log(`[wiki-viewer] ${m}`) });
       const final = r.after || r;
       _reconcile.report = final;
+      _driftSince = trackDrift(_driftSince, final, { recorded: rowsBehindSince(join(VAULT, "content")) });
       _reconcile.error = null;
       _reconcile.at = new Date().toISOString();
       console.log(`[wiki-viewer] reconcile pass (${why}${repair ? ", repair" : ""}): ` +
@@ -210,7 +213,7 @@ function health() {
   else if (!rep) reasons.push("reconciliation not yet run");
   // rw-wiki-compile-portions: a few rows the compile will write again within its next tries are reported, not a fault
   // (the rule and its numbers: reconcile-wiki-pages.mjs judgeDrift)
-  const judged = rep ? judgeDrift(rep) : { healing: [], fault: [] };
+  const judged = rep ? judgeDrift(rep, { since: _driftSince }) : { healing: [], fault: [] };
   if (rep && !_reconcile.error && judged.fault.length) {
     reasons.push(`drift ${judged.fault.length} that does not heal by itself (of ${rep.drift}: ${rep.missing.length} missing, ${rep.stale.length} stale, ${rep.empty.length} empty, ` +
       `${rep.orphan.length} orphan, ${rep.failed.length} failed)`);

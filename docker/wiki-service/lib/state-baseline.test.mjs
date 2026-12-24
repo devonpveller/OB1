@@ -88,9 +88,9 @@ test("the unreadable-file message no longer routes the operator into an unguarde
   await assert.rejects(() => readStateFile(f), (e) => /unreadable/.test(e.message) && /withdraws every hidden source/.test(e.message));
 });
 
-test("wiring: wiki-service.mjs gives the prelude its own baseline, else the entities' mark, else the epoch", () => {
+test("wiring: wiki-service.mjs hands the prelude the sources that became hidden, and with an unreadable file the epoch", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
-  assert.ok(/import \{[^}]*\bpreludeBaseline\b[^}]*\} from "\.\/lib\/state-file\.mjs"/.test(src), "preludeBaseline is imported");
-  assert.ok(/await runHiddenPrelude\(preludeBaseline\(st\.hidden_iso \|\| st\.last_compile_iso\)\)/.test(src), "the compile's prelude call takes the baseline");
-  assert.equal((src.match(/runHiddenPrelude\(/g) || []).length, 2, "its definition and that one call (the unreadable-file path hands the function over)");
+  assert.ok(/diffHidden\(s\.hidden_seen, await readById\([^\n]*hiddenListQuery\), s\.last_compile_iso\)/.test(src), "by state (hidden-leaves.test.mjs: no list and no mark = every hidden source)");
+  assert.ok(/await runHiddenPrelude\("listed", d\.fresh\)/.test(src));
+  assert.ok(/readStateWithdrawingOnFailure\(\{ read: readState, prelude: runHiddenPrelude/.test(src));
 });

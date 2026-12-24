@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   changedQuery, readChanged, stillDue, nextPortion, advance, portionSize, learnSpeed, capAfterFailure, capAfterSuccess, retrySlice, portionProblem,
-  hoursLeft, OVERLAP_MS, MAX_PORTION, DEFAULT_SEC_PER_PAGE,
+  hoursLeft, portionLimit, PORTION_FLOOR_MS, STUCK_MS, OVERLAP_MS, MAX_PORTION, DEFAULT_SEC_PER_PAGE,
 } from "./catch-up.mjs";
 
 const T0 = Date.parse("2026-12-20T00:00:00.000Z");
@@ -161,6 +161,16 @@ test("portion size: about ten minutes of work, at most a quarter of the time lim
   assert.equal(learnSpeed(20, 2, 400_000), 20, "too few pages: a slow one is start-up time");
   assert.equal(learnSpeed(20, 1, 2000), 11, "but a fast one counts, or a portion of one page would stay one page for ever");
   assert.equal(hoursLeft(2600, 22.5), 16.3);
+});
+
+test("the time limit of one portion follows from its size; a stuck child is found long before it", () => {
+  const m = 60_000;
+  const lim = (pages, secPerPage) => portionLimit({ pages, secPerPage, limitMs: 240 * m }) / m;
+  assert.equal(lim(26, 22.5), 58.5);
+  assert.equal(lim(1, 22.5), PORTION_FLOOR_MS / m);
+  assert.equal(lim(100, 60), 240, "never above the configured limit");
+  assert.equal(portionLimit({ pages: 26, limitMs: m }), m);
+  assert.ok(STUCK_MS > 10 * m, "longer than one try of the model call (10 minutes), which prints when it fails");
 });
 
 test("the failed-page ledger is retried a slice at a time, round and round", () => {

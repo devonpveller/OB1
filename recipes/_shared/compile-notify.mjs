@@ -30,7 +30,9 @@ export function notifyFile(outDir) {
     path.join(outDir || process.env.OB_WIKI_OUT_DIR || "./wikis", ".compile-notifications.jsonl");
 }
 
-export async function notify({ cls, subject, slug = null, entity = null, error = null, outDir }) {
+// latest: the row shows THIS error. A repeat of the same subject only raises its count and keeps the first error
+// (post_research_notification), which tells the reader about an earlier incident.
+export async function notify({ cls, subject, slug = null, entity = null, error = null, outDir, latest = false }) {
   const key = [cls, subject, slug ?? "", entity ?? ""].join("\u001f");
   if (_posted.has(key)) return false;
   _posted.add(key);
@@ -44,7 +46,10 @@ export async function notify({ cls, subject, slug = null, entity = null, error =
         body: JSON.stringify({ p_class: cls, p_subject: subject, p_slug: slug, p_entity: entity == null ? null : String(entity), p_error: err }),
         signal: AbortSignal.timeout(5000),
       });
-      if (r.ok) return true;
+      if (r.ok) {
+        if (latest && err) await showLatestError(cls, subject, err);
+        return true;
+      }
       const t = await r.text().catch(() => "");
       if (r.status === 404 || /PGRST202|could not find the function/i.test(t)) _rpcMissing = true;
       else console.error(`[notify] contract sink refused (${r.status} ${t.slice(0, 160)}); using the ledger file`);
@@ -63,6 +68,19 @@ export async function notify({ cls, subject, slug = null, entity = null, error =
   } catch (e) {
     console.error(`[notify] ledger write FAILED: ${e?.message || e}`);
     return false;
+  }
+}
+
+async function showLatestError(cls, subject, err) {
+  try {
+    const e = encodeURIComponent;
+    const r = await fetch(`${OB_URL()}/rest/v1/research_notifications?class=eq.${e(cls)}&subject=eq.${e(subject)}&slug=is.null&entity=is.null`, {
+      method: "PATCH", headers: { "content-type": "application/json", prefer: "return=minimal", ...restAuth() },
+      body: JSON.stringify({ error: err }), signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) console.error(`[notify] the notice keeps an earlier error (${r.status})`);
+  } catch (x) {
+    console.error(`[notify] the notice keeps an earlier error (${x?.message || x})`);
   }
 }
 
