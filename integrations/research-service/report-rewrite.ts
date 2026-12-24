@@ -7,7 +7,7 @@
  *   1. loads the run; refuses unless it is finished (`done`), has findings, and has NO written report. A run that
  *      has a report of any length is never touched: the notice of a missing report counts as no report.
  *   2. asks for the report the way the run does (classify the template as the run did, the same writer prompt, the same
- *      tries: report-text.ts writeWithRetries), always with the WHOLE stored findings.
+ *      tries: report-text.ts askWithExtraTries), always with the WHOLE stored findings.
  *   3. runs the same render-fidelity check, then adds the same footer the run adds, from the stored record.
  *   4. without `apply` it stops there and says what it would write (sizes only: report text is never printed).
  *      With `apply` it writes the run's result and the stored report, each only where the stored report is still empty
@@ -21,16 +21,16 @@ import { renderResult } from "./lib.ts";
 import { askWithExtraTries, REPORT_RETRY_BUDGET_MS, REPORT_NOTICE, startsWithNotice, type ReportTrace, withheldCopy } from "./report-text.ts";
 
 /** What the step says about the filed copy (the shared `sources` row or the idea's private report). */
-export type FiledNote = "written" | "no_filed_copy" | "shared_with_newer_run" | "hidden" | "has_report" | "question_unrecorded";
+export type FiledNote = "written" | "no_filed_copy" | "shared_with_newer_run" | "hidden" | "has_report";
 
 export interface StoredJob {
   id: string;
   query: string;
-  /** the question the run asked and filed under: for a steered branch the query plus the origin question and the topic AT THE TIME, from the
-   *  steer's own record (tree.ts steeredQuery); absent = `query` */
+  /** a steered branch is asked with its own text, its parent's question and the topic at its opening (tree.ts steeredQuery); absent = `query` */
   run_query?: string;
-  /** a steered branch whose record does not say which words its question held: its report is written, its filed copy is not */
-  question_unrecorded?: boolean;
+  /** a steered branch: EVERY question and topic its tree has on record. The run asked with the topic of the moment it STARTED, which no
+   *  record names, but which is one of these: the shared copy withholds the words of all of them. Absent = the run's own question alone. */
+  withheld?: string[];
   status: string;
   request_kind: string | null;
   result: Record<string, unknown> | null;
@@ -44,8 +44,6 @@ export interface ReportPatch {
   report_type: string;
   /** the copy the curator stores (the prompt's spans withheld, as at the run) */
   curator_prose: string;
-  /** false: the filed copy is not written (the question the run asked under is not on record) */
-  shared: boolean;
   rewritten: { at: string; replaced: "nothing" | "notice"; tries: number; added_ms: number };
   /** the run's record of the miss, now marked `rewritten` (absent when the run had none) */
   report_trace?: ReportTrace;
@@ -121,10 +119,9 @@ export async function rewriteReport(
       needs_status: needsStatus, search_record: r.search_record as never, gap_pass: (r.gap_pass ?? null) as never, render_fidelity: rec as never,
     }),
     report_type: choice.template.id,
-    // the shared copy never carries the question's own words (a privacy rule; the run's own report may): the SAME function and the
-    // SAME question the run's filing uses (harness.ts), for a steered branch the origin question and topic included
-    curator_prose: withheldCopy(prose, query),
-    shared: !job.question_unrecorded,
+    // the shared copy never carries the question's own words (a privacy rule; the run's own report may): the SAME function the run's
+    // filing uses (harness.ts), over ONE text (so a short topic such as "lamp" blanks nothing by itself, as in the filing)
+    curator_prose: withheldCopy(prose, [query, ...(job.withheld ?? [])].join("; ")),
     ...(r.report_trace ? { report_trace: { ...(r.report_trace as ReportTrace), state: "rewritten" as const } } : {}),
     rewritten: { at: new Date(now()).toISOString(), replaced, tries: w.trace ? w.trace.tries.length : 1, added_ms: w.trace?.added_ms ?? 0 },
   };

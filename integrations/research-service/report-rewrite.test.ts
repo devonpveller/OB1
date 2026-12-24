@@ -154,7 +154,7 @@ function fakePool(o: { newer?: number; hidden?: boolean; ownWrite?: boolean; sou
   };
   return { pool, sql };
 }
-const PATCH: ReportPatch = { prose: "P", rendered: "R", report_type: "general-report", curator_prose: "C", shared: true, rewritten: { at: "t", replaced: "nothing", tries: 1, added_ms: 0 } };
+const PATCH: ReportPatch = { prose: "P", rendered: "R", report_type: "general-report", curator_prose: "C", rewritten: { at: "t", replaced: "nothing", tries: 1, added_ms: 0 } };
 
 Deno.test("the database write carries the same condition itself: only an empty report or the notice, and only a finished run", async () => {
   const { pool, sql } = fakePool();
@@ -261,7 +261,7 @@ Deno.test("an idea's private report is updated by its job, never by a shared sou
   const pool = { connect: () => Promise.resolve({ queryObject: (t: string) => { sql.push(t); return Promise.resolve({ rows: [{ id: 1 }] }); }, release: () => {} }) };
   const job = copyOf30019e04();
   (job.result!.curator as Record<string, unknown>).persist = { report: "private" };
-  await dbStore(pool as never).save(job, { prose: "P", rendered: "R", report_type: "r", curator_prose: "C", shared: true, rewritten: { at: "t", replaced: "nothing", tries: 1, added_ms: 0 } });
+  await dbStore(pool as never).save(job, { prose: "P", rendered: "R", report_type: "r", curator_prose: "C", rewritten: { at: "t", replaced: "nothing", tries: 1, added_ms: 0 } });
   const w = sql.filter((t) => /^\s*UPDATE/.test(t));
   assertEquals(w.length, 2);
   assertStringIncludes(w[1], "research_private_reports");
@@ -270,7 +270,7 @@ Deno.test("an idea's private report is updated by its job, never by a shared sou
 });
 
 // -- F2 (privacy): a steer of a steer is asked and filed under the topic and anchor OF THE TIME, which the steer's own record holds ----------------
-function steerPool(o: { steer: { topic_estimate: string; anchor: string } | null }) {
+function steerPool(o: { steer: { topic_estimate: string; anchor: string } | null; words?: string[] }) {
   const sql: string[] = [];
   const ROOT = "Which harbour lantern keeps its amber colour longest in salt air overall?";
   const pool = {
@@ -281,6 +281,7 @@ function steerPool(o: { steer: { topic_estimate: string; anchor: string } | null
           return Promise.resolve({ rows: [{ ...copyOf30019e04(), query: "and only brass ones", request_kind: "direct", parent: "p-1", root: "r-1", anchor: "and only brass lanterns" }] });
         }
         if (/FROM public\.research_steers WHERE child_job_id/.test(text)) return Promise.resolve({ rows: o.steer ? [o.steer] : [] });
+        if (/type = 'topic'/.test(text)) return Promise.resolve({ rows: (o.words ?? []).map((q) => ({ q })) });
         // anything that asks for the tree's topic of TODAY (a later re-estimate) must not be used: it would answer with other words
         if (/topic_estimate FROM public\.research_jobs/.test(text)) return Promise.resolve({ rows: [{ query: ROOT, topic_estimate: "brass lanterns, salt air, long-term colour" }] });
         return Promise.resolve({ rows: [{ id: "x" }] });
@@ -296,30 +297,29 @@ Deno.test("F2: a steer of a steer: the shared copy withholds the ROOT question's
   const store = dbStore(pool as never);
   const job = (await store.load("30019e04-0000-4000-8000-000000000001"))!;
   assertEquals(job.run_query, steeredQuery("and only brass ones", "and only brass lanterns", ROOT_Q));
-  assertEquals(job.question_unrecorded, undefined);
   const report = `# Lanterns\n\nYou asked: ${ROOT} Brass keeps colour about a thousand hours [Source 1].`;
   const saved: ReportPatch[] = [];
   const out = await rewriteReport(job.id, { store: { load: () => Promise.resolve(job), save: (_j, p) => { saved.push(p); return Promise.resolve({ result: true, stored_report: true }); } }, chat: model([report]).chat }, { apply: true });
   assertEquals(out.state, "written");
   assert(!saved[0].curator_prose.includes("harbour lantern keeps its amber colour longest"), "no word of the root question on the shared copy");
   assertStringIncludes(saved[0].prose, "harbour lantern keeps its amber colour longest"); // the run's own report may carry it
-  assertEquals(saved[0].shared, true);
 });
 const ROOT_Q = "Which harbour lantern keeps its amber colour longest in salt air overall?";
 
-Deno.test("F2: where the record cannot say which words the run's question held, the shared copy is NOT written, and the step says why", async () => {
-  const { pool, sql } = steerPool({ steer: null });
-  const store = dbStore(pool as never);
-  const job = (await store.load("30019e04-0000-4000-8000-000000000001"))!;
-  assertEquals(job.question_unrecorded, true);
-  const saved: ReportPatch[] = [];
-  await rewriteReport(job.id, { store: { load: () => Promise.resolve(job), save: (_j, p) => { saved.push(p); return Promise.resolve({ result: true, stored_report: false }); } }, chat: model([REPORT]).chat }, { apply: true });
-  assertEquals(saved[0].shared, false);
-  // and the real write: the run's own report only; no UPDATE of the shared row, no UPDATE of the private row; the note says why
-  sql.length = 0;
-  const got = await store.save(job, { ...PATCH, shared: false });
-  assertEquals(got, { result: true, stored_report: false, filed_note: "question_unrecorded" });
-  assertEquals(sql.filter((q) => /^\s*UPDATE/.test(q)).length, 1);
+Deno.test("R1: the topic the run STARTED with is not the one on the steer's record: no word of any question or topic of the tree reaches the shared copy", async () => {
+  const START = "keeping an amber harbour lantern bright through ten winters"; // set while the steer waited in the queue: its record holds an older one
+  for (const steer of [{ topic_estimate: "brass lamps", anchor: "and only brass lanterns" }, null]) {
+    const { pool, sql, ROOT } = steerPool({ steer, words: [ROOT_Q, "and only brass lanterns", "brass lamps", START] });
+    const job = (await dbStore(pool as never).load("30019e04-0000-4000-8000-000000000001"))!;
+    const report = `# Lanterns\n\nOn ${START}: ${ROOT} The brass lamps keep colour about a thousand hours [Source 1].`;
+    const saved: ReportPatch[] = [];
+    await rewriteReport(job.id, { store: { load: () => Promise.resolve(job), save: (_j, p) => { saved.push(p); return Promise.resolve({ result: true, stored_report: true }); } }, chat: model([report]).chat }, { apply: true });
+    assert(!saved[0].curator_prose.includes("harbour lantern bright"), "the topic the run started with is withheld");
+    assert(!saved[0].curator_prose.includes("keeps its amber colour"), "the root question is withheld");
+    assertStringIncludes(saved[0].curator_prose, "The brass lamps keep colour about a thousand hours"); // a short topic blanks nothing by itself
+    assertStringIncludes(saved[0].prose, START); // the run's own report keeps everything
+    assertStringIncludes(sql.find((t) => /type = 'topic'/.test(t))!, "branch_kind NOT IN ('gap', 'interhub')"); // a claim is no question
+  }
 });
 
 // -- a short question must not blank a word of the NOTICE in the stored copy: withhold first, put the notice on afterwards ---------------------------

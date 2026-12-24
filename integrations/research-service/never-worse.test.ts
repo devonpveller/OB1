@@ -75,7 +75,11 @@ async function answer(v: Variant | "good", text: string, signal?: AbortSignal | 
   }
 }
 
-export interface Row { end: string; findings: number; prose: boolean; notice: boolean; reportText: boolean; leak: boolean; proseHead: string; curator: number; calls: number }
+const HEADER = "The BASE's rows (OB1 bda710e2062b7172e86529730f139c54cfe29227, research-service before rw-report-never-empty). Regenerate: check that commit out (git archive), " +
+  "copy never-worse.test.ts and fixtures/credibility-seeds.ts beside it, and run `TABLE_OUT=<this file> deno test --allow-net --allow-env --allow-read --allow-write never-worse.test.ts`. " +
+  "Rows say whether a run had findings, not how long they were; the number of gateway requests is timing and is not stored.";
+
+export interface Row { end: string; findings: boolean; prose: boolean; notice: boolean; reportText: boolean; leak: boolean; proseHead: string; curator: number; calls: number }
 
 // kinds of run, for the report step: a plain run, a STEERED child (its question carries the tree's origin question), and each report TEMPLATE
 const ORIGIN = "Which harbour lantern keeps its amber colour longest in salt air overall?";
@@ -118,7 +122,9 @@ async function runRow(step: Step, first: First, second: Variant | "-", deadline:
   };
   const llm = createChat({
     base: "http://stand-in/v1", apiKey: "k", model: "local-large", nothinkSuffix: ":nothink",
-    retryBudgetMs: 60, downBudgetMs: 20, fetchTimeoutMs: 300, probeTimeoutMs: 50, health: new ModelHealth(() => {}),
+    // generous where the stand-in fails ONCE and chat() is meant to ask again by itself (a busy host must not turn that into a failure: the image gate runs this
+    // test); small where the failure LASTS (the row is meant to end in the failure, and quickly)
+    retryBudgetMs: ["e503", "e429"].includes(first) ? 5000 : 60, downBudgetMs: first === "outage" ? 5000 : 20, fetchTimeoutMs: 3000, probeTimeoutMs: 50, health: new ModelHealth(() => {}),
     sleep: (ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 3))), backoff: () => 3, log: () => {},
     fetch: gateway as unknown as typeof fetch,
   });
@@ -139,12 +145,12 @@ async function runRow(step: Step, first: First, second: Variant | "-", deadline:
   if (deadline !== "none") opts.deadlineAtMs = Date.now() + (deadline === "long" ? 3_600_000 : 4_000);
   try {
     const res = await runResearch(deps, stubClient(), kind === "steered" ? STEERED : QUERY, opts, (_p, m) => { if (/^First pass complete/.test(m)) secondRound = true; return Promise.resolve(); });
-    return { end: "done", findings: res.synthesis.length, prose: res.prose.trim().length > 0, notice: res.prose.includes("could not be written"),
+    return { end: "done", findings: res.synthesis.length > 0, prose: res.prose.trim().length > 0, notice: res.prose.includes("could not be written"),
       reportText: res.prose.includes("buyer's report"), leak: pkgs.some((p) => /Which harbour lantern keeps its amber/.test(`${p.prose}${p.synthesis}${p.claim}`)),
       proseHead: res.prose.slice(0, 40), curator, calls: n[slot] ?? 0 };
   } catch (e) {
     const code = (e as { code?: string }).code;
-    return { end: code === "model_down" ? "paused" : `error:${String((e as Error).message).slice(0, 48)}`, findings: 0, prose: false, notice: false, reportText: false, leak: false, proseHead: "", curator, calls: n[slot] ?? 0 };
+    return { end: code === "model_down" ? "paused" : `error:${String((e as Error).message).slice(0, 48)}`, findings: false, prose: false, notice: false, reportText: false, leak: false, proseHead: "", curator, calls: n[slot] ?? 0 };
   }
 }
 
@@ -175,10 +181,10 @@ export function notWorse(key: string, b: Row, c: Row): string | null {
   // 2. the base finished (`done`)
   if (c.end !== "done") {
     // the ONE decided exception: findings that never came end the run in error (the base handed out `done` with nothing)
-    const mainFindingsMissing = (step === "topic" || step === "article") && first === "empty" && b.findings === 0 && c.end.startsWith("error:the model wrote no text for the findings");
+    const mainFindingsMissing = (step === "topic" || step === "article") && first === "empty" && !b.findings && c.end.startsWith("error:the model wrote no text for the findings");
     return mainFindingsMissing ? null : `base done, change ${c.end}`;
   }
-  if (b.findings > 0 && c.findings === 0) return "findings lost";
+  if (b.findings && !c.findings) return "findings lost";
   if (b.prose && !c.prose) return "report lost";
   if (b.curator > 0 && c.curator === 0) return "nothing filed";
   if (c.leak && !b.leak) return "the question's words reached the filed copy";
@@ -194,7 +200,7 @@ export function notWorse(key: string, b: Row, c: Row): string | null {
 
 /** The OTHER direction, over the same table, on the change's rows alone: a finished run WITHOUT a report always carries the notice, a run WITH a report never does. */
 export function noticeRule(c: Row): string | null {
-  if (c.end !== "done" || c.findings === 0) return null;
+  if (c.end !== "done" || !c.findings) return null;
   if (c.reportText && c.notice) return "a report AND the notice";
   if (!c.reportText && !c.notice) return "a finished run with findings, no report and no notice";
   return null;
@@ -209,9 +215,13 @@ Deno.test("NEVER WORSE: every row of the table ends no worse than the base's row
   assert(rows["report|good|-|none"].prose);
   assert(rows["prelim|good|-|none"].end === "done" && rows["second|good|-|none"].end === "done");
   const out = Deno.env.get("TABLE_OUT");
-  if (out !== undefined) { Deno.writeTextFileSync(out, JSON.stringify(Object.fromEntries(Object.entries(rows).sort(([a], [b]) => a < b ? -1 : 1).map(([k, r]) => [k, { ...r, calls: 0 }])), null, 1)); return; } // run on the BASE tree to regenerate the fixture (the number of gateway requests is timing, not outcome: not stored)
+  if (out !== undefined) {
+    const sorted = Object.fromEntries(Object.entries(rows).sort(([a], [b]) => a < b ? -1 : 1).map(([k, r]) => [k, { ...r, calls: 0 }]));
+    Deno.writeTextFileSync(out, JSON.stringify({ _header: HEADER, rows: sorted }, null, 1));
+    return;
+  } // run on the BASE tree to regenerate the fixture (the number of gateway requests is timing, not outcome: not stored)
   assert(rows["report|empty|empty|none"].notice, "the change puts the notice where the base had no report");
-  const base = JSON.parse(Deno.readTextFileSync(new URL("./fixtures/never-worse-base.json", import.meta.url))) as Record<string, Row>;
+  const base = (JSON.parse(Deno.readTextFileSync(new URL("./fixtures/never-worse-base.json", import.meta.url))) as { rows: Record<string, Row> }).rows;
   assertEquals(Object.keys(base).sort(), Object.keys(rows).sort());
   const worse = Object.keys(rows).map((k) => [k, notWorse(k, base[k], rows[k])] as const).filter(([, w]) => w !== null);
   assertEquals(worse, [], "rows that end worse than the base");

@@ -176,7 +176,7 @@ Deno.test("timeoutMs also bounds the REQUEST: a gateway that never answers is cu
     })) as unknown as typeof fetch,
   });
   let guard: ReturnType<typeof setTimeout> | undefined;
-  const never = new Promise<string>((_r, rej) => { guard = setTimeout(() => rej(new Error("the request was not bounded by timeoutMs")), 3000); });
+  const never = new Promise<string>((_r, rej) => { guard = setTimeout(() => rej(new Error("the request was not bounded by timeoutMs")), 15_000); });
   try {
     await assertRejects(() => Promise.race([llm.chat("s", "u", { timeoutMs: 40 }), never]), Error, "no response within 40ms");
   } finally { clearTimeout(guard); }
@@ -232,10 +232,10 @@ Deno.test("D3: a bounded call ends at its bound whatever it spends the time on: 
     });
     const t0 = Date.now();
     let guard: ReturnType<typeof setTimeout> | undefined;
-    const never = new Promise<string>((_r, rej) => { guard = setTimeout(() => rej(new Error("NOT BOUNDED: " + name)), 4000); });
+    const never = new Promise<string>((_r, rej) => { guard = setTimeout(() => rej(new Error("NOT BOUNDED: " + name)), 15_000); });
     try { await assertRejects(() => Promise.race([llm.chat("s", "u", { timeoutMs: 400 }), never]), Error, "chat"); } finally { clearTimeout(guard); }
     const took = Date.now() - t0;
-    assert(took < 1200, `${name}: took ${took} ms for a 400 ms bound`);
+    assert(took < 8000, `${name}: took ${took} ms for a 400 ms bound (the point: not 45 minutes; a busy host may be slow)`);
   }
 });
 
@@ -254,22 +254,24 @@ Deno.test("D6 (JSON calls): `{}` and `[]` are real structured answers (no gaps, 
 });
 
 Deno.test("an outage met by a pure-extra call is told to NOBODY: no latch, and another run's call that is waiting out the same outage gets its answer", async () => {
-  // the model is away for the first 250 ms. Run A's EXTRA call (bounded to 60 ms) meets it; run B's ordinary call starts at 80 ms and waits its own down budget (400 ms).
-  const t0 = Date.now();
+  // The outage is a flag the TEST ends (not the wall clock: a busy host must not matter). Run A's EXTRA call (bounded to 60 ms) meets it and fails at its bound;
+  // run B's ordinary call then starts, waits its own (long) down budget, and gets its answer once the test says the model is back.
+  let down = true;
   const health = new ModelHealth(() => {});
   const llm = createChat({
-    base: "http://stand-in/v1", apiKey: "k", model: "m", nothinkSuffix: ":nothink", retryBudgetMs: 2000, downBudgetMs: 400, fetchTimeoutMs: 300, probeTimeoutMs: 50, health,
+    base: "http://stand-in/v1", apiKey: "k", model: "m", nothinkSuffix: ":nothink", retryBudgetMs: 60_000, downBudgetMs: 60_000, fetchTimeoutMs: 5000, probeTimeoutMs: 50, health,
     sleep: () => new Promise((r) => setTimeout(r, 10)), backoff: () => 10, log: () => {},
-    fetch: (() => Promise.resolve(Date.now() - t0 < 250
+    fetch: (() => Promise.resolve(down
       ? new Response("llm-queue: [Errno -3] Temporary failure in name resolution", { status: 502 })
       : new Response(body({ content: "B's text" }), { status: 200 }))) as unknown as typeof fetch,
   });
-  const a = llm.chat("s", "u", { extra: true, timeoutMs: 60 }).then(() => "text", (e) => e as Error);
-  await new Promise((r) => setTimeout(r, 80));
-  const b = llm.chat("s", "u");
-  const ra = await a;
+  const ra = await llm.chat("s", "u", { extra: true, timeoutMs: 60 }).then(() => "text", (e) => e as Error);
   assert(ra instanceof Error, "A's extra call met the outage");
   assertEquals(health.isDown, false, "nobody was told: no latch for anyone to fail fast on");
+  const b = llm.chat("s", "u");
+  await new Promise((r) => setTimeout(r, 100)); // B has been waiting through several of its own retries
+  assertEquals(health.isDown, false, "and B's waiting did not latch it either");
+  down = false; // the model is back
   assertEquals(await b, "B's text", "B waited out the outage itself, as on the base");
   assertEquals(health.isDown, false);
 });

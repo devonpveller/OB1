@@ -48,7 +48,7 @@ Deno.test("a steered run's question is built by ONE function, used by the run an
   // F2: the rewrite takes the topic and anchor OF THE TIME from the steer's own record, never the tree's topic of today
   assertStringIncludes(Deno.readTextFileSync(new URL("./rewrite-report.ts", import.meta.url)), "FROM public.research_steers WHERE child_job_id");
   assert(!Deno.readTextFileSync(new URL("./rewrite-report.ts", import.meta.url)).includes("treeEstimate"));
-  assertStringIncludes(Deno.readTextFileSync(new URL("./rewrite-report.ts", import.meta.url)), "row.run_query = steeredQuery(row.query, st.rows[0].anchor, st.rows[0].topic_estimate)");
+  assertStringIncludes(Deno.readTextFileSync(new URL("./rewrite-report.ts", import.meta.url)), "row.run_query = steeredQuery(row.query, st.rows[0]?.anchor ?? row.anchor");
 });
 
 Deno.test("E5: a re-stated footer is stored with the question's words withheld, as the first filing does", () => {

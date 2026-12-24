@@ -179,9 +179,19 @@ Writing the report again for a finished run, from its stored findings and with n
 inside the container (`docker exec openbrain-research deno run --allow-net --allow-env rewrite-report.ts <job-id> [--apply]`; without
 `--apply` it only previews). It refuses a run that has a report of any length, and its writes carry that condition themselves (exit 2
 also when a report arrived in between). It asks and files under the question the run itself used (a steered branch's includes the
-origin question: `tree.ts` `steeredQuery`), and withholds that question's words from the shared copy with the same function the
-filing uses. The filed copy is written only if no run that FILED later shares it and it is not hidden; otherwise the step says so
-and leaves it. It prints sizes and states, never the report.
+origin question: `tree.ts` `steeredQuery`), and withholds from the shared copy, with the same function the filing uses, that
+question's words and, for a steered branch, the words of every question and every topic its tree has on record (the run asked with the
+topic of the moment it started, which is one of them). The filed copy is written only if no run that FILED later shares it and it is not hidden; otherwise the step says so
+and leaves it. There is no "question not on record" case: the shared copy always withholds the words of every question and topic the tree has
+on record (the run asked with the topic of the moment it started, which is always one of them), joined into one text. It prints sizes and states, never the report.
+
+**Settings.** The 15-minute retry budget is FIXED at 15 minutes per step: the variable `REPORT_RETRY_BUDGET_MS` exists in the code but the compose file does not set
+it, so changing it needs a compose edit (and a redeploy). No other new setting.
+
+**The injection screen while the model answers empty.** An empty answer is a screen error, no longer "clean". Ordinary pages and repo files are read as before (the
+lane fails open; the guard text in the prompt still applies); uploaded files were already "not clean" on an empty answer; community pages (forums) are refused
+(reason `detect-error-fail-closed`) where an empty answer used to count as clean. If the model answers empty for hours, forum pages are left out of the runs of those
+hours and other pages are still read.
 
 ### Job trees (research-workbench P4a)
 

@@ -1935,8 +1935,11 @@ export async function runResearch(
         const added = await run(targets);
         if (added.length) {
           // a second synthesis that comes back without text must not replace the first one, which has text
+          const firstPool = pool, firstReuseUrls = reuseUrls;
           const again = await synthesizeTopic(true);
           if (!again.trim() && synthesis.trim()) {
+            // the kept findings and their verdicts count [Source N] in the FIRST pool; synthesizeTopic has rebuilt it with the pass's pages in front of the reused sources
+            pool = firstPool; reuseUrls = firstReuseUrls;
             await progress("synthesize", "the findings could not be written again after the gap-closing pass; the first findings stand", { findings_kept: 1 });
           } else {
             rawSynthesis = again;
