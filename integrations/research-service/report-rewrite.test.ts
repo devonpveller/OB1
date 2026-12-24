@@ -128,40 +128,115 @@ Deno.test("the model still writes nothing: three tries (the last without reasoni
   assertEquals((m.writerCalls()[0].opts as unknown), undefined);
 });
 
-Deno.test("a report that arrived between the check and the write is kept: the write says it wrote nothing", async () => {
+Deno.test("D7: a report that arrived between the check and the write is kept: the step says it wrote NOTHING (refused, not written)", async () => {
   const { store } = fakeStore(copyOf30019e04(), { meanwhile: true });
   const out = await rewriteReport("j", { store, chat: model([REPORT]).chat }, { apply: true });
-  assertEquals(out.state === "written" && out.wrote, { result: false, stored_report: false });
+  assertEquals(out, { state: "refused", why: "report_arrived" });
 });
 
-Deno.test("the database write carries the same condition itself: only an empty report or the notice, and only a finished run", async () => {
+/** A fake pool: answers by what the SQL asks. `newer` = later runs sharing the filed copy, `hidden` = the copy is retracted. */
+function fakePool(o: { newer?: number; hidden?: boolean; ownWrite?: boolean; sourceRow?: boolean; sourceWrite?: boolean } = {}) {
   const sql: Array<{ text: string; args: unknown[] }> = [];
   const pool = {
     connect: () => Promise.resolve({
-      queryObject: (text: string, args: unknown[]) => { sql.push({ text, args }); return Promise.resolve({ rows: [{ id: "x" }] }); },
+      queryObject: (text: string, args: unknown[]) => {
+        sql.push({ text, args });
+        if (/^\s*UPDATE research_jobs/.test(text)) return Promise.resolve({ rows: o.ownWrite === false ? [] : [{ id: "x" }] });
+        if (/count\(\*\)/.test(text)) return Promise.resolve({ rows: [{ n: o.newer ?? 0 }] });
+        if (/retraction_committed_at IS NOT NULL AS hidden/.test(text)) return Promise.resolve({ rows: o.sourceRow === false ? [] : [{ hidden: o.hidden ?? false }] });
+        if (/^\s*UPDATE public\.sources/.test(text)) return Promise.resolve({ rows: o.sourceWrite === false ? [] : [{ id: "s" }] });
+        return Promise.resolve({ rows: [{ id: "x" }] });
+      },
       release: () => {},
     }),
   };
-  const store = dbStore(pool as never);
-  const job = copyOf30019e04();
-  const patch: ReportPatch = { prose: "P", rendered: "R", report_type: "general-report", curator_prose: "C", rewritten: { at: "t", replaced: "nothing", tries: 1, added_ms: 0 } };
-  assertEquals(await store.save(job, patch), { result: true, stored_report: true });
-  assertEquals(sql.length, 2);
-  for (const q of sql) {
+  return { pool, sql };
+}
+const PATCH: ReportPatch = { prose: "P", rendered: "R", report_type: "general-report", curator_prose: "C", rewritten: { at: "t", replaced: "nothing", tries: 1, added_ms: 0 } };
+
+Deno.test("the database write carries the same condition itself: only an empty report or the notice, and only a finished run", async () => {
+  const { pool, sql } = fakePool();
+  assertEquals(await dbStore(pool as never).save(copyOf30019e04(), PATCH), { result: true, stored_report: true, filed_note: "written" });
+  const writes = sql.filter((q) => /^\s*UPDATE/.test(q.text));
+  assertEquals(writes.length, 2);
+  for (const q of writes) {
     assertStringIncludes(q.text, "starts_with(ltrim(");
     assertStringIncludes(q.text, "coalesce(");
     assert(q.args.includes(REPORT_NOTICE));
   }
-  assertStringIncludes(sql[0].text, "status = 'done'");
-  assertStringIncludes(sql[0].text, "UPDATE research_jobs SET result = result ||");
-  assertStringIncludes(sql[1].text, "UPDATE public.sources");
+  assertStringIncludes(writes[0].text, "status = 'done'");
+  assertStringIncludes(writes[0].text, "UPDATE research_jobs SET result = result ||");
+  assertStringIncludes(writes[1].text, "UPDATE public.sources");
   // the stored report copy is the curator's copy, not the chat's
-  assertStringIncludes(String(sql[1].args[1]), '"prose_synthesis":"C"');
+  assertStringIncludes(String(writes[1].args[1]), '"prose_synthesis":"C"');
   // when the run's own write found a report there, the filed copy is not touched either
-  sql.length = 0;
-  const none = { connect: () => Promise.resolve({ queryObject: (t: string) => { sql.push({ text: t, args: [] }); return Promise.resolve({ rows: [] }); }, release: () => {} }) };
-  assertEquals(await dbStore(none as never).save(job, patch), { result: false, stored_report: false });
-  assertEquals(sql.length, 1);
+  const none = fakePool({ ownWrite: false });
+  assertEquals(await dbStore(none.pool as never).save(copyOf30019e04(), PATCH), { result: false, stored_report: false, filed_note: "no_filed_copy" });
+  assertEquals(none.sql.filter((q) => /^\s*UPDATE public\.sources/.test(q.text)).length, 0);
+});
+
+Deno.test("D4: the shared copy is ONE row per question: a run that a NEWER run shares it with leaves it alone, and says so", async () => {
+  const { pool, sql } = fakePool({ newer: 1 });
+  const out = await dbStore(pool as never).save(copyOf30019e04(), PATCH);
+  assertEquals(out, { result: true, stored_report: false, filed_note: "shared_with_newer_run" });
+  assertEquals(sql.filter((q) => /^\s*UPDATE public\.sources/.test(q.text)).length, 0, "no write to the shared row");
+  // the question to the database is the right one: later runs (by finish time, then id) that name the same filed copy
+  const q = sql.find((x) => /count\(\*\)/.test(x.text))!;
+  assertStringIncludes(q.text, "synthesis_id");
+  assertStringIncludes(q.text, "(coalesce(o.finished_at, o.created_at), o.id::text) > (coalesce(me.finished_at, me.created_at), me.id::text)");
+  assertEquals(q.args, [copyOf30019e04().id, "11111111-1111-4111-8111-111111111111"]);
+});
+
+Deno.test("D10: a hidden (retracted) filed copy is left alone and the step says so; the run's own report is still written", async () => {
+  const { pool, sql } = fakePool({ hidden: true });
+  assertEquals(await dbStore(pool as never).save(copyOf30019e04(), PATCH), { result: true, stored_report: false, filed_note: "hidden" });
+  assertEquals(sql.filter((q) => /^\s*UPDATE public\.sources/.test(q.text)).length, 0);
+  // and the write itself carries the condition, in case it is hidden between the check and the write
+  const ok = fakePool();
+  await dbStore(ok.pool as never).save(copyOf30019e04(), PATCH);
+  assertStringIncludes(ok.sql.find((x) => /^\s*UPDATE public\.sources/.test(x.text))!.text, "retraction_committed_at IS NULL");
+});
+
+Deno.test("D8: after a successful rewrite the run's record no longer says `missing`: state `rewritten`, the tries kept", async () => {
+  const job = copyOf30019e04({ prose: reportMissingText(FINDINGS) });
+  (job.result as Record<string, unknown>).report_trace = { state: "missing", reason: "reasoning_only", stopped: null, finish: "length", tries: [{ n: 1 }, { n: 2 }, { n: 3 }], findings_chars: FINDINGS.length, added_ms: 5 };
+  const { store, saved } = fakeStore(job);
+  await rewriteReport(job.id, { store, chat: model([REPORT]).chat }, { apply: true });
+  const t = saved[0].report_trace!;
+  assertEquals([t.state, t.reason, t.finish, t.tries.length], ["rewritten", "reasoning_only", "length", 3]);
+  // a run with no record (an old one, like 30019e04) gets none invented
+  const { store: s2, saved: sv2 } = fakeStore(copyOf30019e04());
+  await rewriteReport("j", { store: s2, chat: model([REPORT]).chat }, { apply: true });
+  assertEquals(sv2[0].report_trace, undefined);
+  // and the SQL stamps it onto the run's result
+  const { pool, sql } = fakePool();
+  await dbStore(pool as never).save(job, { ...PATCH, report_trace: t });
+  assertStringIncludes(String(sql[0].args[1]), '"report_trace":{"state":"rewritten"');
+});
+
+Deno.test("T9: the SHARED copy never carries the question's own words (a privacy rule); the run's own report keeps them", async () => {
+  const q = "How long does the Harbourlight nine lamp keep its colour overall?";
+  const withQuestion = `# Answer\n\nYou asked: ${q} It keeps it for about a thousand hours [Source 1].`;
+  const job = { ...copyOf30019e04(), query: q };
+  const { store, saved } = fakeStore(job);
+  await rewriteReport(job.id, { store, chat: model([withQuestion]).chat }, { apply: true });
+  assertStringIncludes(saved[0].prose, "Harbourlight nine lamp keep its colour");
+  assert(!saved[0].curator_prose.includes("Harbourlight nine lamp keep its colour"), "the question's words are withheld from the shared copy");
+  assertStringIncludes(saved[0].curator_prose, "a thousand hours");
+  // a derived run's question is the service's own: nothing to withhold
+  const d = { ...copyOf30019e04(), query: q, request_kind: "derived" };
+  const f2 = fakeStore(d);
+  await rewriteReport(d.id, { store: f2.store, chat: model([withQuestion]).chat }, { apply: true });
+  assertEquals(f2.saved[0].curator_prose, f2.saved[0].prose);
+});
+
+Deno.test("T10: the report written is the text the fidelity check CORRECTED, not the model's first text", async () => {
+  const { store, saved } = fakeStore(copyOf30019e04());
+  const check = (_d: unknown, text: string) => Promise.resolve({ rendered: text.replace("about a thousand hours", "CORRECTED hours"), record: { units: 0 } as never });
+  await rewriteReport("j", { store, chat: model([REPORT]).chat, check: check as never }, { apply: true });
+  assertStringIncludes(saved[0].prose, "CORRECTED hours");
+  assert(!saved[0].prose.includes("about a thousand hours"));
+  assertStringIncludes(saved[0].curator_prose, "CORRECTED hours");
 });
 
 Deno.test("an idea's private report is updated by its job, never by a shared source row", async () => {
@@ -170,8 +245,9 @@ Deno.test("an idea's private report is updated by its job, never by a shared sou
   const job = copyOf30019e04();
   (job.result!.curator as Record<string, unknown>).persist = { report: "private" };
   await dbStore(pool as never).save(job, { prose: "P", rendered: "R", report_type: "r", curator_prose: "C", rewritten: { at: "t", replaced: "nothing", tries: 1, added_ms: 0 } });
-  assertEquals(sql.length, 2);
-  assertStringIncludes(sql[1], "research_private_reports");
-  assertStringIncludes(sql[1], "WHERE job_id = $1::uuid");
-  assert(!sql[1].includes("public.sources"));
+  const w = sql.filter((t) => /^\s*UPDATE/.test(t));
+  assertEquals(w.length, 2);
+  assertStringIncludes(w[1], "research_private_reports");
+  assertStringIncludes(w[1], "WHERE job_id = $1::uuid");
+  assert(!sql.some((t) => t.includes("public.sources")));
 });

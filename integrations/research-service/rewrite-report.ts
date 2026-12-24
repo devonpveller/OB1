@@ -21,7 +21,7 @@
  */
 import { Pool } from "postgres";
 import { createChat, ModelHealth } from "./llm.ts";
-import { type ReportPatch, rewriteReport, type RewriteStore, type StoredJob } from "./report-rewrite.ts";
+import { type FiledNote, type ReportPatch, rewriteReport, type RewriteStore, type StoredJob } from "./report-rewrite.ts";
 import { REPORT_NOTICE } from "./report-text.ts";
 
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
@@ -42,28 +42,46 @@ export function dbStore(pool: Pool): RewriteStore {
     async save(job, patch: ReportPatch) {
       const c = await pool.connect();
       try {
-        const stamp = JSON.stringify({ prose: patch.prose, rendered: patch.rendered, report_type: patch.report_type, report_rewritten: patch.rewritten });
+        const stamp = JSON.stringify({ prose: patch.prose, rendered: patch.rendered, report_type: patch.report_type, report_rewritten: patch.rewritten,
+          ...(patch.report_trace ? { report_trace: patch.report_trace } : {}) });
         const res = await c.queryObject(
           `UPDATE research_jobs SET result = result || $2::jsonb
             WHERE id = $1::uuid AND status = 'done' AND ${EMPTY_OR_NOTICE("result->>'prose'", "$3::text")} RETURNING id`,
           [job.id, stamp, REPORT_NOTICE]);
         const persist = ((job.result?.curator as Record<string, unknown> | undefined)?.persist ?? {}) as Record<string, unknown>;
         let stored = false;
+        let note: FiledNote = "no_filed_copy";
         const meta = JSON.stringify({ prose_synthesis: patch.curator_prose, report_type: patch.report_type });
         if (res.rows.length && typeof persist.synthesis_id === "string" && persist.synthesis_id) {
-          const s = await c.queryObject(
-            `UPDATE public.sources SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb
-              WHERE id = $1::uuid AND ${EMPTY_OR_NOTICE("metadata->>'prose_synthesis'", "$3::text")} RETURNING id`,
-            [persist.synthesis_id, meta, REPORT_NOTICE]);
-          stored = s.rows.length > 0;
+          // The shared row is ONE row per question (research_key): the same question asked twice gives two runs with the same
+          // synthesis_id, and the row holds the findings and citations of the LAST one filed. It is written only if it still
+          // belongs to exactly this run (no later run shares it), and not when it is hidden (retracted).
+          const newer = await c.queryObject<{ n: number }>(
+            `SELECT count(*)::int AS n FROM public.research_jobs o, public.research_jobs me
+              WHERE me.id = $1::uuid AND o.id <> me.id AND o.result->'curator'->'persist'->>'synthesis_id' = $2
+                AND (coalesce(o.finished_at, o.created_at), o.id::text) > (coalesce(me.finished_at, me.created_at), me.id::text)`, [job.id, persist.synthesis_id]);
+          const row = await c.queryObject<{ hidden: boolean }>(
+            `SELECT retraction_committed_at IS NOT NULL AS hidden FROM public.sources WHERE id = $1::uuid`, [persist.synthesis_id]);
+          if ((newer.rows[0]?.n ?? 0) > 0) note = "shared_with_newer_run";
+          else if (!row.rows.length) note = "no_filed_copy";
+          else if (row.rows[0].hidden) note = "hidden";
+          else {
+            const s = await c.queryObject(
+              `UPDATE public.sources SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb
+                WHERE id = $1::uuid AND retraction_committed_at IS NULL AND ${EMPTY_OR_NOTICE("metadata->>'prose_synthesis'", "$3::text")} RETURNING id`,
+              [persist.synthesis_id, meta, REPORT_NOTICE]);
+            stored = s.rows.length > 0;
+            note = stored ? "written" : "has_report";
+          }
         } else if (res.rows.length && persist.report === "private") {
           const s = await c.queryObject(
             `UPDATE public.research_private_reports SET metadata = metadata || $2::jsonb
               WHERE job_id = $1::uuid AND ${EMPTY_OR_NOTICE("metadata->>'prose_synthesis'", "$3::text")} RETURNING job_id`,
             [job.id, meta, REPORT_NOTICE]);
           stored = s.rows.length > 0;
+          note = stored ? "written" : "has_report";
         }
-        return { result: res.rows.length > 0, stored_report: stored };
+        return { result: res.rows.length > 0, stored_report: stored, filed_note: note };
       } finally { c.release(); }
     },
   };
@@ -87,6 +105,7 @@ async function main(): Promise<number> {
   try {
     const out = await rewriteReport(jobId, { store: dbStore(pool), chat: (s, u, o) => llm.chat(s, u, o ?? {}) }, { apply });
     console.log(JSON.stringify({ job: jobId, apply, ...out, ...(out.state === "still_missing" ? { trace: { reason: out.trace.reason, finish: out.trace.finish, tries: out.trace.tries.length } } : {}) }));
+    // 2: nothing was written because the run is not a case for this step (including: a report arrived in between)
     return out.state === "refused" ? 2 : out.state === "still_missing" ? 3 : 0;
   } catch (e) {
     console.error(`rewrite-report: ${(e as Error).message}`);

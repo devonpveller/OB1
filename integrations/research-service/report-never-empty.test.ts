@@ -11,7 +11,7 @@
  *
  * Run: deno test --allow-net --allow-env --allow-read report-never-empty.test.ts
  */
-import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals, assertRejects, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { credibilityRows } from "./fixtures/credibility-seeds.ts";
 import { type Deps, type FetchResult, type QueryClient, runResearch, type SearchHit } from "./harness.ts";
 import { createChat, ModelHealth } from "./llm.ts";
@@ -243,15 +243,29 @@ Deno.test("the findings: an empty answer is asked again (the last time without r
   assertStringIncludes(res.prose, "buyer's report");
 });
 
-Deno.test("the findings: no text after three tries - the run goes on with no findings as it always did, and says so in its progress", async () => {
+Deno.test("the findings: no text after three tries - a run without any findings is not a finished research: it ends in ERROR, saying why", async () => {
   const r = rig([{ content: REPORT }], { synth: [{ content: "" }] });
   const said: string[] = [];
-  const res = await runResearch(r.deps, stubClient(), QUERY, { origin: "owui" }, (_p, m) => { said.push(m); return Promise.resolve(); });
+  const e = await assertRejects(() => runResearch(r.deps, stubClient(), QUERY, { origin: "owui" }, (_p, m) => { said.push(m); return Promise.resolve(); }), Error);
   assertEquals(r.order.filter((x) => x === "synth").length, 3);
-  assertEquals(res.synthesis, "");
+  assertEquals((e as { code?: string }).code, "no_findings");
+  assertStringIncludes((e as Error).message, "no text for the findings after 3 tries (no_text, stop reason stop)");
   assertEquals(r.writer.length, 0, "no findings, no report to write");
+  assertEquals(r.curator.length, 0, "nothing is filed");
   assert(said.some((m) => /the findings could not be written: no text after 3 tries/.test(m)), said.join(" | "));
 });
+
+// -- D1: an error of the findings call is an error, as on the base ---------------------------------------------------
+for (const [name, status, body] of [["500", 500, "health check timed out"], ["400", 400, "bad request"], ["401", 401, "invalid api key"],
+  ["input too long", 400, JSON.stringify({ error: { message: "the request exceeds the available context size (n_ctx = 32768)" } })]] as const) {
+  Deno.test(`D1 - the findings call answers ${name}: the run ENDS IN ERROR (as on the base), one call, nothing filed`, async () => {
+    const r = rig([{ content: REPORT }], { synth: [{ raw: body, status }] });
+    const e = await assertRejects(() => run(r), Error);
+    assertEquals(r.order.filter((x) => x === "synth").length, 1, "an error is not an empty answer: no tries");
+    assertStringIncludes((e as Error).message, `chat ${status}`);
+    assertEquals([r.writer.length, r.curator.length], [0, 0]);
+  });
+}
 
 Deno.test("the gap-closing pass: a second synthesis with no text never replaces the first one that has text", async () => {
   const THIN = [LINE(1), LINE(2), "[GAP] What thermal issues are reported?"].join(NL);
@@ -264,4 +278,19 @@ Deno.test("the gap-closing pass: a second synthesis with no text never replaces 
   assert(res.gapPass && res.gapPass.added > 0, "the gap-closing pass ran and added sources: " + said.join(" | "));
   assertStringIncludes(res.synthesis, "finding number 1");
   assert(said.some((m) => /the first findings stand/.test(m)), said.join(" | "));
+});
+
+// -- T12: an exception that leaves the report step (a stop, a latched outage) still leaves a record and the notice text ------------
+Deno.test("T12: a stop that reaches the report step is swallowed by that step as on the base (the job layer ends the run); the run's own record says what happened", async () => {
+  const r = rig([{ content: REPORT }]);
+  const inner = r.deps.chat;
+  r.deps.chat = (s, u, o) => {
+    if (s.includes("research writer")) return Promise.reject(Object.assign(new Error("cancelled: stop pressed"), { name: "JobCancelled" }));
+    return inner(s, u, o);
+  };
+  const said: string[] = [];
+  const res = await runResearch(r.deps, stubClient(), QUERY, { origin: "owui" }, (_p, m) => { said.push(m); return Promise.resolve(); });
+  assert(said.some((m) => /report rendering skipped: cancelled: stop pressed/.test(m)), said.join(" | "));
+  assertEquals((res as unknown as { reportTrace?: { state: string; reason: string } }).reportTrace?.state, "missing");
+  assertEquals(res.prose.split(NL)[0], NOTICE);
 });

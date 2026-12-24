@@ -21,6 +21,9 @@ import { renderResult } from "./lib.ts";
 import { withoutPromptSpans } from "./prompt-private.ts";
 import { REPORT_RETRY_BUDGET_MS, REPORT_NOTICE, startsWithNotice, type ReportTrace, writeWithRetries } from "./report-text.ts";
 
+/** What the step says about the filed copy (the shared `sources` row or the idea's private report). */
+export type FiledNote = "written" | "no_filed_copy" | "shared_with_newer_run" | "hidden" | "has_report" | "private_copy_not_written";
+
 export interface StoredJob {
   id: string;
   query: string;
@@ -38,25 +41,28 @@ export interface ReportPatch {
   /** the copy the curator stores (the prompt's spans withheld, as at the run) */
   curator_prose: string;
   rewritten: { at: string; replaced: "nothing" | "notice"; tries: number; added_ms: number };
+  /** the run's record of the miss, now marked `rewritten` (absent when the run had none) */
+  report_trace?: ReportTrace;
 }
 
 export interface RewriteStore {
   load(jobId: string): Promise<StoredJob | null>;
-  /** Writes only where the stored report is still empty or the notice. Says which of the two places it wrote. */
-  save(job: StoredJob, patch: ReportPatch): Promise<{ result: boolean; stored_report: boolean }>;
+  /** Writes only where the stored report is still empty or the notice. Says which of the two places it wrote, and why not the
+   *  filed copy when it did not (a copy that is shared with a NEWER run, or hidden, is left alone). */
+  save(job: StoredJob, patch: ReportPatch): Promise<{ result: boolean; stored_report: boolean; filed_note?: FiledNote }>;
 }
 
 export type RewriteOutcome =
-  | { state: "refused"; why: "not_found" | "not_finished" | "no_findings" | "has_report" }
+  | { state: "refused"; why: "not_found" | "not_finished" | "no_findings" | "has_report" | "report_arrived" }
   | { state: "still_missing"; trace: ReportTrace }
   | { state: "preview"; chars: number; replaced: "nothing" | "notice"; tries: number }
-  | { state: "written"; chars: number; replaced: "nothing" | "notice"; tries: number; wrote: { result: boolean; stored_report: boolean } };
+  | { state: "written"; chars: number; replaced: "nothing" | "notice"; tries: number; wrote: { result: boolean; stored_report: boolean; filed_note?: FiledNote } };
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 export async function rewriteReport(
   jobId: string,
-  io: { store: RewriteStore; chat: Deps["chat"]; now?: () => number },
+  io: { store: RewriteStore; chat: Deps["chat"]; now?: () => number; check?: typeof checkRenderFidelity },
   o: { apply: boolean; budgetMs?: number },
 ): Promise<RewriteOutcome> {
   const now = io.now ?? Date.now;
@@ -83,7 +89,7 @@ export async function rewriteReport(
   );
   if (!w.text) return { state: "still_missing", trace: w.trace! };
 
-  const fid = await checkRenderFidelity(deps, w.text, synthesis, job.query);
+  const fid = await (io.check ?? checkRenderFidelity)(deps, w.text, synthesis, job.query);
   let body = fid.rendered;
   const rec: FidelityRecord = fid.record;
   // the footer: the same functions the run uses, over what the run stored
@@ -110,11 +116,15 @@ export async function rewriteReport(
       needs_status: needsStatus, search_record: r.search_record as never, gap_pass: (r.gap_pass ?? null) as never, render_fidelity: rec as never,
     }),
     report_type: choice.template.id,
+    // the shared copy never carries the question's own words (a privacy rule; the run's own report may)
     curator_prose: job.request_kind === "derived" ? prose : withoutPromptSpans(prose, job.query),
+    ...(r.report_trace ? { report_trace: { ...(r.report_trace as ReportTrace), state: "rewritten" as const } } : {}),
     rewritten: { at: new Date(now()).toISOString(), replaced, tries: w.trace ? w.trace.tries.length : 1, added_ms: w.trace?.added_ms ?? 0 },
   };
   if (!o.apply) return { state: "preview", chars: prose.length, replaced, tries: patch.rewritten.tries };
   const wrote = await io.store.save(job, patch);
+  // a report that arrived between the check and the write is kept: nothing was written, and the step says so
+  if (!wrote.result) return { state: "refused", why: "report_arrived" };
   return { state: "written", chars: prose.length, replaced, tries: patch.rewritten.tries, wrote };
 }
 

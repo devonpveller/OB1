@@ -30,7 +30,7 @@ import { createStagingSession, stageSource } from "./kb.ts";
 import { screenSources } from "./injection.ts";
 import { resolveContract } from "./contract.ts";
 import { createChat, isModelDownError, mergeAnswerStats, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
-import { ReportStats } from "./report-text.ts";
+import { NoFindingsError, ReportStats } from "./report-text.ts";
 import { cancelQueued, DeadlineError, Dispatcher, JobCancelled, jobStatus, markCancelled, parseDeadline, pauseForModelDown, SlotGate, type ClaimedJob } from "./jobs.ts";
 import { ONCE_FOR_S, requestRef, startedBefore } from "./start-ref.ts";
 import { type Caller, callerFor, inletRef, MismatchLog, onBehalfOf, parseCallers, parseServiceCallers, promptOwner, requestKindOf, resolveOrigin } from "./origin.ts";
@@ -1123,6 +1123,8 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
       }
       e = new Error(`model_down: ${md.reason}`);
     }
+    // rw-report-never-empty: a run whose findings step got no text after its tries ends here, counted
+    if (e instanceof NoFindingsError) reportStats.noteFindings(e);
     const failure = String((e as Error).message);
     await client.queryObject(
       `UPDATE research_jobs SET status='error', finished_at=now(), error=$2 WHERE id=$1`,

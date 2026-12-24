@@ -137,28 +137,42 @@ for `categories=general,science` - the category the scholarly engines answer (se
 
 ### A finished research always ends with a readable report, or says it could not be written (rw-report-never-empty)
 
-An answer without text (content missing, null or blank, only reasoning, cut off by the length limit, an error in the
-stream) is never taken as an answer: `llm.ts` throws `EmptyAnswerError` (with the reason and the gateway's stop reason)
-and counts it. The steps that need text ask again: the report step and the findings steps try at most THREE times (the
-first as it always was, then at most two more; the last without reasoning, the `:nothink` alias), every time with the
-whole findings. Nothing is shortened; an input the model cannot take is not retried, it can only fail again. The added
-time is bounded: a retry starts only if a try as long as the first fits in `REPORT_RETRY_BUDGET_MS` (default 900000, 15
-minutes for all the retries of one step) and before the caller's own `deadline_at`; each retry is held to what is left.
+An answer that shows no word to a reader is never taken as an answer: `llm.ts` throws `EmptyAnswerError` (with the reason and
+the gateway's stop reason) and counts it. The one line (`hasReadableText`): after the reasoning is taken out (think and
+thinking blocks, and everything before a bare closing tag), does a letter or a digit remain? Missing, null, blank, invisible
+characters, a lone rule, an empty code fence, a lone `#`, a bare `</think>`, a reasoning-only answer, one cut off by the length
+limit with nothing written, or an error in the stream: no. A refusal, a repeated prompt or a cut sentence has words: a report,
+even a bad one.
 
-If no report text comes the run still finishes with its findings, and the report text is the notice, then the findings:
+Only an EMPTY answer is a case for the tries; an error of the call (a 500, a 400, a 401, an input too long) is raised exactly as
+before. The report step and the findings steps try at most THREE times: the first as it always was, then at most two more, every
+time with the whole findings (nothing is shortened; an input the model cannot take is not retried, it can only fail again). The
+last try asks with the `:nothink` alias, which on this gateway's model since 2026-12-21 is the LOWEST reasoning effort
+(`reasoning_effort: low`), not none: the model's reasoning cannot be switched off, and the plain id runs at its default,
+`xhigh` (inference/README.md, llama-swap.config.yaml entry `qwen36-27b`). No other switch is documented (LiteLLM drops request
+parameters llama.cpp does not know), so none is used. Time: a retry starts only if a try as long as the first fits in what is left of
+`REPORT_RETRY_BUDGET_MS` (default 900000: 15 minutes for all retries of one step, one clock for requests, waits and the call's own
+retries) AND before the caller's own `deadline_at` less a reserve kept back for what comes after the report (the checks and the filing:
+`REPORT_RESERVE_MS`, default 180000, and never less than the first try's own duration); the retry's request is held to what is left.
+
+If no REPORT text comes the run still finishes with its findings, and the report text is the notice, then the findings:
 
     **The readable report could not be written. The findings follow.**
 
-The same text reaches the chat message, `result.prose`, the stored report (`sources.metadata.prose_synthesis`) and the
-workbench. `result.report_trace` holds the record (state `missing` or `written_after_retry`, the reason, the stop
-reason, each try, the added time); it is absent on a run whose first answer had text. `GET /health` shows
-`reports.without_report` (runs since start that ended with the notice), `reports.written_after_retry`, and `answers`
-(empty answers by reason, and every answer by stop reason).
+The same text reaches the chat message, `result.prose`, the stored report (`sources.metadata.prose_synthesis`) and the workbench.
+If no FINDINGS text comes, a run without any findings is not a finished research: it ends `error` (and the chat is told it FAILED), with
+the reason in `research_jobs.error`, counted in `/health` `reports.findings_missing`. `result.report_trace` holds the report's record
+(state `missing`, `written_after_retry` or `rewritten`, the reason of the last empty answer, `stopped: no_time_left` when the tries were
+cut short, the stop reason, each try, the added time); it is absent on a run whose first answer had text. `GET /health` shows
+`reports.without_report`, `reports.written_after_retry`, `reports.findings_missing` (by reason) and `answers` (empty answers by reason,
+and every answer by stop reason).
 
-Writing the report again for a finished run, from its stored findings and with no search: `rewrite-report.ts`, run by the
-operator inside the container (`docker exec openbrain-research deno run --allow-net --allow-env rewrite-report.ts
-<job-id> [--apply]`; without `--apply` it only previews). It refuses a run that has a report of any length, and its writes
-carry that condition themselves. It prints sizes and states, never the report.
+Writing the report again for a finished run, from its stored findings and with no search: `rewrite-report.ts`, run by the operator
+inside the container (`docker exec openbrain-research deno run --allow-net --allow-env rewrite-report.ts <job-id> [--apply]`; without
+`--apply` it only previews). It refuses a run that has a report of any length, and its writes carry that condition themselves (exit 2
+also when a report arrived in between). The filed copy (`sources.metadata.prose_synthesis`) is one row per question: it is written only
+if it still belongs to exactly this run (no later run shares it) and is not hidden; otherwise the step says so and leaves it. The shared
+copy never carries the question's own words. It prints sizes and states, never the report.
 
 ### Job trees (research-workbench P4a)
 

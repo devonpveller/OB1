@@ -9,7 +9,7 @@
  * Run: deno test --allow-net --allow-env --allow-read llm-empty.test.ts
  */
 import { assert, assertEquals, assertInstanceOf, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { createChat, EmptyAnswerError, isEmptyAnswerError, mergeAnswerStats, ModelHealth, textOutsideThinking } from "./llm.ts";
+import { createChat, EmptyAnswerError, hasReadableText, isEmptyAnswerError, mergeAnswerStats, ModelHealth, textOutsideThinking } from "./llm.ts";
 
 const MIN = 60_000;
 
@@ -178,4 +178,71 @@ Deno.test("timeoutMs also bounds the REQUEST: a gateway that never answers is cu
     await assertRejects(() => Promise.race([llm.chat("s", "u", { timeoutMs: 40 }), never]), Error, "no response within 40ms");
   } finally { clearTimeout(guard); }
   assertEquals(requests >= 1, true);
+});
+
+// -- D6: the ONE line between a report and no report -------------------------------------------------------------------
+// A text is something that shows a WORD (a letter or a digit, in any script) to a reader once the reasoning is taken out.
+// Anything with a word is a report, even a bad one; nothing without one is.
+const NOT_TEXT: Array<[string, string]> = [
+  ["empty", ""], ["spaces and newlines", " \n\t "], ["non-breaking spaces", "\u00a0\u00a0"], ["zero-width space / joiner", "\u200b\u200d\u200c"],
+  ["word joiner", "\u2060"], ["soft hyphen", "\u00ad\u00ad"], ["byte order mark", "\ufeff"], ["a lone rule", "---"], ["a lone star rule", "***"],
+  ["an empty code fence", "```\n```"], ["a lone fence marker", "```"], ["a lone #", "#"], ["a # and a space", "# \n"], ["a lone bullet", "- "],
+  ["punctuation only", "...!!!"], ["an emoji only", "\ud83d\ude42"], ["a bare closing think tag", "</think>"], ["reasoning closed by a bare tag, nothing after", "I should write the report.</think>\n"],
+  ["a thinking block only", "<thinking>plan the report</thinking>"], ["a think block cut off", "<think>still thinking"], ["a think block, then a rule", "<think>x</think>\n---"],
+];
+const IS_TEXT: Array<[string, string]> = [
+  ["one letter", "A"], ["one digit", "7"], ["a heading with a word", "# Report"], ["a refusal", "I can't help with that."], ["another script", "\u65e5\u672c\u8a9e"],
+  ["accented", "\u00c4"], ["a fence with code", "```js\nx\n```"], ["text after a think block", "<think>x</think>y"], ["text after a bare closing tag", "reasoning</think>answer"],
+  ["a cut sentence", "The lamp holds its colour for about a thousand ho"], ["words around a rule", "--- ok ---"], ["text after a thinking block", "<thinking>x</thinking>The answer."],
+];
+Deno.test("D6: hasReadableText draws the line once - table", () => {
+  for (const [name, t] of NOT_TEXT) assertEquals(hasReadableText(t), false, `not a report: ${name}`);
+  for (const [name, t] of IS_TEXT) assertEquals(hasReadableText(t), true, `a report: ${name}`);
+});
+
+Deno.test("D6: chat() uses that line: each non-text answer is an EmptyAnswerError (reasoning_only when reasoning shows), each text is returned as it came", async () => {
+  for (const [name, t] of NOT_TEXT) {
+    const { llm } = make(ok(body({ content: t })));
+    const e = await assertRejects(() => llm.chat("s", "u"), EmptyAnswerError, "", name);
+    assertEquals(e.reason, /think/i.test(t) ? "reasoning_only" : "no_text", name);
+  }
+  for (const [name, t] of IS_TEXT) {
+    const { llm } = make(ok(body({ content: t })));
+    assertEquals(await llm.chat("s", "u"), t, name);
+  }
+});
+
+// -- D3: ONE clock for a bounded call: requests, waits and the call's own retries -------------------------------------------
+Deno.test("D3: a bounded call ends at its bound whatever it spends the time on: a slow 503, a long wait, a hanging request", async () => {
+  for (const [name, backoffMs] of [["short waits", 50], ["a wait much longer than the bound", 10_000]] as const) {
+    let n = 0;
+    const llm = createChat({
+      base: "http://stand-in/v1", apiKey: "k", model: "m", nothinkSuffix: ":nothink", retryBudgetMs: 25 * MIN, downBudgetMs: 3 * MIN,
+      fetchTimeoutMs: 45 * MIN, probeTimeoutMs: MIN, health: new ModelHealth(() => {}), backoff: () => backoffMs, log: () => {},
+      // the first request is a 503 after 60 ms; every later one hangs until the caller's signal fires
+      fetch: ((_u: string, init: RequestInit) => ++n === 1
+        ? new Promise((res) => setTimeout(() => res(new Response('{"error":{"message":"loading"}}', { status: 503 })), 60))
+        : new Promise((_r, rej) => init.signal!.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")), { once: true }))) as unknown as typeof fetch,
+    });
+    const t0 = Date.now();
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    const never = new Promise<string>((_r, rej) => { guard = setTimeout(() => rej(new Error("NOT BOUNDED: " + name)), 4000); });
+    try { await assertRejects(() => Promise.race([llm.chat("s", "u", { timeoutMs: 400 }), never]), Error, "chat"); } finally { clearTimeout(guard); }
+    const took = Date.now() - t0;
+    assert(took < 1200, `${name}: took ${took} ms for a 400 ms bound`);
+  }
+});
+
+Deno.test("D6 (JSON calls): `{}` and `[]` are real structured answers (no gaps, no proposals) and are NOT empty; an answer with nothing visible still is", async () => {
+  for (const t of ["{}", "[]", '{"gaps":[]}', ' {} ']) {
+    const { llm } = make(ok(body({ content: t })));
+    assertEquals(await llm.chat("s", "u", { json: true }), t);
+  }
+  for (const t of ["", "  ", "\u200b", "\u00ad", "<think>x</think>", "</think>"]) {
+    const { llm } = make(ok(body({ content: t })));
+    await assertRejects(() => llm.chat("s", "u", { json: true }), EmptyAnswerError, "", JSON.stringify(t));
+  }
+  // the same `{}` asked for as TEXT is not a report
+  const { llm } = make(ok(body({ content: "{}" })));
+  await assertRejects(() => llm.chat("s", "u"), EmptyAnswerError);
 });

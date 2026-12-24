@@ -8,7 +8,7 @@
 import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { EmptyAnswerError, ModelDownError } from "./llm.ts";
 import {
-  REPORT_MAX_TRIES, REPORT_NOTICE, REPORT_RETRY_BUDGET_MS, reportMissingText, ReportStats, startsWithNotice, writeWithRetries,
+  NoFindingsError, REPORT_MAX_TRIES, REPORT_NOTICE, REPORT_RETRY_BUDGET_MS, REPORT_RESERVE_MS, reportMissingText, ReportStats, startsWithNotice, writeWithRetries,
 } from "./report-text.ts";
 
 type Step = string | Error | { cost: number; text: string | Error };
@@ -112,7 +112,7 @@ Deno.test("time: a retry starts only if a try as long as the first fits in the r
   const s = stand([{ cost: 6 * 60_000, text: empty() }, { cost: 6 * 60_000, text: empty() }, "never asked"]);
   const r = await writeWithRetries(s.chat, "S", USER, { findingsChars: 1, now: s.now, budgetMs: 10 * 60_000 });
   assertEquals(s.calls.length, 2);
-  assertEquals(r.trace?.reason, "no_time_left");
+  assertEquals([r.trace?.reason, r.trace?.stopped], ["no_text", "no_time_left"], "the reason of the empty answer is kept; the stop is told apart");
   assertEquals(r.trace?.added_ms, 6 * 60_000);
   assertEquals(r.trace?.state, "missing");
 });
@@ -134,10 +134,10 @@ Deno.test("the caller's own deadline: no try starts that could not end before it
   const deadline = s.now() + 7 * 60_000; // 5 min used, 2 left; a try as long as the first needs 5
   const r = await writeWithRetries(s.chat, "S", USER, { findingsChars: 1, now: s.now, deadlineAtMs: deadline });
   assertEquals(s.calls.length, 1);
-  assertEquals([r.trace?.state, r.trace?.reason, r.trace?.added_ms], ["missing", "no_time_left", 0]);
-  // with room, it does retry
+  assertEquals([r.trace?.state, r.trace?.reason, r.trace?.stopped, r.trace?.added_ms], ["missing", "no_text", "no_time_left", 0]);
+  // with room (the reserve for what comes after the report included), it does retry
   const s2 = stand([{ cost: 5 * 60_000, text: empty() }, "ok"]);
-  const r2 = await writeWithRetries(s2.chat, "S", USER, { findingsChars: 1, now: s2.now, deadlineAtMs: s2.now() + 20 * 60_000 });
+  const r2 = await writeWithRetries(s2.chat, "S", USER, { findingsChars: 1, now: s2.now, deadlineAtMs: s2.now() + 30 * 60_000 });
   assertEquals([r2.text, s2.calls.length], ["ok", 2]);
   assert(s2.calls[1].opts!.timeoutMs! <= 15 * 60_000);
 });
@@ -154,8 +154,72 @@ Deno.test("the notice: one sentence, first, then the findings whole; a good repo
 Deno.test("ReportStats: only a missing run is 'without_report'; a late text is counted apart", () => {
   const st = new ReportStats(() => 1_800_000_000_000);
   st.note(null);
-  st.note({ state: "written_after_retry", reason: null, finish: null, tries: [], findings_chars: 1, added_ms: 1 });
-  st.note({ state: "missing", reason: "reasoning_only", finish: "length", tries: [], findings_chars: 1, added_ms: 1 });
-  st.note({ state: "missing", reason: "reasoning_only", finish: "stop", tries: [], findings_chars: 1, added_ms: 1 });
-  assertEquals(st.snapshot(), { without_report: 2, written_after_retry: 1, by_reason: { reasoning_only: 2 }, last_without_report: "2027-01-15T08:00:00.000Z" });
+  st.note({ state: "written_after_retry", reason: null, stopped: null, finish: null, tries: [], findings_chars: 1, added_ms: 1 });
+  st.note({ state: "missing", reason: "reasoning_only", stopped: null, finish: "length", tries: [], findings_chars: 1, added_ms: 1 });
+  st.note({ state: "missing", reason: "reasoning_only", stopped: "no_time_left", finish: "stop", tries: [], findings_chars: 1, added_ms: 1 });
+  assertEquals(st.snapshot(), { without_report: 2, written_after_retry: 1, by_reason: { reasoning_only: 2 }, last_without_report: "2027-01-15T08:00:00.000Z",
+    findings_missing: 0, findings_missing_by_reason: {} });
+  // D9: a stop for lack of time does not hide why the answer was empty (the count is by the empty answer's reason)
+  // D11: a run that ended `error` for lack of findings is counted apart
+  st.noteFindings(new NoFindingsError("the findings", { state: "missing", reason: "cut_off", stopped: null, finish: "length", tries: [], findings_chars: 1, added_ms: 0 }));
+  assertEquals([st.snapshot().findings_missing, st.snapshot().findings_missing_by_reason], [1, { cut_off: 1 }]);
+});
+
+// -- D1: an error of the call is an error (the findings steps), as before the change ------------------------------------
+Deno.test("D1: onError throw - a 500, 400, 401 or too-long input of the call is raised at once, never turned into an empty answer", async () => {
+  for (const msg of ["chat 500: health check timed out", "chat 400: bad request", "chat 401: invalid key", "chat 400: the request exceeds the available context size"]) {
+    const s = stand([new Error(msg)]);
+    const e = await assertRejects(() => writeWithRetries(s.chat, "S", USER, { findingsChars: 1, now: s.now, onError: "throw" }), Error, msg);
+    assertEquals(s.calls.length, 1);
+    assert(!(e instanceof EmptyAnswerError));
+  }
+  // an error on a LATER try is raised too
+  const s = stand([empty(), new Error("chat 500: x")]);
+  await assertRejects(() => writeWithRetries(s.chat, "S", USER, { findingsChars: 1, now: s.now, onError: "throw" }), Error, "chat 500");
+  assertEquals(s.calls.length, 2);
+  // empty answers still go through the tries
+  const s2 = stand([empty(), empty(), "text"]);
+  assertEquals((await writeWithRetries(s2.chat, "S", USER, { findingsChars: 1, now: s2.now, onError: "throw" })).text, "text");
+});
+
+// -- D2/T1: what comes after the report is kept back from the caller's deadline; the retry is held to the rest -------------
+Deno.test("D2/T1: a retry is held to the caller's deadline LESS the reserve for the steps after the report", async () => {
+  const s = stand([{ cost: 60_000, text: empty() }, "ok"]);
+  const deadline = s.now() + 20 * 60_000;
+  await writeWithRetries(s.chat, "S", USER, { findingsChars: 1, now: s.now, deadlineAtMs: deadline, reserveMs: 5 * 60_000 });
+  // 1 min used, 19 left, 5 kept back: the request may take at most 14 min; never more, and no 30 s floor
+  assertEquals(s.calls[1].opts?.timeoutMs, 14 * 60_000);
+});
+
+Deno.test("D2: if the reserve does not fit, no retry at all: straight to the notice path (missing, stopped no_time_left)", async () => {
+  const s = stand([{ cost: 60_000, text: empty("reasoning_only", "length") }, "never"]);
+  const r = await writeWithRetries(s.chat, "S", USER, { findingsChars: 1, now: s.now, deadlineAtMs: s.now() + 5 * 60_000, reserveMs: 5 * 60_000 });
+  assertEquals(s.calls.length, 1);
+  assertEquals([r.trace?.state, r.trace?.reason, r.trace?.stopped, r.trace?.finish], ["missing", "reasoning_only", "no_time_left", "length"]);
+  // the default reserve is at least 3 minutes, and never less than the first try's own duration
+  assertEquals(REPORT_RESERVE_MS, 180_000);
+  const s2 = stand([{ cost: 10 * 60_000, text: empty() }, "never"]);
+  const r2 = await writeWithRetries(s2.chat, "S", USER, { findingsChars: 1, now: s2.now, deadlineAtMs: s2.now() + 25 * 60_000 });
+  assertEquals([s2.calls.length, r2.trace?.stopped], [1, "no_time_left"]); // 15 min left, 10 est + 10 reserve = 20 > 15
+});
+
+Deno.test("D2: a retry that is slower than the first is cut at the held bound (the stand-in honours timeoutMs), leaving the reserve", async () => {
+  // the retry would take 12 min; it is held to 8, so the stand-in ends it at 8: the deadline less the reserve is never passed
+  let t = 0;
+  const deadline = 20 * 60_000;
+  const chat = (_s: string, _u: string, ...rest: Array<{ timeoutMs?: number } | undefined>) => {
+    const cost = rest.length ? Math.min(12 * 60_000, rest[0]!.timeoutMs!) : 60_000;
+    t += cost;
+    return rest.length ? Promise.reject(new Error("chat: no response within " + cost + "ms")) : Promise.resolve("");
+  };
+  const r = await writeWithRetries(chat, "S", USER, { findingsChars: 1, now: () => t, deadlineAtMs: deadline, reserveMs: 10 * 60_000 });
+  assert(t <= deadline - 10 * 60_000 + 1, "the reserve was left: " + t);
+  assertEquals(r.trace?.state, "missing");
+});
+
+Deno.test("D2b: when little is left the retry's request is held to that little: no 30-second floor above it", async () => {
+  const s = stand([{ cost: 1000, text: empty() }, "ok"]);
+  // 70 s to the deadline, 1 s used, 60 s kept back: 9 s are left for the retry
+  await writeWithRetries(s.chat, "S", USER, { findingsChars: 1, now: s.now, deadlineAtMs: s.now() + 70_000, reserveMs: 60_000 });
+  assertEquals(s.calls[1].opts?.timeoutMs, 9000);
 });

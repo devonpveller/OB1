@@ -26,3 +26,14 @@ Deno.test("/health carries the count of runs without a report and the model's em
 Deno.test("the caller's deadline reaches the report step, so no retry runs past it", () => {
   assertStringIncludes(index, "deadlineAtMs: typeof options?.deadline_at === \"string\"");
 });
+
+Deno.test("D11: a run that ends in error because the findings step got no text is counted", () => {
+  assertStringIncludes(index, "if (e instanceof NoFindingsError) reportStats.noteFindings(e);");
+  // counted in the error path, before the row is written as error
+  assert(index.indexOf("reportStats.noteFindings(e)") < index.indexOf("UPDATE research_jobs SET status='error', finished_at=now(), error=$2 WHERE id=$1"));
+});
+
+Deno.test("D2: the reserve kept back from the caller's deadline reaches both the report step and the findings steps", () => {
+  const h = Deno.readTextFileSync(new URL("./harness.ts", import.meta.url));
+  assert((h.match(/deadlineAtMs: opts\.deadlineAtMs, reserveMs: REPORT_RESERVE/g) ?? []).length === 2);
+});

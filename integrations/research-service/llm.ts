@@ -100,10 +100,27 @@ export function isEmptyAnswerError(e: unknown): e is EmptyAnswerError {
   return e instanceof EmptyAnswerError || (e as { code?: string })?.code === "empty_answer";
 }
 
-/** The text of an answer with its think blocks taken out. An answer that is ONLY a think block (closed, or cut off
- *  inside one) has no text; an answer with text outside one is returned by chat() exactly as it came. */
+/** The text of an answer with its reasoning taken out: think / thinking blocks (closed, or cut off inside one) and
+ *  everything before a bare closing tag (a model that reasons first and closes without opening). */
 export function textOutsideThinking(content: string): string {
-  return content.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<think>[\s\S]*$/i, "");
+  let s = content.replace(/<(think|thinking)>[\s\S]*?<\/(?:think|thinking)>/gi, "").replace(/<(think|thinking)>[\s\S]*$/i, "");
+  const closes = [...s.matchAll(/<\/(think|thinking)>/gi)];
+  if (closes.length) { const last = closes[closes.length - 1]; s = s.slice((last.index ?? 0) + last[0].length); }
+  return s;
+}
+
+/** THE ONE LINE between "a report" and "no report": after the reasoning is taken out, does ANYTHING that shows a word
+ *  (a letter or a digit in any script) remain? Invisible characters, spaces, a lone rule, an empty code fence, a lone `#`
+ *  or bullet show no word: not a report. Anything with a word is a report, even a bad one (a refusal, a repeated
+ *  prompt, a cut sentence): judging its quality is not this function's job. */
+export function hasReadableText(content: string): boolean {
+  return /[\p{L}\p{N}]/u.test(textOutsideThinking(content));
+}
+
+/** The line for a call that asks for JSON (`opts.json`): `{}` and `[]` are real structured answers ("no gaps", "no proposals"),
+ *  so only an answer with NOTHING visible left (after the reasoning, whitespace and invisible characters) is empty. */
+export function hasStructuredContent(content: string): boolean {
+  return textOutsideThinking(content).replace(/[\s\p{Cf}\p{Zs}\u00ad]/gu, "").length > 0;
 }
 
 /** What the service has seen of the model's answers since it started - /health reads it. Counts only. */
@@ -291,7 +308,7 @@ export function createChat(cfg: ChatConfig) {
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
     });
     const budgetMs = opts.timeoutMs && opts.timeoutMs > 0 ? Math.min(cfg.retryBudgetMs, opts.timeoutMs) : cfg.retryBudgetMs;
-    const attemptMs = opts.timeoutMs && opts.timeoutMs > 0 ? Math.min(cfg.fetchTimeoutMs, opts.timeoutMs) : cfg.fetchTimeoutMs;
+    const bounded = Boolean(opts.timeoutMs && opts.timeoutMs > 0);
     const deadline = now() + budgetMs;
     let downStartedAt: number | null = null;
     for (let i = 0; ; i++) {
@@ -300,15 +317,18 @@ export function createChat(cfg: ChatConfig) {
       // Fail-open callers (the injection / relevance screens) get NO shortcut before
       // the latch: a blip is waited out exactly like any other call (round 2).
       if (cfg.health.isDown) throw new ModelDownError(cfg.health.reason, true, cfg.health.code ?? "model_unreachable");
-      const a = await attempt(body, attemptMs, opts.signal);
+      // ONE clock for a bounded call: each request, each wait and the call's own retries all end at `deadline`
+      const left = deadline - now();
+      if (bounded && left <= 0) throw new Error(`chat: no response within ${opts.timeoutMs}ms`);
+      const a = await attempt(body, bounded ? Math.max(1, Math.min(cfg.fetchTimeoutMs, left)) : cfg.fetchTimeoutMs, opts.signal);
       if (a.ok) {
         cfg.health.markUp(now());
         stats.answers++;
         const fkey = a.finish ?? "none";
         stats.finish[fkey] = (stats.finish[fkey] ?? 0) + 1;
         // An answer with text goes back exactly as it came. One without is NOT a good answer.
-        if (textOutsideThinking(a.content).trim()) return a.content;
-        const hadThinking = a.reasoningChars > 0 || /<think>/i.test(a.content);
+        if (opts.json ? hasStructuredContent(a.content) : hasReadableText(a.content)) return a.content;
+        const hadThinking = a.reasoningChars > 0 || /<\/?think(ing)?>/i.test(a.content);
         const reason: EmptyReason = a.errored ? "model_error" : hadThinking ? "reasoning_only" : a.finish === "length" ? "cut_off" : "no_text";
         stats.empty++;
         stats.empty_by_reason[reason]++;
@@ -330,7 +350,7 @@ export function createChat(cfg: ChatConfig) {
         if (now() >= deadline) throw new Error(a.status ? `chat ${a.status}: ${a.detail}` : `chat: ${a.detail}`);
         log(`${label} (backpressure); retry in ${Math.round(backoff(i) / 1000)}s [attempt ${i + 1}]`);
       }
-      await sleep(backoff(i), opts.signal);
+      await sleep(bounded ? Math.max(0, Math.min(backoff(i), deadline - now())) : backoff(i), opts.signal);
     }
   }
 
