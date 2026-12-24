@@ -20,7 +20,7 @@ ENV PICKER_HARNESS=$PICKER_HARNESS
 ARG FLAG_HARNESS=
 ENV FLAG_HARNESS=$FLAG_HARNESS
 # rw-app-gate-under-load: the most test files the gate runs at once (an upper limit; change it per host with
-# --build-arg TEST_MAX_WORKERS=<n>). 6 suits 14 processors shared with other work; 0 or empty = vitest's own default (every processor but one).
+# --build-arg TEST_MAX_WORKERS=<n>). It only LOWERS vitest's own default (every processor but one): 6 suits 14 processors shared with other work and changes nothing on a host with 7 or fewer. 0 or empty = no limit.
 ARG TEST_MAX_WORKERS=6
 ENV TEST_MAX_WORKERS=$TEST_MAX_WORKERS
 COPY --from=viewerlib workbench-proxy.mjs security-headers.mjs workbench-proxy.test.mjs security-headers.test.mjs /app/lib/shared/

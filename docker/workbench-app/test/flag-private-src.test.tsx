@@ -30,11 +30,12 @@ const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status
 // rw-app-gate-under-load: how many fake answers are still owed, and how late the reader answers (0 = at once). A check that something is NOT
 // shown waits for `landed()` (every request answered, the reads the drawer makes after an answer sent and answered too), never for a fixed time.
 let inflight = 0;
+let generation = 0; // bumped by every beforeEach: an answer owed to an earlier test must not change this test's count
 let readerDelay = 0;
 let lateMs = 0; // every answer but whoami comes this late (the drawer's own reads and the save buttons' reads draw after the body)
 const stub = () => {
   sent = [];
-  setFetcher(async (u, init) => { inflight++; try { return await answer(u, init); } finally { inflight--; } });
+  setFetcher(async (u, init) => { const g = generation; inflight++; try { return await answer(u, init); } finally { if (g === generation) inflight--; } });
 };
 async function answer(u: string, init?: any): Promise<Response> {
   {
@@ -66,7 +67,7 @@ async function answer(u: string, init?: any): Promise<Response> {
 }
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); docs.reset(); flags.reset(); flags.setAdmins([]);
-  who = "alice"; readerOverride = null; refOverride = null; inflight = 0; readerDelay = 0; lateMs = 0;
+  who = "alice"; readerOverride = null; refOverride = null; generation++; inflight = 0; readerDelay = 0; lateMs = 0;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -117,6 +118,7 @@ describe("acceptance 1+2: a private source gets no Flag this source; a shared so
   it("no other drawer control changes: the buttons of a private drawer are those of a shared one minus the flag", async () => {
     mount(SRC_A); await settle();
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Flag this source" })).toHaveLength(1));
+    await landed(); // the saves and the flags read by the drawer draw after the flag does: take the buttons when everything owed has landed
     const shared = buttonNames();
     cleanup();
     refOverride = asShared(PRIV_SRC);

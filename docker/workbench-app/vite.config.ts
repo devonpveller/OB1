@@ -4,6 +4,8 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
+import { availableParallelism } from "node:os";
+import { workerLimit } from "./test/worker-limit";
 
 // rwr-picker: the picker's dev-only test harness page is a second HTML entry, built ONLY with PICKER_HARNESS=1
 // (the lab image); the production build is the one index.html.
@@ -16,10 +18,9 @@ const entries: Record<string, string> = {
 };
 
 // rw-app-gate-under-load: an UPPER LIMIT for the test workers, set per host (the image build passes --build-arg TEST_MAX_WORKERS=<n>; the Dockerfile's default
-// is 6, for a 14-processor host that other work shares). Unset or not a whole number of 1 or more: vitest's own default (every processor but one).
-// The limit changes how many files run side by side, never what a test waits for.
-const limit = Number(process.env.TEST_MAX_WORKERS);
-const maxWorkers = Number.isInteger(limit) && limit >= 1 ? limit : undefined;
+// is 6, for a 14-processor host that other work shares). It can only LOWER vitest's own default (every processor but one): on a small host it changes nothing
+// (test/worker-limit.ts, tested). Unset or not a whole number of 1 or more: vitest's own default. It changes how many files run side by side, never what a test waits for.
+const maxWorkers = workerLimit(process.env.TEST_MAX_WORKERS, availableParallelism());
 
 export default defineConfig({
   base: "/",

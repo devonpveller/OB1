@@ -23,6 +23,7 @@ let hold: Record<string, Promise<void>> = {};
 let override: Record<string, { status: number; body: any }> = {};
 // rw-app-gate-under-load: how many fake answers are still owed, and how late the list of imports answers (0 = at once)
 let inflight = 0;
+let generation = 0; // bumped by every beforeEach: an answer owed to an earlier test must not change this test's count
 let listDelay = 0;
 
 const outcome = (over: Record<string, any> = {}) => ({
@@ -56,7 +57,7 @@ function seedAll() {
 let ids = { shared: "", priv: "", held: "", bob: "" };
 
 function stub() {
-  setFetcher(async (u, init) => { inflight++; try { return await answer(u, init); } finally { inflight--; } });
+  setFetcher(async (u, init) => { const g = generation; inflight++; try { return await answer(u, init); } finally { if (g === generation) inflight--; } });
 }
 async function answer(u: string, init?: any): Promise<Response> {
   {
@@ -64,10 +65,11 @@ async function answer(u: string, init?: any): Promise<Response> {
     const path = x.pathname;
     const j = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s });
     const sub = "u-" + who;
+    // every answer but the outcome reads is late, whoami and auth/me too: with whoami late the loading line is not drawn yet when open() looks for it
+    if (listDelay && !path.startsWith("/workbench/intake/outcomes/")) await new Promise((r) => setTimeout(r, listDelay));
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: sub, actor_sub: sub, name: who });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth" });
     const id = path.split("/").pop() ?? "";
-    if (listDelay && !path.startsWith("/workbench/intake/outcomes/") && !/\/(whoami|me)$/.test(path)) await new Promise((r) => setTimeout(r, listDelay));
     if (path.startsWith("/workbench/intake/outcomes/")) {
       if (id in hold) await hold[id];
       if (override[id]) return j(override[id].body, override[id].status);
@@ -95,7 +97,7 @@ const pickRow = (t: string) => fireEvent.click(screen.getAllByTestId("imp-row").
 const outcomeReads = () => requestLog().filter((r) => r.method === "GET" && r.url.includes("/workbench/intake/outcomes/")).map((r) => r.url);
 const figs = () => ["passages", "claims", "topics", "names", "matched", "duplicates"].map((k) => screen.getByTestId("fig-" + k).textContent);
 
-beforeEach(() => { cleanup(); clearRequestLog(); resetState(); who = "alice"; inflight = 0; listDelay = 0; window.localStorage.clear(); window.sessionStorage.clear(); seedAll(); stub(); });
+beforeEach(() => { cleanup(); clearRequestLog(); resetState(); who = "alice"; generation++; inflight = 0; listDelay = 0; window.localStorage.clear(); window.sessionStorage.clear(); seedAll(); stub(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("what it turned into (the server's row counts, drawn as they come)", () => {
@@ -240,7 +242,7 @@ describe("two people: the other person's job is the missing row's answer, and no
   });
 });
 
-describe("rw-app-gate-under-load: the list of imports answers late", () => {
+describe("rw-app-gate-under-load: every answer but the outcomes is late (whoami too)", () => {
   it("the rows are asked for after they are drawn, whatever the loading line says: pick a row and see its figures", async () => {
     listDelay = 400;
     await open();

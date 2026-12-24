@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { Settings } from "../src/screens/settings/Settings";
-import { resetAppearance } from "../src/lib/appearance";
+import { resetAppearance, getAppearance } from "../src/lib/appearance";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState, stateEpoch } from "../src/lib/state";
 import { numberProblem, limitsText, valueWords, type Setting } from "../src/screens/settings/settings-data";
@@ -55,16 +55,29 @@ const large = (): Setting[] => [...Array.from({ length: 30 }, (_, i) => enumRow(
 type Srv = { who: string; reg: Setting[]; stored: Map<string, { value: unknown; version: number }>; puts: { path: string; body: any }[]; fake: ReturnType<typeof createFake>; castReads: string[] };
 let srv: Srv;
 const SUB: Record<string, "alice" | "bob"> = { "u-alice": "alice", "u-bob": "bob" };
-let holdWhoami: { gate: Promise<void>; answer: () => string } | null = null;
+// `at`: the held answer belongs to the first whoami the page asked AFTER the hold was set (by its place in the request log), not to one the page asked earlier
+// that a slow host has only now delivered (the look's own whoami on opening): otherwise the hold goes to that one and the guarded save is not held at all
+let holdWhoami: { at: number; gate: Promise<void>; answer: () => string } | null = null;
+const whoamiLogged = () => requestLog().filter((r) => /\/whoami$/.test(r.url ?? "")).length;
 
+// rw-app-gate-under-load: how many fake answers are still owed. The page's own reads (the look's whoami and settings read, the sources option) are late
+// on a loaded host; a test that holds ONE whoami answer for its guarded save must start after they have landed, or the held answer goes to them instead.
+let inflight = 0;
+let whoamiIdx = -1;
+let whoamiArrived = 0; // whoami requests that have reached the fake (one the page has logged but a slow host has not delivered yet is not counted)
+let generation = 0; // bumped by every start(): an answer owed to an earlier test must not change this test's count
 function connect() {
-  setFetcher(async (url, init) => {
+  setFetcher(async (url, init) => { const g = generation; inflight++; try { return await answer(url, init); } finally { if (g === generation) inflight--; } });
+}
+async function answer(url: string, init?: any): Promise<Response> {
+  if (url.split("?")[0] === "/workbench/workspace/whoami") { whoamiIdx = whoamiArrived++; }
+  {
     const method = (init?.method ?? "GET").toUpperCase();
     const [path] = url.split("?");
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const me = srv.who;
     if (path === "/workbench/workspace/whoami") {
-      if (holdWhoami) { const h = holdWhoami; holdWhoami = null; await h.gate; const sub = h.answer(); return J({ subject_sub: sub, actor_sub: sub, name: sub }); }
+      if (holdWhoami && whoamiIdx >= holdWhoami.at) { const h = holdWhoami; holdWhoami = null; await h.gate; const sub = h.answer(); return J({ subject_sub: sub, actor_sub: sub, name: sub }); }
       return J({ subject_sub: me, actor_sub: me, name: me });
     }
     if (path === "/workbench/auth/me") return J({ mode: "forward-auth", kind: "user", subject_sub: me, name: me });
@@ -99,15 +112,21 @@ function connect() {
       }
     }
     return J({}, 404);
-  });
+  }
 }
-const start = (reg: Setting[]) => { srv = { who: "u-alice", reg, stored: new Map(), puts: [], fake: createFake(), castReads: [] }; holdWhoami = null; connect(); };
+const start = (reg: Setting[]) => { srv = { who: "u-alice", reg, stored: new Map(), puts: [], fake: createFake(), castReads: [] }; holdWhoami = null; generation++; inflight = 0; whoamiArrived = 0; connect(); };
 const open = async (subject = "u-alice", pane?: string) => {
   render(<Settings subject={subject} whoAnswered />);
   await screen.findByTestId("spanel");
   if (pane) { fireEvent.click(await screen.findByTestId("sec-" + pane)); await screen.findByTestId("section-title"); }
+  // the look's own load (whoami, the settings read, whoami again) is over: its second whoami would otherwise be asked after a test has set its hold
+  await waitFor(() => expect(["ready", "failed"]).toContain(getAppearance().status));
+  // every read the page itself made on opening has been answered and drawn, and what it asked for because of an answer has been asked and answered too
+  for (let i = 0, seen = -1; i < 20 && seen !== requestLog().length; i++) { seen = requestLog().length; await act(async () => {}); await waitFor(() => { expect(inflight).toBe(0); }); }
 };
 const openLibrary = () => open("u-alice", "user-library");
+// rw-app-gate-under-load: the guarded save has ENDED (the held whoami answered and the row left "Saving..."), whatever the answers' delay; the fixed wait after it only proves nothing more follows
+const ended = (key: string) => waitFor(() => expect(screen.queryByTestId("saved-" + key)?.textContent ?? "").not.toBe("Saving..."));
 const settle = (ms = 60) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const rowOf = (key: string) => screen.getByTestId("setting-" + key);
 const radios = (key: string) => within(rowOf(key)).getAllByRole("radio") as HTMLInputElement[];
@@ -455,10 +474,11 @@ describe("person guard on every new control kind (mutants: remove the whoami che
       k.before?.();
       await open("u-alice", k.pane);
       let release = () => {};
-      holdWhoami = { gate: new Promise<void>((r) => { release = r; }), answer: () => "u-bob" };
+      holdWhoami = { at: whoamiLogged(), gate: new Promise<void>((r) => { release = r; }), answer: () => "u-bob" };
       await k.pick();
       await settle();
       release();
+      await ended(k.key);
       await settle(150);
       expect(srv.puts).toEqual([]);
       expect(screen.queryByTestId("saved-" + k.key)?.textContent ?? "").toBe("");
@@ -468,13 +488,14 @@ describe("person guard on every new control kind (mutants: remove the whoami che
       k.before?.();
       await open("u-alice", k.pane);
       let release = () => {};
-      holdWhoami = { gate: new Promise<void>((r) => { release = r; }), answer: () => "u-alice" };
+      holdWhoami = { at: whoamiLogged(), gate: new Promise<void>((r) => { release = r; }), answer: () => "u-alice" };
       await k.pick();
       await settle();
       const e0 = stateEpoch();
       resetState(); // another sign-in resets the account state: the epoch moves
       expect(stateEpoch()).not.toBe(e0);
       release();
+      await ended(k.key);
       await settle(150);
       expect(srv.puts).toEqual([]);
     });
