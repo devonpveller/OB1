@@ -13,6 +13,7 @@ import { Attention } from "./Attention";
 import { Account } from "./Account";
 import { Privacy } from "./Privacy";
 import { FormatPicker } from "./FormatPicker";
+import { headSays, SaveStateContext, useSaveState, type SaveStatus } from "./save-state";
 import { CastCard } from "./CastCard";
 import { syncAppearanceSubject } from "../../lib/appearance";
 import { FailureCard, words } from "../../components/failure";
@@ -38,6 +39,7 @@ const maxOf = (r: Setting): number | undefined => {
 };
 
 type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
+const statusOf = (s: Status): SaveStatus => (s.kind === "error" ? "refused" : s.kind);
 
 // The control for one setting. A text or number field saves when you leave it or press Enter; a switch and a choice save
 // at once. A value the server refuses is shown with the server's own words and the field goes back to what is stored.
@@ -47,9 +49,7 @@ type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind
 // admin has community sources switched off); the control is disabled and the reason is shown.
 // rwr-suggest-key: `who` reads the person this screen is for right now (the turn, the state epoch and the subject). A save is judged for the person who
 // clicked: before it is sent (against the server's own answer to "who is signed in") and before each thing its answer would change.
-// what a row tells the pane head: it is saving, refused (error), or neither; the head reads it (review 1, B2)
-type RowState = (key: string, kind: string) => void;
-function Field({ row, onRow, onState, onStale, who, lock = null }: { row: Setting; onRow: (r: Setting) => void; onState?: RowState; onStale: () => void; who: () => Who; lock?: string | null }) {
+function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; who: () => Who; lock?: string | null }) {
   const id = useId();
   const effective = row.is_default ? row.default : row.value;
   const isNum = row.type === "integer" || row.type === "number";
@@ -60,7 +60,7 @@ function Field({ row, onRow, onState, onStale, who, lock = null }: { row: Settin
   const [draft, setDraft] = useState(draftOf(effective));
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const editable = row.editable && ["boolean", "integer", "number", "time", "enum", "string"].includes(row.type);
-  useEffect(() => { onState?.(row.key, status.kind); }, [status.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  useSaveState(statusOf(status));
 
   // the stored value changed under us (a reload, a save): the field shows it
   useEffect(() => {
@@ -223,9 +223,9 @@ function Field({ row, onRow, onState, onStale, who, lock = null }: { row: Settin
 
 // Hidden suggestions are app state (a list of identifiers the Library writes as you hide things); here a person sees how many are
 // hidden and can show them all again. The count is the stored list's length, never its contents.
-function HiddenSuggestions({ row, onRow, onState, onStale, who }: { row: Setting; onRow: (r: Setting) => void; onState?: RowState; onStale: () => void; who: () => Who }) {
+function HiddenSuggestions({ row, onRow, onStale, who }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; who: () => Who }) {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
-  useEffect(() => { onState?.(row.key, status.kind); }, [status.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  useSaveState(statusOf(status));
   const n = row.is_default || !Array.isArray(row.value) ? 0 : row.value.length;
   const showAgain = async () => {
     setStatus({ kind: "saving" });
@@ -265,14 +265,14 @@ const showValue = (v: unknown) => (v === null || v === undefined ? "nothing stor
 // Admin only: the research limits as named presets, never a number typed in. Each group (how big a run is, how strict it is about
 // evidence, how claims are filed) is a set of radio choices; the server writes the preset's values inside their fixed ranges and
 // logs the change (who, what, old, new). A person change while a call is in flight drops its answer (epoch).
-function LimitsPanel({ epoch, who, onStale, onState }: { onState?: RowState; epoch: () => number; who: () => Who; onStale: () => void }) {
+function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => Who; onStale: () => void }) {
   const [groups, setGroups] = useState<LimitGroup[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [moved, setMoved] = useState(false); // rwr-callers-subject: a read answered subject_changed ("other"): a sentence that names nobody, not a failure
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<Record<string, string>>({});
-  const st = busy ? "saving" : Object.values(msg).some((x) => x && x !== "Saved") ? "error" : "idle";
-  useEffect(() => { onState?.("limits", st); }, [st]); // eslint-disable-line react-hooks/exhaustive-deps
+  const said = Object.values(msg);
+  useSaveState(busy ? "saving" : said.some((x) => x && x !== "Saved") ? "refused" : said.includes("Saved") ? "saved" : "idle");
   const [confirming, setConfirming] = useState<string | null>(null); // the group whose "back to the deployed defaults" awaits a yes (one at a time, keyed by group)
   const [log, setLog] = useState<LogLine[] | null>(null);
   const [logFailed, setLogFailed] = useState(false);
@@ -447,17 +447,12 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
   const entry = nav.find((e) => e.id === curId) ?? null;
   const current = entry && entry.kind !== "registry" ? null : all.find((s) => s.id === curId) ?? null;
   const onAttention = entry?.kind === "attention";
-  // a "Saved" chip in the pane head when a row of that pane saved (the canvas's head chip); it goes with the pane or the person
-  const [savedIn, setSavedIn] = useState<string | null>(null);
-  // B1: the pane that saved is the one this callback was made in (a late answer is the saving pane's, not the one open now). B2: the head says Saved only while no row
-  // of the pane says Not saved, and it is cleared the moment a row starts a save.
-  const onRowSaved = useCallback((r: Setting) => { onRow(r); setSavedIn(curId); }, [onRow, curId]);
-  const [refused, setRefused] = useState<Record<string, true>>({});
-  const onRowState = useCallback<RowState>((key, kind) => {
-    if (kind === "saving") { setSavedIn(null); return; } // a refusal still shown stays known until its writer says it is gone
-    setRefused((m) => { const has = key in m; if (kind === "error" ? has : !has) return m; const n = { ...m }; if (kind === "error") n[key] = true; else delete n[key]; return n; });
-  }, []);
-  useEffect(() => { setSavedIn(null); setRefused({}); }, [curId, subject]);
+  // the "Saved" chip in the pane head (the canvas's head chip): what the writers on the pane say right now (save-state.ts); nothing is kept about what happened
+  const [writers, setWriters] = useState<Record<string, SaveStatus>>({});
+  const reportWriter = useCallback((id: string, s: SaveStatus | null) => setWriters((m) => {
+    if (s === null) { if (!(id in m)) return m; const { [id]: _gone, ...rest } = m; return rest; }
+    return m[id] === s ? m : { ...m, [id]: s };
+  }), []);
 
   // rwr-fix-link: arriving from a failure card's fix link (/settings?pane=..&row=..&from=..). The pane opens, the row is scrolled to and
   // marked (data-arrive), and the banner says where you came from. A pane or row that is not there lands on the pane (or the first one)
@@ -557,11 +552,12 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
               </>
             )}
           </nav>
+          <SaveStateContext.Provider value={reportWriter}>
           <div className="card spanel" data-testid="spanel" aria-labelledby="h-section" ref={spanelRef}>
             <div className="pane-head">
               <h2 id="h-section" data-testid="section-title">{entry?.title ?? current?.title ?? ""}</h2>
               <span className="pane-tags" data-testid="pane-tags">{tags.map((t) => <span key={t} className={"tag tag-" + t} data-tag={t}>{LEGEND.find((l) => l.tag === t)?.label}</span>)}</span>
-              <span role="status" aria-live="polite" className="saved pane-saved" data-testid="pane-saved">{savedIn !== null && savedIn === curId && Object.keys(refused).length === 0 ? "Saved" : ""}</span>
+              <span role="status" aria-live="polite" className="saved pane-saved" data-testid="pane-saved">{headSays(Object.values(writers))}</span>
             </div>
             <div className="pane-body">
               {blurb && <p className="meta pane-blurb" data-testid="pane-blurb">{blurb}</p>}
@@ -573,25 +569,25 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
                 <Attention epoch={epoch} who={who} onStale={load} />
               ) : current ? (
                 current.tier === "user" && current.section === "ui" && hasAppearance(current.keys) ? (
-                  <Appearance rows={current.keys} onRow={onRowSaved} onState={onRowState} who={who} onStale={load}>
+                  <Appearance rows={current.keys} onRow={onRow} who={who} onStale={load}>
                     {current.keys.filter((k) => !APPEARANCE_ROWS.includes(k.key)).map((k) => (
-                      <Field key={k.key} row={k} onRow={onRowSaved} onState={onRowState} onStale={load} who={who} />
+                      <Field key={k.key} row={k} onRow={onRow} onStale={load} who={who} />
                     ))}
                   </Appearance>
                 ) : current.tier === "user" && current.section === NOTIFY_SECTION ? (
-                  <Notifications rows={current.keys} onRow={onRowSaved} onState={onRowState} onStale={load} who={who} />
+                  <Notifications rows={current.keys} onRow={onRow} onStale={load} who={who} />
                 ) : (
                   <>
                     {/* rwr-set-pickers-r2: the artboard's "Your cast" card heads the pane that holds the starting format */}
                     {current.tier === "user" && current.keys.some((k) => k.key === "podcast.default_format") && (
                       <CastCard chosen={(() => { const r = current.keys.find((k) => k.key === "podcast.default_format"); return r && !r.is_default && typeof r.value === "string" ? r.value : null; })()} who={who} />
                     )}
-                    {current.tier === "admin" && current.section === "research" && <LimitsPanel onState={onRowState} key={current.id} epoch={epoch} who={who} onStale={load} />}
+                    {current.tier === "admin" && current.section === "research" && <LimitsPanel key={current.id} epoch={epoch} who={who} onStale={load} />}
                     {/* rwr-research-sources: research.community_allowed is a plain admin switch, shown beside the limits panel */}
                     {current.keys.filter((k) => !(current.tier === "admin" && current.section === "research" && k.key !== "research.community_allowed")).map((k) => (
                       k.key === HIDDEN_SUGGESTIONS
-                        ? <HiddenSuggestions key={k.key} row={k} onRow={onRowSaved} onState={onRowState} onStale={load} who={who} />
-                        : <Field key={k.key} row={k} onRow={onRowSaved} onState={onRowState} onStale={load} who={who}
+                        ? <HiddenSuggestions key={k.key} row={k} onRow={onRow} onStale={load} who={who} />
+                        : <Field key={k.key} row={k} onRow={onRow} onStale={load} who={who}
                             lock={k.key === "research.sources_default" && current.tier === "user" ? srcLock : null} />
                     ))}
                   </>
@@ -599,6 +595,7 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
               ) : <p className="empty" data-testid="settings-empty">There are no settings to show yet. <Link to="/">Back to Home</Link></p>}
             </div>
           </div>
+          </SaveStateContext.Provider>
         </div>
       )}
       </div>

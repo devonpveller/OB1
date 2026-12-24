@@ -3,7 +3,8 @@
 // (lib/appearance.ts), so it follows the person to every device. Built from the approved mockup (draft 5, Settings >
 // Appearance): the same labels and descriptions, and a radio group wherever the mockup had a short list (never a native
 // <select>: one-picker rule). The start screen row is the frame's own generic row, passed in as children.
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { useSaveState } from "./save-state";
 import { TagChip } from "./TagChip";
 import { checkSignedIn, guardedWrite, NOT_CONFIRMED, resetSetting, type Setting, type Who } from "./settings-data";
 import {
@@ -46,7 +47,7 @@ function Row({ row, stored, children, help, id }: { row: Setting | undefined; st
   );
 }
 
-export function Appearance({ rows, onRow, onState, who, onStale, children }: { rows: Setting[]; onRow: (r: Setting) => void; onState?: (key: string, kind: string) => void; who: () => Who; onStale: () => void; children?: React.ReactNode }) {
+export function Appearance({ rows, onRow, who, onStale, children }: { rows: Setting[]; onRow: (r: Setting) => void; who: () => Who; onStale: () => void; children?: React.ReactNode }) {
   const ap = useAppearance();
   const gid = useId();
   const [name, setName] = useState("");
@@ -58,7 +59,7 @@ export function Appearance({ rows, onRow, onState, who, onStale, children }: { r
   const full = saved.length >= SAVED_CAP;
 
   const busyRef = useRef(false); // a second Enter before the first save's render finds the button still enabled
-  const run = async (f: () => Promise<unknown>) => { if (busyRef.current) return; busyRef.current = true; setBusy(true); onState?.(AP, "saving"); try { await f(); } finally { busyRef.current = false; setBusy(false); } };
+  const run = async (f: () => Promise<unknown>) => { if (busyRef.current) return; busyRef.current = true; setBusy(true); try { await f(); } finally { busyRef.current = false; setBusy(false); } };
   // The guard of ONE click: the person who clicked (turn, state epoch, subject) is asked about again right before each request leaves, however long it
   // waited in the lib's per-key queue (rwr-settings-guards-r2). "other" (rwr-appearance-guard-r3): nothing more is sent, ONE stale() per click clears the
   // sentence, drops the unsaved look this page still shows and makes the page read again for whoever is there; unreadable says one sentence.
@@ -73,10 +74,11 @@ export function Appearance({ rows, onRow, onState, who, onStale, children }: { r
     }, { stale });
     return { guard, stale };
   };
-  const AP = "appearance";
-  const refusedNow = !!(ap.error || guardMsg);
-  useEffect(() => { onState?.(AP, refusedNow ? "error" : "idle"); }, [refusedNow]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pick = (patch: Partial<Look>) => { onState?.(AP, "saving"); void chooseLook(patch, click(who()).guard); };
+  // picking a look writes through the store, not through run(): count the picks that are out
+  const [picks, setPicks] = useState(0);
+  const pick = (patch: Partial<Look>) => { setPicks((n) => n + 1); void chooseLook(patch, click(who()).guard).finally(() => setPicks((n) => n - 1)); };
+  // what the pane shows: a write out, the store's sentence (it outlives the pane, so a pane opened again shows it at once) or this pane's own, or nothing
+  useSaveState(busy || picks > 0 ? "saving" : ap.error || guardMsg ? "refused" : "idle");
   const resetAll = () => void run(async () => {
     // Two awaited writes, each judged for the person who pressed the button (rwr-settings-guards-r2): whoami is asked before EACH one and the page
     // (turn, state epoch, subject) is looked at again after it. startRow is that person's row; if the person changes while the look keys are being
