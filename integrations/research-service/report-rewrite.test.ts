@@ -8,6 +8,8 @@
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { type ReportPatch, rewriteReport, type RewriteStore, type StoredJob } from "./report-rewrite.ts";
 import { REPORT_NOTICE, reportMissingText } from "./report-text.ts";
+import { steeredQuery } from "./tree.ts";
+import { withoutPromptSpans } from "./prompt-private.ts";
 import { dbStore } from "./rewrite-report.ts";
 
 const MADE_UP = (i: number) => `[SOURCED] Made-up finding ${i}: the Harbourlight 9 lamp holds its colour for ${1000 + i} hours. [Source ${1 + (i % 3)}]`;
@@ -180,10 +182,13 @@ Deno.test("D4: the shared copy is ONE row per question: a run that a NEWER run s
   const out = await dbStore(pool as never).save(copyOf30019e04(), PATCH);
   assertEquals(out, { result: true, stored_report: false, filed_note: "shared_with_newer_run" });
   assertEquals(sql.filter((q) => /^\s*UPDATE public\.sources/.test(q.text)).length, 0, "no write to the shared row");
-  // the question to the database is the right one: later runs (by finish time, then id) that name the same filed copy
+  // E8: the question to the database is the right one: runs that name the same filed copy and FILED later (the 'filed' events are
+  // numbered in filing order); a run without a filed event is ordered by its finish time
   const q = sql.find((x) => /count\(\*\)/.test(x.text))!;
   assertStringIncludes(q.text, "synthesis_id");
-  assertStringIncludes(q.text, "(coalesce(o.finished_at, o.created_at), o.id::text) > (coalesce(me.finished_at, me.created_at), me.id::text)");
+  assertStringIncludes(q.text, "e.type = 'filed'");
+  assertStringIncludes(q.text, "THEN coalesce((SELECT max(e.id)"); // the LATEST filing, not the first
+  assertStringIncludes(q.text, "coalesce(o.finished_at, o.created_at) > me.ft");
   assertEquals(q.args, [copyOf30019e04().id, "11111111-1111-4111-8111-111111111111"]);
 });
 
@@ -223,11 +228,22 @@ Deno.test("T9: the SHARED copy never carries the question's own words (a privacy
   assertStringIncludes(saved[0].prose, "Harbourlight nine lamp keep its colour");
   assert(!saved[0].curator_prose.includes("Harbourlight nine lamp keep its colour"), "the question's words are withheld from the shared copy");
   assertStringIncludes(saved[0].curator_prose, "a thousand hours");
-  // a derived run's question is the service's own: nothing to withhold
-  const d = { ...copyOf30019e04(), query: q, request_kind: "derived" };
-  const f2 = fakeStore(d);
-  await rewriteReport(d.id, { store: f2.store, chat: model([withQuestion]).chat }, { apply: true });
-  assertEquals(f2.saved[0].curator_prose, f2.saved[0].prose);
+});
+
+Deno.test("E4: a STEERED run asked and filed under its steered question: the shared copy withholds the ORIGIN question's words too", async () => {
+  const origin = "Which harbour lantern keeps its amber colour longest in salt air overall?";
+  const steered = steeredQuery("only the brass ones", origin, "brass harbour lanterns in salt air");
+  assertEquals(steered, `only the brass ones (origin question: ${origin}; current topic: brass harbour lanterns in salt air)`);
+  const report = `# Lanterns\n\nYou asked: ${origin} Brass ones keep colour about a thousand hours [Source 1].`;
+  const job = { ...copyOf30019e04(), query: "only the brass ones", run_query: steered };
+  const { store, saved } = fakeStore(job);
+  const m = model([report]);
+  await rewriteReport(job.id, { store, chat: m.chat }, { apply: true });
+  assertStringIncludes(m.writerCalls()[0].user, `QUESTION: ${steered}`); // the run's own question, as the run asked it
+  assertStringIncludes(saved[0].prose, "Which harbour lantern keeps its amber colour longest");
+  assert(!saved[0].curator_prose.includes("Which harbour lantern keeps its amber colour longest"), "the origin question's words are withheld from the shared copy");
+  // and it is the SAME function and question the run's filing uses (harness.ts): withoutPromptSpans(prose, runQuery)
+  assertEquals(saved[0].curator_prose, withoutPromptSpans(saved[0].prose, steered));
 });
 
 Deno.test("T10: the report written is the text the fidelity check CORRECTED, not the model's first text", async () => {

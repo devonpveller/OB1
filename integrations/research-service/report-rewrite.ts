@@ -19,7 +19,7 @@ import { type EntailmentFooter, coverageFooter, entailmentFooterLine, shouldClas
 import { classifyReport, DEFAULT_TEMPLATE_ID, renderSys, templateById } from "./templates.ts";
 import { renderResult } from "./lib.ts";
 import { withoutPromptSpans } from "./prompt-private.ts";
-import { REPORT_RETRY_BUDGET_MS, REPORT_NOTICE, startsWithNotice, type ReportTrace, writeWithRetries } from "./report-text.ts";
+import { askWithExtraTries, REPORT_RETRY_BUDGET_MS, REPORT_NOTICE, startsWithNotice, type ReportTrace } from "./report-text.ts";
 
 /** What the step says about the filed copy (the shared `sources` row or the idea's private report). */
 export type FiledNote = "written" | "no_filed_copy" | "shared_with_newer_run" | "hidden" | "has_report" | "private_copy_not_written";
@@ -27,6 +27,8 @@ export type FiledNote = "written" | "no_filed_copy" | "shared_with_newer_run" | 
 export interface StoredJob {
   id: string;
   query: string;
+  /** the question the run asked and filed under: for a steered branch the query plus the tree's origin question and topic (tree.ts steeredQuery); absent = `query` */
+  run_query?: string;
   status: string;
   request_kind: string | null;
   result: Record<string, unknown> | null;
@@ -79,17 +81,16 @@ export async function rewriteReport(
   const answered = needsStatus.filter((n) => n.status === "answered").length;
   const partial = needsStatus.filter((n) => n.status === "partial").length;
   const deps = { chat: io.chat } as unknown as Deps;
+  const query = job.run_query ?? job.query; // what the run itself asked and filed under
   const choice = shouldClassifyTemplate(answered, partial)
-    ? await classifyReport(deps, job.query, synthesis)
+    ? await classifyReport(deps, query, synthesis)
     : { template: templateById(DEFAULT_TEMPLATE_ID), purpose: "" as const };
-  const w = await writeWithRetries(
-    (s, u, opt) => (opt ? io.chat(s, u, opt) : io.chat(s, u)),
-    renderSys(choice.template), `QUESTION: ${job.query}\n\nGROUNDED ANSWER:\n${synthesis}`,
-    { findingsChars: synthesis.length, budgetMs: o.budgetMs ?? REPORT_RETRY_BUDGET_MS, now },
-  );
+  const sys = renderSys(choice.template), user = `QUESTION: ${query}\n\nGROUNDED ANSWER:\n${synthesis}`;
+  const w = await askWithExtraTries((opt) => (opt ? io.chat(sys, user, opt) : io.chat(sys, user)),
+    { extra: true, findingsChars: synthesis.length, budgetMs: o.budgetMs ?? REPORT_RETRY_BUDGET_MS, now });
   if (!w.text) return { state: "still_missing", trace: w.trace! };
 
-  const fid = await (io.check ?? checkRenderFidelity)(deps, w.text, synthesis, job.query);
+  const fid = await (io.check ?? checkRenderFidelity)(deps, w.text, synthesis, query);
   let body = fid.rendered;
   const rec: FidelityRecord = fid.record;
   // the footer: the same functions the run uses, over what the run stored
@@ -116,8 +117,9 @@ export async function rewriteReport(
       needs_status: needsStatus, search_record: r.search_record as never, gap_pass: (r.gap_pass ?? null) as never, render_fidelity: rec as never,
     }),
     report_type: choice.template.id,
-    // the shared copy never carries the question's own words (a privacy rule; the run's own report may)
-    curator_prose: job.request_kind === "derived" ? prose : withoutPromptSpans(prose, job.query),
+    // the shared copy never carries the question's own words (a privacy rule; the run's own report may): the SAME function and the
+    // SAME question the run's filing uses (harness.ts), for a steered branch the origin question and topic included
+    curator_prose: withoutPromptSpans(prose, query),
     ...(r.report_trace ? { report_trace: { ...(r.report_trace as ReportTrace), state: "rewritten" as const } } : {}),
     rewritten: { at: new Date(now()).toISOString(), replaced, tries: w.trace ? w.trace.tries.length : 1, added_ms: w.trace?.added_ms ?? 0 },
   };

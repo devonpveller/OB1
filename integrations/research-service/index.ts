@@ -50,7 +50,7 @@ import { assess } from "./admission.ts";
 import { createScholarlyResolver, proxiedFetch, type ScholarlyResolver } from "./scholarly.ts";
 import { DEFAULT_DOH_URLS, dohResolver, INTAKE_CONTENT_TYPES, LookupUnavailable, parseDohList, type IntakeContentType, IntakeRefused, intakeFetch, mayIntakeFetch } from "./intake-fetch.ts";
 import {
-  appendEvent, buildTreeReport, closeBranch, createSteer, recordCancel, interHubEvent, interHubGaps, interHubRef, LANE_DEFAULT, LANE_KINDS,
+  appendEvent, buildTreeReport, closeBranch, createSteer, recordCancel, interHubEvent, interHubGaps, interHubRef, LANE_DEFAULT, LANE_KINDS, steeredQuery,
   learningRecords, loadClaimGraph, loadTree, openGapBranches, readLaneConcurrency, stageEvent, SteerError, treeEstimate,
 } from "./tree.ts";
 
@@ -854,7 +854,8 @@ function jobSeams(base: Deps, signal: AbortSignal, state: SeamState, jobId: stri
       } catch (e) {
         // Only a LATCHED outage (the short budget spent, or the flag already set) is
         // recorded; chat() itself rides out a blip, so this never fires on one.
-        if (isModelDownError(e) && (e as ModelDownError).latched) state.modelDown ??= e as ModelDownError;
+        // (a PURE EXTRA call - a retry of an empty answer, report-text.ts - tells the service's latch of an outage but never takes its run with it)
+        if (isModelDownError(e) && (e as ModelDownError).latched && !o?.extra) state.modelDown ??= e as ModelDownError;
         throw e;
       }
     },
@@ -963,9 +964,7 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
     let runQuery = query;
     if (job.parent_job_id) {
       const { estimate } = await treeEstimate(client, rootId).catch(() => ({ estimate: "", origin: "" }));
-      const ctx = [job.anchor ? `origin question: ${job.anchor}` : "", estimate && estimate !== job.anchor ? `current topic: ${estimate}` : ""]
-        .filter(Boolean).join("; ");
-      if (ctx) runQuery = `${query} (${ctx})`;
+      runQuery = steeredQuery(query, job.anchor, estimate);
     }
     // Contract enforcement (search hits, fetches, final urls, seeds, KB recall,
     // reused claims) lives in runResearch (harness.ts withContract) - one point.
@@ -980,7 +979,7 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
       dryRun: options?.dry_run === true,
       contract: contract ?? undefined,
       jobId, refineryId: refinery_id ?? null, requestKind,
-      // rw-report-never-empty: a retry of a step that needs text never runs past the caller's own deadline
+      // rw-report-never-empty: a caller that set a deadline of its own gets no retries of an empty answer (the digest reads the findings)
       deadlineAtMs: typeof options?.deadline_at === "string" && Number.isFinite(Date.parse(options.deadline_at)) ? Date.parse(options.deadline_at) : undefined,
       sources: sourcesModeOf(options?.sources), // rwr-research-sources: absent on every inlet but the start door
       onEvent: async (ev) => {

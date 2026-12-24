@@ -205,6 +205,13 @@ export interface BranchOpened {
 }
 
 /** The tree's current topic estimate: the root's, or (before any re-estimate) the origin prompt. */
+/** The question a steered branch runs under: its own text plus the tree's origin question and current topic. One function: the run
+ *  asks with it, the run's filing withholds its words, and the operator's rewrite step withholds the same words. */
+export function steeredQuery(query: string, anchor: string | null | undefined, estimate: string): string {
+  const ctx = [anchor ? `origin question: ${anchor}` : "", estimate && estimate !== anchor ? `current topic: ${estimate}` : ""].filter(Boolean).join("; ");
+  return ctx ? `${query} (${ctx})` : query;
+}
+
 export async function treeEstimate(c: Q, rootId: string): Promise<{ estimate: string; origin: string }> {
   const r = await c.queryObject<{ query: string; topic_estimate: string | null }>(
     `SELECT query, topic_estimate FROM public.research_jobs WHERE id = $1::uuid`, [rootId]);

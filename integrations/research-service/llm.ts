@@ -100,13 +100,16 @@ export function isEmptyAnswerError(e: unknown): e is EmptyAnswerError {
   return e instanceof EmptyAnswerError || (e as { code?: string })?.code === "empty_answer";
 }
 
-/** The text of an answer with its reasoning taken out: think / thinking blocks (closed, or cut off inside one) and
- *  everything before a bare closing tag (a model that reasons first and closes without opening). */
+/** The text of an answer with its reasoning taken out: think / thinking blocks (closed, or cut off inside one). A bare
+ *  closing tag (a model that reasons first and closes without opening) makes what is BEFORE it reasoning only if readable
+ *  text follows it; otherwise the text stays and only the tag goes (a good report followed by a stray tag is a good report). */
 export function textOutsideThinking(content: string): string {
-  let s = content.replace(/<(think|thinking)>[\s\S]*?<\/(?:think|thinking)>/gi, "").replace(/<(think|thinking)>[\s\S]*$/i, "");
-  const closes = [...s.matchAll(/<\/(think|thinking)>/gi)];
-  if (closes.length) { const last = closes[closes.length - 1]; s = s.slice((last.index ?? 0) + last[0].length); }
-  return s;
+  const s = content.replace(/<(think|thinking)>[\s\S]*?<\/(?:think|thinking)>/gi, "").replace(/<(think|thinking)>[\s\S]*$/i, "");
+  const closes = [...s.matchAll(/<\/(?:think|thinking)>/gi)];
+  if (!closes.length) return s;
+  const last = closes[closes.length - 1];
+  const after = s.slice((last.index ?? 0) + last[0].length);
+  return /[\p{L}\p{N}]/u.test(after) ? after : s.replace(/<\/(?:think|thinking)>/gi, "");
 }
 
 /** THE ONE LINE between "a report" and "no report": after the reasoning is taken out, does ANYTHING that shows a word
@@ -156,14 +159,20 @@ export class ModelHealth {
   #reason = "";
   #code: DownCode | null = null;
   #lastCheck: number | null = null;
+  #quiet = false;
   constructor(private readonly log: (line: string) => void = console.log) {}
 
   get isDown(): boolean { return this.#downSince !== null; }
+  /** Calls fail fast only on a latch a REAL call set. A "quiet" latch (set by a pure-extra retry, rw-report-never-empty) is the
+   *  service's knowledge of an outage - the dispatcher stops claiming and probes - but does not fail the calls of a run that
+   *  is going on: its own next call meets the outage itself, exactly as it would on the base. */
+  get blocksCalls(): boolean { return this.#downSince !== null && !this.#quiet; }
   get downSince(): number | null { return this.#downSince; }
   get reason(): string { return this.#reason; }
   get code(): DownCode | null { return this.#code; }
 
-  markDown(reason: string, now: number, code: DownCode = "model_unreachable"): void {
+  markDown(reason: string, now: number, code: DownCode = "model_unreachable", quiet = false): void {
+    this.#quiet = this.#downSince === null ? quiet : this.#quiet && quiet;
     if (this.#downSince === null) {
       this.#downSince = now;
       this.log(`[model] DOWN: ${reason} - pausing research until a probe succeeds`);
@@ -178,6 +187,7 @@ export class ModelHealth {
       this.log(`[model] UP again after ${Math.round((now - this.#downSince) / 1000)}s down`);
     }
     this.#downSince = null;
+    this.#quiet = false;
     this.#reason = "";
     this.#code = null;
     this.#lastCheck = now;
@@ -204,6 +214,9 @@ export interface ChatOpts {
   /** rw-boundary-core (plan 09 D9): LiteLLM request tags (`metadata.tags`) - the boundary's proposer calls are
    *  tagged `request-boundary` on the research service's own key (no new consumer). */
   tags?: string[];
+  /** rw-report-never-empty: this call is a PURE EXTRA (a retry of an empty answer): a model outage it meets must not pause the run
+   *  (the service's latch still learns of it); a person's stop still goes through. */
+  extra?: boolean;
   /** rw-report-never-empty: bound this call (its request and its retry budget) to this many ms; absent = the
    *  configured budgets. A caller with a deadline of its own asks for less, never more. */
   timeoutMs?: number;
@@ -280,11 +293,8 @@ export function createChat(cfg: ChatConfig) {
       return { ok: false, cls: "down", status: 0, detail: `network: ${(e as Error).message}`.slice(0, 300) };
     }
     if (r.ok) {
-      let d: { choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown }; finish_reason?: unknown }>; error?: unknown } | null;
-      try { d = await r.json(); } catch {
-        // 200, but the body is cut off or not JSON: an answer that cannot be read is not an answer
-        return { ok: true, content: "", finish: "unreadable", reasoningChars: 0, errored: true };
-      }
+      // a body that is cut off or not JSON throws here, exactly as before: that is an ERROR, not an empty answer
+      const d: { choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown }; finish_reason?: unknown }>; error?: unknown } | null = await r.json();
       const choice = d?.choices?.[0];
       const m = choice?.message;
       const content = typeof m?.content === "string" ? m.content : "";
@@ -310,16 +320,17 @@ export function createChat(cfg: ChatConfig) {
     const budgetMs = opts.timeoutMs && opts.timeoutMs > 0 ? Math.min(cfg.retryBudgetMs, opts.timeoutMs) : cfg.retryBudgetMs;
     const bounded = Boolean(opts.timeoutMs && opts.timeoutMs > 0);
     const deadline = now() + budgetMs;
+    let lastFailure = ""; // the last real answer of the gateway, for the bound's own message
     let downStartedAt: number | null = null;
     for (let i = 0; ; i++) {
       if (opts.signal?.aborted) throw abortError(opts.signal);
       // The latch: once the model is confirmed down, nobody spends a budget on it.
       // Fail-open callers (the injection / relevance screens) get NO shortcut before
       // the latch: a blip is waited out exactly like any other call (round 2).
-      if (cfg.health.isDown) throw new ModelDownError(cfg.health.reason, true, cfg.health.code ?? "model_unreachable");
+      if (cfg.health.blocksCalls) throw new ModelDownError(cfg.health.reason, true, cfg.health.code ?? "model_unreachable");
       // ONE clock for a bounded call: each request, each wait and the call's own retries all end at `deadline`
       const left = deadline - now();
-      if (bounded && left <= 0) throw new Error(`chat: no response within ${opts.timeoutMs}ms`);
+      if (bounded && left <= 0) throw new Error(lastFailure || `chat: no response within ${opts.timeoutMs}ms`);
       const a = await attempt(body, bounded ? Math.max(1, Math.min(cfg.fetchTimeoutMs, left)) : cfg.fetchTimeoutMs, opts.signal);
       if (a.ok) {
         cfg.health.markUp(now());
@@ -335,13 +346,14 @@ export function createChat(cfg: ChatConfig) {
         throw new EmptyAnswerError(reason, a.finish, a.reasoningChars);
       }
       const label = a.status ? `chat ${a.status}` : "chat";
+      lastFailure = a.status ? `chat ${a.status}: ${a.detail}` : `chat: ${a.detail}`;
       if (a.cls === "fatal") throw new Error(`chat ${a.status}: ${a.detail}`);
       if (a.cls === "down") {
         const reason = `${label}: ${a.detail}`;
         const code = downCode(a.status, a.detail);
         downStartedAt ??= now();
         if (now() - downStartedAt >= cfg.downBudgetMs || now() >= deadline) {
-          cfg.health.markDown(reason, now(), code);
+          cfg.health.markDown(reason, now(), code, opts.extra === true);
           throw new ModelDownError(reason, true, code);
         }
         log(`${label} (upstream down); retry in ${Math.round(backoff(i) / 1000)}s [attempt ${i + 1}]`);

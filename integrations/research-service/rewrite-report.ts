@@ -21,6 +21,7 @@
  */
 import { Pool } from "postgres";
 import { createChat, ModelHealth } from "./llm.ts";
+import { steeredQuery, treeEstimate } from "./tree.ts";
 import { type FiledNote, type ReportPatch, rewriteReport, type RewriteStore, type StoredJob } from "./report-rewrite.ts";
 import { REPORT_NOTICE } from "./report-text.ts";
 
@@ -35,8 +36,13 @@ export function dbStore(pool: Pool): RewriteStore {
       const c = await pool.connect();
       try {
         const r = await c.queryObject<StoredJob>(
-          `SELECT id::text AS id, query, status, request_kind, result, metrics FROM research_jobs WHERE id = $1::uuid`, [jobId]);
-        return r.rows[0] ?? null;
+          `SELECT id::text AS id, query, status, request_kind, result, metrics, parent_job_id::text AS parent, root_job_id::text AS root, anchor
+             FROM research_jobs WHERE id = $1::uuid`, [jobId]);
+        const row = r.rows[0] as (StoredJob & { parent: string | null; root: string | null; anchor: string | null }) | undefined;
+        if (!row) return null;
+        // a steered branch ran, asked and filed under its steered question (the same function the service uses)
+        if (row.parent && row.root) row.run_query = steeredQuery(row.query, row.anchor, (await treeEstimate(c, row.root).catch(() => ({ estimate: "" }))).estimate);
+        return row;
       } finally { c.release(); }
     },
     async save(job, patch: ReportPatch) {
@@ -54,12 +60,17 @@ export function dbStore(pool: Pool): RewriteStore {
         const meta = JSON.stringify({ prose_synthesis: patch.curator_prose, report_type: patch.report_type });
         if (res.rows.length && typeof persist.synthesis_id === "string" && persist.synthesis_id) {
           // The shared row is ONE row per question (research_key): the same question asked twice gives two runs with the same
-          // synthesis_id, and the row holds the findings and citations of the LAST one filed. It is written only if it still
-          // belongs to exactly this run (no later run shares it), and not when it is hidden (retracted).
+          // synthesis_id, and the row holds the findings and citations of the run that FILED last (the 'filed' events are numbered
+          // in filing order; a run without one is ordered by its finish time). It is written only if it still belongs to exactly
+          // this run (no later FILING shares it), and not when it is hidden (retracted).
           const newer = await c.queryObject<{ n: number }>(
-            `SELECT count(*)::int AS n FROM public.research_jobs o, public.research_jobs me
-              WHERE me.id = $1::uuid AND o.id <> me.id AND o.result->'curator'->'persist'->>'synthesis_id' = $2
-                AND (coalesce(o.finished_at, o.created_at), o.id::text) > (coalesce(me.finished_at, me.created_at), me.id::text)`, [job.id, persist.synthesis_id]);
+            `WITH me AS (SELECT (SELECT max(e.id) FROM public.research_job_events e WHERE e.job_id = j.id AND e.type = 'filed') AS fe,
+                                coalesce(j.finished_at, j.created_at) AS ft FROM public.research_jobs j WHERE j.id = $1::uuid)
+             SELECT count(*)::int AS n FROM public.research_jobs o, me
+              WHERE o.id <> $1::uuid AND o.result->'curator'->'persist'->>'synthesis_id' = $2
+                AND CASE WHEN me.fe IS NOT NULL
+                         THEN coalesce((SELECT max(e.id) FROM public.research_job_events e WHERE e.job_id = o.id AND e.type = 'filed'), 0) > me.fe
+                         ELSE coalesce(o.finished_at, o.created_at) > me.ft END`, [job.id, persist.synthesis_id]);
           const row = await c.queryObject<{ hidden: boolean }>(
             `SELECT retraction_committed_at IS NOT NULL AS hidden FROM public.sources WHERE id = $1::uuid`, [persist.synthesis_id]);
           if ((newer.rows[0]?.n ?? 0) > 0) note = "shared_with_newer_run";

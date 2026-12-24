@@ -121,7 +121,6 @@ const NO_TEXT: Array<[string, Answer]> = [
   ["only reasoning, cut off by the length limit", { content: "", reasoning_content: "thinking ".repeat(2000), finish: "length" }],
   ["cut off by length with nothing written", { content: "", finish: "length" }],
   ["an error in the stream (200 with an error body)", { raw: JSON.stringify({ error: { message: "llama-server: slot released" } }) }],
-  ["a body cut off", { raw: '{"choices":[{"message":{"content":"# Rep' }],
 ];
 
 for (const [name, answer] of NO_TEXT) {
@@ -172,12 +171,41 @@ Deno.test("every try is given the WHOLE findings: the user message is identical 
   assertStringIncludes(r.writer[0].user, res.synthesis);
 });
 
-Deno.test("an input too long for the model: asked once, not three times; the notice and the findings, whole", async () => {
-  const r = rig([{ raw: JSON.stringify({ error: { message: "the request exceeds the available context size (n_ctx = 32768)" } }), status: 400 }]);
-  const res = await run(r);
+// -- ERRORS ARE THE BASE'S BUSINESS: an error of the FIRST report answer is swallowed by the report step as on the base: no try, no notice, no record
+for (const [name, a] of [["500", { raw: "boom", status: 500 }], ["400", { raw: "bad", status: 400 }], ["401", { raw: "key", status: 401 }],
+  ["an input too long", { raw: JSON.stringify({ error: { message: "the request exceeds the available context size (n_ctx = 32768)" } }), status: 400 }],
+  ["a body cut off", { raw: '{"choices":[{"message":{"content":"# Rep' }]] as Array<[string, Answer]>) {
+  Deno.test(`the first report answer is an ERROR (${name}): one call, the base's way: no report, no notice, no record`, async () => {
+    const r = rig([a]);
+    const said: string[] = [];
+    const res = await runResearch(r.deps, stubClient(), QUERY, { origin: "owui" }, (_p, m) => { said.push(m); return Promise.resolve(); });
+    assertEquals(r.writer.length, 1);
+    assertEquals([res.prose.includes("could not be written"), (res as unknown as { reportTrace?: unknown }).reportTrace], [false, undefined]);
+    assert(said.some((m) => /report rendering skipped/.test(m)), said.join(" | "));
+  });
+}
+
+// -- A RETRY IS A PURE EXTRA: whatever happens in it returns the held outcome (the notice and the findings) and nothing reaches the job layer
+for (const [name, second] of [["500", { raw: "boom", status: 500 }], ["400", { raw: "bad", status: 400 }], ["a cut body", { raw: '{"choices":[{"mess' }],
+  ["an outage", { raw: "llm-queue: [Errno -3] Temporary failure in name resolution", status: 502 }]] as Array<[string, Answer]>) {
+  Deno.test(`the first report answer is empty, the retry meets ${name}: the run is done with the notice and the findings, nothing is raised`, async () => {
+    const r = rig([{ content: "" }, second]);
+    const res = await run(r);
+    assertEquals(res.outcome, "complete");
+    assertEquals(res.prose.split(NL)[0], NOTICE);
+    assertStringIncludes(res.prose, res.synthesis);
+    // (an outage is waited out INSIDE the one retry call, by chat() itself, so the gateway sees several requests; a third try is never made)
+    if (name !== "an outage") assertEquals(r.writer.length, 2, "a retry that meets anything ends the retries");
+    else assert(!r.writer.some((w) => w.model.endsWith(":nothink")), "no third try");
+    assertEquals(r.curator.length, 1);
+  });
+}
+
+Deno.test("a caller with a deadline of its own gets NO retry of an empty report (the digest reads the findings): the notice at once", async () => {
+  const r = rig([{ content: "" }, { content: REPORT }]);
+  const res = await run(r, { deadlineAtMs: Date.now() + 3_600_000 });
   assertEquals(r.writer.length, 1);
-  assertEquals(res.prose.split("\n")[0], NOTICE);
-  assertStringIncludes(res.prose, res.synthesis);
+  assertEquals(res.prose.split(NL)[0], NOTICE);
 });
 
 // -- the record -----------------------------------------------------------------------------------------------------
@@ -249,7 +277,7 @@ Deno.test("the findings: no text after three tries - a run without any findings 
   const e = await assertRejects(() => runResearch(r.deps, stubClient(), QUERY, { origin: "owui" }, (_p, m) => { said.push(m); return Promise.resolve(); }), Error);
   assertEquals(r.order.filter((x) => x === "synth").length, 3);
   assertEquals((e as { code?: string }).code, "no_findings");
-  assertStringIncludes((e as Error).message, "no text for the findings after 3 tries (no_text, stop reason stop)");
+  assertStringIncludes((e as Error).message, "no text for the findings after 3 tries (no_text, stop reason stop); the pages gathered were kept as the run's sources, but no findings, claims or report were written");
   assertEquals(r.writer.length, 0, "no findings, no report to write");
   assertEquals(r.curator.length, 0, "nothing is filed");
   assert(said.some((m) => /the findings could not be written: no text after 3 tries/.test(m)), said.join(" | "));
@@ -281,7 +309,7 @@ Deno.test("the gap-closing pass: a second synthesis with no text never replaces 
 });
 
 // -- T12: an exception that leaves the report step (a stop, a latched outage) still leaves a record and the notice text ------------
-Deno.test("T12: a stop that reaches the report step is swallowed by that step as on the base (the job layer ends the run); the run's own record says what happened", async () => {
+Deno.test("T12: a stop that reaches the report step is swallowed by that step as on the base (the job layer ends the run): no record, no notice", async () => {
   const r = rig([{ content: REPORT }]);
   const inner = r.deps.chat;
   r.deps.chat = (s, u, o) => {
@@ -291,6 +319,18 @@ Deno.test("T12: a stop that reaches the report step is swallowed by that step as
   const said: string[] = [];
   const res = await runResearch(r.deps, stubClient(), QUERY, { origin: "owui" }, (_p, m) => { said.push(m); return Promise.resolve(); });
   assert(said.some((m) => /report rendering skipped: cancelled: stop pressed/.test(m)), said.join(" | "));
-  assertEquals((res as unknown as { reportTrace?: { state: string; reason: string } }).reportTrace?.state, "missing");
-  assertEquals(res.prose.split(NL)[0], NOTICE);
+  assertEquals((res as unknown as { reportTrace?: unknown }).reportTrace, undefined);
+  assert(!res.prose.includes("could not be written"));
+});
+
+Deno.test("the FIRST call of every findings step and of the report is the base's own call: two arguments, no options", async () => {
+  const r = rig([{ content: REPORT }]);
+  const seen: Array<[string, number]> = [];
+  const inner = r.deps.chat;
+  r.deps.chat = (s, u, ...rest: Array<unknown>) => {
+    if (/grounded synthesizer|research writer/.test(s)) seen.push([/research writer/.test(s) ? "report" : "findings", rest.length]);
+    return (inner as (...a: unknown[]) => Promise<string>)(s, u, ...rest);
+  };
+  await run(r);
+  assertEquals(seen, [["findings", 0], ["report", 0]]);
 });

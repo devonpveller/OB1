@@ -1,0 +1,2702 @@
+{
+ "article|cut|-|long": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|cut|-|none": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|cut|-|short": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|e400|-|long": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|e400|-|none": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|e400|-|short": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|e401|-|long": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|e401|-|none": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|e401|-|short": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|e429|-|long": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "article|e429|-|none": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "article|e429|-|short": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "article|e500|-|long": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|e500|-|none": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|e500|-|short": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|e503|-|long": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "article|e503|-|none": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "article|e503|-|short": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "article|empty|cut|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|cut|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|cut|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e400|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e400|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e400|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e401|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e401|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e401|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e429|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e429|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e429|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e500|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e500|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e500|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e503|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e503|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|e503|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|empty|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|empty|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|empty|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|good|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|good|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|good|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|outage|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|outage|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|outage|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|slow|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|slow|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|slow|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|toolong|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|toolong|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|empty|toolong|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|good|-|long": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "article|good|-|none": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "article|good|-|short": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "article|outage|-|long": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "article|outage|-|none": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "article|outage|-|short": {
+  "end": "done",
+  "findings": 1349,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "article|toolong|-|long": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|toolong|-|none": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "article|toolong|-|short": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|cut|-|long": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|cut|-|none": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|cut|-|short": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|e400|-|long": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|e400|-|none": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|e400|-|short": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|e401|-|long": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|e401|-|none": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|e401|-|short": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|e429|-|long": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "prelim|e429|-|none": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "prelim|e429|-|short": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "prelim|e500|-|long": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|e500|-|none": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|e500|-|short": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|e503|-|long": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "prelim|e503|-|none": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "prelim|e503|-|short": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "prelim|empty|cut|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|cut|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|cut|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e400|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e400|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e400|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e401|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e401|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e401|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e429|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e429|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e429|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e500|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e500|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e500|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e503|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e503|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|e503|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|empty|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|empty|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|empty|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|good|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|good|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|good|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|outage|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|outage|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|outage|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|slow|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|slow|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|slow|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|toolong|long": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|toolong|none": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|empty|toolong|short": {
+  "end": "done",
+  "findings": 211,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|good|-|long": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|good|-|none": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|good|-|short": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "prelim|outage|-|long": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "prelim|outage|-|none": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "prelim|outage|-|short": {
+  "end": "done",
+  "findings": 295,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "prelim|toolong|-|long": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|toolong|-|none": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "prelim|toolong|-|short": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "report|cut|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|cut|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|cut|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|e400|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|e400|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|e400|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|e401|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|e401|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|e401|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|e429|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "report|e429|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "report|e429|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "report|e500|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|e500|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|e500|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|e503|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "report|e503|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "report|e503|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "report|empty|cut|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|cut|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|cut|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e400|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e400|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e400|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e401|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e401|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e401|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e429|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e429|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e429|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e500|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e500|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e500|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e503|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e503|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|e503|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|empty|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|empty|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|empty|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|good|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|good|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|good|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|outage|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|outage|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|outage|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|slow|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|slow|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|slow|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|toolong|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|toolong|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|empty|toolong|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|good|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|good|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|good|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|outage|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "report|outage|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "report|outage|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "report|toolong|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|toolong|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "report|toolong|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 1,
+  "calls": 1
+ },
+ "second|cut|-|long": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|cut|-|none": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|cut|-|short": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|e400|-|long": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|e400|-|none": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|e400|-|short": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|e401|-|long": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|e401|-|none": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|e401|-|short": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|e429|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 3
+ },
+ "second|e429|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 3
+ },
+ "second|e429|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 3
+ },
+ "second|e500|-|long": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|e500|-|none": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|e500|-|short": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|e503|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 3
+ },
+ "second|e503|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 3
+ },
+ "second|e503|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 3
+ },
+ "second|empty|cut|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|cut|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|cut|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e400|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e400|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e400|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e401|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e401|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e401|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e429|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e429|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e429|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e500|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e500|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e500|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e503|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e503|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|e503|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|empty|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|empty|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|empty|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|good|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|good|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|good|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|outage|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|outage|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|outage|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|slow|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|slow|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|slow|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|toolong|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|toolong|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|empty|toolong|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|good|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "second|good|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "second|good|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "second|outage|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 3
+ },
+ "second|outage|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 3
+ },
+ "second|outage|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 3
+ },
+ "second|toolong|-|long": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|toolong|-|none": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "second|toolong|-|short": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 2
+ },
+ "topic|cut|-|long": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|cut|-|none": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|cut|-|short": {
+  "end": "error:Unterminated string in JSON at position 42 (line",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|e400|-|long": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|e400|-|none": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|e400|-|short": {
+  "end": "error:chat 400: bad request",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|e401|-|long": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|e401|-|none": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|e401|-|short": {
+  "end": "error:chat 401: invalid key",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|e429|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "topic|e429|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "topic|e429|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "topic|e500|-|long": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|e500|-|none": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|e500|-|short": {
+  "end": "error:chat 500: boom",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|e503|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "topic|e503|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "topic|e503|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "topic|empty|cut|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|cut|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|cut|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e400|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e400|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e400|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e401|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e401|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e401|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e429|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e429|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e429|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e500|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e500|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e500|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e503|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e503|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|e503|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|empty|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|empty|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|empty|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|good|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|good|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|good|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|outage|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|outage|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|outage|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|slow|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|slow|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|slow|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|toolong|long": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|toolong|none": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|empty|toolong|short": {
+  "end": "done",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|good|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "topic|good|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "topic|good|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 1
+ },
+ "topic|outage|-|long": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "topic|outage|-|none": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "topic|outage|-|short": {
+  "end": "done",
+  "findings": 1671,
+  "prose": true,
+  "notice": false,
+  "proseHead": "# OptiPlex 3050 buyer's report\n\nThe mach",
+  "curator": 1,
+  "calls": 2
+ },
+ "topic|toolong|-|long": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|toolong|-|none": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ },
+ "topic|toolong|-|short": {
+  "end": "error:chat 400: {\"error\":{\"message\":\"the request excee",
+  "findings": 0,
+  "prose": false,
+  "notice": false,
+  "proseHead": "",
+  "curator": 0,
+  "calls": 1
+ }
+}

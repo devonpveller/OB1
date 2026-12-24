@@ -33,7 +33,22 @@ Deno.test("D11: a run that ends in error because the findings step got no text i
   assert(index.indexOf("reportStats.noteFindings(e)") < index.indexOf("UPDATE research_jobs SET status='error', finished_at=now(), error=$2 WHERE id=$1"));
 });
 
-Deno.test("D2: the reserve kept back from the caller's deadline reaches both the report step and the findings steps", () => {
+Deno.test("a caller with a deadline gets no retries: the harness allows extra tries only without one, for the report and the findings alike", () => {
   const h = Deno.readTextFileSync(new URL("./harness.ts", import.meta.url));
-  assert((h.match(/deadlineAtMs: opts\.deadlineAtMs, reserveMs: REPORT_RESERVE/g) ?? []).length === 2);
+  assertStringIncludes(h, "const extraTries = opts.deadlineAtMs === undefined;");
+  assert((h.match(/extra: extraTries/g) ?? []).length === 2, "both the report step and the findings steps");
+});
+
+Deno.test("a retry's outage never pauses its run: the job seam does not record a latched outage met by an EXTRA call", () => {
+  assertStringIncludes(index, "(e as ModelDownError).latched && !o?.extra) state.modelDown ??= e as ModelDownError;");
+});
+
+Deno.test("a steered run's question is built by ONE function, used by the run and by the rewrite step", () => {
+  assertStringIncludes(index, "runQuery = steeredQuery(query, job.anchor, estimate);");
+  assertStringIncludes(Deno.readTextFileSync(new URL("./rewrite-report.ts", import.meta.url)), "row.run_query = steeredQuery(row.query, row.anchor,");
+});
+
+Deno.test("E5: a re-stated footer is stored with the question's words withheld, as the first filing does", () => {
+  const h = Deno.readTextFileSync(new URL("./harness.ts", import.meta.url));
+  assertStringIncludes(h, "JSON.stringify({ prose_synthesis: withoutPromptSpans(prose, query) })");
 });

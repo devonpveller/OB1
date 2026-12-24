@@ -80,18 +80,21 @@ Deno.test("empty: cut off by the length limit with nothing written is cut_off, a
   assertEquals([e.reason, e.finish], ["cut_off", "length"]);
 });
 
-Deno.test("an error in the stream: a 200 whose body is an error, a stop reason of error, a body cut off - none is an answer", async () => {
+Deno.test("an error in the stream: a 200 whose body is an error object or a stop reason of error is EMPTY (as on the base it was \"\"); a body cut off or not JSON is an ERROR, as on the base", async () => {
   const cases: Array<[string, string]> = [
     ["error object", JSON.stringify({ error: { message: "llama-server: slot released", type: "server_error" } })],
     ["finish_reason error", body({ content: "" }, "error")],
     ["error beside empty choice", body({ content: "" }, "stop", { error: { message: "stream broke" } })],
-    ["body cut off", '{"choices":[{"message":{"content":"The rep'],
-    ["not JSON", "<html>502</html>"],
   ];
   for (const [name, b] of cases) {
     const { llm } = make(ok(b));
     const e = await assertRejects(() => llm.chat("s", "u"), EmptyAnswerError, "", name);
     assertEquals(e.reason, "model_error", name);
+  }
+  for (const b of ['{"choices":[{"message":{"content":"The rep', "<html>502</html>"]) {
+    const { llm } = make(ok(b));
+    const e = await assertRejects(() => llm.chat("s", "u"), SyntaxError);
+    assert(!isEmptyAnswerError(e), "an unreadable body is an error, not an empty answer: the base's own path");
   }
 });
 
@@ -109,12 +112,12 @@ Deno.test("the stop reason of every answer is counted; an empty one is counted b
   const { llm } = make(() => new Response(bodies[i++], { status: 200 }));
   for (let k = 0; k < bodies.length; k++) await llm.chat("s", "u").catch(() => {});
   const s = llm.stats();
-  assertEquals(s.answers, 6);
-  assertEquals(s.empty, 4);
-  assertEquals(s.empty_by_reason, { reasoning_only: 1, cut_off: 1, model_error: 1, no_text: 1 });
-  assertEquals(s.finish, { stop: 2, length: 2, none: 1, unreadable: 1 });
+  assertEquals(s.answers, 5); // the cut body is an error, not an answer
+  assertEquals(s.empty, 3);
+  assertEquals(s.empty_by_reason, { reasoning_only: 1, cut_off: 1, model_error: 0, no_text: 1 });
+  assertEquals(s.finish, { stop: 2, length: 2, none: 1 });
   const m = mergeAnswerStats(s, s);
-  assertEquals([m.answers, m.empty, m.empty_by_reason.cut_off, m.finish.length], [12, 8, 2, 4]);
+  assertEquals([m.answers, m.empty, m.empty_by_reason.cut_off, m.finish.length], [10, 6, 2, 4]);
 });
 
 Deno.test("an empty answer proves the model is reachable (markUp): it is not a down signal", async () => {
@@ -187,12 +190,15 @@ const NOT_TEXT: Array<[string, string]> = [
   ["empty", ""], ["spaces and newlines", " \n\t "], ["non-breaking spaces", "\u00a0\u00a0"], ["zero-width space / joiner", "\u200b\u200d\u200c"],
   ["word joiner", "\u2060"], ["soft hyphen", "\u00ad\u00ad"], ["byte order mark", "\ufeff"], ["a lone rule", "---"], ["a lone star rule", "***"],
   ["an empty code fence", "```\n```"], ["a lone fence marker", "```"], ["a lone #", "#"], ["a # and a space", "# \n"], ["a lone bullet", "- "],
-  ["punctuation only", "...!!!"], ["an emoji only", "\ud83d\ude42"], ["a bare closing think tag", "</think>"], ["reasoning closed by a bare tag, nothing after", "I should write the report.</think>\n"],
+  ["punctuation only", "...!!!"], ["an emoji only", "\ud83d\ude42"], ["a bare closing think tag", "</think>"], ["a bare closing tag and a blank", " </think> \n"],
   ["a thinking block only", "<thinking>plan the report</thinking>"], ["a think block cut off", "<think>still thinking"], ["a think block, then a rule", "<think>x</think>\n---"],
 ];
 const IS_TEXT: Array<[string, string]> = [
   ["one letter", "A"], ["one digit", "7"], ["a heading with a word", "# Report"], ["a refusal", "I can't help with that."], ["another script", "\u65e5\u672c\u8a9e"],
   ["accented", "\u00c4"], ["a fence with code", "```js\nx\n```"], ["text after a think block", "<think>x</think>y"], ["text after a bare closing tag", "reasoning</think>answer"],
+  // E6: a good report followed by a stray closing tag, or ending on the literal tag, is a good report (the base delivered it)
+  ["a good report, then a stray closing tag", "# Report\n\nThe lamp lasts a thousand hours.\n</think>"], ["a report that ends on the literal tag", "Stop strings such as </think> are matched literally </think>"],
+  ["reasoning closed by a bare tag with nothing readable after", "I should write the report.</think>\n"],
   ["a cut sentence", "The lamp holds its colour for about a thousand ho"], ["words around a rule", "--- ok ---"], ["text after a thinking block", "<thinking>x</thinking>The answer."],
 ];
 Deno.test("D6: hasReadableText draws the line once - table", () => {
@@ -245,4 +251,34 @@ Deno.test("D6 (JSON calls): `{}` and `[]` are real structured answers (no gaps, 
   // the same `{}` asked for as TEXT is not a report
   const { llm } = make(ok(body({ content: "{}" })));
   await assertRejects(() => llm.chat("s", "u"), EmptyAnswerError);
+});
+
+Deno.test("a pure-extra call that meets an outage tells the latch (the dispatcher stops claiming) without failing the calls of the run that goes on", async () => {
+  let down = true;
+  const health = new ModelHealth(() => {});
+  const llm = createChat({
+    base: "http://stand-in/v1", apiKey: "k", model: "m", nothinkSuffix: ":nothink", retryBudgetMs: 60, downBudgetMs: 20, fetchTimeoutMs: 300, probeTimeoutMs: 50, health,
+    sleep: () => new Promise((r) => setTimeout(r, 2)), backoff: () => 2, log: () => {},
+    // the first calls meet the outage; after that the model answers
+    fetch: (() => Promise.resolve(down ? new Response("llm-queue: [Errno -3] Temporary failure in name resolution", { status: 502 }) : new Response(body({ content: "fine" }), { status: 200 }))) as unknown as typeof fetch,
+  });
+  await assertRejects(() => llm.chat("s", "u", { extra: true }), Error);
+  down = false; // the outage was a blip
+  assertEquals([health.isDown, health.blocksCalls], [true, false], "the service knows; no call is failed by it");
+  assertEquals(await llm.chat("s", "u"), "fine", "the run's own next call is made, as on the base");
+  assertEquals(health.isDown, false, "and an answer clears it");
+  // a REAL call that meets the outage latches it for everyone, as before
+  down = true;
+  await assertRejects(() => llm.chat("s", "u"), Error);
+  assertEquals([health.isDown, health.blocksCalls], [true, true]);
+});
+
+Deno.test("D3/E7: a bounded call that ends at its bound names what the gateway really said (503, 429), not a bare time-out", async () => {
+  const llm = createChat({
+    base: "http://stand-in/v1", apiKey: "k", model: "m", nothinkSuffix: ":nothink", retryBudgetMs: 25 * MIN, downBudgetMs: 3 * MIN, fetchTimeoutMs: 45 * MIN, probeTimeoutMs: 50,
+    health: new ModelHealth(() => {}), backoff: () => 10_000, log: () => {},
+    fetch: (() => Promise.resolve(new Response('{"error":{"message":"loading"}}', { status: 503 }))) as unknown as typeof fetch,
+  });
+  const e = await assertRejects(() => llm.chat("s", "u", { timeoutMs: 120 }), Error);
+  assert(/chat 503/.test(e.message), e.message);
 });
