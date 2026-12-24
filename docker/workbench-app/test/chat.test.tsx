@@ -47,6 +47,8 @@ const openRoom = async (room: string) => {
   fireEvent.click(rowOf(room));
   await screen.findByTestId("chat-open");
   await waitFor(() => expect(window.location.search).toContain(room));
+  // rw-app-gate-under-load: an idea chat looks up its idea's document after the room is drawn; the header says "looking up..." until that read has ended
+  await waitFor(() => expect(screen.getByTestId("head-goes").textContent).not.toBe("looking up the idea's document"));
 };
 // the source-states read is a POST that changes nothing (a read of up to 200 ids): it is not a write
 const posts = () => requestLog().filter((r) => r.method !== "GET" && !/contract\/source-states$/.test(r.url)).map((r) => r.method + " " + r.url);

@@ -138,6 +138,8 @@ describe("acceptance 1: Merge is disabled until every part is decided, and the r
     await waitFor(() => expect(screen.getByTestId("rev-blockers").textContent).toMatch(/no part is accepted/));
     await waitFor(() => expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true));
     await waitFor(() => expect(screen.getByTestId("rev-discard")).toBeTruthy());
+    // rw-app-gate-under-load: the screen shows the decision before the guarded request is even sent; the test ends when that request has reached the fake, or it lands in the next test's `bodies`
+    await waitFor(() => expect(bodies.filter((b) => /decide$/.test(b.url)).map((b) => b.body)).toEqual([{ all: "rejected" }]));
   });
   it("Accept all and Reject all touch only the parts not decided yet", async () => {
     const c = plantChange();
@@ -145,12 +147,13 @@ describe("acceptance 1: Merge is disabled until every part is decided, and the r
     await ready();
     fireEvent.click(screen.getByTestId("rev-accept-1"));
     await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("accepted"));
+    await waitFor(() => expect(bodies.filter((b) => /decide$/.test(b.url)).length).toBe(1)); // rw-app-gate-under-load: the first decision has been SENT before the second is pressed (on a slow host Reject all otherwise reached the server first)
     fireEvent.click(screen.getByTestId("rev-reject-all"));
     await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("rejected"));
     expect(part(1).getAttribute("data-decision")).toBe("accepted");
     expect(part(2).getAttribute("data-decision")).toBe("rejected");
     await waitFor(() => expect((screen.getByTestId("rev-accept-all") as HTMLButtonElement).disabled).toBe(true));
-    expect(bodies.filter((b) => /decide$/.test(b.url)).at(-1)!.body).toEqual({ all: "rejected" });
+    await waitFor(() => expect(bodies.filter((b) => /decide$/.test(b.url)).at(-1)?.body).toEqual({ all: "rejected" })); // rw-app-gate-under-load: the request is read when it has been sent
   });
   it("pressing the decision a part already has clears it", async () => {
     const c = plantChange();

@@ -162,6 +162,7 @@ describe("restore shows what will happen before it does it", () => {
       await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
       expect(restorePosts()).toEqual([]);
       await waitFor(() => expect(writes().length).toBe(before)); // not even a save
+      await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/Before restoring v1/)); // rw-app-gate-under-load: the comparison is read after the first explanation is drawn
       const t = screen.getByTestId("hist-preview").textContent!;
       expect(t).toMatch(/v1/);
       expect(t).toMatch(/Before restoring v1/);       // the snapshot that keeps today's text reachable (the server names it for the version asked for)

@@ -21,6 +21,7 @@ const REPORT = "ALPHA-REPORT-TEXT";
 let RUN = ""; // alice's finished run (a steer branch, a gap pass; sources; claims)
 let LIVE = ""; // alice's running run
 let streams = 0;
+let streamAsks = 0; // stream REQUESTS that have reached the fake (whatever it answers); never reset by stub(), so a test that re-stubs mid-way is still counted
 let listDelay = 0; // ms the list read waits (a real network takes time; the fake does not)
 let dropFirst = false; // the next stream is closed by the "server" right after its first card
 
@@ -75,6 +76,7 @@ function stub() {
     if (p === "/workbench/auth/me") return j({ mode: "forward-auth" });
     if (p === "/workbench/settings") return j({ admin: false, settings: [] });
     if (listDelay && p === "/workbench/contract/research/runs") await new Promise((r) => setTimeout(r, listDelay));
+    if (/\/stream$/.test(p)) streamAsks++;
     const pv = priv.handle(who, method, u);
     if (pv) return j(pv.body, pv.status);
     const a = fake.handle(method, u, body, sub);
@@ -97,7 +99,21 @@ beforeEach(() => {
   window.history.pushState({}, "", "/");
   stub();
 });
-afterEach(() => cleanup());
+// rw-app-gate-under-load: THE STRAY READ (a defect of the screen, filed as "Found on the way" in the item's findings, not fixed here): a running run's stream
+// callback (`later` in Research.tsx RunDetail) can still fire after the screen is gone; it arms a REFRESH_MS timer whose `load()` sends
+// GET /workbench/contract/research/runs/<that run> BEFORE it looks at `alive`. On a slow host the stream answer comes after the test has ended, so the read lands in the
+// NEXT test's request log (bob's "no request names alice's run" saw it). The test that opened a stream therefore ends by waiting until every stream it
+// asked for has been delivered and then past the timers it can arm; the next test's own assertion is unchanged and still catches a read by bob's screen.
+let streamAsksAtStart = 0;
+beforeEach(() => { streamAsksAtStart = streamAsks; });
+afterEach(async () => {
+  const asked = requestLog().filter((r) => /\/stream(\?|$)/.test(r.url)).length;
+  cleanup();
+  if (asked > 0) {
+    await waitFor(() => expect(streamAsks - streamAsksAtStart).toBeGreaterThanOrEqual(asked));
+    await new Promise((r) => setTimeout(r, 2 * 250 + 100)); // REFRESH_MS twice (the timer, then the read it sends), plus a margin
+  }
+});
 
 describe("the list: state counts and the three groupings", () => {
   it("lists the person's own runs with the server's counts; the failed one is under Stopped; archived are apart", async () => {
@@ -331,8 +347,7 @@ describe("open the report as a document (acceptance 5)", () => {
     fireEvent.click(screen.getByTestId("act-report"));
     await waitFor(() => expect(fake.state.docs.length).toBe(1));
     expect(fake.state.docs[0]).toMatchObject({ owner: SUB.alice, body: REPORT });
-    await waitFor(() => expect(window.location.pathname).toMatch(/^\/documents\//), { timeout: 150000 });
-    expect(window.location.pathname).toBe("/documents/d/" + fake.state.docs[0].id);
+    await waitFor(() => expect(window.location.pathname).toBe("/documents/d/" + fake.state.docs[0].id), { timeout: 150000 }); // the exact address, not the first /documents/ one it passes through
     await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Opened the report/));
     expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA|sensors/);
   });
