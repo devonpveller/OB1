@@ -6,7 +6,8 @@
     "finish": "src/uploads/finish_outage_test.ts",
     "health": "src/db/health_uploads_test.ts",
     "driver": "src/db/pool_driver_test.ts",
-    "order": "src/db/start_wait_test.ts"
+    "order": "src/db/start_wait_test.ts",
+    "guards": "src/util/upload_store_guards_test.ts"
   },
   "mutants": [
     {
@@ -117,8 +118,8 @@
       "file": "src/util/upload_store.ts",
       "edits": [
         {
-          "from": "fail: () => { clearTimeout(timer); done(false); }",
-          "to": "fail: () => { clearTimeout(timer); done(true); }"
+          "from": "fail: () => { storeHooks.clear(timer); done(false); }",
+          "to": "fail: () => { storeHooks.clear(timer); done(true); }"
         },
         {
           "from": "waiting.delete(id); done(false); }, storeLimits.pingMs);",
@@ -250,12 +251,153 @@
       "file": "src/util/upload_store.ts",
       "edits": [
         {
-          "from": "    clearTimeout(w.timer);\n    w.fail(new Error(why));",
-          "to": "    clearTimeout(w.timer);"
+          "from": "    w.fail(new Error(why));\n",
+          "to": ""
         }
       ],
       "tests": [
         "pool"
+      ]
+    },
+    {
+      "id": "t01-read-keeps-its-permit",
+      "what": "readVia never gives its client back (the anchor's permit mutant, on the read path)",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "    return { filename: r.filename, buf };\n  } finally {\n    c.release();",
+          "to": "    return { filename: r.filename, buf };\n  } finally {\n    void c;"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "t04-expiry-does-not-end-the-worker",
+      "what": "the expiry fails the request but does not terminate the worker",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "        w.terminate();\n",
+          "to": ""
+        }
+      ],
+      "tests": [
+        "guards",
+        "pool"
+      ]
+    },
+    {
+      "id": "t05-late-answer-of-a-replaced-worker-taken",
+      "what": "a replaced worker's late message is accepted",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "    if (w !== worker) return; // a worker that was replaced says nothing more\n",
+          "to": ""
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "t06-dead-leaves-timers",
+      "what": "dead() leaves the failed requests' clocks armed",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "    storeHooks.clear(w.timer);\n    w.fail(new Error(why));",
+          "to": "    w.fail(new Error(why));"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "t07-base-limit-one-second",
+      "what": "a save's base limit is 1 s",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "baseMs: 60_000",
+          "to": "baseMs: 1_000"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "t08-no-per-mib-allowance",
+      "what": "no allowance per MiB",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "perMiBMs: 3_000",
+          "to": "perMiBMs: 0"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "t09-health-question-ten-minutes",
+      "what": "the health question's limit is ten minutes",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "pingMs: 1_500",
+          "to": "pingMs: 600_000"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "t14-startup-retry-without-a-pause",
+      "what": "the start-up retry does not pause between tries",
+      "file": "src/db/startup_step.ts",
+      "edits": [
+        {
+          "from": "    await sleep(everyMs);",
+          "to": "    await sleep(0);"
+        }
+      ],
+      "tests": [
+        "startup"
+      ]
+    },
+    {
+      "id": "t18-ping-without-a-clock",
+      "what": "the worker's health question has no clock of its own",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "ms`)), limitMs); });",
+          "to": "ms`)), 600000); });"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "t19-cold-start-counted-against-the-question",
+      "what": "the health question's clock starts before the worker says it is up (a cold start reads as a database that cannot be reached)",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "    if (ready.has(w)) { ask(); return; }",
+          "to": "    ask(); return;"
+        }
+      ],
+      "tests": [
+        "guards"
       ]
     }
   ]

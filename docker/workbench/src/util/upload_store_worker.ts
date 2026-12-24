@@ -70,7 +70,10 @@ function poolFor(conn: Conn): ResilientPool {
 export async function resetUploadPool(): Promise<void> {
   const p = pool;
   pool = null;
+  const q = pingPool;
+  pingPool = null;
   await p?.end();
+  await q?.end();
 }
 // the one-line answer of a failed request: the driver's message and code, no password, no connection string (db/reason.ts)
 export function failureText(e: unknown, conn: Conn | null): string {
@@ -112,7 +115,12 @@ export async function saveVia(pool: { connect(): Promise<PoolClient> }, r: Store
 // and the bytes go back by transfer.
 export async function readOne(conn: Conn, jobId: string): Promise<{ filename: string; buf: ArrayBuffer } | null> {
   work.readOne++;
-  const c = await poolFor(conn).connect();
+  return await readVia(poolFor(conn), jobId);
+}
+
+// The read itself, over any pool that hands out clients (the unit tests' seam, as saveVia): the client is given back on every path.
+export async function readVia(pool: { connect(): Promise<PoolClient> }, jobId: string): Promise<{ filename: string; buf: ArrayBuffer } | null> {
+  const c = await pool.connect();
   try {
     const r = (await c.queryObject<{ filename: string; bytes: Uint8Array }>(
       `SELECT filename, bytes FROM public.import_job_payloads WHERE job_id = $1`, [jobId])).rows[0];
@@ -125,14 +133,35 @@ export async function readOne(conn: Conn, jobId: string): Promise<{ filename: st
   }
 }
 
-// Can this thread's pool reach the database: a real `SELECT 1` through the protected pool (a bounded connect; the permit comes back in `finally`).
-export async function pingOne(conn: Conn): Promise<true> {
-  const c = await poolFor(conn).connect();
+// Can this thread reach the database: a real `SELECT 1` through a pool of its OWN (size 1), never one of the upload pool's two permits: a question that hangs on a
+// connection that went quiet must not be able to hold what uploads need. The question has a clock (`limitMs`): when it passes, the connection it holds is closed and the
+// ping pool is dropped (the next question builds a fresh one), so a hung question costs one socket for a moment, not a permit for good.
+let pingPool: ResilientPool | null = null;
+export async function pingOne(conn: Conn, limitMs = 1200): Promise<true> {
+  const p = pingPool ??= protectedPool(conn, 1, { ...uploadPoolOptions });
+  let held: PoolClient | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const asked = (async () => {
+    const c = await p.connect();
+    held = c;
+    try {
+      await c.queryObject("SELECT 1");
+      return true as const;
+    } finally {
+      c.release();
+    }
+  })();
+  const clock = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`the upload store's health question did not answer within ${limitMs} ms`)), limitMs); });
   try {
-    await c.queryObject("SELECT 1");
-    return true;
+    return await Promise.race([asked, clock]);
+  } catch (e) {
+    if (pingPool === p) pingPool = null;
+    asked.catch(() => {});
+    held?.end().catch(() => {});
+    p.end().catch(() => {});
+    throw e;
   } finally {
-    c.release();
+    clearTimeout(timer);
   }
 }
 
@@ -140,6 +169,7 @@ export async function pingOne(conn: Conn): Promise<true> {
 const WGS = (globalThis as { WorkerGlobalScope?: new () => unknown }).WorkerGlobalScope;
 const inWorker = !!WGS && self instanceof (WGS as unknown as { new (): unknown });
 if (inWorker) {
+  (self as unknown as { postMessage(r: { ready: true }): void }).postMessage({ ready: true }); // the module and the driver are loaded: the main thread's health question starts its clock now
   let conn: Conn | null = null;
   // One upload at a time: the encode is the long part and runs here either way; a queue keeps memory at one hex copy.
   let chain: Promise<unknown> = Promise.resolve();

@@ -1,6 +1,7 @@
 // A small fake Postgres for the tests of rw-upload-pool-reconnect (a variant of the one in src/db/pool_driver_test.ts): it speaks just enough of the wire protocol
 // (TLS refused, trust login, the SIMPLE query protocol: BEGIN / COMMIT / ROLLBACK / SELECT 1 / anything else answered as an INSERT) and can be told to
 //   silent   - accept connections and never answer them (a database that is up in the kernel and dead in the process: `docker pause`);
+//   hangAll  - answer the login and never answer any statement, `SELECT 1` included;
 //   hang     - answer the login and `SELECT 1`, never answer any other statement (a statement already sent on an open connection that goes quiet);
 //   fail     - answer every statement with an ErrorResponse (28P01);
 //   cutNew   - close every NEW connection at once (a database that answers the probe and dies again);
@@ -14,7 +15,7 @@ const complete = (tag: string) => msg("C", cat(enc.encode(tag), new Uint8Array([
 const ready = (status: string) => msg("Z", new Uint8Array([status.charCodeAt(0)]));
 
 export interface FakePg {
-  s: { port: number; silent: boolean; hang: boolean; fail: boolean; cutNew: boolean; accepted: number; sql: string[]; live: Set<Deno.Conn>; held: Deno.Conn[] };
+  s: { port: number; silent: boolean; hang: boolean; hangAll: boolean; fail: boolean; cutNew: boolean; accepted: number; sql: string[]; live: Set<Deno.Conn>; held: Deno.Conn[] };
   cut(): void;
   close(): Promise<void>;
 }
@@ -22,7 +23,7 @@ export interface FakePg {
 // `port` 0 = any free port; a fixed one lets a test start the "database" later on a port that refused before
 export function fakePg(port = 0): FakePg {
   const listener = Deno.listen({ hostname: "127.0.0.1", port });
-  const s = { port: (listener.addr as Deno.NetAddr).port, silent: false, hang: false, fail: false, cutNew: false, accepted: 0, sql: [] as string[], live: new Set<Deno.Conn>(), held: [] as Deno.Conn[] };
+  const s = { port: (listener.addr as Deno.NetAddr).port, silent: false, hang: false, hangAll: false, fail: false, cutNew: false, accepted: 0, sql: [] as string[], live: new Set<Deno.Conn>(), held: [] as Deno.Conn[] };
   const handle = async (c: Deno.Conn) => {
     let buf = new Uint8Array(0), started = false;
     const read = async () => { const b = new Uint8Array(4096); const n = await c.read(b); if (n === null) return false; buf = cat(buf, b.subarray(0, n)); return true; };
@@ -50,7 +51,7 @@ export function fakePg(port = 0): FakePg {
           const text = new TextDecoder().decode(body).replace(/\0$/, "");
           s.sql.push(text);
           const w = text.trim().toUpperCase();
-          if (s.hang && w !== "SELECT 1") continue; // received, never answered
+          if (s.hangAll || (s.hang && w !== "SELECT 1")) continue; // received, never answered
           if (s.fail) {
             await c.write(cat(msg("E", cat(enc.encode("SERROR C28P01 Mpassword authentication failed "), new Uint8Array([0]))), ready("I")));
             continue;

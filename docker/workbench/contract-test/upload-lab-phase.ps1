@@ -2,10 +2,11 @@
 # runner's Say / Check / Dk / Lab-Docker / Now / Secs / Wait-DbReady, its container names $db and $wbc, and its -Bound, -OutageSeconds, -HangSeconds, -SpeedSizes,
 # -SpeedRuns, -NoHealthField). Not a program of its own. The probes it runs are contract-test/upload-lab-probe.ts, inside the workbench container.
 # which steps run (-UploadSteps U0,U1,...: the speed runs on the base tree use U0,U7 only)
+$UpC = $wbc   # the container the probes run in (the second phase file points it at other workbenches)
 function Up-Cmd([string]$envs, [int]$timeoutSec) { "cd /app && env $envs timeout $timeoutSec deno run -A --config deno.json /ct/upload-lab-probe.ts" }
-function Up-Run([string]$envs, [int]$timeoutSec = 300) { return (Lab-Docker ($timeoutSec + 30) @('exec', $wbc, 'sh', '-c', (Up-Cmd $envs $timeoutSec))) }
+function Up-Run([string]$envs, [int]$timeoutSec = 300) { return (Lab-Docker ($timeoutSec + 30) @('exec', $UpC, 'sh', '-c', (Up-Cmd $envs $timeoutSec))) }
 function Up-Start([string]$envs, [int]$timeoutSec, [string]$outFile) {
-  return (Start-Process -FilePath docker -ArgumentList @('exec', $wbc, 'sh', '-c', ('"' + (Up-Cmd $envs $timeoutSec) + '"')) -PassThru -WindowStyle Hidden -RedirectStandardOutput $outFile)
+  return (Start-Process -FilePath docker -ArgumentList @('exec', $UpC, 'sh', '-c', ('"' + (Up-Cmd $envs $timeoutSec) + '"')) -PassThru -WindowStyle Hidden -RedirectStandardOutput $outFile)
 }
 function Lines-Json($text) { @(([string]$text -split "`n") | Where-Object { $_.Trim().StartsWith('{') } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { $null } } | Where-Object { $_ }) }
 function Sql([string]$q) { return ((Dk exec $db psql -U postgres -d openbrain -X -A -t -c $q) | Out-String).Trim() }
@@ -198,6 +199,8 @@ if ($UpSteps -contains 'U8') {
     Check ($mb -gt 0 -and $mf -le ($mb * 1.15)) "U8: $z MB: this tree's median is within 15% of the base's ($mf ms against $mb ms)"
   }
 }
+
+if (@($UpSteps | Where-Object { $_ -match '^U1[0-9]$' }).Count) { . (Join-Path $Ct 'upload-lab-phase2.ps1') }
 
 # never the database password, in the workbench's log or in anything this phase printed (the probes' failure lines carry the driver's reason, one per failed request)
 $lgAll = (Dk logs $wbc) -join "`n"

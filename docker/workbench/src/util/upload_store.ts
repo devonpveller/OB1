@@ -17,12 +17,24 @@ export const storeStats = { workerSaves: 0, lastInWorker: false, replaced: 0 };
 // later upload and read behind it for ever, and nothing ever replaced the worker. When the limit passes, that request fails with a clean error and the
 // worker is TERMINATED and replaced (the open connection is closed with it, so the database rolls the transaction back: no job row without its bytes);
 // the requests queued behind it fail with the same error and the next one starts a fresh worker. A save is allowed `baseMs` plus `perMiBMs` for each MiB
-// (the body cap is 32 MiB; a 32 MiB save takes about 3 s when the database answers); a read `readMs`; the health ping `pingMs`. Long on purpose: a pause
+// (the body cap is 32 MiB; a 32 MiB save takes about 3 s when the database answers); a read `readMs`; the health question `pingMs` (1.5 s: the compose healthcheck gives /health 5 s; an unanswered question is `uploads: false`). Long on purpose: a pause
 // of the database of a minute is waited out, and only a database that has gone silent for good costs a restart of the worker.
-export const storeLimits = { baseMs: 60_000, perMiBMs: 3_000, readMs: 120_000, pingMs: 4_000 };
+export const storeLimits = { baseMs: 60_000, perMiBMs: 3_000, readMs: 120_000, pingMs: 1_500, startMs: 8_000 };
 const MiB = 1024 * 1024;
 
-type Pending = { ping?: true; ok: (r: StoreReply) => void; fail: (e: Error) => void; limitMs: number; timer?: ReturnType<typeof setTimeout> };
+// The worker and the timers go through these so the tests can drive them: a fake worker, and a clock that moves only when the test says (a save slower than a second
+// must not be cut, and the test must not wait 60 s to show it). Nothing sets them in production.
+export const storeHooks = {
+  make: (url: string): Worker => new Worker(url, { type: "module" }),
+  after: (fn: () => void, ms: number): unknown => setTimeout(fn, ms),
+  clear: (t: unknown): void => clearTimeout(t as ReturnType<typeof setTimeout>),
+};
+
+// workers that have said they are up (the module and its dependencies are loaded), and the questions waiting for that
+const ready = new WeakSet<object>();
+const onReady = new Map<object, (() => void)[]>();
+
+type Pending = { ping?: true; ok: (r: StoreReply) => void; fail: (e: Error) => void; limitMs: number; timer?: unknown };
 let worker: Worker | null = null;
 let seq = 0;
 const waiting = new Map<number, Pending>();
@@ -30,7 +42,7 @@ const waiting = new Map<number, Pending>();
 function dead(why: string) {
   worker = null;
   for (const [, w] of waiting) {
-    clearTimeout(w.timer);
+    storeHooks.clear(w.timer);
     w.fail(new Error(why));
   }
   waiting.clear();
@@ -38,15 +50,21 @@ function dead(why: string) {
 
 function start(): Worker {
   if (worker) return worker;
-  const w = new Worker(new URL("./upload_store_worker.ts", import.meta.url).href, { type: "module" });
+  const w = storeHooks.make(new URL("./upload_store_worker.ts", import.meta.url).href);
   w.onmessage = (ev: MessageEvent<StoreReply>) => {
     if (w !== worker) return; // a worker that was replaced says nothing more
+    if ((ev.data as { ready?: boolean }).ready) {
+      ready.add(w);
+      for (const fn of onReady.get(w) ?? []) fn();
+      onReady.delete(w);
+      return;
+    }
     const p = waiting.get(ev.data.id);
     if (!p) return;
     if (ev.data.started) {
       // the worker took it off its queue: the clock starts here, not while it waited behind another upload
-      clearTimeout(p.timer);
-      p.timer = setTimeout(() => {
+      storeHooks.clear(p.timer);
+      p.timer = storeHooks.after(() => {
         if (waiting.get(ev.data.id) !== p) return;
         storeStats.replaced++;
         console.error(`[upload-store] no answer within ${Math.round(p.limitMs / 1000)} s: the worker is replaced`);
@@ -56,7 +74,7 @@ function start(): Worker {
       return;
     }
     waiting.delete(ev.data.id);
-    clearTimeout(p.timer);
+    storeHooks.clear(p.timer);
     if (ev.data.error !== undefined) p.fail(new Error(ev.data.error));
     else if (p.ping) p.ok(ev.data);
     else {
@@ -114,10 +132,18 @@ export function uploadStoreHealthy(): Promise<boolean> {
   return new Promise<boolean>((done) => {
     let w: Worker;
     try { w = start(); } catch { done(false); return; }
-    const id = ++seq;
-    const timer = setTimeout(() => { waiting.delete(id); done(false); }, storeLimits.pingMs);
-    waiting.set(id, { ok: () => { clearTimeout(timer); done(true); }, fail: () => { clearTimeout(timer); done(false); }, limitMs: storeLimits.pingMs, ping: true });
-    try { w.postMessage({ id, ping: true } as PingRequest); } catch { waiting.delete(id); clearTimeout(timer); done(false); }
+    const ask = () => {
+      const id = ++seq;
+      const timer = storeHooks.after(() => { waiting.delete(id); done(false); }, storeLimits.pingMs);
+      waiting.set(id, { ok: () => { storeHooks.clear(timer); done(true); }, fail: () => { storeHooks.clear(timer); done(false); }, limitMs: storeLimits.pingMs, ping: true });
+      try { w.postMessage({ id, ping: true } as PingRequest); } catch { waiting.delete(id); storeHooks.clear(timer); done(false); }
+    };
+    if (ready.has(w)) { ask(); return; }
+    // A worker that has not finished starting is not a database that cannot be reached: the question's own clock starts when the worker says it is up (a cold start loads the
+    // module and the driver, which on a cold host took more than the question's limit), and the start has its own, longer one.
+    let over = false;
+    const startTimer = storeHooks.after(() => { over = true; done(false); }, storeLimits.startMs);
+    onReady.set(w, [...(onReady.get(w) ?? []), () => { if (over) return; storeHooks.clear(startTimer); ask(); }]);
   });
 }
 

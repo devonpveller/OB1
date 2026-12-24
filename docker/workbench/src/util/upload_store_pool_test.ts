@@ -50,7 +50,7 @@ Deno.test({ name: "U2: a database that accepts and never answers: every call end
   db.s.silent = true;
   try {
     const t0 = performance.now();
-    const rs = await within(5000, Promise.all(Array.from({ length: 12 }, () => worker.pingOne(conn(db.s.port)).then(() => "ok", (e: Error) => String(e)))));
+    const rs = await within(5000, Promise.all(Array.from({ length: 12 }, () => worker.storeOne(conn(db.s.port), req()).then(() => "ok", (e: Error) => String(e)))));
     assert(rs !== "NO ANSWER", "a call never ended");
     assert(rs.every((r) => r.startsWith("Error: database pool:")), JSON.stringify(rs));
     assert(performance.now() - t0 < 3000, `took ${performance.now() - t0} ms against a 400 ms bound`);

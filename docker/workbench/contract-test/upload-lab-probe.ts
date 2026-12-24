@@ -31,6 +31,7 @@ const within = async <T>(ms: number, p: Promise<T>): Promise<T | "NO ANSWER"> =>
 
 if (scen === "session") {
   await sessionScenario();
+  if (Deno.env.get("AGAIN") === "1") await sessionScenario(true); // the person starts the upload again (a new session, no fault)
   Deno.exit(0);
 }
 
@@ -108,14 +109,14 @@ out({ error: `unknown SCEN ${scen}` });
 Deno.exit(2);
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
-async function sessionScenario() {
+async function sessionScenario(again = false) {
   const { Pool } = await import("postgres");
   const key = Deno.env.get("WORKBENCH_KEY") ?? "";
   const sub = `uplab-${tag}`;
   const base = "http://localhost:8000/workbench/contract/uploads";
   const sizeMb = Number(Deno.env.get("SIZE_MB") ?? "30");
   const pieceMb = Number(Deno.env.get("PIECE_MB") ?? "8");
-  const cut = Deno.env.get("CUT") === "1";
+  const cut = !again && Deno.env.get("CUT") === "1";
   const cutAt = Deno.env.get("CUT_AT") ?? "piece1"; // piece1: before the second piece is sent; finish: the moment the session turns 'finishing' (the join is under way)
   const cutS = Number(Deno.env.get("CUT_S") ?? "6");
   const sha = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", b as BufferSource))].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -146,7 +147,7 @@ async function sessionScenario() {
   await wbCall("POST", "/workbench/documents/property", { path: made.path, key: "idea", value: "upload lab" });
   await wbCall("POST", "/workbench/documents/refinery/start", { path: made.path });
   const refineryId = JSON.parse((await wbCall("GET", `/workbench/documents/state?path=${encodeURIComponent(made.path)}`)).text).refinery.id as string;
-  const data = pattern(sizeMb * MiB, 3);
+  const data = pattern(sizeMb * MiB, again ? 5 : 3);
   data.set(new TextEncoder().encode("%PDF-1.4\n"), 0);
   const piece = pieceMb * MiB;
   const t00 = performance.now();
@@ -214,5 +215,5 @@ async function sessionScenario() {
     return { s, n, jobs };
   } finally { c.release(); await p.end(); } })();
   const total = Math.round(performance.now() - t00);
-  out({ ok: fin.status < 300 && rows.s?.state === "done", size_mb: sizeMb, total_ms: total, retries, finish_status: fin.status, session: rows.s, piece_rows: piecesBefore.n, distinct_offsets: piecesBefore.d, piece_rows_after: rows.n, expected_pieces: pieces, jobs: rows.jobs, log: Deno.env.get("VERBOSE") === "1" ? undefined : log });
+  out({ again, ok: fin.status < 300 && rows.s?.state === "done", size_mb: sizeMb, total_ms: total, retries, finish_status: fin.status, session: rows.s, piece_rows: piecesBefore.n, distinct_offsets: piecesBefore.d, piece_rows_after: rows.n, expected_pieces: pieces, jobs: rows.jobs, log: Deno.env.get("VERBOSE") === "1" ? undefined : log });
 }

@@ -10,10 +10,14 @@ const flags = (args.includes("--deno-flags") ? args[args.indexOf("--deno-flags")
 const denoBin = Deno.env.get("DENO_BIN") ?? "deno";
 
 async function run(files: string[]): Promise<{ ok: boolean; out: string }> {
-  const p = new Deno.Command(denoBin, { args: ["test", "--allow-all", ...flags, ...files], stdout: "piped", stderr: "piped" });
-  const r = await p.output();
-  const out = new TextDecoder().decode(r.stdout) + new TextDecoder().decode(r.stderr);
-  return { ok: r.success, out };
+  // a mutant that makes a test spin or wait for ever is ended after 150 s and counts as killed ("hung"): it must not hold the run
+  const p = new Deno.Command(denoBin, { args: ["test", "--allow-all", ...flags, ...files], stdout: "piped", stderr: "piped", signal: AbortSignal.timeout(150_000) });
+  try {
+    const r = await p.output();
+    return { ok: r.success, out: new TextDecoder().decode(r.stdout) + new TextDecoder().decode(r.stderr) };
+  } catch {
+    return { ok: false, out: "HUNG: ended after 150 s" };
+  }
 }
 const all = Object.values(spec.tests) as string[];
 console.log("baseline: the unmutated tree");
