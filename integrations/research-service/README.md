@@ -182,8 +182,7 @@ also when a report arrived in between). It asks and files under the question the
 origin question: `tree.ts` `steeredQuery`), and withholds from the shared copy, with the same function the filing uses, that
 question's words and, for a steered branch, the words of every question and every topic its tree has on record (the run asked with the
 topic of the moment it started, which is one of them). The filed copy is written only if no run that FILED later shares it and it is not hidden; otherwise the step says so
-and leaves it. There is no "question not on record" case: the shared copy always withholds the words of every question and topic the tree has
-on record (the run asked with the topic of the moment it started, which is always one of them), joined into one text. It prints sizes and states, never the report.
+and leaves it. The words are joined into one text (a short topic blanks nothing by itself), and there is no "question not on record" case. It prints sizes and states, never the report.
 
 **Settings.** The 15-minute retry budget is FIXED at 15 minutes per step: the variable `REPORT_RETRY_BUDGET_MS` exists in the code but the compose file does not set
 it, so changing it needs a compose edit (and a redeploy). No other new setting.

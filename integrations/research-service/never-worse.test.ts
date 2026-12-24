@@ -124,7 +124,7 @@ async function runRow(step: Step, first: First, second: Variant | "-", deadline:
     base: "http://stand-in/v1", apiKey: "k", model: "local-large", nothinkSuffix: ":nothink",
     // generous where the stand-in fails ONCE and chat() is meant to ask again by itself (a busy host must not turn that into a failure: the image gate runs this
     // test); small where the failure LASTS (the row is meant to end in the failure, and quickly)
-    retryBudgetMs: ["e503", "e429"].includes(first) ? 5000 : 60, downBudgetMs: first === "outage" ? 5000 : 20, fetchTimeoutMs: 3000, probeTimeoutMs: 50, health: new ModelHealth(() => {}),
+    retryBudgetMs: ["e503", "e429", "outage"].includes(first) ? 5000 : 60, downBudgetMs: first === "outage" ? 5000 : 20, fetchTimeoutMs: 3000, probeTimeoutMs: 50, health: new ModelHealth(() => {}),
     sleep: (ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 3))), backoff: () => 3, log: () => {},
     fetch: gateway as unknown as typeof fetch,
   });

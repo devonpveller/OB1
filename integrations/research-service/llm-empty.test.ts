@@ -254,21 +254,21 @@ Deno.test("D6 (JSON calls): `{}` and `[]` are real structured answers (no gaps, 
 });
 
 Deno.test("an outage met by a pure-extra call is told to NOBODY: no latch, and another run's call that is waiting out the same outage gets its answer", async () => {
-  // The outage is a flag the TEST ends (not the wall clock: a busy host must not matter). Run A's EXTRA call (bounded to 60 ms) meets it and fails at its bound;
+  // The outage is a flag the TEST ends (not the wall clock: a busy host must not matter). Run A's EXTRA call meets it and gives up at its DOWN budget, the place where a call tells the latch;
   // run B's ordinary call then starts, waits its own (long) down budget, and gets its answer once the test says the model is back.
   let down = true;
   const health = new ModelHealth(() => {});
-  const llm = createChat({
-    base: "http://stand-in/v1", apiKey: "k", model: "m", nothinkSuffix: ":nothink", retryBudgetMs: 60_000, downBudgetMs: 60_000, fetchTimeoutMs: 5000, probeTimeoutMs: 50, health,
+  const chatWith = (downBudgetMs: number) => createChat({
+    base: "http://stand-in/v1", apiKey: "k", model: "m", nothinkSuffix: ":nothink", retryBudgetMs: 60_000, downBudgetMs, fetchTimeoutMs: 5000, probeTimeoutMs: 50, health,
     sleep: () => new Promise((r) => setTimeout(r, 10)), backoff: () => 10, log: () => {},
     fetch: (() => Promise.resolve(down
       ? new Response("llm-queue: [Errno -3] Temporary failure in name resolution", { status: 502 })
       : new Response(body({ content: "B's text" }), { status: 200 }))) as unknown as typeof fetch,
   });
-  const ra = await llm.chat("s", "u", { extra: true, timeoutMs: 60 }).then(() => "text", (e) => e as Error);
-  assert(ra instanceof Error, "A's extra call met the outage");
+  const ra = await chatWith(20).chat("s", "u", { extra: true, timeoutMs: 30_000 }).then(() => "text", (e) => e as Error);
+  assertEquals((ra as { code?: string }).code, "model_down", "A's extra call met the outage and gave up at its down budget");
   assertEquals(health.isDown, false, "nobody was told: no latch for anyone to fail fast on");
-  const b = llm.chat("s", "u");
+  const b = chatWith(60_000).chat("s", "u");
   await new Promise((r) => setTimeout(r, 100)); // B has been waiting through several of its own retries
   assertEquals(health.isDown, false, "and B's waiting did not latch it either");
   down = false; // the model is back
