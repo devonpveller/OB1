@@ -30,6 +30,12 @@ export function gateTimeoutMs(env = (k: string) => Deno.env.get(k)): number {
 // The gate caps the page at 2 MiB; its JSON answer carries intake's text plus the fence and labels.
 const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
 
+// rw-link-lookup-repair: the gate's answer when no name-lookup service answered (guard.py REASONS["lookup"], status "error").
+// It is NOT a verdict on the page: the dead-link scan gives no verdict for it, and an import that meets it says so in words
+// of its own (LOOKUP_FAILED_TEXT) instead of the gate's text.
+export const GATE_LOOKUP_REASON = "error: the name could not be looked up (try again later)";
+export const LOOKUP_FAILED_TEXT = "the link could not be checked: the address lookup did not answer";
+
 // Every non-ok reason the gate can send, verbatim (search/gateway/src/gateway/routes/gate.py and
 // egress/guard.py REASONS). The workbench passes exactly these through and nothing else.
 export const GATE_REASONS: ReadonlySet<string> = new Set([
@@ -42,6 +48,7 @@ export const GATE_REASONS: ReadonlySet<string> = new Set([
   "refused: the body is over the byte cap",
   "refused: the time cap passed before a complete answer",
   "error: the page could not be fetched (network)",
+  GATE_LOOKUP_REASON, // rw-link-lookup-repair (search/gateway guard.py REASONS["lookup"]): no name-lookup service answered
   "error: the site answered with an HTTP error status",
   "withheld: intake did not label this page clean",
 ]);
@@ -68,7 +75,9 @@ export class GateUnavailable extends Error {
 export class GateRefusal extends Error {
   readonly httpStatus: number;
   constructor(readonly status: "refused" | "withheld" | "error", readonly reason: string, readonly gateHttpStatus: number | null) {
-    super(reason);
+    // rw-link-lookup-repair (attempt 2, D3): `reason` stays the gate's text (the allow-list and the dead-link scan read it);
+    // the MESSAGE, which every caller that stores or shows the failure reads, is the person's words for the lookup reason
+    super(reason === GATE_LOOKUP_REASON ? LOOKUP_FAILED_TEXT : reason);
     this.name = "GateRefusal";
     this.httpStatus = status === "error" ? 502 : 422;
   }
@@ -85,7 +94,7 @@ export type GateFetch = (url: string) => Promise<GatePage>;
 
 // The answer body a caller of the workbench gets for a gate failure (the routes' error shape).
 export function gateErrorBody(e: GateUnavailable | GateRefusal) {
-  if (e instanceof GateRefusal) return { error: e.reason, gate: { status: e.status, reason: e.reason, http_status: e.gateHttpStatus } };
+  if (e instanceof GateRefusal) return { error: e.message, gate: { status: e.status, reason: e.reason, http_status: e.gateHttpStatus } };
   return { error: e.message, gate: { status: "unavailable" } };
 }
 

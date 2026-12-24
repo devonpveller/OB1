@@ -144,6 +144,15 @@ Deno.test("R2 an enabled-but-EMPTY source filter is no context: neither the embe
   assertEquals(out, []);
 });
 
+Deno.test("related items are found by the search model: the question goes to the embedder and the vector it returns is what the database is asked with", async () => {
+  const asked: string[] = [];
+  let args: unknown[] = [];
+  const db: Db = { query: (_sql, a) => { args = a ?? []; return Promise.resolve([] as never); }, tx: () => Promise.reject(new Error("written")) };
+  await contextFor(db, (t) => { asked.push(t); return Promise.resolve([0.5, 0.25]); }, "why heat pumps?", { enabled: false, sources: [] }, null);
+  assertEquals(asked, ["why heat pumps?"]);
+  assertEquals(String(args[0]), "[0.5,0.25]");
+});
+
 Deno.test("R4 the refinery's hidden set applies to an idea's room only; it hides sources, keeps the rest", () => {
   assertEquals(refineryOf({ subject_kind: "idea", subject_id: "i" }), "i");
   assertEquals(refineryOf({ subject_kind: "session", subject_id: "s" }), null);

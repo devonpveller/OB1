@@ -19,7 +19,7 @@ import { RenderFailed } from "./render.ts";
 import type { CslItem } from "./csl.ts";
 import { fixtureId } from "./test_fixtures.ts";
 
-const CSL_DIR = new URL("../../csl", import.meta.url).pathname;
+const CSL_DIR = decodeURIComponent(new URL("../../csl", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
 const KEY = "ex-test-key-0001";
 const MAILTO = "ex-test@example.invalid";
 const cfg = (o: Partial<ResolverConfig> = {}): ResolverConfig => ({

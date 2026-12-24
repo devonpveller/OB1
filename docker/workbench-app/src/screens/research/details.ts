@@ -12,6 +12,6 @@ export const statusDetails = (status: number | null | undefined): Details =>
 export const literalDetails = <T extends string>(text: string extends T ? never : T): Details => make(text);
 
 /** the research-service boundary's Refusal enum (integrations/research-service/boundary.ts) plus the one code the start door adds */
-export const REFUSAL_CODES: readonly string[] = ["no_owner", "no_public_evidence", "no_candidate_passed", "identity_token", "link_not_public", "empty", "community_link_in_credible_run"];
+export const REFUSAL_CODES: readonly string[] = ["no_owner", "no_public_evidence", "no_candidate_passed", "identity_token", "link_not_public", "link_lookup_failed", "empty", "community_link_in_credible_run"];
 /** a known code is shown as it is; anything else is the fixed word "refused" */
 export const refusalDetails = (code: string | null | undefined): Details => make("reason: " + (code && REFUSAL_CODES.includes(code) ? code : "refused"));

@@ -19,7 +19,7 @@ export const FlagFrom = z.object({
   ref: z.string().min(1).max(1024).refine(CLEAN, CLEAN_MSG).openapi({ example: "documents/lab-user/notes.md", description: "the document's vault path, or the source's id" }),
 }).strict().openapi("FlagFrom");
 
-export const Flag = z.object({
+const FLAG_FIELDS = {
   id: uuid(FLAG, "flag id"),
   item_kind: registryValue(REGISTRY.flagItemKinds, "source"),
   item_id: uuid(FX.sourceActive, "the flagged source / claim / reference id"),
@@ -30,11 +30,23 @@ export const Flag = z.object({
   created_at: Iso,
   updated_at: Iso,
   flagged_by: z.string().nullable().openapi({ description: "who flagged it: set ONLY in an admin's all-flags listing, null for everyone else" }),
-}).openapi("Flag");
+};
+
+export const Flag = z.object(FLAG_FIELDS).openapi("Flag");
+
+// rw-flag-once: the answer to a flag. `already_flagged` is false for a flag that was just made (201) and true when the person's own
+// open flag on that item was there before (200): the flag that exists, as it is - its reason, note and place are the first one's.
+export const FlagCreated = z.object({
+  ...FLAG_FIELDS,
+  already_flagged: z.boolean().openapi({ description: "true: the caller's own open flag on this item existed before this request and is returned unchanged (HTTP 200); false: a new flag (HTTP 201)" }),
+}).openapi("FlagCreated");
 
 export const Flags = z.object({
   flags: z.array(Flag),
-  total: z.number().int().openapi({ description: "the caller's own flags (all flags for an admin asking scope=all), not only this page" }),
+  total: z.number().int().openapi({ description: "the caller's own flags (all flags for an admin asking scope=all) that match the filters, not only this page" }),
+  next: z.string().nullable().optional().openapi({
+    description: "only in a paged read (item_ids or after given): the `after` value for the next page, null on the last page. Absent otherwise.",
+  }),
 }).openapi("Flags");
 
 export const FlagCreate = z.object({
@@ -62,3 +74,5 @@ export const FLX = {
   update: { reason: "duplicate", note: "same text as another source" },
 };
 FLX.flags.flags.push(FLX.flag);
+export const FLX_CREATED = { ...FLX.flag, already_flagged: false };
+export const FLX_ALREADY = { ...FLX.flag, already_flagged: true };

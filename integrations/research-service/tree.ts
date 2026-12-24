@@ -16,6 +16,7 @@
  * records) are unit-tested in tree.test.ts; the SQL paths run against a lab database in
  * trees.e2e.test.ts.
  */
+import { AGAIN_IN_S, IS_THERE } from "./start-ref.ts";
 import { ContractError, type ResearchContract, type ResolvedContract } from "./contract.ts";
 import { claimFloor, classifyClaimKind, type CredibilityModel } from "./credibility.ts";
 import type { TrailEntry } from "./admission.ts";
@@ -199,6 +200,8 @@ const JOB_COLS = `id::text, status, query, options, thread_id::text, origin, roo
 export interface BranchOpened {
   child_job_id: string; steer_id: string; root_job_id: string; parent_job_id: string; step_id: string;
   steer_kind: SteerKind; topic_estimate: string; anchor: string;
+  /** the branch was there already (start-ref.ts); its job's status then */
+  repeated?: true; status?: string; again_in_s?: number;
 }
 
 /** The tree's current topic estimate: the root's, or (before any re-estimate) the origin prompt. */
@@ -222,7 +225,7 @@ async function insertBranch(
   c: Q, parent: JobRow, o: {
     kind: "steer" | "gap" | "interhub"; text: string; query: string; stepId: string; contract: ResearchContract | null;
     gapRef?: string | null; gap?: Record<string, unknown> | null; caller?: string | null; context?: unknown;
-    actorSub: string; seedSources?: SeedSource[] | null;
+    actorSub: string; seedSources?: SeedSource[] | null; requestRef?: string | null;
   },
 ): Promise<BranchOpened | null> {
   const rootId = parent.root_job_id ?? parent.id;
@@ -230,6 +233,7 @@ async function insertBranch(
   const anchor = parent.query; // the child's anchor IS the parent's research_jobs.query (never a fresh one)
   const options = inheritOptions(parent.options ?? {}, o.contract, {
     lane: "research-branch", ...(o.seedSources?.length ? { seed_sources: o.seedSources } : {}),
+    ...(o.requestRef ? { request_ref: o.requestRef } : {}),
   });
   const ins = await c.queryObject<{ id: string }>(
     `INSERT INTO public.research_jobs
@@ -311,6 +315,8 @@ export async function createSteer(
     actorSub?: string | null;
     /** rw-p4b-sessions: add-source - the child is seeded with these (the parent's seeds are not inherited) */
     seedSources?: unknown;
+    /** rw-research-text-check: the same steer sent again (its answer was lost) answers the first one's branch (start-ref.ts) */
+    requestRef?: string | null;
   },
   resolve: (options: Record<string, unknown> | null) => ResolvedContract | null,
 ): Promise<BranchOpened> {
@@ -325,6 +331,21 @@ export async function createSteer(
     const p = await c.queryObject<JobRow>(`SELECT ${JOB_COLS} FROM public.research_jobs WHERE id = $1::uuid FOR UPDATE`, [req.parentId]);
     const parent = p.rows[0];
     if (!parent) throw new SteerError(404, "not_found", "job not found");
+    // the parent row is locked, so a twin has been written whole or not at all; asked before the state, which may have moved on
+    if (req.requestRef) {
+      const twin = (await c.queryObject<BranchOpened & { status: string; again_in_s: number }>(
+        `SELECT ch.status, ${AGAIN_IN_S("ch")} AS again_in_s, st.child_job_id::text AS child_job_id, st.id::text AS steer_id, st.root_job_id::text AS root_job_id, st.parent_job_id::text AS parent_job_id,
+                st.step_id, st.topic_estimate, st.anchor
+           FROM public.research_steers st JOIN public.research_jobs ch ON ch.id = st.child_job_id
+          WHERE st.parent_job_id = $1::uuid AND ch.options ->> 'request_ref' = $2 AND ${IS_THERE("ch")} ORDER BY st.created_at DESC LIMIT 1`, [req.parentId, req.requestRef])).rows[0];
+      if (twin) {
+        await c.queryObject("COMMIT");
+        return {
+          child_job_id: twin.child_job_id, steer_id: twin.steer_id, root_job_id: twin.root_job_id, parent_job_id: twin.parent_job_id, step_id: twin.step_id,
+          steer_kind: STEER_KIND_OF.steer, topic_estimate: twin.topic_estimate, anchor: twin.anchor, repeated: true, status: twin.status, again_in_s: twin.again_in_s,
+        };
+      }
+    }
     if (!STEERABLE.has(parent.status)) throw new SteerError(409, "not_steerable", `a ${parent.status} job is not steered`);
     const s = await c.queryObject<{ step_id: string }>(
       `SELECT step_id FROM public.research_job_events WHERE job_id = $1::uuid AND step_id = $2`, [req.parentId, req.stepId.trim()]);
@@ -334,7 +355,7 @@ export async function createSteer(
     catch (e) { if (e instanceof ContractError) throw new SteerError(400, "contract", e.message); throw e; }
     const opened = await insertBranch(c, parent, {
       kind: "steer", text, query: text, stepId: req.stepId.trim(), contract, caller: req.caller ?? null, context: req.contextSnapshot,
-      actorSub, seedSources: seeds,
+      actorSub, seedSources: seeds, requestRef: req.requestRef ?? null,
     });
     await c.queryObject("COMMIT");
     return opened!;

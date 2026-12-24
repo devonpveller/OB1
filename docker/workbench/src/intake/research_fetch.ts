@@ -31,6 +31,8 @@ export class IntakeFetchError extends Error {
 export const RESEARCH_FETCH_CODES = new Set([
   "refused_target", "unsupported_type", "type_mismatch", "too_large", "no_transcript", "empty_extract",
   "upstream_status", "network", "timeout", "too_many_redirects", "fetch_failed",
+  // rw-link-lookup-repair: no name-lookup service answered - the link was NOT judged; retry later
+  "lookup_failed",
 ]);
 
 export type IntakeFetch = (url: string, declared: IntakeContentType | null) => Promise<IntakeFetched>;

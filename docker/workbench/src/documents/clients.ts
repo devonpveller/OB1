@@ -6,20 +6,28 @@
 //   refetch   a held LINK's new contents (rw-workbench-fetch-posture): ONE call to the search gate's
 //             POST /v1/fetch with the workbench's own key (src/fetch-gate/client.ts) - intake's clean
 //             text, or the gate's refusal unchanged; no gate URL or key = the stated 503, never direct
+import { type Accepted, acceptedOf, StartRefused, StartUnknown } from "../textcheck/start.ts";
 import { type GateFetch, gateClient } from "../fetch-gate/client.ts";
 
 export function researchClient(env = (k: string) => Deno.env.get(k)) {
   const base = (env("RESEARCH_URL") ?? "").replace(/\/+$/, "");
   const key = env("RESEARCH_WORKSPACE_KEY") ?? "";
   if (!base || !key) return null;
-  return async (body: Record<string, unknown>) => {
-    const r = await fetch(`${base}/research`, {
-      method: "POST", headers: { "content-type": "application/json", "x-brain-key": key },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j?.job_id) throw new Error(`the research service answered ${r.status}`);
-    return { job_id: String(j.job_id) };
+  return async (body: Record<string, unknown>): Promise<Accepted> => {
+    let r: Response, j: Record<string, unknown>;
+    try {
+      r = await fetch(`${base}/research`, {
+        method: "POST", headers: { "content-type": "application/json", "x-brain-key": key },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
+      });
+      j = await r.json().catch(() => ({}));
+    } catch (e) {
+      console.error(`[research] no answer to a start (${(e as Error)?.name ?? "error"})`);
+      throw new StartUnknown(); // the job may have been written all the same
+    }
+    if (r.ok && j?.job_id) return { job_id: String(j.job_id), ...acceptedOf(j) };
+    console.error(`[research] the research service answered a start with ${r.status}`);
+    throw r.status >= 400 && r.status < 500 ? new StartRefused() : new StartUnknown();
   };
 }
 

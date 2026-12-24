@@ -66,7 +66,7 @@ export const EX = {
   hiddenRequest: {"node_kind":"source","node_ref":"11111111-1111-4111-8111-111111111111","hidden":true},
   userSourceAddRequest: {"title":"A user-provided note on retrieval","content":"User provided text. Second sentence.","url":"https://example.org/user-added"},
   settingWrite: {"value":{"path":"/mounts/media/alt"},"by":"dredd"},
-  steerRequest: {"step_id":"s1","text":"narrow to erasure"},
+  steerRequest: {"step_id":"s1","text":"narrow to erasure","review":{"state":"typed"}},
   diffCheckRequest: {"references":[{"reference_id":"f2000000-0000-4000-8000-000000000001"},{"source_id":"11111111-1111-4111-8111-111111111111","revision":1,"chunk_idx":1}]},
   referenceCreateRequest: {"source_id":"f1000000-0000-4000-8000-000000000001","provenance":"user","scope":"span","selectors":{"quote":{"exact":"Opening line of the reference fixture.","prefix":"","suffix":" The quoted span about pinned an"},"position":{"start":0,"end":38}},"holder":{"kind":"user_document","ref":"documents/fixture-refinery.md","origin":"cited"},"by":"dredd"},
   podcastRequestBody: {"team_id":"pod-fx-team","title":"A recorded request","transcript":{"title":"A recorded request","turns":[{"presenterId":"pod-fx-presenter-a","text":"Good morning."},{"presenterId":"pod-fx-presenter-b","text":"Morning!"}]}},

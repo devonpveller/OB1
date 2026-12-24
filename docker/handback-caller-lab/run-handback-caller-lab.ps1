@@ -160,7 +160,8 @@ try {
     $ml = LabLines (Lab); Save "lab.mutant.$($m.id).txt" ($ml -join "`n")
     $o2 = Psql $chkF; $chkOk = ($script:rc -eq 0)
     $same = ((($ml -join '|') -eq ($green -join '|')))
-    Check ($okInit -and (-not $same -or -not $chkOk)) "$($m.id): KILLED (lab differs from green: $(-not $same); check failed: $(-not $chkOk))"
+    # rw-mutant-runner-align: a lab that printed NOTHING (a docker failure) is not 'different from green': the lab must have answered
+    Check ($okInit -and (($ml.Count -gt 0 -and -not $same) -or -not $chkOk)) "$($m.id): KILLED (lab differs from green: $(-not $same); check failed: $(-not $chkOk))"
     # restore the real 805 and (for the grant mutant) take the stray grant back, as the real init does not
     $null = PsqlC "REVOKE ALL ON FUNCTION public.handback_open(text,text,text,integer,text,uuid,text,jsonb,jsonb,jsonb) FROM PUBLIC; GRANT EXECUTE ON FUNCTION public.handback_open(text,text,text,integer,text,uuid,text,jsonb,jsonb,jsonb) TO ob_app_memory"
     $o = Psql $initF

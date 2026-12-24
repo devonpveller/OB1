@@ -9,6 +9,7 @@ import { SectionData } from "../sections/section.ts";
 import { WeatherPayload } from "../sections/weather.ts";
 import { AiNewsPayload, EmailGroup } from "../sections/ai-news.ts";
 import { CalendarItem, CalendarPayload, PrepItem } from "../sections/calendar.ts";
+import { linkCheckLine } from "../enrich/link-check.ts";
 import { PodcastBriefPayload } from "../sections/podcast-brief.ts";
 import { RoutineNoticePayload } from "../sections/routine-notice.ts";
 
@@ -45,13 +46,15 @@ function renderPodcastBrief(d: PodcastBriefPayload): string {
     if (!d.episode.viewUrl && !d.episode.downloadUrl) lines.push(`(audio still rendering)`);
     lines.push("");
   }
+  const checkLine = linkCheckLine(d.linkCheck); // rw-link-lookup-repair
+  if (checkLine) lines.push(`> ${checkLine}`, "");
   for (const s of d.segments) {
     if (!s.items.length) continue;
     const label = (s.label.split("/").pop() ?? s.label).replace(/[-_]+/g, " ");
     lines.push(`### ${label}`, "");
     for (const it of s.items) {
       lines.push(`**[${it.title || it.url}](${it.url})**`);
-      if (it.emailOnly) lines.push(`- _Only the newsletter blurb — couldn't open the article._`);
+      if (it.emailOnly) lines.push(it.lookupFailed ? `- _Only the newsletter blurb — the article was not opened (its address could not be checked when the digest tried it)._` : `- _Only the newsletter blurb — couldn't open the article._`);
       for (const p of it.keyPoints) lines.push(`- ${p}`);
       if (it.preliminary[0]) lines.push(`- _Preliminary: ${it.preliminary[0]}_`);
       lines.push("");

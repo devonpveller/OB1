@@ -18,6 +18,7 @@ export function createFlagsFake(opts?: {
   rows(): FlagRowStored[];
   setAdmins(subs: string[]): void;
   plantSource(id: string): void;
+  plantItem(kind: string, id: string): void;
   itemsSnapshot(): string;
 };
 export function documentPathsIn(s: string): string[];

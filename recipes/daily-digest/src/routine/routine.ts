@@ -62,6 +62,7 @@ import { BuiltDigest, DigestOrchestrator } from "../digest.ts";
 import { MailSendError } from "../clients/gmail.ts";
 import type { EmailEnrichment } from "../podcast/enrichment.ts";
 import type { RoutineNoticePayload } from "../sections/routine-notice.ts";
+import { linkCheckLine } from "../enrich/link-check.ts";
 
 /**
  * Round 5 (B1): THE gmail-pull body of the morning chain - the same JSON the
@@ -184,6 +185,8 @@ interface ChainView {
   /** The podcast run of this chain attempt has ended (or its output exists). */
   ended: boolean;
   endFailure?: string;
+  /** rw-link-lookup-repair: the night's link check (PodcastResult.links), when the run wrote one */
+  links?: { tried: number; couldNotCheck: number; degraded: boolean };
 }
 
 export class MorningRoutine {
@@ -444,6 +447,11 @@ export class MorningRoutine {
         c.doneAt = this.#iso();
         c.outcome = view.nothingToDo ? "nothing-to-do" : "produced";
         this.#note(r, trigger, `chain DONE (${c.outcome})`);
+        // rw-link-lookup-repair: the routine's row says how many article links could not be checked, and DEGRADED
+        if (view.links && view.links.couldNotCheck > 0) {
+          c.links = view.links;
+          this.#note(r, trigger, `link check: ${linkCheckLine(view.links)}`);
+        }
       } else if (c.status === "running" && view.endFailure) {
         fail(view.endFailure);
       }
@@ -744,6 +752,11 @@ export class MorningRoutine {
     const lp = this.#lastProbe;
     const modelDown = mode === "deadline" && !!lp && lp.state === "down" && this.#now() - lp.at <= PROBE_FRESH_MS;
     const notices: RoutineNoticePayload[] = [];
+    // rw-link-lookup-repair: a night in which no article link could be looked up says so at the top of the mail (the
+    // brief's own block lists the count whenever some could not be checked)
+    if (view.links?.degraded && briefReady) {
+      notices.push({ tone: "failed", title: "Research degraded: the article links could not be checked", lines: [linkCheckLine(view.links)] });
+    }
     if (pending.length || modelDown) {
       const lines = pending.map((p) =>
         `Researched feeds & podcast: ${p.state.toUpperCase()} - ${p.detail}. ${
@@ -977,10 +990,10 @@ export class MorningRoutine {
         : `podcast run ended without output (${run.timedOut ? "run time limit hit" : run.interrupted ? "interrupted" : `exit ${run.code ?? "?"}`}, ${this.#hhmm(run.finishedAt)})`;
     }
 
-    if (produced) return { briefReady, produced, nothingToDo, note: null, ended, endFailure };
-    if (nothingToDo) return { briefReady, produced, nothingToDo, note: null, ended, endFailure };
+    if (produced) return { briefReady, produced, nothingToDo, note: null, ended, endFailure, links: result?.links };
+    if (nothingToDo) return { briefReady, produced, nothingToDo, note: null, ended, endFailure, links: result?.links };
     if (briefReady) {
-      return { briefReady, produced, nothingToDo, note: note("failed", "research is ready but the episode was not produced", false), ended, endFailure };
+      return { briefReady, produced, nothingToDo, note: note("failed", "research is ready but the episode was not produced", false), ended, endFailure, links: result?.links };
     }
     let n: PendingNote;
     switch (c.status) {
@@ -1018,7 +1031,7 @@ export class MorningRoutine {
       default:
         n = note("failed", c.reason ?? "no output", false);
     }
-    return { briefReady, produced, nothingToDo, note: n, ended, endFailure };
+    return { briefReady, produced, nothingToDo, note: n, ended, endFailure, links: result?.links };
   }
 
   /** Summary for GET /health. */
@@ -1035,6 +1048,7 @@ export class MorningRoutine {
       digest: r.digest,
       follow_up: r.followUp,
       alert: r.alert,
+      link_check: r.chain.links ?? null, // rw-link-lookup-repair
       deps: r.deps ?? null,
       handoffs: r.handoffs ?? [],
       telegram_configured: this.#d.alerts.configured,

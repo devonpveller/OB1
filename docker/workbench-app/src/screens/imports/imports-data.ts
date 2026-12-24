@@ -304,13 +304,15 @@ export function pasteLines(text: string): { n: number; text: string; ok: boolean
 
 // A failed import in the app's own words (rwr-fix-link's FailureCard takes only fixed sentences). The server's text is one of a fixed set
 // (intake/pipeline.ts FAILURE_TEXT); each is matched WHOLE, and anything else is the generic "server" case. Server text is never printed.
-export type FailureKind = "bad-link" | "bad-file" | "slow" | "server" | "gone";
+export type FailureKind = "bad-link" | "bad-file" | "slow" | "server" | "gone" | "unchecked";
 const FAILURE_KIND: Record<string, FailureKind> = {
   "the link was refused: not a public web address": "bad-link", "not a web page, PDF or YouTube video": "bad-link",
   "the link is not the content type chosen for it": "bad-link", "the link redirects too many times": "bad-link", "the page answered with an error": "bad-link",
   "the video has no transcript that can be read": "bad-link", "the page or file is too large": "bad-file", "no readable text in it": "bad-file",
   "the file could not be read": "bad-file", "the file is gone; add it again": "gone",
   "the page could not be reached": "slow", "the page did not answer in time": "slow", "the page could not be fetched": "slow",
+  // rw-link-lookup-repair: the service that checks where a link leads did not answer - the link itself was not judged
+  "the link could not be checked: the address lookup did not answer": "unchecked",
   "the research service is not answering": "server", "the research service could not fetch it": "server", "it could not be held in the refinery": "server",
 };
 export const failureKind = (j: Job): FailureKind => FAILURE_KIND[j.error] ?? "server";

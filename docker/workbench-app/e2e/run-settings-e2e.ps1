@@ -13,7 +13,9 @@ param(
   [string]$ShotsDir = "",
   # rw-lab-throughput: the lab /24 (was hard-coded; harness-subnet.ps1 rules: exactly a /24 outside Docker's pools and 192.168/16).
   # Run `docker network ls` first and pick one no network overlaps.
-  [string]$Subnet = "10.250.96.0/24"
+  [string]$Subnet = "10.250.96.0/24",
+  # a CPU limit for each lab container ("1.5"), so the lab does not starve the other work on a shared host
+  [string]$Cpus = ""
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot '..\..\workbench\contract-test\harness-subnet.ps1')
@@ -29,16 +31,17 @@ $labKey = -join ((1..48) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) 
 function Clean { $e = $ErrorActionPreference; $ErrorActionPreference = "Continue"; foreach ($n in $names) { docker rm -f $n 2>$null | Out-Null }; docker network rm $net 2>$null | Out-Null; $ErrorActionPreference = $e }
 Clean
 $code = 1
+$cpu = @(); if ($Cpus) { $cpu = @("--cpus", $Cpus) }
 try {
   docker network create --internal --subnet $Subnet $net | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "could not create the lab network on $Subnet (another network may overlap it: pass a free -Subnet)" }
-  docker run -d --name "$Tag-stub" --network $net --ip "$pfx.20" --network-alias stub -e LAB_KEY=$labKey -v "${here}:/lab:ro" node:22-slim node /lab/settings.stub.mjs | Out-Null
-  docker run -d --name "$Tag-app" --network $net --ip "$pfx.10" -e WORKBENCH_URL=http://stub:9000 -e WORKBENCH_KEY=$labKey -e "WIKI_VIEWER_ALLOWED_HOSTS=$pfx.10" $Image | Out-Null
-  docker run -d --name "$Tag-chrome" --network $net --ip "$pfx.30" chromedp/headless-shell:latest | Out-Null
+  docker run -d --name "$Tag-stub" @cpu --network $net --ip "$pfx.20" --network-alias stub -e LAB_KEY=$labKey -v "${here}:/lab:ro" node:22-slim node /lab/settings.stub.mjs | Out-Null
+  docker run -d --name "$Tag-app" @cpu --network $net --ip "$pfx.10" -e WORKBENCH_URL=http://stub:9000 -e WORKBENCH_KEY=$labKey -e "WIKI_VIEWER_ALLOWED_HOSTS=$pfx.10" $Image | Out-Null
+  docker run -d --name "$Tag-chrome" @cpu --network $net --ip "$pfx.30" chromedp/headless-shell:latest | Out-Null
   Start-Sleep -Seconds 6
   $shots = @()
   if ($ShotsDir) { New-Item -ItemType Directory -Force $ShotsDir | Out-Null; $shots = @("-v", "$((Resolve-Path $ShotsDir).Path):/shots") }
-  docker run --rm --name "$Tag-driver" --network "container:$Tag-chrome" -e "APP_IP=$pfx.10" -e CH=127.0.0.1 -e LAB_KEY=$labKey `
+  docker run --rm --name "$Tag-driver" @cpu --network "container:$Tag-chrome" -e "APP_IP=$pfx.10" -e CH=127.0.0.1 -e LAB_KEY=$labKey `
     -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" @shots node:22-slim timeout $TimeoutSec node /lab/settings.e2e.mjs
   $code = $LASTEXITCODE
 } finally {

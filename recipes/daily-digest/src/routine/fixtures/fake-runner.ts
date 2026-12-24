@@ -21,9 +21,14 @@ const stateDir = Deno.env.get("ROUTINE_STATE_DIR") ?? "";
 const rec = JSON.parse(await Deno.readTextFile(`${stateDir}/${date}.podcast.json`));
 const startedAt: string = rec.runs.at(-1).startedAt;
 
-async function writeResult(outcome: string) {
-  await Deno.writeTextFile(`${stateDir}/${date}.podcast-result.json`, JSON.stringify({ date, at: startedAt, outcome }));
+async function writeResult(outcome: string, links?: unknown) {
+  await Deno.writeTextFile(`${stateDir}/${date}.podcast-result.json`, JSON.stringify({ date, at: startedAt, outcome, ...(links ? { links } : {}) }));
 }
+// rw-link-lookup-repair: the night's link check as link-enrich.ts writes it
+//   produce-degraded        4 article links tried, none could be looked up (degraded)
+//   produce-some-unchecked  4 tried, 1 could not be looked up (not degraded)
+const linkCheck = mode === "produce-degraded" ? { tried: 4, couldNotCheck: 4, degraded: true }
+  : mode === "produce-some-unchecked" ? { tried: 4, couldNotCheck: 1, degraded: false } : undefined;
 
 if (mode === "hang-once") {
   const counter = `${reports}/runner-count`;
@@ -56,6 +61,7 @@ await Deno.writeTextFile(
       items: [{ title: "Routing notes", url: "https://example.test/a", keyPoints: ["Key point A from research"], preliminary: [], gaps: [], emailOnly: false }],
     }],
     followUps: [],
+    ...(linkCheck ? { linkCheck } : {}),
   }),
 );
-await writeResult("produced");
+await writeResult("produced", linkCheck);

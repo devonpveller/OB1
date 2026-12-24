@@ -766,6 +766,20 @@ export type FlagCreate = {
   from: FlagFrom;
 };
 
+export type FlagCreated = {
+  id: string;
+  item_kind: string; /** registry: flag_item_kinds */
+  item_id: string;
+  reason: string; /** registry: flag_reasons */
+  note: string;
+  from: FlagFrom;
+  state: string; /** registry: flag_states */
+  created_at: string;
+  updated_at: string;
+  flagged_by: string | null;
+  already_flagged: boolean;
+};
+
 export type FlagFrom = {
   kind: string; /** registry: flag_from_kinds */
   ref: string;
@@ -780,6 +794,7 @@ export type FlagUpdate = {
 export type Flags = {
   flags: Array<Flag>;
   total: number;
+  next?: string | null;
 };
 
 export type Flow = {
@@ -822,11 +837,18 @@ export type GapDeleted = {
 
 export type GapResearch = {
   ids: Array<string>;
+  review?: ReviewMark;
+  texts?: Array<{
+    id: string;
+    text: string;
+  }>;
 };
 
 export type GapResearchStarted = {
   job_id: string;
   gaps: Array<Gap>;
+  repeated?: string;
+  again_in_s?: number;
 };
 
 export type GapUpdate = {
@@ -2439,6 +2461,10 @@ export type ResearchStarted = {
   job_id: string | null;
 };
 
+export type ReviewMark = {
+  state?: string;
+};
+
 export type RollupWeight = {
   family: string; /** registry: source_families */
   weight: number;
@@ -2730,6 +2756,7 @@ export type SourceStatesRequest = {
 export type SteerRequest = {
   step_id: string;
   text: string;
+  review?: ReviewMark;
   context_snapshot?: Record<string, unknown>;
   contract?: Record<string, unknown>;
   add_source?: {
@@ -2749,6 +2776,8 @@ export type SteerResult = {
     steer_kind: string;
   };
   card: SessionCard;
+  repeated?: string;
+  again_in_s?: number;
 };
 
 export type Suggestion = {

@@ -1,7 +1,7 @@
 // The Details and Export tabs of the document screen (rwr-doc-details-export). One describe per acceptance item of the anchor:
 //   1  an export with a broken citation is refused with the reason and offers no file
 //   2  a past export re-exports the RECORDED version (the request names it), never the current text
-//   3  Details numbers are the numbers of the reads they link to
+//   3  (moved: the Details tab's numbers, links and failures are in test/details-fid.test.tsx, rwr-doc-details-fid)
 //   4  two identities: another person starts from nothing; nothing of A's is on B's screen; a refusal for a row that is not there
 //      reads as one sentence; 403 / 5xx bodies never reach the screen
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -21,9 +21,6 @@ type Who = "alice" | "bob";
 let who: Who = "alice";
 let seen: { method: string; url: string; who: Who }[] = [];
 let exportReply: (url: string) => Response = () => new Response("x", { status: 500 });
-let holders: any[] = [];
-let versionsTotal = 7;
-let failHolders = false;
 let runsFor: Record<Who, any[]> = { alice: [], bob: [] };
 let created: Blob[] = [];
 let onRuns: (() => void) | null = null; // runs while the list of past exports is being read
@@ -40,8 +37,8 @@ function stub() {
     const method = (init?.method ?? "GET").toUpperCase();
     seen.push({ method, url: u, who });
     const path = u.split("?")[0];
-    if (path === "/workbench/documents/references") return failHolders ? json({ error: MARK_SRV }, 500) : json({ references: holders, listed: true });
-    if (path === "/workbench/documents/versions") return json({ path: PATH, current_version: versionsTotal, unsaved_changes: false, total: versionsTotal, versions: [], next: null });
+    if (path === "/workbench/documents/references") return json({ references: [{ origin: "cited", reference_id: "r1", source_id: "s1", title: "A" }], listed: true });
+    if (path === "/workbench/documents/versions") return json({ path: PATH, current_version: 7, unsaved_changes: false, total: 7, versions: [], next: null });
     if (path === "/workbench/export/about") return json({ styles: [{ key: "ieee", title: "IEEE", default: true }, { key: "apa", title: "APA", default: false }] });
     if (path === "/workbench/exports") { onRuns?.(); return json({ exports: runsFor[who] }); }
     if (/^\/workbench\/exports\/[^/]+\/file$/.test(path)) return pdf(2, "past.pdf");
@@ -50,14 +47,12 @@ function stub() {
   });
 }
 
-const cov = (open = 4): any => ({ read: { s: "ready", list: { gaps: [], total: 7, counts: { open, researching: 1, covered: 2, dismissed: 0 } }, stale: false } });
+const cov = (open = 4): any => ({ open, read: { s: "ready", list: { gaps: [], total: 7, counts: { open, researching: 1, covered: 2, dismissed: 0 } }, stale: false } });
 const same = async (f: () => any) => ({ ran: true as const, value: await f() });
 const run = (id: string, o: Record<string, unknown> = {}) => ({ id, format: "pdf", style: "ieee", status: "passed", version: 2, filename: "cpu.pdf", created_at: new Date().toISOString(), ...o });
 
 beforeEach(() => {
   who = "alice";
-  holders = [{ origin: "cited", reference_id: "r1", source_id: "s1", title: "A" }, { origin: "cited", reference_id: "r2", source_id: "s2", title: "B" }, { origin: "added", reference_id: "r3", source_id: "s3", title: "C" }];
-  versionsTotal = 7; failHolders = false;
   runsFor = { alice: [], bob: [] };
   exportReply = () => pdf(3);
   created = []; onRuns = null;
@@ -80,34 +75,6 @@ describe("helpers", () => {
     expect(folderOf("documents/k-a/Hardware/cpu.md")).toBe("Hardware");
     expect(folderOf("documents/k-a/cpu.md")).toBe("");
     expect(folderOf("documents/k-a/.trash/Hardware/cpu.md")).toBe("Hardware");
-  });
-});
-
-describe("3: Details numbers match the reads they link to", () => {
-  it("shows the numbers of the References, Coverage and History reads and the text in the box, and links to those tabs", async () => {
-    const go = vi.fn();
-    render(<DetailsTab path={PATH} subject="alice" getBody={() => TEXT} cov={cov(4)} pending={2} go={go} />);
-    await waitFor(() => expect(screen.getByTestId("dtl-sources-n").textContent).toBe("3"));
-    expect(screen.getByTestId("dtl-sources").textContent).toContain("2 cited in the text, 1 attached");
-    expect(screen.getByTestId("dtl-gaps-n").textContent).toBe("4");
-    expect(screen.getByTestId("dtl-gaps").textContent).toContain("1 being researched, 2 covered");
-    expect(screen.getByTestId("dtl-changes-n").textContent).toBe("2");
-    expect(screen.getByTestId("dtl-versions-n").textContent).toBe("7");
-    expect(screen.getByTestId("dtl-words-n").textContent).toBe(String(wordCount(TEXT)));
-    expect(screen.getByTestId("dtl-sections-n").textContent).toBe("2");
-    expect(screen.getByTestId("dtl-folder-n").textContent).toBe("Hardware");
-    fireEvent.click(screen.getByTestId("dtl-sources-go")); fireEvent.click(screen.getByTestId("dtl-gaps-go")); fireEvent.click(screen.getByTestId("dtl-versions-go"));
-    expect(go.mock.calls.map((c) => c[0])).toEqual(["references", "coverage", "history"]);
-    // only the reads that already exist were made (no new back end)
-    expect(seen.map((r) => r.url.split("?")[0]).sort()).toEqual(["/workbench/documents/references", "/workbench/documents/versions"]);
-  });
-  it("a read that failed is 'not known', never a zero, and the server's text is not shown", async () => {
-    failHolders = true;
-    render(<DetailsTab path={PATH} subject="alice" getBody={() => TEXT} cov={cov(0)} pending={null} go={() => {}} />);
-    await waitFor(() => expect(screen.getByTestId("dtl-versions-n").textContent).toBe("7"));
-    expect(screen.getByTestId("dtl-sources-n").textContent).toBe("not known");
-    expect(screen.getByTestId("dtl-changes-n").textContent).toBe("not known");
-    expect(document.body.textContent).not.toContain(MARK_SRV);
   });
 });
 
@@ -208,13 +175,6 @@ describe("4: two identities, and what never reaches the screen", () => {
     expect((await screen.findByTestId("exp-err")).textContent).toContain("Nothing was sent");
     expect(seen.some((r) => r.url.startsWith("/workbench/export?"))).toBe(false);
   });
-  it("Details: another person starts from nothing", async () => {
-    const { rerender } = render(<DetailsTab path={PATH} subject="alice" getBody={() => `# ${MARK_A}`} cov={cov(4)} go={() => {}} />);
-    await waitFor(() => expect(screen.getByTestId("dtl-versions-n").textContent).toBe("7"));
-    rerender(<DetailsTab path={PATH} subject="bob" getBody={() => "# nothing"} cov={cov(1)} go={() => {}} />);
-    await waitFor(() => expect(screen.getByTestId("dtl-gaps-n").textContent).toBe("1"));
-    expect(document.body.textContent).not.toContain(MARK_A);
-  });
 });
 
 // who is signed in NOW, as DocEditor's ifSamePerson reads it: the write runs only while it is still alice (the tab was opened for alice)
@@ -289,8 +249,8 @@ describe("4b: the person changes in the MIDDLE of the chain (each check has its 
     render(<DetailsTab path={PATH} subject="alice" getBody={() => "# x"} cov={cov(4)} go={() => {}} />);
     resetState();
     await settle(20);
-    expect(screen.getByTestId("dtl-versions-n").textContent).toBe("not known");
-    expect(screen.getByTestId("dtl-sources-n").textContent).toBe("not known");
+    // nothing of what the first person's reads answered is on the screen: no citation count, no version count
+    expect(screen.getByTestId("details").textContent).not.toMatch(/1 citation|7 versions|1 source/);
   });
 });
 

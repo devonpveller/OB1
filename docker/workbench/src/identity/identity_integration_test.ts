@@ -549,7 +549,7 @@ Deno.test({ name: "C2 research queued from alice's own document (the workspace k
   const a = new Browser();
   await a.signIn("alice");
   const prompt = `WsPrompt${crypto.randomUUID().slice(0, 8)}`;
-  const r = await a.req("POST", "/workbench/documents/research", { path: alicePath, query: prompt, kind: "research" });
+  const r = await a.req("POST", "/workbench/documents/research", { path: alicePath, query: prompt, kind: "research", review: { state: "shown" } });
   assertEquals(r.status, 202, r.text);
   assertEquals(await owner(r.json.job_id), { owner_sub: sub("alice"), actor_sub: sub("alice") });
 } });

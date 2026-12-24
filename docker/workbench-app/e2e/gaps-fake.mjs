@@ -12,7 +12,7 @@
 //   - GET/PATCH/DELETE /contract/gaps/<id>   the caller's own; another user's, a missing and a malformed id are ONE 404
 //                                    {"error":"no such gap"}. PATCH text/state (a state "researching" is 400; a researching gap
 //                                    cannot be reworded, 409); DELETE refuses a dismissed or researching gap (409).
-//   - POST   /contract/gaps/research {ids}: 1..50 ids; all the caller's own (else ONE 404 "no such gap", before anything else is
+//   - POST   /contract/gaps/research {ids, review, texts?}: 1..50 ids; all the caller's own (else ONE 404 "no such gap", before anything else is
 //                                    said), all open (409), all of one document (400), the document LISTED (409 "the document is not
 //                                    listed yet; save it first", the gaps stay open; modelled when `isListed` is given); ONE job, every gap researching with that
 //                                    job id; 202 {job_id, gaps}. 503 when the research service is not configured.
@@ -26,6 +26,7 @@
 //                                    path missing 400, not the caller's 404 {"error":"no such document"}.
 // Identity is the `who` the caller passes ({sub, key}), never a body field. The fake is not the server: the server's own
 // isolation is its lab's (contract-test/run-gaps-tests.ps1).
+import { reviewRefusal } from "./text-check-fake.mjs";
 export const ORIGINS = ["user", "selection", "research", "scan", "topic"];
 export const STATES = ["open", "researching", "covered", "dismissed"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -180,19 +181,29 @@ export function createGapsFake({ ownsDocument, isListed, now = () => Date.now() 
       return { status: 200, body: { gaps: sorted.slice(0, lim).map(shape), total: f.length, counts } };
     }
     if (id === "research" && method === "POST") {
-      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "ids")) return invalid("unrecognized key");
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => !["ids", "review", "texts"].includes(k))) return invalid("unrecognized key");
       if (!Array.isArray(body.ids) || body.ids.length < 1 || body.ids.length > 50 || body.ids.some((i) => typeof i !== "string" || !UUID.test(i))) return invalid("bad ids");
       const want = [...new Set(body.ids.map((i) => i.toLowerCase()))];
-      if (queue === "off") return { status: 503, body: { error: "the research service is not available for the workbench" } };
+      // rw-research-text-check (routes/gaps.ts, repo/gaps.ts): the mark, the confirmed words, then the gaps' own words are looked at
+      const unread = reviewRefusal(body.review, []);
+      if (unread) return unread;
+      const shown = new Map((body.review.state === "shown" && Array.isArray(body.texts) ? body.texts : []).map((t) => [String(t?.id).toLowerCase(), String(t?.text ?? "").trim()]));
+      if (body.review.state === "shown" && (shown.size !== want.length || want.some((i) => !shown.get(i)))) return { status: 400, body: { error: "Nothing was started. Every ticked gap needs its confirmed text.", code: "text_refused" } };
+      const looked = mine(who).filter((r) => want.includes(r.id));
+      if (looked.length !== want.length) return NO_GAP;
+      const found = reviewRefusal(body.review, looked.map((r) => r.text));
+      if (found) return found;
+      if (queue === "off") return { status: 503, body: { error: "the research service is not available for the workbench", code: "not_started" } };
       const held = mine(who).filter((r) => want.includes(r.id));
       if (held.length !== want.length) return NO_GAP; // another user's gap and a missing one: the same refusal
       if (new Set(held.map((r) => r.path)).size !== 1) return bad("tick gaps of one document");
+      if (held[0].job_id && held.every((r) => r.state === "researching" && r.job_id === held[0].job_id)) return { status: 202, body: { job_id: held[0].job_id, gaps: held.map(shape), repeated: "running" } };
       if (held.some((r) => r.state !== "open")) return { status: 409, body: { error: "only open gaps can be researched", detail: {} } };
       // queueResearch (documents/refinery.ts): a document with no listing row cannot be researched; the gaps are put back to open
       if (isListed && !isListed(who, held[0].path)) return { status: 409, body: { error: "the document is not listed yet; save it first", detail: {} } };
       if (queue === "fail") return { status: 500, body: { error: "internal" } }; // the gaps stay open (the server puts them back)
       const job = `9a900000-0000-4000-8000-${String(0xa1 + ++jobSeq).padStart(12, "0")}`;
-      runs.set(job, { status: "running", covers: new Set() });
+      runs.set(job, { status: "running", covers: new Set(), words: held.map((r) => shown.get(r.id) ?? r.text) });
       for (const r of held) { r.state = "researching"; r.job_id = job; r.updated_at = iso(); }
       const out = mine(who).filter((r) => r.job_id === job).sort((a, b) => a.created_at.localeCompare(b.created_at) || (a.id < b.id ? -1 : 1));
       return { status: 202, body: { job_id: job, gaps: out.map(shape) } };

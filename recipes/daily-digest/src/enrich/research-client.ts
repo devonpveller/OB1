@@ -65,7 +65,7 @@ export interface DerivedSubmit {
   deadlineAt?: Date | string | number;
 }
 
-export type DerivedAnswer = { jobId: string } | { refused: string; handbackId: string | null };
+export type DerivedAnswer = { jobId: string } | { refused: string; handbackId: string | null; lookups?: number };
 
 export interface Delivery { jobId: string; ok: boolean; episodeId?: string | null; threadId?: string | null }
 
@@ -185,9 +185,9 @@ export class ResearchClient {
       // the door answers fixed codes; never echo our own request back into a log
       throw new Error(`research derived submit failed: ${res.status} ${(await res.text().catch(() => "")).slice(0, 120)}`);
     }
-    const d = await res.json() as { job_id?: string; refused?: string; handback_id?: string | null };
+    const d = await res.json() as { job_id?: string; refused?: string; handback_id?: string | null; lookups?: number };
     if (d.job_id) return { jobId: d.job_id };
-    if (d.refused) return { refused: d.refused, handbackId: d.handback_id ?? null };
+    if (d.refused) return { refused: d.refused, handbackId: d.handback_id ?? null, ...(typeof d.lookups === "number" ? { lookups: d.lookups } : {}) };
     throw new Error("research derived submit: neither job_id nor refused in the response");
   }
 

@@ -6,5 +6,5 @@
 import { configure } from "@testing-library/react";
 
 
-configure({ asyncUtilTimeout: 150000 });
+configure({ asyncUtilTimeout: Number(process.env.WAITFOR_MS) || 150000 }); // (WAITFOR_MS: the mutant runs shorten it so a failing case is reported in seconds)
 

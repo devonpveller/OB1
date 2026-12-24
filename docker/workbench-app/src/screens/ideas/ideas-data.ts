@@ -52,10 +52,10 @@ export async function readIdeas(): Promise<IdeaRow[]> {
 
 export class NotAvailable extends Error {}
 
-export async function readIdea(id: string): Promise<IdeaDetail> {
+export async function readIdea(id: string, signal?: AbortSignal): Promise<IdeaDetail> {
   let data: any;
   try {
-    data = (await api("GET", "/workbench/contract/ideas/" + enc(id))).data;
+    data = (await api("GET", "/workbench/contract/ideas/" + enc(id), undefined, signal ? { signal } : {})).data;
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) throw new NotAvailable();
     throw e;

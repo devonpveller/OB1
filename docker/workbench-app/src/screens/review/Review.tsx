@@ -11,19 +11,24 @@
 //     by the person and the address, so another person (or another change) starts from nothing: no draft, no open question, no message;
 //   - a refusal for another person's change reads exactly like a missing one (one fixed sentence); nothing is written to the browser
 //     (no storage, no cache, no title in the page title): the lists, drafts and comparison live in this component only.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ScreenProps } from "../../routes";
 import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
-import { ago, docHref, NOT_FOUND, problem, readFile, resolveRef } from "../documents/docs-data";
+import { ago, docHref, NOT_FOUND, problem, resolveRef, splitFront } from "../documents/docs-data";
 import { isSamePerson } from "../document-editor/editor-data";
 import { diffLines, DIFF_LINES, historyProblem, readCompare, readVersions, whatChanged, type Compare, type VersionRow } from "../document-editor/history-data";
 import {
   COMMENT_MAX, decideAll, decidePart, discardChange, howText, mergeChange, mergeReason, nextVersion, NO_CHANGE, ORIGIN_WORDS, originLink, originText, plural, readChange, readChanges, reviewProblem,
-  summaryText, type Change, type Decision, type Listing, type Merged, type Part, type Summary,
+  readDocText, summaryText, type Change, type Decision, type Listing, type Merged, type Part, type Summary,
 } from "./review-data";
+import { baseOf, describeSafe, knownOf, type PartIn } from "./inline-diff";
+import { prepareDoc } from "./inline-labels";
+import { InlineDiff } from "./InlineDiff";
 import "./review.css";
 
+// where a sent-back part goes, by where the change came from (the canvas: "sent back to Chat"); a producer this screen does not know says nothing
+const SENT_TO: Record<string, string> = { chat: "Chat", research: "the research run", refine: "Refine" };
 const reviewHref = (ref: string, id?: string) => `${docHref(ref)}/review${id ? "/" + encodeURIComponent(id) : ""}`;
 const NOT_SAME = "Not sent: this page could not confirm that you are still the person who opened this change. Nothing was sent.";
 // The server keeps each line WITH its terminator (changes_hunks.ts toLines, a part's text is its lines joined with ""): "a\nb\n" is two lines,
@@ -281,6 +286,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   const [asking, setAsking] = useState(false);     // "Discard this change?" is open (for THIS change)
   const [merged, setMerged] = useState<Merged | null>(null);
   const [docTitle, setDocTitle] = useState("");     // the document's own name, for the breadcrumb and the headline (kept in this component only)
+  const [docText, setDocText] = useState<string | null>(null); // the document's file text, only to name where each part is (heading, paragraph); a missing read costs those labels and nothing else
   const alive = useRef(true);
   const gen = useRef(0);
   const working = useRef(false);
@@ -306,9 +312,9 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
       try {
         const st = await resolveRef(docRef);
         if (!on || !st.listed) return;
-        const f = await readFile(st.path);
-        if (on) setDocTitle(f.title);
-      } catch { /* the breadcrumb falls back to a plain word */ }
+        const text = await readDocText(st.path);
+        if (on) { setDocTitle(splitFront(text, st.path).title); setDocText(text); }
+      } catch { /* the breadcrumb falls back to a plain word; each part says "near line N" */ }
     })();
     return () => { on = false; };
   }, [docRef, subject]);
@@ -364,6 +370,58 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
     void write(() => discardChange(id), (c) => { adopt(c); setAsking(false); toastRef.current({ message: "Change discarded. It stays readable in History." }); }, "Not discarded. Nothing was changed.");
   };
 
+  // each part as prose. The rows (what changed, word by word) are cheap and come first, with the plain place; the labels (where and what, from a parse of
+  // the document's text) follow in small batches AFTER the first paint, so opening 60 parts on a large document never blocks the page for long. The document
+  // text names a heading and a paragraph only while it is the text the change was written against (an open change on a document that has not moved on) and
+  // every part sits where it says. Computed ONCE per change and text: a decision changes `change` but not its parts, so nothing is parsed or diffed again.
+  // After a merge the labels the change had while it was open are kept (they describe the part, which has not changed); a change first read when already
+  // closed has the plain ones.
+  const changeRef = useRef<Change | null>(null);
+  changeRef.current = change;
+  const labelCache = useRef(new Map<string, { where: string; whereFull: string; before: string }>());
+  const [labelsDone, setLabelsDone] = useState(0);          // how many batches of labels have landed (a render trigger)
+  const usable = !!change && change.state === "open" && !change.movedOn;
+  const viewsKey = change ? [change.id, change.state, change.movedOn ? "moved" : "same", change.partsList.map((p) => p.id + ":" + p.line + ":" + p.oldText.length + ":" + p.newText.length).join(","), docText === null ? "-" : docText.length].join("|") : "";
+  const rowViews = useMemo(() => {
+    const c = changeRef.current;
+    if (!c) return [];
+    const parts: PartIn[] = c.partsList.map((p) => ({ index: p.index, line: p.line, oldText: p.oldText, newText: p.newText, before: p.before, after: p.after }));
+    const k = knownOf(parts, null);
+    return parts.map((p) => describeSafe(p, k));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [change ? change.id + "|" + change.partsList.length : ""]);
+  useEffect(() => {
+    const c = changeRef.current;
+    if (!c) return;
+    // an open change on a document that has moved on: nothing from the text, and the screen is drawn again without it
+    const forget = () => { if (labelCache.current.size) { labelCache.current.clear(); setLabelsDone((n) => n + 1); } };
+    if (!usable) { if (c.state === "open") forget(); return; }
+    const parts: PartIn[] = c.partsList.map((p) => ({ index: p.index, line: p.line, oldText: p.oldText, newText: p.newText, before: p.before, after: p.after }));
+    const lines = baseOf(parts, docText);
+    if (!lines) return;
+    const k = knownOf(parts, lines);
+    let i = 0;
+    let dead = false;
+    let timer = 0;
+    const step = () => {
+      if (dead) return;
+      const end = Math.min(parts.length, i + 6);
+      for (; i < end; i++) { const v = describeSafe(parts[i], k); labelCache.current.set(c.partsList[i].id, { where: v.where, whereFull: v.whereFull, before: v.before }); }
+      setLabelsDone((n) => n + 1);
+      if (i < parts.length) timer = window.setTimeout(step, 0);
+    };
+    // the document is parsed first, in slices the page can paint between; then the parts follow in batches
+    void prepareDoc(k).then(() => { if (!dead) timer = window.setTimeout(step, 0); });
+    return () => { dead = true; window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewsKey]);
+  void labelsDone;
+  // the same view objects until the parts or the labels change, so a decision (which changes only `change`) leaves every drawn diff as it is
+  const partIds = change ? change.partsList.map((p) => p.id).join(",") : "";
+  const views = useMemo(() => rowViews.map((v, i) => { const id = change?.partsList[i]?.id; const l = id ? labelCache.current.get(id) : undefined; return l ? { ...v, ...l } : v; }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rowViews, labelsDone, partIds]);
+
   const back = <Link to={reviewHref(docRef)} className="btn" data-testid="rev-back">All changes</Link>;
   if (read.s === "loading") return <section className="screen rev" data-testid="review"><h1>Review</h1><p className="meta" role="status">Loading...</p></section>;
   if (read.s === "gone") {
@@ -393,6 +451,10 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   const why = mergeReason(change);
   const mergeReady = open && change.canMerge && undecided === 0 && k.accepted > 0;
   const origin = originLink(change.origin, docRef);
+  // only what the server's answer says: the version it was written against, whether the document has moved on, and whether it overlaps another open
+  // change or has a part that no longer fits ("no conflicts" is said only when neither is so)
+  const conflicts = open && (change.overlapWith.length > 0 || change.partsList.some((p) => p.fit === "no_longer_fits"));
+  const basedOn = change.base == null ? "" : `written against v${change.base}` + (open ? (change.movedOn ? `; the document is now v${change.recheckedAgainst ?? "?"}` : " (current)") + (conflicts ? (change.overlapWith.length > 0 ? " · overlaps another open change" : " · a part no longer fits") : " · no conflicts") : "");
   return (
     <section className="screen rev" data-testid="review" data-sticky-bar="" data-change-state={change.state}>
       <div className="rev-head">
@@ -471,30 +533,34 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
           )}
 
           <section aria-labelledby="rev-h-parts" className="rev-sec">
-            <h2 id="rev-h-parts" className="rev-h">The parts <span className="meta">Choose Accept, Reject or Send back for each part. Send back asks for a comment.</span></h2>
+            <h2 id="rev-h-parts" className="rev-h rev-lab">Inline diff {basedOn && <span className="meta" data-testid="rev-basedon">{basedOn}</span>}<span className="meta rev-hint" data-testid="rev-hint">Choose Accept, Reject or Send back for each part. Send back asks for a comment and keeps it with that part for whoever proposed the change.</span></h2>
+            {change.partsList.length === 0 && <p className="meta" data-testid="rev-no-parts">This change has no parts, so there is nothing to decide.</p>}
             <ol className="rev-parts" data-testid="rev-parts">
-              {change.partsList.map((p) => {
+              {change.partsList.map((p, vi) => {
+                const v = views[vi];
                 const editing = draft?.part === p.id;
                 return (
-                  <li key={p.id} className="card rev-part" data-testid={"rev-part-" + p.index} data-decision={p.decision}>
-                    <div className="rev-line rev-part-head">
-                      <strong>Part {p.index + 1}</strong>
-                      <span className="meta">near line {p.line}</span>
-                      <span className={"pill " + (p.decision === "accepted" ? "run" : "")} data-testid="rev-decision">{p.decision === "sent_back" ? "sent back" : p.decision}</span>
+                  <li key={p.id} className="rev-part rev-hunk" data-testid={"rev-part-" + p.index} data-decision={p.decision}>
+                    <div className="rev-line rev-part-head rev-hhead">
+                      <strong className="rev-pn">Part {p.index + 1}</strong>
+                      <span className="rev-where" data-testid="rev-where" title={v.whereFull}>{v.where}</span>
+                      <span className="meta rev-what" data-testid="rev-what">{v.what}</span>
+                      <span className="rev-sr" data-testid="rev-decision">{"Decision: " + (p.decision === "sent_back" ? "sent back" : p.decision)}</span>
                       {open && p.fit === "no_longer_fits" && <span className="pill" data-testid="rev-nofit">no longer fits the document</span>}
                       {open && (
                         <div className="rev-seg" role="group" aria-label={`Decision for ${partName(p)}`}>
                           <button type="button" className="rev-seg-b" data-pick="accepted" aria-pressed={p.decision === "accepted"} aria-label={`Accept ${partName(p)}`} data-testid={`rev-accept-${p.index}`} disabled={busy} onClick={() => decide(p, p.decision === "accepted" ? "undecided" : "accepted")}>Accept</button>
                           <button type="button" className="rev-seg-b" data-pick="rejected" aria-pressed={p.decision === "rejected"} aria-label={`Reject ${partName(p)}`} data-testid={`rev-reject-${p.index}`} disabled={busy} onClick={() => decide(p, p.decision === "rejected" ? "undecided" : "rejected")}>Reject</button>
-                          <button type="button" className="rev-seg-b" data-pick="sent_back" aria-pressed={p.decision === "sent_back"} aria-label={`Send back ${partName(p)} with a comment`} title="Send back with a comment" data-testid={`rev-sendback-${p.index}`} disabled={busy || (!!draft && !editing)} onClick={() => setDraft({ part: p.id, text: p.comment })}>Send back</button>
+                          <button type="button" className="rev-seg-b" data-pick="sent_back" aria-pressed={p.decision === "sent_back"} aria-label={`Send back with a comment (${partName(p)})`} title="Send back with a comment" data-testid={`rev-sendback-${p.index}`} disabled={busy || (!!draft && !editing)} onClick={() => setDraft({ part: p.id, text: p.comment })}>Send back with a comment</button>
                         </div>
                       )}
                     </div>
-                    <PartDiff p={p} />
-                    {p.fit === "no_longer_fits" && open && <p className="meta">The document changed here since this was written. Accepting it cannot be merged; reject it or send it back.</p>}
+                    <InlineDiff v={v} n={p.index + 1} />
+                    {p.fit === "no_longer_fits" && open && <p className="meta rev-hnote">The document changed here since this was written. Accepting it cannot be merged; reject it or send it back.</p>}
                     {p.comment && !editing && (
-                      <p className="rev-comment" data-testid="rev-comment">
-                        <span className="meta">{p.decision === "sent_back" ? `Sent back to ${change.origin.kind === "research" ? "the research run as a note" : change.origin.kind === "chat" ? "the chat as a request" : "where it came from"}:` : "Your comment:"}</span> {p.comment}
+                      <p className="rev-comment" data-testid="rev-comment" data-sent={p.decision === "sent_back" ? "" : undefined}>
+                        <strong className="rev-you">You:</strong><span className="rev-ctext">{p.comment}</span>
+                        {p.decision === "sent_back" && SENT_TO[change.origin.kind] && <span className="meta" data-testid="rev-sent-to">sent back to {SENT_TO[change.origin.kind]}</span>}
                       </p>
                     )}
                     {open && editing && draft && (
@@ -536,20 +602,6 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
         </div>
       </div>
     </section>
-  );
-}
-
-function PartDiff({ p }: { p: Part }) {
-  const rows: { k: "ctx" | "del" | "add"; t: string }[] = [
-    ...linesOf(p.before).map((t) => ({ k: "ctx" as const, t })),
-    ...linesOf(p.oldText).map((t) => ({ k: "del" as const, t })),
-    ...linesOf(p.newText).map((t) => ({ k: "add" as const, t })),
-    ...linesOf(p.after).map((t) => ({ k: "ctx" as const, t })),
-  ];
-  return (
-    <pre className="rev-diff" data-testid="rev-diff" role="region" tabIndex={0} aria-label={`The change in part ${p.index + 1}`}>
-      {rows.map((r, i) => <span key={i} className={"rev-dl rev-" + r.k}>{(r.k === "add" ? "+ " : r.k === "del" ? "- " : "  ") + r.t + "\n"}</span>)}
-    </pre>
   );
 }
 

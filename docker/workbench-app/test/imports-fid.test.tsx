@@ -243,6 +243,27 @@ describe("a failed import says what happened, whether it can be fixed, Retry and
       expect(within(card).getByRole("button", { name: "Show details" })).toBeTruthy();
     }
   });
+  it("rw-link-lookup-repair: a link that could not be checked says so in its own words, not 'refused' and not 'did not answer'; not fixable here, Retry stays", async () => {
+    fake.seed("u-alice", { url: "https://alpha.example/unchecked", status: "failed", error: "the link could not be checked: the address lookup did not answer", doc_path: "documents/k-a/alpha-plan.md", created: Date.now() - 7 * H });
+    await open(); await pickRow("alpha.example/unchecked");
+    const card = screen.getByTestId("imp-failure");
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(/This link could not be checked, so nothing was added.$/);
+    expect(within(card).getByTestId("fc-fixable").textContent).toMatch(/Can you fix it\? No/);
+    expect(within(card).getByTestId("fc-next").textContent).toMatch(/not judged either way\. Retry once in a few minutes; if it fails again, add the link again later\. Nothing was changed\./);
+    expect(within(card).queryByTestId("fc-fixes")).toBeNull();
+    expect(within(card).getByTestId("fc-retry")).toBeTruthy();
+    expect(card.textContent).not.toMatch(/not a public web address|the link was refused|address lookup did not answer/);
+  });
+  it("review 1 B2: after the one retry has failed too there is no Retry button, and the card says to add the link again later - never 'Retry'", async () => {
+    fake.seed("u-alice", { url: "https://alpha.example/unchecked-twice", status: "failed", attempts: 2, error: "the link could not be checked: the address lookup did not answer", doc_path: "documents/k-a/alpha-plan.md", created: Date.now() - 8 * H });
+    await open(); await pickRow("alpha.example/unchecked-twice");
+    const card = screen.getByTestId("imp-failure");
+    expect(within(card).queryByTestId("fc-retry")).toBeNull();
+    const next = within(card).getByTestId("fc-next").textContent ?? "";
+    expect(next).toMatch(/not judged either way\. Add the link again later\. Nothing was changed\./);
+    expect(next).not.toMatch(/Retry/);
+    expect(screen.getByTestId("imp-no-retry").textContent).toMatch(/already tried a second time/);
+  });
   it("a file that is too large says so and can be fixed by adding a smaller one", async () => {
     await open(); await pickRow("ALPHA-big");
     expect(within(screen.getByTestId("imp-failure")).getByTestId("fc-what").textContent).toMatch(/The file could not be imported/);

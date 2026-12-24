@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { ToastProvider } from "../src/shell/Toast";
-import { FlagForCleanup, NOTHING_CHANGES } from "../src/components/flag/FlagForCleanup";
+import { ALREADY, ALREADY_SHORT, FlagForCleanup, NOTHING_CHANGES } from "../src/components/flag/FlagForCleanup";
 import { SourceDrawer } from "../src/screens/document-editor/SourceDrawer";
 import { docHref } from "../src/screens/documents/docs-data";
 import { flagBackLink, flagItem, readMyFlags, REASONS } from "../src/components/flag/flag-data";
@@ -495,6 +495,8 @@ describe("a document in a folder whose name has a space or punctuation (rw-doc-p
     for (const ok of ["documents/k-a/Old notes/cpu.md", "documents/k-a/R&D/x.md", "documents/k-a/Q1, Q2/x.md", "documents/k-a/Bob's/x.md", "documents/k-a/(draft)/x.md", "documents/k-a/a#b/x.md"]) {
       expect(await flagItem({ kind: "claim", id: CLAIM }, "other", "", { kind: "document", ref: ok }), ok).toEqual({ kind: "flagged" });
       expect(flags.rows().at(-1)!.from_ref).toBe(ok);
+      // rw-flag-once: one open flag per item, so each origin is tried on a flag the person has taken back (moved: it flagged the same claim six times)
+      flags.handle(PEOPLE.alice, "PATCH", `/workbench/contract/flags/${flags.rows().at(-1)!.id}`, { state: "withdrawn" });
     }
     for (const bad of ["documents/../notes/x.md", "documents/k-a/../k-b/x.md", "notes/x.md", "documents/"]) {
       expect(await flagItem({ kind: "claim", id: CLAIM }, "other", "", { kind: "document", ref: bad }), bad).toEqual({ kind: "refused" });
@@ -554,5 +556,106 @@ describe("one flag per item, person and document for the life of the page", () =
     r.rerender(mount("u-bob", SRC_A));
     expect(screen.queryByTestId("flag-done")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("flag-open")).toBeTruthy());
+  });
+});
+
+// ---- rw-flag-once (slot 823): the same item flagged twice by one person is one flag; the answer says so, the screen stays as it is
+describe("rw-flag-once: an item that is already flagged", () => {
+  it("flagItem: the first answer is new, the second says it was there before; the first note, reason and place stay; one row", async () => {
+    const first = await flagItem({ kind: "claim", id: CLAIM }, "wrong_claim", "FIRST", { kind: "document", ref: CPU });
+    expect(first).toEqual({ kind: "flagged" }); // as before: no extra key on a new flag
+    const second = await flagItem({ kind: "claim", id: CLAIM }, "duplicate", "SECOND", { kind: "source", ref: SRC_A });
+    expect(second).toEqual({ kind: "flagged", already: true, sameReason: false });
+    expect(flags.rows().length).toBe(1);
+    expect(flags.rows()[0]).toMatchObject({ reason: "wrong_claim", note: "FIRST", from_kind: "document", from_ref: CPU, state: "open" });
+    // taking it back lets it be flagged again: a new flag, the history stays
+    flags.handle(PEOPLE.alice, "PATCH", `/workbench/contract/flags/${flags.rows()[0].id}`, { state: "withdrawn" });
+    expect(await flagItem({ kind: "claim", id: CLAIM }, "other", "", { kind: "source", ref: SRC_A })).toEqual({ kind: "flagged" });
+    expect(flags.rows().map((r: any) => r.state)).toEqual(["withdrawn", "open"]);
+  });
+  it("an older server (201, no already_flagged) and a 200 without the field both read as flagged, never as a failure", async () => {
+    for (const status of [201, 200]) {
+      setFetcher(async () => new Response(JSON.stringify({ id: "f1a90000-0000-4000-8000-0000000000aa" }), { status }));
+      expect(await flagItem({ kind: "claim", id: CLAIM }, "other", "", { kind: "source", ref: SRC_A })).toEqual({ kind: "flagged" });
+    }
+    setFetcher(async () => new Response(JSON.stringify({ already_flagged: true }), { status: 200 }));
+    expect((await flagItem({ kind: "claim", id: CLAIM }, "other", "", { kind: "source", ref: SRC_A })).kind).toBe("failed"); // no flag in the answer is no answer
+  });
+  const mountClaim = () => render(<ToastProvider><FlagForCleanup item={{ kind: "claim", id: CLAIM }} from={{ kind: "source", ref: SRC_A }} subject="u-alice" what="this claim" /></ToastProvider>);
+  it("an earlier flag, a new reason AND a note: the form stays open with the note in it, the person is told the first flag stays; no success toast; one flag", async () => {
+    // the earlier flag: reason "other", no note (made before the page was loaded, so the page's memory does not know it)
+    expect(await flagItem({ kind: "claim", id: CLAIM }, "other", "", { kind: "document", ref: CPU })).toEqual({ kind: "flagged" });
+    mountClaim();
+    fireEvent.click(screen.getByTestId("flag-open"));
+    choose("wrong_claim");
+    fireEvent.change(screen.getByTestId("flag-note"), { target: { value: "The figure is from 2019, see page 4" } });
+    fireEvent.click(screen.getByTestId("flag-send"));
+    await waitFor(() => expect(screen.getByTestId("flag-already")).toBeTruthy());
+    expect(screen.getByTestId("flag-already").textContent).toBe(ALREADY);
+    expect((screen.getByTestId("flag-note") as HTMLTextAreaElement).value).toBe("The figure is from 2019, see page 4"); // nothing typed disappears by itself
+    expect(screen.getByTestId("flag-dialog")).toBeTruthy();
+    expect(screen.getByTestId("flag-done").textContent).toMatch(/^You flagged this claim for cleanup\. See it in Cleanup$/); // the state is "flagged"
+    expect(screen.queryByTestId("flag-open")).toBeNull();
+    expect(screen.queryByTestId("toast")).toBeNull(); // never "Flagged for cleanup. It is under Cleanup"
+    expect(document.body.textContent).not.toMatch(/Flagged for cleanup\. It is under Cleanup/);
+    expect(flags.rows().length).toBe(1);
+    expect(flags.rows()[0]).toMatchObject({ reason: "other", note: "" });
+    // Cancel then discards the draft on purpose; the done line stays
+    fireEvent.click(screen.getByTestId("flag-cancel"));
+    expect(screen.queryByTestId("flag-dialog")).toBeNull();
+    expect(screen.getByTestId("flag-done")).toBeTruthy();
+  });
+  it("an earlier flag, a new reason, no note: the form closes and the long sentence is the toast; the same reason and no note: the short sentence", async () => {
+    expect(await flagItem({ kind: "claim", id: CLAIM }, "other", "", { kind: "document", ref: CPU })).toEqual({ kind: "flagged" });
+    mountClaim();
+    fireEvent.click(screen.getByTestId("flag-open"));
+    choose("duplicate");
+    fireEvent.click(screen.getByTestId("flag-send"));
+    await waitFor(() => expect(screen.getByTestId("flag-done")).toBeTruthy());
+    expect(screen.queryByTestId("flag-dialog")).toBeNull();
+    expect(screen.getByTestId("toasts").textContent).toContain(ALREADY);
+    expect(screen.getByTestId("toasts").textContent).not.toMatch(/Flagged for cleanup\. It is under/);
+    cleanup(); resetState(); stub();
+    mountClaim();
+    fireEvent.click(screen.getByTestId("flag-open"));
+    choose("other");
+    fireEvent.click(screen.getByTestId("flag-send"));
+    await waitFor(() => expect(screen.getByTestId("toasts").textContent).toContain(ALREADY_SHORT));
+    expect(screen.getByTestId("toasts").textContent).not.toContain("first flag stays");
+    expect(flags.rows().length).toBe(1);
+  });
+  it("the same reason WITH a note is still the long sentence (the note is lost); the press that follows is another try, not a stale message", async () => {
+    expect(await flagItem({ kind: "claim", id: CLAIM }, "other", "", { kind: "document", ref: CPU })).toEqual({ kind: "flagged" });
+    mountClaim();
+    fireEvent.click(screen.getByTestId("flag-open"));
+    choose("other");
+    fireEvent.change(screen.getByTestId("flag-note"), { target: { value: "n" } });
+    fireEvent.click(screen.getByTestId("flag-send"));
+    await waitFor(() => expect(screen.getByTestId("flag-already").textContent).toBe(ALREADY));
+    fireEvent.change(screen.getByTestId("flag-note"), { target: { value: "n" } });
+    fireEvent.click(screen.getByTestId("flag-send"));
+    expect(screen.queryByTestId("flag-already")).toBeNull(); // cleared by the next send (here it is refused: control character)
+    expect(screen.getByTestId("flag-problem")).toBeTruthy();
+  });
+  it("the fake answers as the server does: a different person's flag on the same item is a new flag, and reopening into a second open one is a 409", () => {
+    const post = (p: any) => flags.handle(p, "POST", "/workbench/contract/flags", { item_kind: "claim", item_id: CLAIM, reason: "other", from: { kind: "source", ref: SRC_A } })!;
+    const a = post(PEOPLE.alice), b = post(PEOPLE.bob), a2 = post(PEOPLE.alice);
+    expect([a.status, b.status, a2.status]).toEqual([201, 201, 200]);
+    expect(a.body.already_flagged).toBe(false);
+    expect(a2.body).toEqual({ ...a.body, already_flagged: true });
+    expect(b.body.id).not.toBe(a.body.id);
+    flags.handle(PEOPLE.alice, "PATCH", `/workbench/contract/flags/${a.body.id}`, { state: "withdrawn" });
+    const a3 = post(PEOPLE.alice);
+    expect(a3.status).toBe(201);
+    const r = flags.handle(PEOPLE.alice, "PATCH", `/workbench/contract/flags/${a.body.id}`, { state: "open" })!;
+    expect(r.status).toBe(409);
+    expect(JSON.stringify(r.body)).not.toMatch(/constraint|duplicate key|uq_/);
+    // the list: item_ids + after (a paged read) and the old answer without them
+    const plain = flags.handle(PEOPLE.alice, "GET", "/workbench/contract/flags")!;
+    expect(Object.keys(plain.body)).toEqual(["flags", "total"]);
+    const paged = flags.handle(PEOPLE.alice, "GET", `/workbench/contract/flags?item_kind=claim&item_ids=${CLAIM}&limit=1`)!;
+    expect(paged.body.flags.length).toBe(1);
+    expect(paged.body.next).not.toBeNull();
+    expect(flags.handle(PEOPLE.alice, "GET", `/workbench/contract/flags?item_ids=${CLAIM}`)!.status).toBe(400);
   });
 });

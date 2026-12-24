@@ -1,7 +1,7 @@
-// Screen: Settings (rwr-settings-shell). One frame for every setting: the privacy stance, the tags legend, a list of
-// sections (Yours, and Admin only when the SERVER says this person is an admin) and, for the chosen section, one row per
-// setting - what it is, who can see it (its tag), and a control that saves as you go ("Saved"). The sections themselves
-// (appearance, defaults, notifications, ...) are later items; this is the frame and whatever keys the registry holds.
+// Screen: Settings (rwr-settings-shell, rwr-set-account-privacy). One frame for every setting, as the canvas draws it: a title row, the one-line
+// "What the labels mean" strip, a list of sections in the canvas's order (Account and sign-in and Privacy defaults, then the registry's sections and
+// Attention; Admin only when the SERVER says this person is an admin) and, for the chosen section, a pane head (title, tag chips, a Saved chip) with
+// its blurb, and one row per setting - what it is, who can see it (its tag), and a control that saves as you go. The screen opens on Account.
 // Nothing is kept in the browser: the account holds every value, so another browser shows the same.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import "./settings.css";
@@ -10,7 +10,10 @@ import { TagChip } from "./TagChip";
 import { Appearance } from "./Appearance";
 import { Notifications } from "./Notifications";
 import { Attention } from "./Attention";
+import { Account } from "./Account";
+import { Privacy } from "./Privacy";
 import { FormatPicker } from "./FormatPicker";
+import { headSays, SaveStateContext, useSaveState, type SaveStatus } from "./save-state";
 import { CastCard } from "./CastCard";
 import { syncAppearanceSubject } from "../../lib/appearance";
 import { FailureCard, words } from "../../components/failure";
@@ -19,13 +22,12 @@ import { isSubjectChanged } from "../../lib/api";
 import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
 import { replaceUrl } from "../../lib/router";
 import {
-  isOther, divisorOf, fromUnit, inUnit, labelsOf, limitsText, optionsOf, valueWords, HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, guardedWrite, NOT_CONFIRMED, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show,
+  isOther, divisorOf, fromUnit, inUnit, labelsOf, limitsText, optionsOf, valueWords, HIDDEN_SUGGESTIONS, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, guardedWrite, NOT_CONFIRMED, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show, ATTENTION_ID, blurbOf, LEGEND, paneTags, rankOf, yoursNav,
   type Who, type Loaded, type LimitGroup, type LogLine, type Section, type Setting,
 } from "./settings-data";
 import { readSourcesOptions } from "../research-start/start-data";
 import { stateEpoch } from "../../lib/state";
 
-const ATTENTION_ID = "user-attention-tracking";
 // rwr-settings-subject: the read was refused because the session is no longer the person this page is for (the page's own words; nobody is named)
 const SUBJECT_MOVED = "The signed-in person changed. Nothing was read.";
 type Mode = { state: "loading" } | { state: "failed"; why: string } | { state: "ok"; data: Loaded };
@@ -37,6 +39,7 @@ const maxOf = (r: Setting): number | undefined => {
 };
 
 type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
+const statusOf = (s: Status): SaveStatus => (s.kind === "error" ? "refused" : s.kind);
 
 // The control for one setting. A text or number field saves when you leave it or press Enter; a switch and a choice save
 // at once. A value the server refuses is shown with the server's own words and the field goes back to what is stored.
@@ -57,6 +60,7 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
   const [draft, setDraft] = useState(draftOf(effective));
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const editable = row.editable && ["boolean", "integer", "number", "time", "enum", "string"].includes(row.type);
+  useSaveState(statusOf(status));
 
   // the stored value changed under us (a reload, a save): the field shows it
   useEffect(() => {
@@ -221,6 +225,7 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
 // hidden and can show them all again. The count is the stored list's length, never its contents.
 function HiddenSuggestions({ row, onRow, onStale, who }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; who: () => Who }) {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
+  useSaveState(statusOf(status));
   const n = row.is_default || !Array.isArray(row.value) ? 0 : row.value.length;
   const showAgain = async () => {
     setStatus({ kind: "saving" });
@@ -266,6 +271,8 @@ function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => 
   const [moved, setMoved] = useState(false); // rwr-callers-subject: a read answered subject_changed ("other"): a sentence that names nobody, not a failure
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<Record<string, string>>({});
+  const said = Object.values(msg);
+  useSaveState(busy ? "saving" : said.some((x) => x && x !== "Saved") ? "refused" : said.includes("Saved") ? "saved" : "idle");
   const [confirming, setConfirming] = useState<string | null>(null); // the group whose "back to the deployed defaults" awaits a yes (one at a time, keyed by group)
   const [log, setLog] = useState<LogLine[] | null>(null);
   const [logFailed, setLogFailed] = useState(false);
@@ -427,13 +434,25 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
   const landed = useRef("");
   const data = mode.state === "ok" ? mode.data : null;
   const yours: Section[] = data ? sectionsOf("user", data.user) : [];
-  const admins: Section[] = data && data.admin ? sectionsOf("admin", data.shared) : [];
+  const admins: Section[] = data && data.admin ? sectionsOf("admin", data.shared).map((s, i) => ({ s, i })).sort((a, b) => rankOf(a.s.id) - rankOf(b.s.id) || a.i - b.i).map((x) => x.s) : [];
   const all = [...yours, ...admins];
+  // rwr-set-account-privacy: the "Yours" list in the canvas's order: Account, Privacy, then the registry's sections and Attention
+  const nav = data ? yoursNav(yours) : [];
+  const paneIds = useMemo(() => new Set([...nav.map((e) => e.id), ...admins.map((s) => s.id)]), [nav.map((e) => e.id).join("|"), admins.map((s) => s.id).join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
   // rwr-fix-link: until the arrival has been acted on, the pane it names is the one shown (no flash of the first pane)
-  const wantPane = arrival && data !== null && landed.current !== search && (all.some((s) => s.id === arrival.pane) || arrival.pane === ATTENTION_ID) ? arrival.pane : null;
+  const wantPane = arrival && data !== null && landed.current !== search && paneIds.has(arrival.pane) ? arrival.pane : null;
   const shown = wantPane ?? sel;
-  const onAttention = shown === ATTENTION_ID && data !== null; // rwr-attention-api: a panel of the person's own, not a registry section
-  const current = onAttention ? null : all.find((s) => s.id === shown) ?? all[0] ?? null;
+  // the pane in view: the one chosen, else the first of the list (Account)
+  const curId: string | null = data === null ? null : shown !== null && paneIds.has(shown) ? shown : nav[0]?.id ?? admins[0]?.id ?? null;
+  const entry = nav.find((e) => e.id === curId) ?? null;
+  const current = entry && entry.kind !== "registry" ? null : all.find((s) => s.id === curId) ?? null;
+  const onAttention = entry?.kind === "attention";
+  // the "Saved" chip in the pane head (the canvas's head chip): what the writers on the pane say right now (save-state.ts); nothing is kept about what happened
+  const [writers, setWriters] = useState<Record<string, SaveStatus>>({});
+  const reportWriter = useCallback((id: string, s: SaveStatus | null) => setWriters((m) => {
+    if (s === null) { if (!(id in m)) return m; const { [id]: _gone, ...rest } = m; return rest; }
+    return m[id] === s ? m : { ...m, [id]: s };
+  }), []);
 
   // rwr-fix-link: arriving from a failure card's fix link (/settings?pane=..&row=..&from=..). The pane opens, the row is scrolled to and
   // marked (data-arrive), and the banner says where you came from. A pane or row that is not there lands on the pane (or the first one)
@@ -441,18 +460,17 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
   // pane is the person's own.
   type Landing = { state: "hit"; label: string } | { state: "note"; note: string };
   const [landing, setLanding] = useState<Landing | null>(null);
-  const curId = onAttention ? ATTENTION_ID : current?.id ?? null;
   const fromScreen = arrival?.from && Object.prototype.hasOwnProperty.call(FROM_SCREENS, arrival.from) ? FROM_SCREENS[arrival.from] : null;
 
   useEffect(() => {
     if (!arrival) { landed.current = ""; setLanding(null); return; }
     if (!data || landed.current === search) return;
-    const paneOk = all.some((s) => s.id === arrival.pane) || arrival.pane === ATTENTION_ID;
+    const paneOk = paneIds.has(arrival.pane);
     landed.current = search;
     if (paneOk) setSel(arrival.pane);
     if (!paneOk) { setLanding({ state: "note", note: "That part of Settings is not available to you, so the first one is open." }); return; }
     const key = arrival.row;
-    const row = key ? all.flatMap((s) => (s.id === arrival.pane ? s.keys : [])).find((k) => k.key === key) : undefined;
+    const row = key ? all.flatMap((s) => (s.id === arrival.pane ? s.keys : [])).find((k) => k.key === key) : undefined; // Account, Privacy and Attention hold no registry row
     if (!key) setLanding({ state: "note", note: "This is the page that has the setting." });
     else if (!row) setLanding({ state: "note", note: "That setting is not on this page (it may have moved or been removed), so nothing is highlighted." });
     else setLanding({ state: "hit", label: row.label });
@@ -473,25 +491,29 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
   }, [hitKey, mode, curId]); // eslint-disable-line react-hooks/exhaustive-deps
   const clearArrival = () => { setLanding(null); replaceUrl("/settings"); };
 
+  const tier = current?.tier ?? "user";
+  const tags = data ? paneTags(entry, current?.keys ?? [], tier) : [];
+  const blurb = curId === null ? null : blurbOf(curId) ?? (tier === "admin" && current ? "These settings are one value for everybody." : null);
+  const pickId = (id: string) => setSel(id);
+  const navBtn = (id: string, title: string) => (
+    <li key={id}>
+      <button type="button" data-testid={"sec-" + (id === ATTENTION_ID ? "attention" : id)} aria-current={curId === id ? "page" : undefined} onClick={() => pickId(id)}>{title}</button>
+    </li>
+  );
+
   return (
     <section className="screen settings" data-testid="settings" aria-labelledby="h-settings">
-      <h1 id="h-settings">Settings</h1>
+      <div className="set-col">
+      <div className="set-title">
+        <h1 id="h-settings">Settings</h1>
+        <span className="meta">Your settings belong to your account. Changes save as you make them.</span>
+      </div>
 
-      <div className="card stance" data-testid="stance">
-        <h2>Who can see your settings</h2>
-        <p>
-          Your own settings are kept with your account on this server, so every browser you sign in on shows the same values.
-          They are shown only to you. Every setting below says who can see it with a tag, explained here.
-        </p>
-        <p>
-          Some settings are one value for everybody. An admin changes those, they are marked as such, and they appear on this
-          screen only for an admin.
-        </p>
-        <ul className="legend" data-testid="legend" aria-label="What each tag means">
-          {LEGEND.map((l) => (
-            <li key={l.tag} data-testid={"legend-" + l.tag}><span className={"tag tag-" + l.tag}>{l.label}</span> <span className="meta">{l.means}</span></li>
-          ))}
-        </ul>
+      <div className="card legend-strip" data-testid="stance" role="group" aria-label="What the labels mean">
+        <span className="meta lg-h">What the labels mean</span>
+        {LEGEND.map((l) => (
+          <span className="lg" key={l.tag} data-testid={"legend-" + l.tag} title={l.means}><span className={"tag tag-" + l.tag}>{l.label}</span>{l.short}</span>
+        ))}
       </div>
 
       {arrival && landing && (
@@ -514,45 +536,39 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
 
       {data && (
         <div className="frame-s">
-          <nav className="snav" aria-label="Settings sections" data-testid="snav">
+          <nav className="snav card" aria-label="Settings sections" data-testid="snav">
             <h2 className="gh">Yours</h2>
             <ul>
-              {yours.map((s) => (
-                <li key={s.id}>
-                  <button type="button" data-testid={"sec-" + s.id} aria-current={current?.id === s.id ? "page" : undefined} onClick={() => setSel(s.id)}>{s.title}</button>
-                </li>
-              ))}
-              <li>
-                <button type="button" data-testid="sec-attention" aria-current={onAttention ? "page" : undefined} onClick={() => setSel(ATTENTION_ID)}>Attention</button>
-              </li>
-              {/* the canvas keeps these two under Settings (operator 2026-12-08): their screens keep their own routes */}
-              <li><Link to="/cast" data-testid="sec-cast">Cast and voices</Link></li>
+              {nav.map((e) => navBtn(e.id, e.title))}
+              {/* the canvas keeps these under Settings (operator 2026-12-08): their screens keep their own routes */}
               <li><Link to="/your-data" data-testid="sec-your-data">Your data</Link></li>
+              <li><Link to="/cast" data-testid="sec-cast">Cast and voices</Link></li>
             </ul>
             {admins.length > 0 && (
               <>
                 <h2 className="gh" data-testid="admin-heading">Admin only</h2>
-                <ul>
-                  {admins.map((s) => (
-                    <li key={s.id}>
-                      <button type="button" data-testid={"sec-" + s.id} aria-current={current?.id === s.id ? "page" : undefined} onClick={() => setSel(s.id)}>{s.title}</button>
-                    </li>
-                  ))}
-                </ul>
+                <p className="meta gh-note">Affects the whole system and every user.</p>
+                <ul>{admins.map((s) => navBtn(s.id, s.title))}</ul>
               </>
             )}
           </nav>
+          <SaveStateContext.Provider value={reportWriter}>
           <div className="card spanel" data-testid="spanel" aria-labelledby="h-section" ref={spanelRef}>
-            {onAttention ? (
-              <>
-                <h2 id="h-section" data-testid="section-title">Attention</h2>
+            <div className="pane-head">
+              <h2 id="h-section" data-testid="section-title">{entry?.title ?? current?.title ?? ""}</h2>
+              <span className="pane-tags" data-testid="pane-tags">{tags.map((t) => <span key={t} className={"tag tag-" + t} data-tag={t}>{LEGEND.find((l) => l.tag === t)?.label}</span>)}</span>
+              <span role="status" aria-live="polite" className="saved pane-saved" data-testid="pane-saved">{headSays(Object.values(writers))}</span>
+            </div>
+            <div className="pane-body">
+              {blurb && <p className="meta pane-blurb" data-testid="pane-blurb">{blurb}</p>}
+              {entry?.kind === "account" ? (
+                <Account key={subject ?? "none"} subject={subject} epoch={epoch} />
+              ) : entry?.kind === "privacy" ? (
+                <Privacy key={subject ?? "none"} subject={subject} epoch={epoch} />
+              ) : onAttention ? (
                 <Attention epoch={epoch} who={who} onStale={load} />
-              </>
-            ) : current ? (
-              <>
-                <h2 id="h-section" data-testid="section-title">{current.title}</h2>
-                {current.tier === "admin" && <p className="meta">These settings are one value for everybody.</p>}
-                {current.tier === "user" && current.section === "ui" && hasAppearance(current.keys) ? (
+              ) : current ? (
+                current.tier === "user" && current.section === "ui" && hasAppearance(current.keys) ? (
                   <Appearance rows={current.keys} onRow={onRow} who={who} onStale={load}>
                     {current.keys.filter((k) => !APPEARANCE_ROWS.includes(k.key)).map((k) => (
                       <Field key={k.key} row={k} onRow={onRow} onStale={load} who={who} />
@@ -575,12 +591,14 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
                             lock={k.key === "research.sources_default" && current.tier === "user" ? srcLock : null} />
                     ))}
                   </>
-                )}
-              </>
-            ) : <p className="empty" data-testid="settings-empty">There are no settings to show yet. <Link to="/">Back to Home</Link></p>}
+                )
+              ) : <p className="empty" data-testid="settings-empty">There are no settings to show yet. <Link to="/">Back to Home</Link></p>}
+            </div>
           </div>
+          </SaveStateContext.Provider>
         </div>
       )}
+      </div>
     </section>
   );
 }

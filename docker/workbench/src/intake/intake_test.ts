@@ -8,6 +8,8 @@ import { Hono } from "hono";
 import { actionsOf, INTAKE_KINDS, validId } from "./repo.ts";
 import { fileContentType, INTAKE_CONTENT_TYPES, isIntakeContentType } from "./content_types.ts";
 import { IntakeFetchError, researchIntakeFetch } from "./research_fetch.ts";
+import { FAILURE_TEXT } from "./pipeline.ts";
+import { LOOKUP_FAILED_TEXT } from "../fetch-gate/client.ts";
 import { originOf } from "./routes.ts";
 import { identityOf, identitySeam, onBehalfSubject, seamDeps } from "../middleware/identity.ts";
 
@@ -85,6 +87,13 @@ Deno.test("the research intake fetch: one POST /intake/fetch with the workspace 
     const e2 = await f("https://e.org/b", null).catch((e) => e);
     assert(e2 instanceof IntakeFetchError && e2.code === "upstream_error");
     assert(!JSON.stringify({ m: e2.message, s: e2.stack }).includes("hunter2"));
+    // rw-link-lookup-repair: the research service's own "no name-lookup service answered" code is kept as it is (503 there)
+    answer = () => Response.json({ error: "lookup_failed", detail: "the link's address could not be looked up (try again later)" }, { status: 503 });
+    const e3 = await f("https://e.org/c", null).catch((e) => e);
+    assert(e3 instanceof IntakeFetchError && e3.code === "lookup_failed" && e3.httpStatus === 502);
+    assertEquals(FAILURE_TEXT.lookup_failed, "the link could not be checked: the address lookup did not answer");
+    assertEquals(FAILURE_TEXT.lookup_failed, LOOKUP_FAILED_TEXT, "the batch runner says the same words");
+    assert(FAILURE_TEXT.lookup_failed !== FAILURE_TEXT.refused_target && FAILURE_TEXT.lookup_failed !== FAILURE_TEXT.hold_failed, "its own text, not 'not a public web address'");
   } finally {
     ac.abort();
     await srv.finished;
