@@ -26,6 +26,9 @@ const PAIRS: [string, string, string][] = [
   ["tc-note-fg", "tc-note-bg", "text check: the note"], ["mark-fg", "mark-bg", "text check: a word taken out"], ["danger", "danger-soft", "text check: a word put back, a problem"], ["on-accent", "accent", "+ Start research"], ["on-accent", "accent-strong", "+ Start research hovered"],
   ["lock-fg", "lock-bg", "locked-document chip"], ["lock-fg", "lock-btn", "chip buttons"],
   ["danger", "panel", "Settings: a refused save"], ["ok", "ok-soft", "Review: an inserted passage (rwr-review-inline-diff)"], ["danger", "danger-soft", "Review: a struck passage (rwr-review-inline-diff)"], ["muted", "panel", "Review: the sentence before a change"], ["del-ink", "danger-soft", "Review: struck text (canvas #8a2a1d)"], ["on-accent", "ok", "Review: a pressed Accept"], ["on-accent", "del-ink", "Review: a pressed Reject"], ["fg", "tool-head", "Review: the note line"], ["fg", "panel-2", "Review: a hunk's head"], ["accent-strong", "sunken", "Settings: a hovered section"], ["bg", "fg", "toast, avatar"], ["bg", "danger", "typed-confirm button"], ["fg", "panel-2", "typed-confirm input"],
+  // rwr-set-account-privacy: the label chips of the Settings strip and pane heads (the canvas's t-priv, t-local, t-cloud, t-admin), the lock chip, the stance cards
+  ["priv-fg", "priv-soft", "Only you chip, the Private lock"], ["accent-strong", "teal-soft", "Stays on this server chip"], ["cloud-fg", "cloud-soft", "Sent to a cloud provider chip"],
+  ["fg", "sunken", "Admin chip"], ["muted", "panel-2", "stance cards"], ["fg", "panel-2", "stance cards text"],
 ];
 for (const [name, t] of [["light", light], ["dark", dark]] as const) {
   describe(`${name} tokens: AA text contrast`, () => {

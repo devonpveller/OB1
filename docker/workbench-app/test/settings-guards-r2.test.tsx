@@ -126,21 +126,21 @@ const SITES: Site[] = [
     open: async () => { await nav("Library and Recently viewed"); await screen.findByTestId("hidden-show-again"); },
     go: () => { fireEvent.click(screen.getByTestId("hidden-show-again")); },
     isWrite: (s) => s.method === "DELETE" && s.url.endsWith("/library.hidden_suggestions"), holdOn: ["library.hidden_suggestions", "DELETE"],
-    shown: () => within(row("library.hidden_suggestions")).getByTestId("saved-library.hidden_suggestions").textContent ?? "", okText: /Saved(?! themes)/,
+    shown: () => within(row("library.hidden_suggestions")).getByTestId("saved-library.hidden_suggestions").textContent ?? "", okText: /(?<!as )Saved(?! themes)/ /* the Library blurb (the canvas's words) says "not the same as Saved" */,
   },
   {
     name: "LimitsPanel preset", admin: true, plant: () => {},
-    open: async () => { await nav(/Research and curator limits/); await screen.findByTestId("limits-run_size"); },
+    open: async () => { await nav(/Research limits/); await screen.findByTestId("limits-run_size"); },
     go: () => { fireEvent.click(screen.getByTestId("preset-run_size-small")); },
     isWrite: (s) => s.url.endsWith("/admin/limits/run_size"), holdOn: ["/admin/limits/run_size", "PUT"],
-    shown: () => (screen.getByTestId("limits-saved-run_size").textContent ?? "") + (screen.queryByTestId("limits-error-run_size")?.textContent ?? ""), okText: /Saved(?! themes)/,
+    shown: () => (screen.getByTestId("limits-saved-run_size").textContent ?? "") + (screen.queryByTestId("limits-error-run_size")?.textContent ?? ""), okText: /(?<!as )Saved(?! themes)/ /* the Library blurb (the canvas's words) says "not the same as Saved" */,
   },
   {
     name: "Notifications switch", plant: () => {},
     open: async () => { await nav("Notifications"); await screen.findByTestId("notifications"); },
     go: () => { fireEvent.click(within(row("notify.new_result")).getByTestId("control")); },
     isWrite: (s) => s.method === "PUT" && s.url.endsWith("/notify.new_result"), holdOn: ["notify.new_result", "PUT"],
-    shown: () => (within(row("notify.new_result")).getByTestId("saved-notify.new_result").textContent ?? "") + (screen.queryByTestId("error-notify.new_result")?.textContent ?? ""), okText: /Saved(?! themes)/,
+    shown: () => (within(row("notify.new_result")).getByTestId("saved-notify.new_result").textContent ?? "") + (screen.queryByTestId("error-notify.new_result")?.textContent ?? ""), okText: /(?<!as )Saved(?! themes)/ /* the Library blurb (the canvas's words) says "not the same as Saved" */,
   },
   {
     name: "Attention switch on", plant: () => {},
@@ -152,7 +152,7 @@ const SITES: Site[] = [
 ];
 const APPEARANCE: Site = {
   name: "Appearance Workbench default", plant: () => { plant("alice", "ui.theme", "dark"); plant("alice", "ui.start_screen", "documents"); },
-  open: async () => { await screen.findByTestId("appearance"); await waitFor(() => expect((screen.getByRole("button", { name: "Workbench default" }) as HTMLButtonElement).disabled).toBe(false)); },
+  open: async () => { await nav("Appearance"); await screen.findByTestId("appearance"); await waitFor(() => expect((screen.getByRole("button", { name: "Workbench default" }) as HTMLButtonElement).disabled).toBe(false)); },
   go: () => { fireEvent.click(screen.getByRole("button", { name: "Workbench default" })); },
   isWrite: (s) => s.method === "DELETE", holdOn: ["ui.theme", "DELETE"],
   shown: () => screen.queryByTestId("ap-error")?.textContent ?? "", okText: /^$/,

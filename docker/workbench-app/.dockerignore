@@ -81,3 +81,6 @@ e2e
 # the text check and its rule at the three doors: imported by the docs, gaps, runs and chat fakes above and by test/text-check-words.test.ts (rw-research-text-check)
 !e2e/text-check-fake.mjs
 !e2e/text-check-fake.d.mts
+# GET /auth/me as the server answers it: test/settings-account-privacy.test.tsx, test/settings-privacy-drift.test.ts (rwr-set-account-privacy)
+!e2e/auth-me-fake.mjs
+!e2e/auth-me-fake.d.mts

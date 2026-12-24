@@ -6,6 +6,7 @@
 // the frame already holds and written through the frame's own versioned save (saveSetting): nothing is kept in the browser.
 // `who` reads which person this screen is for right now (turn, state epoch, subject): the save asks whoami first and is judged again after the
 // await (rwr-settings-guards-r2), so an earlier person's save is never sent for the next person and never writes into, or shows in, the next person's list.
+import { useSaveState } from "./save-state";
 import { useCallback, useId, useRef, useState } from "react";
 import { guardedWrite, NOT_CONFIRMED, saveSetting, show, TAG_LABEL, type Setting, type Who } from "./settings-data";
 
@@ -16,6 +17,7 @@ const MAIL_NOTE = "Needs a mail service";
 function Row({ row, onRow, onStale, who }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; who: () => Who }) {
   const id = useId();
   const [status, setStatus] = useState<Status>({ kind: "idle" });
+  useSaveState(status.kind === "error" ? "refused" : status.kind);
   const busyRef = useRef(false); // a second click before the first save's render finds the switch still enabled
   // what the server says is stored (else its default), exactly: a value that is not a boolean is not "on"
   const effective = row.is_default ? row.default : row.value;

@@ -119,6 +119,7 @@ describe("Settings: research.sources_default", () => {
   const openSettings = async () => {
     window.history.pushState({}, "", "/settings");
     render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Research defaults" })); // the screen opens on Account (rwr-set-account-privacy)
     await screen.findByTestId("setting-research.sources_default");
   };
   it("is a choice the person can change while community is allowed", async () => {

@@ -115,6 +115,8 @@ const openSettings = async (admin = false) => {
   render(<App />);
   await screen.findByTestId("settings");
   await screen.findByTestId("spanel");
+  // rwr-set-account-privacy: the screen opens on Account; these cases are about the first registry section
+  fireEvent.click(within(screen.getByTestId("snav")).getAllByRole("button")[2]);
 };
 const pick = async (name: RegExp | string) => { fireEvent.click(await screen.findByRole("button", { name })); };
 
@@ -130,7 +132,7 @@ describe("the sections of your defaults", () => {
   it("shows Research defaults (the idea keys too), Library and the podcast section for a person; the Library's keys are their own section", async () => {
     await openSettings(false);
     const names = within(screen.getByTestId("snav")).getAllByRole("button").map((b) => b.textContent);
-    expect(names).toEqual(["Start screen", "Research defaults", "Library and Recently viewed", "Podcasts and voices", "Attention"]);
+    expect(names).toEqual(["Account and sign-in", "Privacy defaults", "Research defaults", "Library and Recently viewed", "Attention", "Podcasts and voices", "Start screen"]);
     await pick("Library and Recently viewed");
     const keys = [...screen.getByTestId("spanel").querySelectorAll("[data-key]")].map((e) => e.getAttribute("data-key"));
     expect(keys).toEqual(["library.how_far_out", "library.recent_size", "library.clear_on_signout", "library.show_suggestions", "library.hidden_suggestions"]);
@@ -160,7 +162,7 @@ describe("a default may not pass the admin's ceiling", () => {
     expect(srv.puts.filter((p) => p.path.startsWith("PUT"))).toEqual([]); // nothing was sent
     fireEvent.change(field, { target: { value: "24" } });
     fireEvent.blur(field);
-    await screen.findByText("Saved");
+    await waitFor(() => expect(screen.getAllByText("Saved").length).toBeGreaterThan(0)); // the row says Saved, and so does the pane head (rwr-set-account-privacy)
     expect(srv.puts.at(-1)!.body).toEqual({ value: 24, version: 0 });
   });
 
@@ -198,7 +200,7 @@ describe("the admin research limits are presets, never numbers", () => {
   it("rwr-callers-subject: a limits read answered 412 subject_changed is 'other': a sentence that names nobody (not 'Could not load the research limits'), and Try again reads it", async () => {
     limits412 = 1;
     await openSettings(true);
-    await pick("Research and curator limits");
+    await pick("Research limits");
     await waitFor(() => expect(screen.queryByTestId("limits-loading")).toBeNull(), { timeout: 4000 });
     expect(screen.queryByTestId("limits-failed")).toBeNull(); // fails in milliseconds if the 412 is read as a plain failure
     const moved = screen.getByTestId("limits-moved");
@@ -210,7 +212,7 @@ describe("the admin research limits are presets, never numbers", () => {
   });
   it("rwr-callers-subject: a limits LOG read answered 412 subject_changed is 'other': the same sentence, not 'Could not read the log'", async () => {
     await openSettings(true);
-    await pick("Research and curator limits");
+    await pick("Research limits");
     await screen.findByTestId("limits");
     limits412 = 1;
     fireEvent.click(screen.getByTestId("log-show"));
@@ -223,7 +225,7 @@ describe("the admin research limits are presets, never numbers", () => {
   });
   it("an admin sees each group as radio presets and no number or text input; a preset sends only its name and shows what is in force", async () => {
     await openSettings(true);
-    await pick("Research and curator limits");
+    await pick("Research limits");
     const panel = await screen.findByTestId("limits");
     expect(panel.querySelectorAll("input[type=number], input[type=text], input:not([type])").length).toBe(0);
     expect(panel.querySelectorAll("select, datalist").length).toBe(0);
@@ -238,7 +240,7 @@ describe("the admin research limits are presets, never numbers", () => {
 
   it("a refusal is shown in the server's words and nothing changes; 'Back to the deployed defaults' asks first, then resets", async () => {
     await openSettings(true);
-    await pick("Research and curator limits");
+    await pick("Research limits");
     await screen.findByTestId("limits");
     srv.groups[0].presets = srv.groups[0].presets.slice(0, 2); // the server no longer has Large
     fireEvent.click(screen.getByTestId("preset-run_size-large"));
@@ -261,7 +263,7 @@ describe("the admin research limits are presets, never numbers", () => {
 
   it("the log shows who changed what, old and new, with the preset", async () => {
     await openSettings(true);
-    await pick("Research and curator limits");
+    await pick("Research limits");
     await screen.findByTestId("limits");
     fireEvent.click(screen.getByTestId("preset-run_size-small"));
     await waitFor(() => expect(screen.getByTestId("limits-saved-run_size").textContent).toBe("Saved"));
@@ -279,7 +281,7 @@ describe("the admin research limits are presets, never numbers", () => {
     connect(srv);
     const { rerender } = render(<Settings subject="u-root" whoAnswered />);
     await screen.findByTestId("spanel");
-    await pick("Research and curator limits");
+    await pick("Research limits");
     await screen.findByTestId("limits");
     fireEvent.click(screen.getByTestId("preset-run_size-large")); // in flight, held by the server
     await waitFor(() => expect(srv.puts.some((p) => p.path === "PUT /workbench/settings/admin/limits/run_size")).toBe(true));
@@ -320,7 +322,7 @@ describe("hidden suggestions", () => {
     await waitFor(() => expect(screen.getByTestId("hidden-count").textContent).toBe("2 hidden."));
     expect(screen.getByTestId("spanel").textContent).not.toMatch(/SECRET-TOPIC/);
     fireEvent.click(screen.getByTestId("hidden-show-again"));
-    await screen.findByText("Saved");
+    await waitFor(() => expect(screen.getAllByText("Saved").length).toBeGreaterThan(0)); // the row says Saved, and so does the pane head (rwr-set-account-privacy)
     expect(srv.puts.at(-1)!.path).toBe("DELETE /workbench/settings/library.hidden_suggestions?version=3");
     await waitFor(() => expect(screen.getByTestId("hidden-count").textContent).toBe("None hidden."));
     await waitFor(() => expect((screen.getByTestId("hidden-show-again") as HTMLButtonElement).disabled).toBe(true));
