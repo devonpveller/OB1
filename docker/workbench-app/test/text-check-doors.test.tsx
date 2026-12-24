@@ -502,6 +502,24 @@ describe("Use this: steer", () => {
   });
 });
 
+describe("the window is modal", () => {
+  it("the page behind it is inert while it is open (a scrolling region behind it must not be the only thing left to focus), and not after it closes", async () => {
+    for (const d of DOORS) {
+      cleanup(); resetState();
+      const b = await d.go(DIRTY);
+      const page = screen.getByTestId("page");
+      expect(page.hasAttribute("inert"), d.name + ": before").toBe(false);
+      fireEvent.click(b);
+      await screen.findByTestId("tc-window");
+      expect(page.hasAttribute("inert"), d.name + ": window open").toBe(true);
+      expect(page.contains(screen.getByTestId("tc-window")), d.name + ": the window is outside the inert page").toBe(false);
+      fireEvent.click(screen.getByTestId("tc-cancel"));
+      await waitFor(() => expect(screen.queryByTestId("tc-window")).toBeNull());
+      expect(page.hasAttribute("inert"), d.name + ": after").toBe(false);
+    }
+  });
+});
+
 describe("the quiet lines", () => {
   it("stand by each button, tied to it, whether or not a window opens", async () => {
     const line: Record<string, string> = { "Research this": "Research turns the selected text into internet searches.", "Research the ticked gaps": "Research turns the ticked gaps into internet searches.", "Use this: steer": "Steering turns this answer into internet searches." };

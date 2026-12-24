@@ -211,6 +211,14 @@ function Window({ place, open, past, busy, working, problem, change, onStart, on
   const holding = open.drafts.filter((d) => d.rows.length).length;
   const empty = open.drafts.some((d) => !d.text.trim());
   const failed = open.failed;
+  // The window is modal (role dialog, aria-modal, Tab kept inside): the page behind it is inert while it is open, as it is behind the search dialog (App). The window is
+  // portaled out of the page, so it is not inert itself. Nothing behind it can take the focus, and a scrolling list there (the chat's) is not left as a region with nothing to focus.
+  useLayoutEffect(() => {
+    const page = document.querySelector(".frame > .page");
+    if (!page || page.hasAttribute("inert")) return;
+    page.setAttribute("inert", "");
+    return () => page.removeAttribute("inert");
+  }, []);
   useLayoutEffect(() => { document.getElementById(id + "h")?.focus(); }, [id, failed]); // before anything else can take the focus
 
   const onKeyDown = (e: KeyboardEvent) => {
