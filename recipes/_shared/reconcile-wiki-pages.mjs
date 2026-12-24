@@ -20,7 +20,7 @@
  *   failed   an OPEN structural compile failure (structural-ledger.mjs): the
  *            page stays pending and is listed here until it is fixed (D13
  *            item 6)
- * Non-zero drift is red and names the slugs. rowState() is the same rule the
+ * Non-zero drift is red and names the slugs; judgeDrift() says which of it is a fault for the health probe. rowState() is the same rule the
  * live renderer applies to one row (stale / future / empty are pending there,
  * never presented as-is).
  *
@@ -46,6 +46,7 @@ import { pathToFileURL } from "node:url";
 import { parseWikiPage, upsertWikiPagesIsolated, isWithheldWikiPage, readWithheldRecord, recordWithheldPages, withheldFileFor, slugHash } from "./wiki-pages.mjs";
 import { listOpen, STRUCTURAL_FILE } from "./structural-ledger.mjs";
 import { isContentDir, isPagePath } from "./quartz-slug.mjs";
+import { isRegenerable } from "./page-classes.mjs";
 
 const OB_URL = () => (process.env.OPEN_BRAIN_URL || "http://openbrain-rest").replace(/\/+$/, "");
 const SKEW_MS = () => Math.max(0, Number(process.env.RECONCILE_SKEW_MS || "2000"));
@@ -231,6 +232,9 @@ export function diffFilesRows(files, rows, classOf, { failed = [], now = Date.no
   for (const f of failed) {
     if (f && f.slug) bucket(classOf(`${f.slug}.md`)).failed.push(f.slug);
   }
+  // when each drifted page's file was written (judgeDrift: how long the drift can have lasted)
+  const fileMs = {};
+  for (const b of Object.values(byClass)) for (const s of [...b.missing, ...b.stale, ...b.empty]) if (files.has(s)) fileMs[s] = files.get(s).mtimeMs;
   const all = (k) => Object.values(byClass).flatMap((b) => b[k]).sort();
   const missing = all("missing");
   const stale = all("stale");
@@ -238,9 +242,31 @@ export function diffFilesRows(files, rows, classOf, { failed = [], now = Date.no
   const orphan = all("orphan");
   const failedSlugs = all("failed");
   return {
-    files: files.size, rows: rows.size, byClass, missing, stale, future: future.sort(), empty, orphan, failed: failedSlugs,
+    files: files.size, rows: rows.size, byClass, missing, stale, future: future.sort(), empty, orphan, failed: failedSlugs, fileMs,
     drift: missing.length + stale.length + empty.length + orphan.length + failedSlugs.length,
   };
+}
+
+/**
+ * PURE: which drift heals by itself, and which is a fault (rw-wiki-compile-portions). The rule:
+ *   heals   a missing, old or empty row of a page the COMPILE owns, whose file was written at most HEAL_MS (120 minutes) ago,
+ *           while at most HEAL_MAX (50) pages are in that state;
+ *   fault   everything else: an older one, more than 50, a page a person owns, a row dated in the future, a row with no file,
+ *           an open structural failure.
+ * 120 minutes: a row that did not land is written again after 6, 12, 24, 30 and 30 minutes (wiki-pages.mjs backoffMs), so all
+ * five tries have had their turn after 102. 50: the nightly batch leaves 15 to 40 such rows (measured 12-16 to 12-23).
+ */
+export const HEAL_MS = 120 * 60_000;
+export const HEAL_MAX = 50;
+export const compileOwns = (slug) => slug === "index" || slug === "content/entities" || isRegenerable(`${slug}.md`);
+export function judgeDrift(report, { now = Date.now() } = {}) {
+  const future = new Set(report.future || []);
+  const orphan = new Set(report.orphan);
+  const rows = [...new Set([...report.missing, ...report.stale, ...report.empty])].filter((s) => !orphan.has(s));
+  const young = rows.filter((s) => compileOwns(s) && !future.has(s) && now - (report.fileMs?.[s] ?? 0) <= HEAL_MS);
+  const healing = young.length <= HEAL_MAX ? young : [];
+  const heals = new Set(healing);
+  return { healing, fault: [...rows.filter((s) => !heals.has(s)), ...report.orphan, ...report.failed] };
 }
 
 // The workbench's note-link resolution (repositories/notes.ts resolveLinks):

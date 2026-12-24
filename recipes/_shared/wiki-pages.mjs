@@ -453,13 +453,14 @@ const inList = (slugs) => slugs.map((s) => `"${String(s).replace(/\\/g, "\\\\").
  * Of these rows (parseWikiPage output), the slugs whose database row is MISSING or whose title/body differ. One READ per
  * chunk (slug, title, body: no write, no guard trigger). THROWS when the database cannot be read. A body that is not a JSON
  * array tells nothing (a stub, an old proxy): every row then counts as differing, the behaviour before this check.
+ * `stamps` (a Map, optional) takes the updated_at of each row that exists.
  */
-export async function wikiRowsNeedingWrite(rows) {
+export async function wikiRowsNeedingWrite(rows, stamps = null) {
   const need = new Set();
   const list = rows.filter((r) => r && r.slug);
   for (let i = 0; i < list.length; i += IN_CHUNK()) {
     const part = list.slice(i, i + IN_CHUNK());
-    const url = `${OB_URL()}/rest/v1/wiki_pages?select=slug,title,body&slug=in.(${encodeURIComponent(inList(part.map((x) => x.slug)))})`;
+    const url = `${OB_URL()}/rest/v1/wiki_pages?select=slug,title,body${stamps ? ",updated_at" : ""}&slug=in.(${encodeURIComponent(inList(part.map((x) => x.slug)))})`;
     const get = () => fetch(url, { headers: { ...restAuth() }, signal: AbortSignal.timeout(TIMEOUT_MS()) });
     let r;
     try { r = await get(); } catch (e) {
@@ -472,6 +473,7 @@ export async function wikiRowsNeedingWrite(rows) {
     try { const j = JSON.parse(text); if (Array.isArray(j)) back = new Map(j.map((x) => [x && x.slug, x])); } catch { /* tells nothing */ }
     for (const x of part) {
       const have = back && back.get(x.slug);
+      if (have && stamps) stamps.set(x.slug, have.updated_at);
       if (!have || have.body !== (x.body || "") || have.title !== (x.title || "")) need.add(x.slug);
     }
   }
@@ -860,6 +862,29 @@ export function rememberUnsyncedRows(outDir, list, tag) {
 }
 
 /**
+ * Pages the reconciliation found with a missing, old or empty row and that no record names: a compile killed before its end
+ * never wrote its record, and a row whose request timed out but was saved later keeps a time before its file's (it reads as
+ * stale for ever, though its content is right). They join the record, so the next portion's retry writes or re-stamps them.
+ * A file younger than the first back-off may still have a request running: it waits that long. Returns the number added.
+ */
+export function recordDriftedRows(outDir, slugs, { vaultDir = process.env.WIKI_GIT_DIR || "/wiki" } = {}) {
+  const list = [...new Set(slugs || [])].filter(isVaultSlug);
+  if (!list.length) return 0;
+  const at = new Date().toISOString();
+  return updateUnsynced(unsyncedFile(outDir), (rows) => {
+    let added = 0;
+    for (const slug of list) {
+      if (rows[slug]) continue;
+      let mtimeMs = 0;
+      try { mtimeMs = fs.statSync(nodePath.join(vaultDir, `${slug}.md`)).mtimeMs; } catch { continue; }
+      rows[slug] = { error: "the reconciliation found its row missing or older than its file", tag: "reconcile", at, attempts: 0, nextAt: Math.round(mtimeMs) + backoffMs(1) };
+      added++;
+    }
+    return added;
+  });
+}
+
+/**
  * The next cycle: retry the rows an earlier run left unsynced because the
  * database was unavailable. Each slug's row is written from its file (the
  * compile wrote the file; the row is what did not land); a slug whose file is
@@ -882,6 +907,7 @@ export async function retryUnsyncedRows({ outDir, vaultDir = process.env.WIKI_GI
   }
   const root = nodePath.resolve(vaultDir);
   const batch = [];
+  const fileOf = new Map();
   const gone = [];
   const rejected = [];
   for (const slug of slugs) {
@@ -894,7 +920,9 @@ export async function retryUnsyncedRows({ outDir, vaultDir = process.env.WIKI_GI
       try { md = fs.readFileSync(abs, "utf8"); rel = r; break; } catch { /* next */ }
     }
     if (md == null) { gone.push(slug); continue; }
-    batch.push(parseWikiPage(rel, md));
+    const row = parseWikiPage(rel, md);
+    batch.push(row);
+    fileOf.set(row.slug, nodePath.resolve(root, rel));
   }
   if (rejected.length) {
     console.error(`[wiki-pages] unsynced-row record ${file}: ${rejected.length} slug(s) rejected (not a vault slug; never read): ` +
@@ -908,10 +936,12 @@ export async function retryUnsyncedRows({ outDir, vaultDir = process.env.WIKI_GI
   const landedSlugs = [];
   const failedAgain = new Map();
   const heldSlugs = [];
+  const knownHeld = []; // withheld before this retry: only the record changes, never the file
   // Claim the batch under the lock BEFORE sending: until it settles, a concurrent or later retry sees it as outstanding.
   const claimedAt = Date.now();
   for (const x of batch) _inflight.add(x.slug);
   const alreadyThere = [];
+  const stamps = new Map();
   let rep;
   try {
     updateUnsynced(file, (rows) => {
@@ -919,9 +949,12 @@ export async function retryUnsyncedRows({ outDir, vaultDir = process.env.WIKI_GI
     });
     // A row that DID land after the client gave up (the statement ran on) is current: it is removed, not re-sent.
     try {
-      const need = await wikiRowsNeedingWrite(batch);
+      const need = await wikiRowsNeedingWrite(batch, stamps);
       const isHeld = recordedWithheldTest();
       const todo = batch.filter((x) => need.has(x.slug) && !isHeld(x.slug));
+      // rw-wiki-compile-portions: a page a guard withholds is not sent and leaves the record, counted as withheld. It used to
+      // be skipped without a word and stay (246 rows "retried, 0 landed, 0 failed" at every compile).
+      for (const x of batch) if (need.has(x.slug) && isHeld(x.slug)) knownHeld.push(x.slug);
       for (const x of batch) if (!need.has(x.slug)) alreadyThere.push(x.slug);
       rep = await upsertWikiPagesIsolated(todo);
     } catch (e) {
@@ -931,6 +964,13 @@ export async function retryUnsyncedRows({ outDir, vaultDir = process.env.WIKI_GI
     for (const x of batch) _inflight.delete(x.slug);
   }
   landedSlugs.push(...alreadyThere);
+  // The saved row is right but older than its file (the request timed out here and was saved there, and the file went in place
+  // later): the file takes the row's time, or the page would read as stale for ever.
+  for (const slug of alreadyThere) {
+    const ms = Date.parse(stamps.get(slug));
+    const abs = fileOf.get(slug);
+    try { if (Number.isFinite(ms) && fs.statSync(abs).mtimeMs > ms) fs.utimesSync(abs, new Date(ms), new Date(ms)); } catch { /* the next reconciliation names it again */ }
+  }
   landedSlugs.push(...rep.written);
   heldSlugs.push(...rep.withheld, ...rep.refused);
   for (const f of rep.failed) failedAgain.set(f.slug, f.error.slice(0, 300));
@@ -954,7 +994,7 @@ export async function retryUnsyncedRows({ outDir, vaultDir = process.env.WIKI_GI
   // meanwhile keeps its newer entry); entries recorded meanwhile stay.
   updateUnsynced(file, (rows) => {
     const same = (slug) => rows[slug] && seen[slug] && rows[slug].at === seen[slug].at;
-    for (const slug of [...landedSlugs, ...gone, ...rejected, ...heldSlugs]) if (same(slug)) delete rows[slug];
+    for (const slug of [...landedSlugs, ...gone, ...rejected, ...heldSlugs, ...knownHeld]) if (same(slug)) delete rows[slug];
     for (const [slug, error] of failedAgain) {
       if (!rows[slug]) continue;
       const attempts = (rows[slug].attempts || 0) + 1;
@@ -964,9 +1004,11 @@ export async function retryUnsyncedRows({ outDir, vaultDir = process.env.WIKI_GI
   log(`[wiki-pages] retried ${slugs.length} row(s) left unsynced by a database outage: ${landedSlugs.length} landed, ` +
     `${failedAgain.size} failed again, ${gone.length} dropped (file gone), ${rejected.length} rejected (not a vault slug)` +
     (alreadyThere.length ? `, ${alreadyThere.length} already current in the database (not re-sent)` : "") + (waiting ? `, ${waiting} waiting out their back-off` : "") +
-    (heldSlugs.length ? `, ${heldSlugs.length} withheld by a privacy guard (not retried, files left out)` : ""));
+    (heldSlugs.length ? `, ${heldSlugs.length} withheld by a privacy guard (not retried, files left out)` : "") +
+    (knownHeld.length ? `, ${knownHeld.length} withheld on purpose (known before; off the retry record)` : ""));
   const res = { retried: slugs.length, landed: landedSlugs.length, failed: failedAgain.size, dropped: gone.length, rejected: rejected.length, ...(waiting ? { waiting } : {}) };
-  return heldSlugs.length ? { ...res, withheld: heldSlugs.length } : res;
+  const withheld = heldSlugs.length + knownHeld.length;
+  return withheld ? { ...res, withheld } : res;
 }
 
 // Test seam.

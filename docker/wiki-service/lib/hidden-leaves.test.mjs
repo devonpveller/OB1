@@ -107,11 +107,14 @@ test("entities citing a source hidden since the last compile are dirty (every ch
 test("race: the change watermark is taken before the dirty set / sweeps read the database, never at the end of the compile", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
   const mark = src.indexOf("const compileWatermarkIso = new Date().toISOString();");
-  const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);");
+  const dirty = src.indexOf("const rows = await readChanged(");
   const sweep = src.indexOf("await sweepHiddenSourceLeaves(");
-  const state = src.indexOf("last_compile_iso: compileWatermarkIso");
-  assert.ok(mark > 0 && dirty > mark && sweep > dirty && state > sweep, "mark < dirty set < hidden sweep < writeState(mark)");
-  assert.ok(!/last_compile_iso:\s*new Date\(\)/.test(src), "writeState never stamps the end-of-compile time");
+  const state = src.indexOf("watch_iso: compileWatermarkIso");
+  assert.ok(mark > 0 && dirty > mark && sweep > dirty && state > sweep, "mark < changed set < hidden sweep < saved for the watch");
+  assert.ok(!/(last_compile_iso|watch_iso|hidden_iso):\s*new Date\(\)/.test(src), "no mark is stamped with the time of the save");
+  // rw-wiki-compile-portions: the hidden-source baseline is taken before its own read, too
+  const wd = src.slice(src.indexOf("const withdrawHidden = async"), src.indexOf("const recipeFailures"));
+  assert.ok(wd.indexOf("const at = new Date()") < wd.indexOf("await runHiddenPrelude(") && wd.indexOf("await runHiddenPrelude(") < wd.indexOf("hidden_iso: at"));
 });
 
 test("fail closed: pages of entities citing a newly hidden source are withdrawn (file + row), pinned slug or canonical, every chunk", async () => {
@@ -137,13 +140,15 @@ test("fail closed: pages of entities citing a newly hidden source are withdrawn 
 
 test("fail closed order: the prelude (read + withdraw) runs BEFORE the dirty set and the recipe, and is not inside a try/catch", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
-  const fn = src.indexOf("function runHiddenPrelude("); const pre = src.indexOf("await runHiddenPrelude(preludeBaseline(prevIso))");
-  const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);");
-  const run = src.indexOf('await pexec("node", args');
+  const fn = src.indexOf("function runHiddenPrelude("); const pre = src.indexOf("      await withdrawHidden();");
+  const dirty = src.indexOf("const rows = await readChanged(");
+  const run = src.indexOf("ms = await runPortion(ids,");
+  const loop = src.indexOf("for (let n = 1; ; n++) {");
+  assert.ok(loop > 0 && pre > loop && src.slice(loop, pre).split("\n").length === 2, "the withdrawal is the first statement of EVERY portion");
   const wd = src.indexOf("withdraw: (ids) => withdrawEntityPages(");
   assert.ok(fn > 0 && wd > fn && pre > wd && dirty > pre && run > dirty, "prelude (with its withdrawal) < dirty set < recipe run");
   const between = src.slice(pre - 400, pre);
-  assert.ok(!/try\s*\{\s*$/.test(between.trimEnd()) && !/catch/.test(src.slice(pre, dirty)), "no catch between the prelude and the dirty set (no full-rebuild fallback)");
+  assert.ok(!/\btry\s*\{\s*$/.test(between.trimEnd()) && !/catch/.test(src.slice(pre, dirty)), "no catch between the prelude and the dirty set (no full-rebuild fallback)");
   assert.equal(src.split("entitiesCitingNewlyHidden").length - 1, 0, "the service reads the citing set only through hiddenPrelude");
 });
 
@@ -275,7 +280,7 @@ test("round 5 ledger: an entry is retried until the page is back, and not for ev
 
 test("round 5 order: the page withdrawal is part of the prelude (before the dirty set and the recipe), the ledger feeds the watch, the compile logs what is left", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
-  const fn = src.indexOf("function runHiddenPrelude("), ws = src.indexOf("withdrawSlugs: (slugs) => withdrawSlugPages("), pre = src.indexOf("await runHiddenPrelude(preludeBaseline(prevIso))"), dirty = src.indexOf("const dirty = await dirtyEntityIds(");
+  const fn = src.indexOf("function runHiddenPrelude("), ws = src.indexOf("withdrawSlugs: (slugs) => withdrawSlugPages("), pre = src.indexOf("      await withdrawHidden();"), dirty = src.indexOf("const rows = await readChanged(");
   assert.ok(fn > 0 && ws > fn && pre > ws && dirty > pre);
   assert.ok(/pendingWithdrawnPages\(\)\)\.length/.test(src), "failedLedgerCount counts withdrawn pages still absent");
   assert.ok(/withdrawn page\(s\) not regenerated this compile/.test(src));

@@ -53,7 +53,7 @@ test("(a) NO state file: the prelude runs once with the epoch baseline and withd
   const h = harness({ stateFile: tmpState() });
   const { prevIso, hiddenCiting } = await h.run();
   assert.deepEqual(h.calls, [EPOCH_ISO]);
-  assert.equal(prevIso, null, "dirtyEntityIds still sees no baseline, so the batch-limited full rebuild proceeds");
+  assert.equal(prevIso, null, "there is still no mark, so every entity is due");
   assert.deepEqual(hiddenCiting, ["e1"]);
   assert.deepEqual([...h.pages.keys()].sort(), ["content/source/visible"], "the planted hidden titles are gone from every page built before the hide");
 });
@@ -88,10 +88,9 @@ test("the unreadable-file message no longer routes the operator into an unguarde
   await assert.rejects(() => readStateFile(f), (e) => /unreadable/.test(e.message) && /withdraws every hidden source/.test(e.message));
 });
 
-test("wiring: wiki-service.mjs gives the prelude the epoch baseline when there is no watermark, and still gives dirtyEntityIds the raw one", () => {
+test("wiring: wiki-service.mjs gives the prelude its own baseline, else the entities' mark, else the epoch", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   assert.ok(/import \{[^}]*\bpreludeBaseline\b[^}]*\} from "\.\/lib\/state-file\.mjs"/.test(src), "preludeBaseline is imported");
-  assert.ok(/await runHiddenPrelude\(preludeBaseline\(prevIso\)\)/.test(src), "the compile's prelude call takes the baseline");
-  assert.ok(/await dirtyEntityIds\(prevIso, hiddenInfo\.hiddenCiting\)/.test(src), "the dirty set still reads the raw watermark (null = full rebuild)");
-  assert.ok(!/runHiddenPrelude\(prevIso\)/.test(src), "the bare prevIso call is gone");
+  assert.ok(/await runHiddenPrelude\(preludeBaseline\(st\.hidden_iso \|\| st\.last_compile_iso\)\)/.test(src), "the compile's prelude call takes the baseline");
+  assert.equal((src.match(/runHiddenPrelude\(/g) || []).length, 2, "its definition and that one call (the unreadable-file path hands the function over)");
 });

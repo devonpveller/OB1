@@ -20,7 +20,7 @@
 // container rebuilds anything, so a redeploy serves pages at once. Health is
 // /__health (the compose healthcheck): the site index warm (P1c: the cold
 // build is paid at start, not by the first reader), database up,
-// reconciliation at zero drift, no broken page class, no render error.
+// reconciliation without drift that is a fault (judgeDrift), no broken page class, no render error.
 //
 // The nav (P1b, E3): the explorer reads ONE folder at a time from /__nav,
 // served by the NAV WORKER (lib/nav-worker.mjs: its own thread, heap and port
@@ -48,7 +48,7 @@ import { Worker } from "node:worker_threads";
 import { renderLive, routeErrors, isKnownPageUrl } from "./lib/live-route.mjs";
 import { loadPageClassDir, pageClasses, brokenPageClasses } from "./lib/page-classes.mjs";
 import { dbState, onConnect, startProbe, probe } from "./lib/wiki-db.mjs";
-import { reconcile, formatReport } from "./lib/shared/reconcile-wiki-pages.mjs";
+import { reconcile, formatReport, judgeDrift } from "./lib/shared/reconcile-wiki-pages.mjs";
 import { isWorkbenchPath, proxyConfig, proxyWorkbench } from "./lib/workbench-proxy.mjs";
 import { allowSameOriginFraming, withSecurityHeaders } from "./lib/security-headers.mjs";
 
@@ -208,8 +208,11 @@ function health() {
   if (db.state !== "up") reasons.push(`database ${db.state}`);
   if (_reconcile.error) reasons.push(`reconciliation cannot check: ${_reconcile.error}`);
   else if (!rep) reasons.push("reconciliation not yet run");
-  else if (rep.drift > 0) {
-    reasons.push(`drift ${rep.drift} (${rep.missing.length} missing, ${rep.stale.length} stale, ${rep.empty.length} empty, ` +
+  // rw-wiki-compile-portions: a few rows the compile will write again within its next tries are reported, not a fault
+  // (the rule and its numbers: reconcile-wiki-pages.mjs judgeDrift)
+  const judged = rep ? judgeDrift(rep) : { healing: [], fault: [] };
+  if (rep && !_reconcile.error && judged.fault.length) {
+    reasons.push(`drift ${judged.fault.length} that does not heal by itself (of ${rep.drift}: ${rep.missing.length} missing, ${rep.stale.length} stale, ${rep.empty.length} empty, ` +
       `${rep.orphan.length} orphan, ${rep.failed.length} failed)`);
   }
   // A page-class entry that threw, or the route itself: a renderer bug, named.
@@ -225,7 +228,7 @@ function health() {
     reasons,
     db: { state: db.state, since: new Date(db.since).toISOString(), lastOkAt: db.lastOkAt ? new Date(db.lastOkAt).toISOString() : null, lastError: db.lastError },
     reconcile: rep ? {
-      checkedAt: _reconcile.at, drift: rep.drift, files: rep.files, rows: rep.rows,
+      checkedAt: _reconcile.at, drift: rep.drift, healing: judged.healing.slice(0, 50), files: rep.files, rows: rep.rows,
       missing: rep.missing.slice(0, 50), stale: rep.stale.slice(0, 50), future: (rep.future || []).slice(0, 50),
       empty: rep.empty.slice(0, 50), orphan: rep.orphan.slice(0, 50), failed: rep.failed.slice(0, 50),
     } : { checkedAt: _reconcile.at, error: _reconcile.error },
