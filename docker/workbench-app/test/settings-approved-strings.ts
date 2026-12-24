@@ -70,7 +70,7 @@ export const APPROVED: string[] = [
  "Sign-in is off, so searches are not scoped by person.",
  "Sign-in sessions are managed in Authentik.",
  "Signed in as",
- "Start research and Ideas first check the question for names, email addresses, phone numbers and the like. Other text you send to research is not checked.",
+ "Start research and Ideas first check the question for names, email addresses, phone numbers and the like. Text you send from a document, its gaps or a chat is checked too. The checks can miss some. A steer you type yourself is not checked.",
  "Stays on this server",
  "The kinds of thing that can get your attention. Most kinds can be switched on or off in the workbench; one says it is always on.",
  "The language models this workbench uses are reached through the model gateway on this server, which has no route to the internet.",

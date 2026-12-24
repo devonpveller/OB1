@@ -94,7 +94,7 @@ export const STANCE: { where: string; uses: Sentence; priv: Sentence | Sentence[
       ...GW_INTERNAL,
     ]),
     // Said on the cautious side: where a rule has exceptions, a line states the case in which an exception can only be better for the person.
-    // rw-research-text-check will change the second line (what is checked); each line is its own sentence so it can be replaced alone.
+    // each line is its own sentence so it can be replaced alone.
     priv: [
       S("research-priv-public", "Treat what you send as public. It can become searches on the internet, and links in it can be opened.", [
         { kind: "deno", file: RS + "harness-query.test.ts", name: "the model decomposes the question: its own queries are searched" },
@@ -102,11 +102,14 @@ export const STANCE: { where: string; uses: Sentence; priv: Sentence | Sentence[
         { kind: "deno", file: RS + "boundary-topics.test.ts", name: "topics first, WITH a public link: the link-title template is kept (first), topics fill the rest up to the cap" },
         { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, HOSTILE proposer, a public link: the template decides; the derived insert carries NO marker in any column" },
       ]),
-      S("research-priv-checked", "Start research and Ideas first check the question for names, email addresses, phone numbers and the like. Other text you send to research is not checked.", [
+      S("research-priv-checked", "Start research and Ideas first check the question for names, email addresses, phone numbers and the like. Text you send from a document, its gaps or a chat is checked too. The checks can miss some. A steer you type yourself is not checked.", [
         { kind: "deno", file: RS + "boundary-topics.test.ts", name: "topicGate REFUSES: sentences, 4-grams of the note, names, emails, phones, addresses, handles, URL paths, numbers, deny tokens, invented words" },
         { kind: "deno", file: RS + "boundary-topics.test.ts", name: "step 2: a model question that fails the gate falls back to the frame question about the topic (still gated)" },
         { kind: "deno", file: RS + "boundary-ideas.test.ts", name: "drain, HOSTILE model, no link (rw-idea-topics-first): no topic passes -> the PRIVATE run, in one transaction; NO derived job; nothing of the idea in the verdict or the log" },
-        { kind: "vitest", file: "app:test/doc-editor.test.tsx", name: "is off with nothing selected; with a selection it queues the document's own research route with the selected words" },
+        { kind: "vitest", file: "app:test/text-check-doors.test.tsx", name: "four planted private details: one click starts nothing, and none of them leaves with a start" },
+        { kind: "vitest", file: "app:test/text-check-doors.test.tsx", name: "each gap has its own box; a start sends every gap's words under its id, the list keeps the gaps" },
+        { kind: "vitest", file: "app:test/text-check-doors.test.tsx", name: "the run's steering point is read again right before the start, and one that is gone sends nothing" },
+        { kind: "deno", file: "workbench/src/textcheck/doors_test.ts", name: "a typed steer says so and is not looked at; the two other doors do not take that word" },
       ]),
       // with sign-in off everyone is the same person, so everyone can read a private run: the exception is said only where sign-in is on
       S("research-priv-report", {
