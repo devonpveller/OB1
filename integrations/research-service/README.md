@@ -143,7 +143,8 @@ The rule everything below is built on, so that a run never ends worse than on th
 1. **Errors are the base's business.** The FIRST answer of a step (the topic, article or preliminary findings, the second
    synthesis, the report) is the call the base made, made the same way. If it is an error (500, 503, 429, 400, 401, an input too long,
    a cut or unreadable body, a model outage, a time-out) it leaves untouched: no try of ours, at any step. The report step swallows it
-   as it always did ("report rendering skipped"), the findings steps raise it.
+   as it always did ("report rendering skipped") and the run finishes without a report, as on the base, but now SAYS so: the notice below,
+   the record with the reason, the count. The findings steps raise it, as on the base.
 2. **A retry is a pure extra.** Only an EMPTY first answer is asked again, at most twice more (the last at the `:nothink` alias,
    which on this gateway's model since 2026-12-21 is the LOWEST reasoning effort, `reasoning_effort: low`, not none: its
    reasoning cannot be switched off, and the plain id runs at its default `xhigh`; inference/README.md and the llama-swap config

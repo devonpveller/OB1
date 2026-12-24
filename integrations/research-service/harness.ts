@@ -2182,6 +2182,10 @@ export async function runResearch(
       }
     } catch (e) {
       await progress("synthesize", `report rendering skipped: ${(e as Error).message}`);
+      // The base ends the run as finished WITHOUT a report here, saying nothing. The outcome stays the base's (no retry, no other change;
+      // a stop or an outage that got here still ends the run at the job layer); but a finished run without a report says so at the top.
+      reportTrace = { state: "missing", reason: "gateway_error", stopped: null, finish: null, findings_chars: synthesis.length, added_ms: 0,
+        tries: [{ n: 1, nothink: false, outcome: "error", reason: "gateway_error", chars: 0, ms: 0 }] };
     }
   }
   // Phase 4.1 — the footer states how much of the QUESTION was answered. It is

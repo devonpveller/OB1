@@ -26,7 +26,7 @@ export const REPORT_MAX_TRIES = 3;
 /** The retries together may not run longer than this (ms) unless the env says otherwise. */
 export const REPORT_RETRY_BUDGET_MS = 900_000;
 
-/** `gateway_error`: a retry met an error (the first answer never does: that is the base's business). */
+/** `gateway_error`: the call ended in an error: a retry met one, or the FIRST answer of the report did (the base swallows that and ends the run without a report: the notice says so). */
 export type MissingReason = EmptyReason | "gateway_error";
 
 export interface TryRecord {

@@ -72,9 +72,16 @@ async function answer(v: Variant | "good", text: string, signal?: AbortSignal | 
   }
 }
 
-export interface Row { end: string; findings: number; prose: boolean; notice: boolean; proseHead: string; curator: number; calls: number }
+export interface Row { end: string; findings: number; prose: boolean; notice: boolean; reportText: boolean; leak: boolean; proseHead: string; curator: number; calls: number }
 
-async function runRow(step: Step, first: Variant, second: Variant | "-", deadline: typeof DEADLINES[number]): Promise<Row> {
+// kinds of run, for the report step: a plain run, a STEERED child (its question carries the tree's origin question), and each report TEMPLATE
+const ORIGIN = "Which harbour lantern keeps its amber colour longest in salt air overall?";
+const STEERED = `only the brass ones (origin question: ${ORIGIN}; current topic: brass harbour lanterns in salt air)`;
+const TEMPLATE_IDS = ["buyers-guide", "scientific-paper", "technical-proposal", "nontechnical-proposal", "programming-doc", "engineering-doc", "product-comparison", "market-analysis", "value-proposition", "general-report"];
+type Kind = "plain" | "steered" | `tpl:${string}`;
+
+async function runRow(step: Step, first: Variant, second: Variant | "-", deadline: typeof DEADLINES[number], kind: Kind = "plain"): Promise<Row> {
+  const pkgs: Array<Record<string, unknown>> = [];
   const slot = { topic: "topic", article: "article", prelim: "prelim", second: "topic", report: "writer" }[step];
   const offset = step === "second" ? 1 : 0; // the second synthesis is the 2nd topic call (the 1st is the good THIN one)
   const n: Record<string, number> = {};
@@ -87,7 +94,7 @@ async function runRow(step: Step, first: Variant, second: Variant | "-", deadlin
       : sys.includes("grounded synthesizer. Write a thorough") ? "topic" : sys.includes("research writer") ? "writer" : "";
     if (which) {
       const k = n[which] = (n[which] ?? 0) + 1;
-      const good = which === "article" ? (step === "prelim" ? ARTICLE : FINDINGS) : which === "prelim" ? PRELIM : which === "writer" ? REPORT
+      const good = which === "article" ? (step === "prelim" ? ARTICLE : FINDINGS) : which === "prelim" ? PRELIM : which === "writer" ? (kind === "steered" ? `${REPORT} You asked: ${ORIGIN}` : REPORT)
         : (step === "second" && k === 1 ? THIN : FINDINGS);
       if (which !== slot) return ok(good);
       const idx = k - offset;
@@ -95,14 +102,14 @@ async function runRow(step: Step, first: Variant, second: Variant | "-", deadlin
       return answer(idx === 1 ? first : (second === "-" ? "good" : second) as Variant, good, init.signal);
     }
     if (sys.includes("ENTAILMENT JUDGE")) return ok(JSON.stringify({ verdict: "supports" }));
-    if (sys.includes("research planner")) return ok(JSON.stringify({ needs: ["What failure modes are reported?", "What defects are known?"] }));
+    if (sys.includes("research planner")) return ok(JSON.stringify({ needs: kind.startsWith("tpl:") ? ["What failure modes are reported?", "What defects are known?", "What do owners say?"] : ["What failure modes are reported?", "What defects are known?"] }));
     if (sys.includes("web-search queries")) return ok(JSON.stringify({ entity: "OptiPlex 3050", queries: ["OptiPlex 3050 failure modes", "OptiPlex 3050 defects"] }));
     if (sys.includes("already covered by KNOWN CLAIMS")) return ok(JSON.stringify({ covered: [], gaps: [0, 1] }));
     if (sys.includes("GATHERED SOURCES")) return ok(JSON.stringify({ covered: [], open: step === "second" ? [0, 1] : [] }));
     if (sys.includes("research strategist")) return ok(JSON.stringify({ queries: [] }));
     if (sys.includes("You screen a fetched web page")) return ok("RELEVANT");
     if (sys.includes("You screen fetched web content")) return ok("CLEAN");
-    if (sys.includes("REPORT TEMPLATE")) return ok(JSON.stringify({ template: "general-report" }));
+    if (sys.includes("REPORT TEMPLATE")) return ok(JSON.stringify({ template: kind.startsWith("tpl:") ? kind.slice(4) : "general-report" }));
     return ok("{}");
   };
   const llm = createChat({
@@ -117,7 +124,7 @@ async function runRow(step: Step, first: Variant, second: Variant | "-", deadlin
     chat: (s, u, o) => llm.chat(s, u, o),
     searchWeb: () => Promise.resolve(step === "second" && !secondRound ? GOOD_HITS.slice(0, 3) : GOOD_HITS),
     fetchPage: (url) => Promise.resolve({ page: { url, title: url.replace(/^https?:\/\//, "").slice(0, 60), content: "OptiPlex 3050 ".repeat(120), domain: "example.com" }, outcome: "ok" }),
-    delegateToCurator: () => { curator++; return Promise.resolve({ thread_id: null, persist: {}, claims: {} }); },
+    delegateToCurator: (pkg) => { curator++; pkgs.push(pkg); return Promise.resolve({ thread_id: null, persist: {}, claims: {} }); },
   };
   const opts: Record<string, unknown> = { origin: "owui" };
   if (step === "article" || step === "prelim") {
@@ -127,31 +134,38 @@ async function runRow(step: Step, first: Variant, second: Variant | "-", deadlin
   }
   if (deadline !== "none") opts.deadlineAtMs = Date.now() + (deadline === "long" ? 3_600_000 : 4_000);
   try {
-    const res = await runResearch(deps, stubClient(), QUERY, opts, (_p, m) => { if (/^First pass complete/.test(m)) secondRound = true; return Promise.resolve(); });
+    const res = await runResearch(deps, stubClient(), kind === "steered" ? STEERED : QUERY, opts, (_p, m) => { if (/^First pass complete/.test(m)) secondRound = true; return Promise.resolve(); });
     return { end: "done", findings: res.synthesis.length, prose: res.prose.trim().length > 0, notice: res.prose.includes("could not be written"),
+      reportText: res.prose.includes("buyer's report"), leak: pkgs.some((p) => /Which harbour lantern keeps its amber/.test(`${p.prose}${p.synthesis}${p.claim}`)),
       proseHead: res.prose.slice(0, 40), curator, calls: n[slot] ?? 0 };
   } catch (e) {
     const code = (e as { code?: string }).code;
-    return { end: code === "model_down" ? "paused" : `error:${String((e as Error).message).slice(0, 48)}`, findings: 0, prose: false, notice: false, proseHead: "", curator, calls: n[slot] ?? 0 };
+    return { end: code === "model_down" ? "paused" : `error:${String((e as Error).message).slice(0, 48)}`, findings: 0, prose: false, notice: false, reportText: false, leak: false, proseHead: "", curator, calls: n[slot] ?? 0 };
   }
 }
 
 export async function allRows(): Promise<Record<string, Row>> {
-  const jobs: Array<[string, Step, Variant, Variant | "-", typeof DEADLINES[number]]> = [];
+  const jobs: Array<[string, Step, Variant, Variant | "-", typeof DEADLINES[number], Kind]> = [];
   for (const step of STEPS) for (const d of DEADLINES) for (const f of FIRST) {
-    if (f === "empty") for (const s of SECOND) jobs.push([`${step}|${f}|${s}|${d}`, step, f, s, d]);
-    else jobs.push([`${step}|${f}|-|${d}`, step, f, "-", d]);
+    if (f === "empty") for (const s of SECOND) jobs.push([`${step}|${f}|${s}|${d}`, step, f, s, d, "plain"]);
+    else jobs.push([`${step}|${f}|-|${d}`, step, f, "-", d, "plain"]);
+  }
+  // the report step again for a steered child and for each template (no deadline: the deadline rows above are the same code)
+  for (const kind of ["steered", ...TEMPLATE_IDS.map((t) => `tpl:${t}`)] as Kind[]) for (const f of FIRST) {
+    if (f === "empty") for (const s of ["good", "empty", "e500", "outage"] as const) jobs.push([`report~${kind}|${f}|${s}|none`, "report", f, s, "none", kind]);
+    else jobs.push([`report~${kind}|${f}|-|none`, "report", f, "-", "none", kind]);
   }
   const out: Record<string, Row> = {};
   for (let i = 0; i < jobs.length; i += 12) {
-    await Promise.all(jobs.slice(i, i + 12).map(async ([k, st, f, s, d]) => { out[k] = await runRow(st, f, s, d); }));
+    await Promise.all(jobs.slice(i, i + 12).map(async ([k, st, f, s, d, kd]) => { out[k] = await runRow(st, f, s, d, kd); }));
   }
   return out;
 }
 
-/** "Not worse than the base", written ONCE. null = fine; otherwise why not. */
+/** "Not worse than the base", written ONCE. null = fine; otherwise why not. The notice counts as not worse (it is something the base lacked). */
 export function notWorse(key: string, b: Row, c: Row): string | null {
-  const [step, first] = key.split("|") as [Step, string];
+  const [head, first] = key.split("|");
+  const step = head.split("~")[0] as Step;
   // 1. an end the base reached by an ERROR or a pause (or by the first answer being an error) is reached the same way
   if (b.end.startsWith("error") || b.end === "paused") return c.end === b.end ? null : `base ${b.end}, change ${c.end}`;
   // 2. the base finished (`done`)
@@ -163,12 +177,22 @@ export function notWorse(key: string, b: Row, c: Row): string | null {
   if (b.findings > 0 && c.findings === 0) return "findings lost";
   if (b.prose && !c.prose) return "report lost";
   if (b.curator > 0 && c.curator === 0) return "nothing filed";
-  // 3. when the first answer was good, nothing at all differs
+  if (c.leak && !b.leak) return "the question's words reached the filed copy";
+  // 3. everything but the report's own fields is the base's, to the letter, whenever the first answer was good or an error
+  const outside = (r: Row) => JSON.stringify({ ...r, prose: 0, notice: 0, reportText: 0, proseHead: 0, calls: 0 });
+  if (first !== "empty" && outside(b) !== outside(c)) return `first answer ${first}, but the end differs: ${JSON.stringify(b)} vs ${JSON.stringify(c)}`;
+  // 4. a good first answer: nothing at all differs, the report included
   if (first === "good" && JSON.stringify(b) !== JSON.stringify(c)) return `first answer good but the end differs: ${JSON.stringify(b)} vs ${JSON.stringify(c)}`;
-  // 4. the first answer an error: the base's own path, to the letter
-  if (!["good", "empty"].includes(first) && JSON.stringify({ ...b, calls: 0 }) !== JSON.stringify({ ...c, calls: 0 })) return `first answer an error but the end differs: ${JSON.stringify(b)} vs ${JSON.stringify(c)}`;
-  // 5. the notice may stand where the base had no report only when the first answer was empty
-  if (c.notice && !b.notice && first !== "empty") return "a notice for something that was not an empty answer";
+  // 5. a report the base had is kept; a notice appears only where the base had no report
+  if (b.reportText && !c.reportText) return "a report the base wrote is gone";
+  return null;
+}
+
+/** The OTHER direction, over the same table, on the change's rows alone: a finished run WITHOUT a report always carries the notice, a run WITH a report never does. */
+export function noticeRule(c: Row): string | null {
+  if (c.end !== "done" || c.findings === 0) return null;
+  if (c.reportText && c.notice) return "a report AND the notice";
+  if (!c.reportText && !c.notice) return "a finished run with findings, no report and no notice";
   return null;
 }
 
@@ -176,7 +200,7 @@ export function notWorse(key: string, b: Row, c: Row): string | null {
 Deno.test("NEVER WORSE: every row of the table ends no worse than the base's row (fixtures/never-worse-base.json)", async () => {
   const rows = await allRows();
   // sanity: the table is complete and the stand-in reaches every step
-  assertEquals(Object.keys(rows).length, 5 * 3 * (9 + 11));
+  assertEquals(Object.keys(rows).length, 5 * 3 * (9 + 11) + 11 * (9 + 4));
   for (const step of STEPS) assert(rows[`${step}|good|-|none`].calls >= 1, `the stand-in never asked the ${step} step`);
   assert(rows["report|good|-|none"].prose);
   assert(rows["prelim|good|-|none"].end === "done" && rows["second|good|-|none"].end === "done");
@@ -187,4 +211,8 @@ Deno.test("NEVER WORSE: every row of the table ends no worse than the base's row
   assertEquals(Object.keys(base).sort(), Object.keys(rows).sort());
   const worse = Object.keys(rows).map((k) => [k, notWorse(k, base[k], rows[k])] as const).filter(([, w]) => w !== null);
   assertEquals(worse, [], "rows that end worse than the base");
+  const noticeWrong = Object.keys(rows).map((k) => [k, noticeRule(rows[k])] as const).filter(([, w]) => w !== null);
+  assertEquals(noticeWrong, [], "rows where a finished run without a report lacks the notice, or a report carries it");
+  // the steered child and each template: the origin question's words never reach the filed copy
+  assert(Object.keys(rows).filter((k) => k.startsWith("report~")).length === 11 * 13);
 });
