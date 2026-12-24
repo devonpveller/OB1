@@ -21,8 +21,9 @@ await ready();
 // Make sure we can commit notes / the Changes log into the vault (best-effort).
 await ensureVaultRepo();
 
-// review 1 B2: the pool is lazy, so a start while the database is down no longer exits. Wait here, before every step that needs the database (the reconcile,
-// the sweep of interrupted jobs, the recovery of interrupted uploads) and before the listener, so each of them runs once, as when that start crashed and was restarted.
+// review 1 B2: the pool is lazy, so a start while the database is down does not exit (the old server did not either: it listened and skipped the
+// clean-up). Wait here, before every step that needs the database (the reconcile, the sweep of interrupted jobs, the recovery of interrupted uploads) and
+// before the listener, so each of them runs once, after the database answers.
 await waitForDatabase();
 
 // Nightly: empty the notes trash (hard-remove `trashed: true` notes) just before
