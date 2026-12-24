@@ -318,6 +318,9 @@ async function write(key: string, value: unknown | null): Promise<number> {
   return typeof data.version === "number" ? data.version : version + 1;
 }
 const STALE = "Changed on another browser. Showing the latest values.";
+// the words a person knows a stored key by (never the key itself in a sentence)
+const KEY_WORDS: Record<string, string> = { "ui.theme": "Theme", "ui.accent": "Accent colour", "ui.density": "Density", "ui.text_size": "Text size", "ui.saved_themes": "Saved themes" };
+export const plainKey = (key: string): string => KEY_WORDS[key] ?? "This choice";
 // After a LOST answer (lib/lost-answer.ts): read the account again, bound to this page's person, and say what it holds for the key. landed / not-landed / changed (the version moved and the value
 // is not ours: another browser wrote) / unknown (no read answered). `wanted` is the wire value sent, or null for a reset.
 type Settled = { kind: "landed" | "not-landed" | "changed"; version: number } | { kind: "unknown" };
@@ -339,7 +342,7 @@ async function afterLostWrite(my: number, e: unknown, key: string, wanted: unkno
   if (t.kind === "landed") { versions[key] = t.version; return "landed"; }
   if (t.kind === "changed") { await failed(my, new ApiError(409, {}), key); return "failed"; }
   if (t.kind === "not-landed") { await failed(my, e, key); return "failed"; }
-  snap.error = `${key}: ${LOST_UNSURE} It applies on this device only until it is saved.`;
+  snap.error = `${plainKey(key)}: ${LOST_UNSURE}`;
   emit();
   return "failed";
 }
@@ -354,7 +357,7 @@ async function failed(my: number, e: unknown, key: string) {
     if (epoch === my) { snap.error = STALE; emit(); }
     return;
   }
-  snap.error = `Not saved (${key}): ${message(e)}. It applies on this device only until it is saved.`;
+  snap.error = `Not saved (${plainKey(key)}): ${message(e)}. It applies on this device only until it is saved.`;
   emit();
 }
 

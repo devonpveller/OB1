@@ -22,7 +22,6 @@ M = [
  ("R-merge-as-refused", RV, "{ words: LOST.merge, verdict: (_b, c) => verdictMerge(c), onLanded: () => setDraft(null) }", "undefined", [RT]),
  ("R-discard-as-refused", RV, "{ words: LOST.discard, verdict: (_b, c) => verdictDiscard(c), onLanded: () => setAsking(false) }", "undefined", [RT]),
  # ---- the sentence staying after the state is known (Review)
- ("R-err-stays-after-landed", RV, 'lost.onLanded(c); setErr(""); setSaid(', "lost.onLanded(c); setSaid(", [RT]),
  ("R-unsure-stays-after-read", RV, "adopt(c); setUnsure(null);", "adopt(c);", [RT]),
  ("R-merge-invites-second-merge", RV, "disabled={busy || asking || !!unsure || !mergeReady} onClick={merge}", "disabled={busy || asking || !mergeReady} onClick={merge}", [RT]),
  ("R-discard-open-while-unknown", RV, 'data-testid="rev-discard" disabled={busy || !!unsure}', 'data-testid="rev-discard" disabled={busy}', [RT]),
@@ -37,7 +36,7 @@ M = [
  # ---- the shared rule
  ("RULE-5xx-is-refused", LA, "(e.status >= 400 && e.status < 500)", "(e.status >= 400 && e.status < 600)", [RT, SE, AT] + VO),
  ("RULE-409-is-unknown", LA, "(e.status >= 400 && e.status < 500)", "(e.status >= 410 && e.status < 500)", [RT, SE] + VO),
- ("RULE-nonapierror-is-refused", LA, 'return e instanceof ApiError && (e.status === 0', 'return !(e instanceof ApiError) || (e.status === 0', [RT, SE, AT] + VO),
+ ("RULE-nonapierror-is-refused", LA, '? "refused" : "unknown";', '? "refused" : (e instanceof ApiError ? "unknown" : "refused");', [RT, SE, AT] + VO),
  # ---- Settings
  ("S-afterLost-always-refused", ST, 'return t.kind === "landed" ? { kind: "saved", row: t.row } :', 'return { kind: "refused" }; return t.kind === "landed" ? { kind: "saved", row: t.row } :', [SE]),
  ("S-field-lost-branch-removed", SS, "} else if (r.lost) {\n      // the answer was lost: read the row again, then say what it shows (settings-data afterLost); the box", "} else if (false as boolean) {\n      // the answer was lost: read the row again, then say what it shows (settings-data afterLost); the box", [SE]),
@@ -56,12 +55,23 @@ M = [
  ("A-reset-lost-not-settled", AP, '(await afterLostWrite(my, e, KEY_OF[k], null)) === "landed"', '(await afterLostWrite(my, e, KEY_OF[k], null)) === ("never" as string)', [AT]),
  ("A-html200-taken-as-saved", AP, 'const data = readable((await withLimit((signal) => api<{ version?: number }>("PUT", url, { value, version }, { ...opts, signal }))).data);', 'const data = (await withLimit((signal) => api<{ version?: number }>("PUT", url, { value, version }, { ...opts, signal }))).data;', [AT]),
  ("A-another-browser-taken-as-not-landed", AP, 'if (t.kind === "changed") { await failed(my, new ApiError(409, {}), key); return "failed"; }\n  if (t.kind === "not-landed")', 'if (t.kind === "not-landed" || t.kind === "changed")', [AT]),
+ # ---- round 2 (the tester's findings): focus, the words of a verdict, the person guard of the saved themes, the tries and the cut, status 0, the second copy in known.ts
+ ("R-recheck-clears-the-sentence", RV, "working.current = true; setBusy(true); toSentence.current = true;", "working.current = true; setBusy(true); setErr(\"\"); toSentence.current = true;", [RT]),
+ ("R-focus-not-moved-to-the-sentence", RV, "?? sayRef.current)?.focus();", "?? sayRef.current);", [RT]),
+ ("R-recheck-button-really-disabled", RV, 'aria-disabled={busy} onClick={recheck}', 'disabled={busy} onClick={recheck}', [RT]),
+ ("R-comment-words-not-compared", "src/screens/review/review-data.ts", 'if (p && p.decision === "sent_back" && p.comment === text) return "landed";', 'if (p && p.decision === "sent_back") return "landed";', [RT]),
+ ("U-untilKnown-tries-once", LA, "for (const d of SETTLE_DELAYS.ms) {", "for (const d of SETTLE_DELAYS.ms.slice(0, 1)) {", [SE, "test/lost-answer.test.ts"]),
+ ("U-read-back-never-cut", LA, 'setTimeout(() => { ctl.abort(); no(new Error("read back timed out")); }, ms)', "setTimeout(() => {}, ms)", [SE, "test/lost-answer.test.ts"]),
+ ("A-saved-themes-person-guard-removed", AP, 'const t = await settleKey(APPEARANCE_KEYS.saved, toWire(list));\n      if (epoch !== my) return { ok: false, message: "The person changed." };', 'const t = await settleKey(APPEARANCE_KEYS.saved, toWire(list));', [AT]),
+ ("A-key-named-by-its-stored-name", AP, '"ui.theme": "Theme"', '"ui.theme": "ui.theme"', [AT]),
+ ("RULE-status-0-is-unknown", LA, "(e.status === 0 || (e.status >= 400", "((e.status >= 400", ["test/lost-answer.test.ts"] + VO),
+ ("KNOWN-408-and-499-as-refused", "src/components/textcheck/known.ts", 'ruleOf(e, [0, 408, 499]) === "refused"', 'ruleOf(e) === "refused"', ["test/lost-answer.test.ts", "test/text-check-words.test.ts"]),
 ]
 ATT = "src/screens/settings/Attention.tsx"
 ATL = "src/lib/attention.ts"
 ATT_T = "test/attention-lost-answers.test.tsx"
 M += [
- ("R-err-stays-after-known", RV, [('working.current = true; setBusy(true); setErr("");\n    void settle', 'working.current = true; setBusy(true);\n    void settle'), ('lost.onLanded(c); setErr(""); setSaid(', 'lost.onLanded(c); setSaid(')], "", [RT]),
+ ("R-err-stays-after-known", RV, 'lost.onLanded(c); setErr(""); setSaid(', "lost.onLanded(c); setSaid(", [RT]),
  ("AT-lost-answer-taken-as-refused", ATT, "if (isLost(e)) {", "if (false as boolean) {", [ATT_T]),
  ("AT-read-failure-said-as-known", ATT, "} else setMsg(LOST_UNSURE);", "} else setMsg(ATTENTION_LOST);", [ATT_T]),
  ("AT-html200-taken-as-saved", ATL, 'readable((await withLimit((signal) => api("PUT", "/workbench/contract/attention/untracked", { topic }, { signal }))).data);', '(await withLimit((signal) => api("PUT", "/workbench/contract/attention/untracked", { topic }, { signal }))).data;', [ATT_T]),

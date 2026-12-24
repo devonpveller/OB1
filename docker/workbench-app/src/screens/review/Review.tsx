@@ -342,11 +342,20 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
     if (v === "landed") { lost.onLanded(c); setErr(""); setSaid(lost.words.landed(c)); }
     else { setSaid(""); setErr(v === "other" ? lost.words.other(c) : lost.words.notLanded); }
   };
+  // "Read it again" keeps its paragraph (and so the focus) while it reads: the sentence is not cleared until the answer is known. When the answer is there and the
+  // button goes, the focus moves to the new sentence (one live region: the alert paragraph keeps its element, the quiet line is focusable as well).
+  const sayRef = useRef<HTMLParagraphElement | null>(null);
+  const toSentence = useRef(false);
   const recheck = () => {
     if (!unsure || working.current) return;
-    working.current = true; setBusy(true); setErr("");
+    working.current = true; setBusy(true); toSentence.current = true;
     void settle(unsure, gen.current).finally(() => { working.current = false; if (alive.current) setBusy(false); });
   };
+  useEffect(() => {
+    if (!toSentence.current || busy || unsure) return;
+    toSentence.current = false;
+    (document.querySelector('[data-testid="rev-said"]') as HTMLElement | null ?? sayRef.current)?.focus();
+  }, [busy, unsure, err, said]);
   const write = async <T,>(f: (signal: AbortSignal) => Promise<T>, onDone: (v: T) => void, fallback: string, lost?: Spec): Promise<boolean> => {
     if (working.current) return false;
     working.current = true; setBusy(true); setErr(""); setSaid("");
@@ -520,8 +529,8 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
           </div>
         )}
       </div>
-      {err && <p className="docs-err" role="alert" data-testid="rev-err">{err}{unsure && <> <button type="button" data-testid="rev-recheck" disabled={busy} onClick={recheck}>Read it again</button></>}</p>}
-      {said && <p className="meta" role="status" data-testid="rev-said">{said}</p>}
+      {err && <p className="docs-err" role="alert" data-testid="rev-err" ref={sayRef} tabIndex={-1}>{err}{unsure && <> <button type="button" data-testid="rev-recheck" aria-disabled={busy} onClick={recheck}>Read it again</button></>}</p>}
+      {said && <p className="meta" role="status" data-testid="rev-said" tabIndex={-1}>{said}</p>}
 
       <div className="rev-cols">
         <section aria-labelledby="rev-h-sum" className="card rev-sec rev-side" data-testid="rev-decisions">

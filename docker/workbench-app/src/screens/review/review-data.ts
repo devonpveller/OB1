@@ -118,13 +118,13 @@ export const LOST: Record<"decide" | "all" | "comment" | "merge" | "discard", Lo
   decide: { landed: () => `${BACK}. The part now shows your decision.`, notLanded: "The decision was not saved. Nothing was changed.",
     other: (c) => nowShows(c) || "Not saved as you chose: the part now shows the decision the server holds.", unsure: `${BACK}, so this decision may or may not have been saved.` },
   all: { landed: () => `${BACK}. The parts now show your decisions.`, notLanded: "The decisions were not saved. Nothing was changed.",
-    other: (c) => nowShows(c) || "Not saved as you chose: the parts now show the decisions the server holds.", unsure: `${BACK}, so these decisions may or may not have been saved.` },
+    other: (c) => nowShows(c) || "Some parts had already been decided. The parts now show the decisions the server holds.", unsure: `${BACK}, so these decisions may or may not have been saved.` },
   comment: { landed: () => `${BACK}. The part now shows your comment.`, notLanded: "The comment was not saved. Nothing was changed.",
     other: (c) => nowShows(c) || "Not saved as you wrote it: the part now shows what the server holds.", unsure: `${BACK}, so this comment may or may not have been saved.` },
   merge: { landed: (c) => `${BACK}. The change is now ${mergedAs(c)}.`, notLanded: "Not merged. Nothing was changed.",
-    other: (c) => c.state === "discarded" ? "Not merged: the change is discarded." : "Not merged: the change is not in the state it was in.", unsure: `${BACK}, so this change may or may not be merged. Merge and Discard wait until it can be read.` },
+    other: () => "Not merged: the change is discarded.", unsure: `${BACK}, so this change may or may not be merged. Merge and Discard stay off until the change can be read.` },
   discard: { landed: () => `${BACK}. The change is now discarded.`, notLanded: "Not discarded. Nothing was changed.",
-    other: (c) => c.state === "merged" ? `Not discarded: the change is already ${mergedAs(c)}.` : "Not discarded: the change is not in the state it was in.", unsure: `${BACK}, so this change may or may not be discarded. Merge and Discard wait until it can be read.` },
+    other: (c) => `Not discarded: the change is already ${mergedAs(c)}.`, unsure: `${BACK}, so this change may or may not be discarded. Merge and Discard stay off until the change can be read.` },
 };
 /** What a read of the change shows for a decision on one part. */
 export function verdictDecide(before: Change, c: Change, partId: string, decision: Decision): Verdict {

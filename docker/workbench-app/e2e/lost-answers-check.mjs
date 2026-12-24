@@ -1,172 +1,176 @@
-// One browser check of the changed states (rw-lost-answers-honest), local build, local Chrome over CDP. No image, no container.
-// From docker/workbench-app: npx vite build --outDir <dist> --emptyOutDir; then CHROME=<chrome.exe> DIST=<dist> OUT=<screenshots dir> node e2e/lost-answers-check.mjs
-// Env: APP (default: the current directory), DIST (the build), OUT (screenshots), CHROME, PORT (18931), CDP (19331). Stops only the Chrome it started (taskkill on its own PID).
-import http from "node:http";
-import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, extname } from "node:path";
+// The labs of rw-lost-answers-honest on a LOCAL build: the real stubs (review, settings, appearance, attention), the real serve.mjs, local Chrome over CDP. No image, no container.
+// From docker/workbench-app:  npx vite build --outDir <dist> --emptyOutDir
+//   CHROME=<chrome.exe> DIST=<dist> OUT=<screenshots dir> node e2e/lost-answers-check.mjs
+// It starts, on 127.0.0.1, one stub and one serve.mjs per lab (ports BASE+n and BASE+100+n, BASE default 18900) and one Chrome (CDP port BASE+500), and stops exactly those
+// processes at the end, by the PIDs it recorded. Each lab loses answers with the stubs' own switches (e2e/lost-switches.mjs): the write is applied and the answer lost
+// (502), the reads go down, a write lands late, a second session acts first. Every check prints PASS / FAIL; exit 1 on any FAIL. Widths 1440 and 400.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const APP = process.env.APP || process.cwd(), DIST = process.env.DIST, OUT = process.env.OUT, CHROME = process.env.CHROME;
-const PORT = Number(process.env.PORT || 18931), CDP = Number(process.env.CDP || 19331);
+const BASE = Number(process.env.BASE || 18900);
 mkdirSync(OUT, { recursive: true });
-const imp = (f) => import(pathToFileURL(join(APP, "e2e", f)).href);
-const { createFake, PEOPLE, uid } = await imp("docs-fake.mjs");
-const { createVersionsFake } = await imp("versions-fake.mjs");
-const { createChangesFake } = await imp("changes-fake.mjs");
+const { uid } = await import(pathToFileURL(join(APP, "e2e", "docs-fake.mjs")).href);
+const CPU = "documents/k-a/Hardware/cpu.md", REF = uid(CPU);
+const pids = [];
+const run = (cmd, args, env) => { const p = spawn(cmd, args, { cwd: APP, env: { ...process.env, ...env }, stdio: "ignore" }); pids.push(p.pid); return p; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
 
-const NOW = Date.now();
-const docs = createFake({ now: () => NOW });
-const vers = createVersionsFake({ docs, now: () => NOW });
-const chg = createChangesFake({ docs, now: () => NOW });
-const CPU = "documents/k-a/Hardware/cpu.md";
-const fm = (t) => `---\ntitle: "ALPHA Upgrading the CPU"\n---\n${t}`;
-const BODY = ["ALPHA line one", "ALPHA line two", "ALPHA line three", "ALPHA line four", "ALPHA line five", "ALPHA line six", "ALPHA line seven", "ALPHA line eight"];
-const THREE = [
-  { start: 4, old: ["ALPHA line two"], neu: ["ALPHA line two, rewritten"] },
-  { start: 7, old: ["ALPHA line five"], neu: [] },
-  { start: 9, old: [], neu: ["ALPHA inserted line"] },
-];
-const ref = uid(CPU);
-let changeId = "";
-const stored = new Map();
-let plan = null, readDown = false, log = [];
-const KEYS = [
-  { key: "research.ask_over_fetch", tier: "user", type: "integer", section: "research", position: 20, label: "Ask me before a run reads more than this many pages", help: "", default: null, env: null, validation: { min: 1, max: 200 }, editable: true, tag: "only_you" },
-  { key: "notify.informational", tier: "user", type: "boolean", section: "ui", position: 100, label: "Events about your work", help: "", default: true, env: null, validation: {}, editable: true, tag: "only_you" },
-];
-const list = () => KEYS.map((k) => { const s = stored.get(k.key); return { ...k, value: s ? s.value : null, is_default: !s, version: s?.version ?? 0 }; });
-function reset() {
-  docs.reset(); vers.reset(); chg.reset(); stored.clear(); plan = null; readDown = false; log = [];
-  const g = docs.handle("alice", "GET", `/workbench/documents/file?path=${encodeURIComponent(CPU)}`);
-  docs.handle("alice", "PUT", `/workbench/documents/file?path=${encodeURIComponent(CPU)}&commit=1`, { content: fm(BODY.join("\n")), if_match: g.body.hash });
-  changeId = chg.plant({ owner: "alice", path: CPU, title: "ALPHA Tighten the plan", origin_kind: "refine", origin_class: "local", parts: THREE }).id;
+const LABS = { review: 1, settings: 2, appearance: 3, attention: 4 };
+const stubUrl = (n) => `http://127.0.0.1:${BASE + LABS[n]}`, appUrl = (n) => `http://127.0.0.1:${BASE + 100 + LABS[n]}`;
+for (const n of Object.keys(LABS)) {
+  run("node", [`e2e/${n}.stub.mjs`], { STUB_PORT: String(BASE + LABS[n]), LAB_KEY: "lab" });
+  run("node", ["serve.mjs"], { PORT: String(BASE + 100 + LABS[n]), WORKBENCH_APP_DIST: DIST, WORKBENCH_URL: stubUrl(n), WORKBENCH_KEY: "lab" });
 }
-reset();
-const me = PEOPLE.alice;
-const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".woff2": "font/woff2", ".txt": "text/plain" };
-const server = http.createServer(async (req, res) => {
-  const url = req.url, path = url.split("?")[0], method = req.method;
-  const chunks = []; for await (const c of req) chunks.push(c);
-  const raw = Buffer.concat(chunks).toString();
-  const body = raw ? JSON.parse(raw) : undefined;
-  const send = (status, o) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
-  if (path.startsWith("/__")) {
-    if (path === "/__reset") { reset(); return send(200, { id: changeId, ref }); }
-    if (path === "/__plan") { plan = body; return send(200, {}); }
-    if (path === "/__readdown") { readDown = !!body.down; return send(200, {}); }
-    if (path === "/__log") return send(200, log);
-    if (path === "/__state") return send(200, { change: chg.all()[0]?.state, stored: [...stored] });
-  }
-  if (!path.startsWith("/workbench/")) {
-    let f = join(DIST, path === "/" ? "index.html" : path.slice(1));
-    if (!existsSync(f) || extname(f) === "") f = join(DIST, "index.html");
-    res.writeHead(200, { "content-type": MIME[extname(f)] ?? "application/octet-stream" });
-    return res.end(readFileSync(f));
-  }
-  log.push(`${method} ${url}`);
-  if (path === "/workbench/workspace/whoami") return send(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
-  if (path === "/workbench/auth/me") return send(200, { mode: "forward-auth", kind: "user", subject_sub: me.sub, name: me.name });
-  if (path === "/workbench/settings" && method === "GET") return readDown ? send(502, { error: "bad gateway" }) : send(200, { admin: false, settings: list() });
-  const sm = path.match(/^\/workbench\/settings\/([^/]+)$/);
-  if (sm && (method === "PUT" || method === "DELETE")) {
-    const key = decodeURIComponent(sm[1]);
-    const apply = () => { const cur = stored.get(key)?.version ?? 0; if (method === "PUT") stored.set(key, { value: body.value, version: cur + 1 }); else stored.delete(key); };
-    if (plan && plan.verb === "settings") { const p = plan; plan = null; if (p.apply) apply(); if (p.readDown) readDown = true; if (p.how === "drop") return res.destroy(); return send(Number(p.how), { error: "gateway" }); }
-    apply();
-    const k = KEYS.find((x) => x.key === key); const s = stored.get(key);
-    return send(200, { ...k, value: s ? s.value : null, is_default: !s, version: s?.version ?? 1 });
-  }
-  if (method === "GET" && /^\/workbench\/documents\/changes\/[^/?]+$/.test(path) && readDown) return send(502, { error: "bad gateway" });
-  if (method === "POST" && plan && plan.verb === "change" && new RegExp(plan.re).test(path)) {
-    const p = plan; plan = null;
-    if (p.apply) chg.handle("alice", method, url, body ?? {});
-    if (p.readDown) readDown = true;
-    if (p.how === "drop") return res.destroy();
-    return send(Number(p.how), { error: "gateway" });
-  }
-  for (const f of [chg, vers, docs]) { const r = f.handle("alice", method, url, body ?? {}); if (r) return send(r.status, r.body); }
-  if (path === "/workbench/contract/gaps") return send(200, { gaps: [], total: 0, counts: { open: 0, researching: 0, covered: 0, dismissed: 0 } });
-  return send(404, { error: "not found" });
-});
-await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
-const origin = `http://127.0.0.1:${PORT}`;
-const post = (p, b) => fetch(origin + p, { method: "POST", body: JSON.stringify(b ?? {}) }).then((r) => r.json());
+const post = (lab, p, b) => fetch(stubUrl(lab) + p, { method: "POST", body: JSON.stringify(b ?? {}) }).then((r) => r.json());
+const get = (lab, p) => fetch(stubUrl(lab) + p).then((r) => r.json());
+for (const n of Object.keys(LABS)) { for (let i = 0; i < 60; i++) { try { await fetch(appUrl(n) + "/__health"); break; } catch { await sleep(300); } } }
 
-const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${CDP}`, `--user-data-dir=${join(OUT, "profile")}`, "--no-first-run", "--disable-gpu", "--no-sandbox", "about:blank"], { stdio: "ignore" });
-console.log("CHROME_PID", chrome.pid);
+const CDP = BASE + 500;
+run(CHROME, ["--headless=new", `--remote-debugging-port=${CDP}`, `--user-data-dir=${join(OUT, "profile")}`, "--no-first-run", "--disable-gpu", "--no-sandbox", "about:blank"], {});
 let tgt;
-for (let i = 0; i < 60; i++) { try { tgt = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: "PUT" })).json(); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
+for (let i = 0; i < 60; i++) { try { tgt = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: "PUT" })).json(); break; } catch { await sleep(500); } }
 const ws = new WebSocket(tgt.webSocketDebuggerUrl);
 await new Promise((r) => (ws.onopen = r));
 let id = 0; const waiting = new Map();
 ws.onmessage = (e) => { const d = JSON.parse(e.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } };
 const send = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
 const ev = async (x) => (await send("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true })).result?.result?.value;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (x, ms = 15000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await ev(x)) return true; await sleep(100); } return false; };
-const shot = async (name, sel) => { if (sel) await ev(`document.querySelector('[data-testid="${sel}"]')?.scrollIntoView({ block: "center" })`); await sleep(150); const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(OUT, name + ".png"), Buffer.from(r.result.data, "base64")); };
-const click = (tid) => ev(`document.querySelector('[data-testid="${tid}"]').click()`);
-const text = (tid) => ev(`document.querySelector('[data-testid="${tid}"]')?.textContent ?? null`);
-const overflow = () => ev(`(() => { const m = document.querySelector('main') || document.body; let bad = []; for (const el of m.querySelectorAll('*')) { const r = el.getBoundingClientRect(); if (r.width && r.right > document.documentElement.clientWidth + 1) bad.push(el.tagName + '.' + el.className); } return JSON.stringify({ doc: document.documentElement.scrollWidth - document.documentElement.clientWidth, bad: bad.slice(0, 3) }); })()`);
+const until = async (x, ms = 20000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await ev(x)) return true; await sleep(100); } return false; };
+const T = (tid) => `document.querySelector('[data-testid="${tid}"]')`;
+const text = (tid) => ev(`${T(tid)}?.textContent ?? null`);
+const click = (tid) => ev(`${T(tid)}.click()`);
+const focus = (tid) => ev(`${T(tid)}.focus()`);
+const active = () => ev(`document.activeElement?.getAttribute?.('data-testid') ?? document.activeElement?.tagName`);
+const enter = async () => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) }); };
+const shot = async (name, tid) => { if (tid) await ev(`${T(tid)}?.scrollIntoView({ block: "center" })`); await sleep(150); const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(OUT, name + ".png"), Buffer.from(r.result.data, "base64")); };
+const overflow = () => ev(`(() => { const m = document.querySelector('main') || document.body; const bad = []; for (const el of m.querySelectorAll('*')) { const r = el.getBoundingClientRect(); if (r.width && r.right > document.documentElement.clientWidth + 1) bad.push(el.tagName + '.' + el.className); } return document.documentElement.scrollWidth - document.documentElement.clientWidth <= 0 && bad.length === 0; })()`);
+const open = async (lab, path) => { await send("Page.navigate", { url: appUrl(lab) + path }); await sleep(400); };
 await send("Page.enable"); await send("Runtime.enable");
-let fails = 0;
-const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
+const MAY = (what) => `The answer did not come back, so ${what} may or may not have been saved. Reload the page to see what is saved.`;
 
 for (const w of [1440, 400]) {
   await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
-  const open = async (p) => { await send("Page.navigate", { url: origin + p }); await sleep(300); };
-  // 1. Review: a merge whose answer was lost, the read fails too -> may or may not, Merge and Discard wait
-  const { id: cid } = await post("/__reset");
-  await open(`/documents/d/${ref}/review/${cid}`);
-  ok(await until(`!!document.querySelector('[data-testid=rev-parts]')`), `${w}: review opens`);
-  await click("rev-accept-all");
-  ok(await until(`!document.querySelector('[data-testid=rev-merge]').disabled`), `${w}: merge ready`);
-  await post("/__plan", { verb: "change", re: "/merge$", how: "502", apply: true, readDown: true });
-  await click("rev-merge");
-  ok(await until(`/may or may not be merged/.test(document.querySelector('[data-testid=rev-err]')?.textContent ?? '')`), `${w}: merge unknown sentence shown`);
-  console.log(`${w} sentence:`, await text("rev-err"));
-  ok(await ev(`document.querySelector('[data-testid=rev-merge]').disabled && document.querySelector('[data-testid=rev-discard]').disabled`), `${w}: Merge and Discard wait`);
-  ok(await ev(`!!document.querySelector('[data-testid=rev-recheck]')`), `${w}: Read it again is there`);
-  console.log(`${w} overflow unknown:`, await overflow());
-  await shot(`review-unknown-${w}`, "rev-err");
-  // 2. the read works again: it landed -> says so
-  await post("/__readdown", { down: false });
-  await click("rev-recheck");
-  ok(await until(`/now merged as v3/.test(document.querySelector('[data-testid=rev-said]')?.textContent ?? '')`), `${w}: landed sentence after Read it again`);
-  console.log(`${w} sentence:`, await text("rev-said"));
-  ok(await ev(`!document.querySelector('[data-testid=rev-err]')`), `${w}: no error line any more`);
-  console.log(`${w} overflow landed:`, await overflow());
-  await shot(`review-landed-${w}`, "rev-said");
-  // 3. a decision lost and not landed: the read shows it
-  const r2 = await post("/__reset");
-  await open(`/documents/d/${ref}/review/${r2.id}`);
-  await until(`!!document.querySelector('[data-testid=rev-parts]')`);
-  await post("/__plan", { verb: "change", re: "/decide$", how: "502", apply: false });
-  await click("rev-accept-0");
-  ok(await until(`/not saved\\. Nothing was changed/.test(document.querySelector('[data-testid=rev-err]')?.textContent ?? '')`), `${w}: decision not landed sentence`);
-  console.log(`${w} sentence:`, await text("rev-err"));
-  await shot(`review-notlanded-${w}`, "rev-err");
-  // 4. Settings: a number whose answer was lost, landed; then one where the read fails too
-  await post("/__reset");
-  await open("/settings");
-  await until(`!!document.querySelector('[data-testid=spanel]')`);
-  await ev(`[...document.querySelectorAll('[data-testid=snav] button')].find((b) => /Research defaults/.test(b.textContent))?.click()`);
-  await until(`!!document.querySelector('[data-testid="setting-research.ask_over_fetch"]')`);
-  const setNum = (v) => ev(`(() => { const i = document.querySelector('[data-testid="setting-research.ask_over_fetch"] [data-testid=control]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, '${v}'); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
-  await post("/__plan", { verb: "settings", how: "502", apply: true });
-  await setNum(50);
-  ok(await until(`document.querySelector('[data-testid="saved-research.ask_over_fetch"]')?.textContent === 'Saved'`), `${w}: setting landed shows Saved`);
-  ok(await ev(`!document.querySelector('[data-testid="error-research.ask_over_fetch"]')`), `${w}: no Not saved`);
-  await post("/__plan", { verb: "settings", how: "502", apply: true, readDown: true });
-  await sleep(300);
-  await setNum(60);
-  ok(await until(`/may or may not/.test(document.querySelector('[data-testid="error-research.ask_over_fetch"]')?.textContent ?? '')`, 30000), `${w}: setting unknown sentence`);
-  console.log(`${w} sentence:`, await text("error-research.ask_over_fetch"));
-  console.log(`${w} overflow settings:`, await overflow());
-  await shot(`settings-unknown-${w}`, "error-research.ask_over_fetch");
-  await post("/__readdown", { down: false });
+  const tag = (s) => `${w}: ${s}`;
+
+  // ---------- Review ----------
+  const changeId = async () => (await get("review", `/workbench/documents/changes?path=${encodeURIComponent(CPU)}&state=open&limit=50`)).changes[0].id;
+  const openChange = async () => { await post("review", "/__reset"); const cid = await changeId(); await open("review", `/documents/d/${REF}/review/${cid}`); await until(`!!${T("rev-parts")}`); return cid; };
+  const lose = (lab, p) => post(lab, "/__lose", p);
+  {
+    let cid = await openChange();
+    await click("rev-accept-all"); ok(await until(`!${T("rev-merge")}.disabled`), tag("review: merge ready"));
+    await lose("review", { method: "POST", re: "/merge$", how: "502", apply: true, readDown: true });
+    await click("rev-merge");
+    ok(await until(`/may or may not be merged\\. Merge and Discard stay off until the change can be read\\./.test(${T("rev-err")}?.textContent ?? '')`), tag("review: merge unknown, exact words"));
+    ok(await ev(`${T("rev-merge")}.disabled && ${T("rev-discard")}.disabled`), tag("review: Merge and Discard are off"));
+    await shot(`review-unknown-${w}`, "rev-err");
+    // keyboard: the button keeps the focus while it reads and the read is still down
+    await focus("rev-recheck"); ok((await active()) === "rev-recheck", tag("review: focus is on Read it again"));
+    await enter(); await sleep(600);
+    ok((await active()) === "rev-recheck" && !!(await ev(`!!${T("rev-recheck")}`)), tag("review: after Enter with the read still down the focus is still on the button (not on the page)"));
+    ok(/may or may not be merged/.test(await text("rev-err")), tag("review: the sentence is still there"));
+    // the read is up: the answer is the quiet line and the focus moves to it
+    await post("review", "/__readdown", { down: false });
+    await focus("rev-recheck"); await enter();
+    ok(await until(`/now merged as v3/.test(${T("rev-said")}?.textContent ?? '')`), tag("review: landed after Read it again"));
+    ok((await active()) === "rev-said", tag("review: the focus moved to the new sentence"));
+    ok(await ev(`!${T("rev-err")}`), tag("review: the error line is gone"));
+    ok(await overflow(), tag("review: no overflow")); await shot(`review-landed-${w}`, "rev-said");
+  }
+  {
+    // late landing: the read right after says "Not merged"; the write lands afterwards; pressing Merge again is answered by the server
+    await openChange();
+    await click("rev-accept-all"); await until(`!${T("rev-merge")}.disabled`);
+    await lose("review", { method: "POST", re: "/merge$", how: "502", apply: true, lateMs: 1500 });
+    await click("rev-merge");
+    ok(await until(`${T("rev-err")}?.textContent === 'Not merged. Nothing was changed.'`), tag("review: late landing, the first read says Not merged"));
+    await sleep(2200);
+    await click("rev-merge");
+    ok(await until(`/merged|no longer open|closed/i.test((${T("rev-err")}?.textContent ?? '') + (${T("rev-merged")}?.textContent ?? ''))`), tag("review: the second Merge is answered by the server (one merge in all)"));
+    await shot(`review-late-${w}`, "rev-err");
+  }
+  {
+    // a second session discarded the change first
+    const cid = await openChange();
+    await click("rev-accept-all"); await until(`!${T("rev-merge")}.disabled`);
+    await lose("review", { method: "POST", re: "/merge$", how: "502", apply: false, other: { mode: "alice", requests: [{ method: "POST", url: `/workbench/documents/changes/${cid}/discard` }] } });
+    await click("rev-merge");
+    ok(await until(`${T("rev-err")}?.textContent === 'Not merged: the change is discarded.'`), tag("review: the other session discarded it"));
+    await shot(`review-other-${w}`, "rev-err");
+  }
+  {
+    // a second session decided one part first, then my "Accept all" is lost after landing on the rest
+    const cid = await openChange();
+    const parts = (await get("review", `/workbench/documents/changes/${cid}`)).parts_list;
+    await lose("review", { method: "POST", re: "/decide$", how: "502", apply: true, other: { mode: "alice", requests: [{ method: "POST", url: `/workbench/documents/changes/${cid}/decide`, body: { part_id: parts[0].id, decision: "rejected" } }] } });
+    await click("rev-accept-all");
+    ok(await until(`${T("rev-err")}?.textContent === 'Some parts had already been decided. The parts now show the decisions the server holds.'`), tag("review: decide all, some parts already decided"));
+    await shot(`review-decideall-${w}`, "rev-err");
+  }
+
+  // ---------- Settings ----------
+  const openSettings = async () => { await post("settings", "/__mode/alice"); await open("settings", "/settings"); await until(`!!${T("spanel")}`); await ev(`[...document.querySelectorAll('[data-testid=snav] button')].find((b) => /Research defaults/.test(b.textContent))?.click()`); await until(`!!${T("setting-research.ask_over_fetch")}`); };
+  const setNum = (v) => ev(`(() => { const i = ${T("setting-research.ask_over_fetch")}.querySelector('[data-testid=control]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '${v}'); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+  const NUM = "research.ask_over_fetch";
+  {
+    await openSettings();
+    await lose("settings", { method: "PUT", re: "ask_over_fetch$", how: "502", apply: true });
+    await setNum(50);
+    ok(await until(`${T("saved-" + NUM)}?.textContent === 'Saved'`), tag("settings: landed shows Saved")); ok(await ev(`!${T("error-" + NUM)}`), tag("settings: no Not saved"));
+    await lose("settings", { method: "PUT", re: "ask_over_fetch$", how: "503", apply: false });
+    await setNum(60);
+    ok(await until(`/^Not saved: the server could not complete this$/.test(${T("error-" + NUM)}?.textContent ?? '')`), tag("settings: not landed, Not saved"));
+    await lose("settings", { method: "PUT", re: "ask_over_fetch$", how: "502", apply: false, other: { mode: "alice", requests: [{ method: "PUT", url: "/workbench/settings/research.ask_over_fetch", body: { value: 77 } }] } });
+    await setNum(61);
+    ok(await until(`${T("error-" + NUM)}?.textContent === 'Changed on another browser. Showing the latest value.'`), tag("settings: another browser wrote"));
+    await lose("settings", { method: "PUT", re: "ask_over_fetch$", how: "502", apply: true, readDown: true });
+    await setNum(62);
+    ok(await until(`${T("error-" + NUM)}?.textContent === ${JSON.stringify(MAY("this"))}`, 40000), tag("settings: the read fails too, may or may not and a way forward"));
+    ok(await overflow(), tag("settings: no overflow")); await shot(`settings-unknown-${w}`, "error-" + NUM);
+    await post("settings", "/__readdown", { down: false });
+  }
+
+  // ---------- Appearance (the theme) ----------
+  {
+    await post("appearance", "/__mode/alice"); await open("appearance", "/settings"); await until(`!!${T("spanel")}`);
+    await ev(`[...document.querySelectorAll('[data-testid=snav] button')].find((b) => /Appearance/.test(b.textContent))?.click()`);
+    await until(`!!${T("ap-theme")}`);
+    const pickTheme = (name) => ev(`[...${T("ap-theme")}.querySelectorAll('label')].find((l) => l.textContent.trim().toLowerCase() === '${name}').querySelector('input').click()`);
+    await lose("appearance", { method: "PUT", re: "ui\\.theme$", how: "502", apply: true });
+    await pickTheme("dark"); await sleep(1500);
+    ok(await ev(`!${T("ap-error")}`), tag("theme: landed, no sentence"));
+    await lose("appearance", { method: "PUT", re: "ui\\.theme$", how: "502", apply: false });
+    await pickTheme("light");
+    ok(await until(`${T("ap-error")}?.textContent === 'Not saved (Theme): the server could not complete this. It applies on this device only until it is saved.'`), tag("theme: not landed, Not saved (Theme)"));
+    await lose("appearance", { method: "PUT", re: "ui\\.theme$", how: "502", apply: true, readDown: true });
+    await pickTheme("dark");
+    ok(await until(`${T("ap-error")}?.textContent === ${JSON.stringify("Theme: " + MAY("this"))}`, 40000), tag("theme: the read fails too, Theme: may or may not, reload"));
+    ok(await overflow(), tag("theme: no overflow")); await shot(`theme-unknown-${w}`, "ap-error");
+    await post("appearance", "/__readdown", { down: false });
+  }
+
+  // ---------- Attention ----------
+  {
+    await post("attention", "/__mode/alice"); await open("attention", "/settings"); await until(`!!${T("spanel")}`);
+    await click("sec-attention"); await until(`!!${T("attention")}`);
+    await click("attention-yes"); await until(`!!${T("attention-pause")}`);
+    await lose("attention", { method: "PUT", re: "attention/state$", how: "502", apply: true });
+    await click("attention-pause");
+    ok(await until(`${T("attention-msg")}?.textContent === 'The answer did not come back. The panel now shows what is saved.'`), tag("attention: lost, read again, true sentence"));
+    ok(/paused/.test(await text("attention-state")), tag("attention: the panel shows paused"));
+    await lose("attention", { method: "PUT", re: "attention/state$", how: "502", apply: true, readDown: true });
+    await click("attention-resume");
+    ok(await until(`${T("attention-msg")}?.textContent === ${JSON.stringify(MAY("this"))}`, 30000), tag("attention: the read fails too, may or may not, reload"));
+    ok(await overflow(), tag("attention: no overflow")); await shot(`attention-unknown-${w}`, "attention-msg");
+    await post("attention", "/__readdown", { down: false });
+  }
 }
 console.log(fails ? `FAILS ${fails}` : "ALL PASS");
-ws.close(); spawnSync("taskkill", ["/PID", String(chrome.pid), "/T", "/F"]); server.close();
+ws.close();
+for (const pid of pids) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
 process.exit(fails ? 1 : 0);

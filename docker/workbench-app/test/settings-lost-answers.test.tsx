@@ -8,7 +8,7 @@ import { App } from "../src/App";
 import { Settings } from "../src/screens/settings/Settings";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
-import { SETTLE_DELAYS, WRITE_LIMIT } from "../src/lib/lost-answer";
+import { READ_BACK_MS, SETTLE_DELAYS, WRITE_LIMIT } from "../src/lib/lost-answer";
 import { afterLost, type Setting } from "../src/screens/settings/settings-data";
 
 const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
@@ -41,6 +41,7 @@ let writes: string[] = [];
 let admin = false;
 let WHO = "u-alice";
 let holdReads: Promise<void> | null = null;
+let failFirstReads = 0; let hangReads = false;
 
 function settingsList() {
   return KEYS().map((k) => { const st = stored.get(k.key); return { ...k, value: st ? st.value : null, is_default: !st, version: st?.version ?? 0 }; });
@@ -70,6 +71,8 @@ function connect() {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: WHO, actor_sub: WHO, name: WHO });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: WHO, name: WHO });
+    if (method === "GET" && path === "/workbench/settings" && failFirstReads > 0 && writes.length > 0) { failFirstReads--; return j({ error: "bad gateway" }, 502); }
+    if (method === "GET" && path === "/workbench/settings" && hangReads && writes.length > 0) return new Promise<Response>((_, no) => { init?.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError"))); });
     if (method === "GET" && holdReads && path === "/workbench/settings") await holdReads;
     if (method === "GET" && readDown && (path === "/workbench/settings" || path === "/workbench/settings/admin" || path === "/workbench/settings/admin/limits")) return j({ error: "bad gateway" }, 502);
     if (path === "/workbench/settings" && method === "GET") return j({ admin, settings: settingsList() });
@@ -104,7 +107,7 @@ const open = async (as: boolean, nav: string | number) => {
 };
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState();
-  stored = new Map(); groups = GROUPS(); WHO = "u-alice"; holdReads = null; plan = null; readDown = false; refuseNext = null; writes = []; SETTLE_DELAYS.ms = [0, 5, 10]; WRITE_LIMIT.ms = 60;
+  stored = new Map(); groups = GROUPS(); WHO = "u-alice"; holdReads = null; failFirstReads = 0; hangReads = false; READ_BACK_MS.ms = 12000; plan = null; readDown = false; refuseNext = null; writes = []; SETTLE_DELAYS.ms = [0, 5, 10]; WRITE_LIMIT.ms = 60;
   document.documentElement.removeAttribute("data-theme");
   window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/");
 });
@@ -189,7 +192,7 @@ describe("the read that follows fails too: may or may not, never a flat Not save
       plan = { method: k.method, path: k.path, how: "502", apply, readDown: true };
       k.act();
       await waitFor(() => expect(k.err()).toBeTruthy(), { timeout: 4000 });
-      expect(k.err()!.textContent).toBe("The answer did not come back, so this may or may not have been saved.");
+      expect(k.err()!.textContent).toBe("The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved.");
       expect(k.saved().textContent).toBe("");
       expect(document.body.textContent).not.toMatch(NOT_SAVED_CLAIM);
     });
@@ -281,7 +284,7 @@ describe("the admin research limits", () => {
     await openLimits();
     plan = { method: "PUT", path: /limits\/run_size$/, how: "502", apply: true, readDown: true };
     preset();
-    await waitFor(() => expect(limErr()!.textContent).toBe("The answer did not come back, so this may or may not have been saved."), { timeout: 4000 });
+    await waitFor(() => expect(limErr()!.textContent).toBe("The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved."), { timeout: 4000 });
   });
   it("a reset to the deployed defaults, drop, landed: Saved", async () => {
     groups[0].current = "small"; groups[0].values = groups[0].values.map((v) => ({ ...v, value: 12, is_default: false }));
@@ -304,5 +307,40 @@ describe("the admin research limits", () => {
     groups[0].current = "large";
     preset();
     await waitFor(() => expect(limErr()!.textContent).toBe("Changed on another browser. Showing the latest value."), { timeout: 4000 });
+  });
+});
+
+describe("late and flaky read-backs", () => {
+  const k = KINDS[0];
+  it("landed, the read fails once then answers: Saved, not may-or-may-not (untilKnown tries again)", async () => {
+    await ready(k);
+    plan = { method: k.method, path: k.path, how: "502", apply: true };
+    failFirstReads = 1;
+    k.act();
+    await waitFor(() => expect(k.saved().textContent).toBe("Saved"), { timeout: 4000 });
+    expect(k.err()).toBeNull();
+  });
+  it("landed, the read fails twice then answers: Saved", async () => {
+    await ready(k);
+    plan = { method: k.method, path: k.path, how: "502", apply: true };
+    failFirstReads = 2;
+    k.act();
+    await waitFor(() => expect(k.saved().textContent).toBe("Saved"), { timeout: 4000 });
+  });
+  it("landed, the read fails three times: may or may not (three tries, then it stops)", async () => {
+    await ready(k);
+    plan = { method: k.method, path: k.path, how: "502", apply: true };
+    failFirstReads = 3;
+    k.act();
+    await waitFor(() => expect(k.err()?.textContent).toMatch(/may or may not/), { timeout: 4000 });
+  });
+  it("landed, the read never answers: cut at the read limit, may or may not; the row is not stuck on saving", async () => {
+    await ready(k);
+    READ_BACK_MS.ms = 40;
+    plan = { method: k.method, path: k.path, how: "502", apply: true };
+    hangReads = true;
+    k.act();
+    await waitFor(() => expect(k.err()?.textContent).toBe("The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved."), { timeout: 4000 });
+    expect(k.saved().textContent).toBe("");
   });
 });

@@ -133,7 +133,8 @@ describe("the write landed and the answer was lost: the screen says what is true
       plan = { re: a.re, bodyRe: a.bodyRe, how, apply: true, readDown: "no" };
       await act(a.name, c);
       await waitFor(() => expect(said()).toMatch(/The answer did not come back\./), { timeout: 3000 });
-      expect(said()).not.toMatch(/may or may not|not /i.source ? /\bnot (merged|saved|discarded)\b/ : /x/);
+      expect(said()).not.toMatch(/may or may not/);
+      expect(said()).not.toMatch(/(^| )not (merged|saved|discarded)/i);
       expect(err()).toBe("");
       if (a.name === "merge") { expect(said()).toMatch(/merged as v3/); expect(screen.getByTestId("rev-merged")).toBeTruthy(); expect(posts(/\/merge$/).length).toBe(1); }
       if (a.name === "discard") { expect(said()).toMatch(/now discarded/); expect(screen.getByTestId("rev-discarded")).toBeTruthy(); expect(posts(/\/discard$/).length).toBe(1); }
@@ -242,6 +243,95 @@ describe("two people on the same change", () => {
     fireEvent.click(screen.getByTestId("rev-discard"));
     fireEvent.click(screen.getByTestId("rev-discard-ok"));
     await waitFor(() => expect(err()).toMatch(/Not discarded: the change is already merged as v3\./), { timeout: 3000 });
+  });
+});
+
+describe("keyboard and focus on Read it again", () => {
+  it("the button keeps the focus while it reads (read still down), and the sentence is not cleared meanwhile", async () => {
+    const c = await openFor("merge");
+    plan = { re: /\/merge$/, how: "502", apply: true, readDown: "502" };
+    await act("merge", c);
+    await waitFor(() => expect(screen.getByTestId("rev-recheck")).toBeTruthy(), { timeout: 3000 });
+    const btn = screen.getByTestId("rev-recheck") as HTMLButtonElement;
+    btn.focus();
+    expect(document.activeElement).toBe(btn);
+    fireEvent.click(btn);
+    expect(err()).toMatch(/may or may not be merged/); // not cleared while it reads
+    expect(screen.getByTestId("rev-recheck")).toBe(btn); // the same element: not unmounted
+    expect(btn.getAttribute("aria-disabled")).toBe("true");
+    await waitFor(() => expect(btn.getAttribute("aria-disabled")).toBe("false"));
+    expect(document.activeElement).toBe(btn);
+    expect(screen.getByTestId("rev-recheck")).toBe(btn);
+  });
+  it("when the answer is there and the button goes, the focus is on the new sentence (landed: the quiet line)", async () => {
+    const c = await openFor("merge");
+    plan = { re: /\/merge$/, how: "502", apply: true, readDown: "502" };
+    await act("merge", c);
+    await waitFor(() => expect(screen.getByTestId("rev-recheck")).toBeTruthy(), { timeout: 3000 });
+    const btn = screen.getByTestId("rev-recheck") as HTMLButtonElement;
+    btn.focus(); readDown = false;
+    fireEvent.click(btn);
+    await waitFor(() => expect(said()).toMatch(/now merged as v3/));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("rev-said")));
+  });
+  it("when the answer is there and the button goes, the focus is on the new sentence (not landed: the alert)", async () => {
+    const c = await openFor("merge");
+    plan = { re: /\/merge$/, how: "502", apply: false, readDown: "502" };
+    await act("merge", c);
+    await waitFor(() => expect(screen.getByTestId("rev-recheck")).toBeTruthy(), { timeout: 3000 });
+    const btn = screen.getByTestId("rev-recheck") as HTMLButtonElement;
+    btn.focus(); readDown = false;
+    fireEvent.click(btn);
+    await waitFor(() => expect(err()).toBe("Not merged. Nothing was changed."));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("rev-err")));
+  });
+  it("a second press while it reads does nothing (aria-disabled, not disabled: the focus stays)", async () => {
+    const c = await openFor("merge");
+    plan = { re: /\/merge$/, how: "502", apply: true, readDown: "502" };
+    await act("merge", c);
+    await waitFor(() => expect(screen.getByTestId("rev-recheck")).toBeTruthy(), { timeout: 3000 });
+    const reads = () => sent.filter((s) => s.method === "GET" && WHAT.test(s.url.split("?")[0])).length;
+    const n = reads();
+    const btn = screen.getByTestId("rev-recheck");
+    fireEvent.click(btn); fireEvent.click(btn); fireEvent.click(btn);
+    await waitFor(() => expect(btn.getAttribute("aria-disabled")).toBe("false"));
+    expect(reads() - n).toBe(1);
+  });
+});
+
+describe("the words that decide a verdict", () => {
+  it("comment: another person sent the same part back with other words while mine was lost and did not land: not mine", async () => {
+    const c = await openFor("comment");
+    plan = { re: /\/decide$/, bodyRe: /comment/, how: "502", apply: false, readDown: "no" };
+    chg.handle("alice", "POST", `/workbench/documents/changes/${c.id}/decide`, { part_id: chg.all()[0].parts[0].id, decision: "sent_back", comment: "someone else wrote this" });
+    await act("comment", c);
+    await waitFor(() => expect(err()).toBe("Not saved as you wrote it: the part now shows what the server holds."), { timeout: 3000 });
+    expect(said()).toBe("");
+  });
+  it("comment: the same words by the same person landed: mine", async () => {
+    const c = await openFor("comment");
+    plan = { re: /\/decide$/, bodyRe: /comment/, how: "502", apply: true, readDown: "no" };
+    await act("comment", c);
+    await waitFor(() => expect(said()).toBe("The answer did not come back. The part now shows your comment."), { timeout: 3000 });
+  });
+  it("decide all: someone else had already decided one part: says exactly that", async () => {
+    const c = await openFor("decide all");
+    plan = { re: /\/decide$/, bodyRe: /"all"/, how: "502", apply: true, readDown: "no" };
+    chg.handle("alice", "POST", `/workbench/documents/changes/${c.id}/decide`, { part_id: chg.all()[0].parts[0].id, decision: "rejected" });
+    await act("decide all", c);
+    await waitFor(() => expect(err()).toBe("Some parts had already been decided. The parts now show the decisions the server holds."), { timeout: 3000 });
+    expect(part(0).getAttribute("data-decision")).toBe("rejected");
+    expect(part(2).getAttribute("data-decision")).toBe("accepted");
+  });
+  it("the unknown sentences of merge and discard are exactly these", async () => {
+    for (const [name, re, text] of [["merge", /\/merge$/, "may or may not be merged"], ["discard", /\/discard$/, "may or may not be discarded"]] as const) {
+      cleanup(); chg.reset(); docs.reset(); stub(); plantDoc(); readDown = false;
+      const c = await openFor(name);
+      plan = { re, how: "502", apply: false, readDown: "502" };
+      await act(name, c);
+      await waitFor(() => expect(err()).toMatch(text), { timeout: 3000 });
+      expect(err().replace(/ Read it again$/, "")).toBe(`The answer did not come back, so this change ${text}. Merge and Discard stay off until the change can be read.`);
+    }
   });
 });
 

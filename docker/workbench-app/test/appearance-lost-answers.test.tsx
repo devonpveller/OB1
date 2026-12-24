@@ -14,6 +14,7 @@ let FAKE: Fake;
 let plan: { method: string; key: RegExp; how: How; apply: boolean; readDown?: boolean; other?: [string, unknown] } | null = null;
 let readDown = false;
 let puts: string[] = [];
+let me = "u-alice"; let onRead: (() => void) | null = null; let failOne = false; let failAll = false;
 const guard = async () => null;
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
 
@@ -22,14 +23,16 @@ function connect() {
     const method = (init?.method ?? "GET").toUpperCase();
     const [path] = url.split("?");
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    if (path === "/workbench/workspace/whoami") return json({ subject_sub: "u-alice", actor_sub: "u-alice", name: "u-alice" });
-    if (path === "/workbench/auth/me") return json({ mode: "forward-auth", kind: "user", subject_sub: "u-alice" });
+    if (path === "/workbench/workspace/whoami") return json({ subject_sub: me, actor_sub: me, name: me });
+    if (path === "/workbench/auth/me") return json({ mode: "forward-auth", kind: "user", subject_sub: me });
     if (!path.startsWith("/workbench/settings")) return json({}, 404);
+    if (method === "GET" && onRead) { const f = onRead; onRead = null; f(); if (failOne) { failOne = false; return json({ error: "bad gateway" }, 502); } }
+    if (method === "GET" && failAll) return json({ error: "bad gateway" }, 502);
     if (method === "GET" && readDown) return json({ error: "bad gateway" }, 502);
     if ((method === "PUT" || method === "DELETE")) puts.push(`${method} ${path}`);
     if (plan && plan.method === method && plan.key.test(path)) {
       const p = plan; plan = null;
-      if (p.apply) FAKE.handle({ method, url, sub: "u-alice", body });
+      if (p.apply) FAKE.handle({ method, url, sub: me, body });
       if (p.other) FAKE.plant("u-alice", p.other[0], p.other[1]);
       if (p.readDown) readDown = true;
       if (p.how === "drop") throw new TypeError("Failed to fetch");
@@ -37,7 +40,7 @@ function connect() {
       if (p.how === "hang") return new Promise<Response>((_, no) => { init?.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError"))); });
       return json({ error: "gateway" }, Number(p.how));
     }
-    const r = FAKE.handle({ method, url, sub: "u-alice", body });
+    const r = FAKE.handle({ method, url, sub: me, body });
     return r ? json(r.body, r.status) : json({}, 404);
   });
 }
@@ -49,7 +52,7 @@ const loaded = async () => {
 };
 beforeEach(() => {
   clearRequestLog(); resetState(); resetAppearance();
-  FAKE = createFake(); plan = null; readDown = false; puts = [];
+  FAKE = createFake(); plan = null; readDown = false; puts = []; me = "u-alice"; onRead = null; failOne = false; failAll = false;
   SETTLE_DELAYS.ms = [0, 5, 10]; WRITE_LIMIT.ms = 60;
   window.localStorage.clear(); window.sessionStorage.clear();
 });
@@ -73,7 +76,7 @@ describe("a look choice (theme)", () => {
       await loaded();
       plan = { method: "PUT", key: /ui\.theme$/, how, apply: false };
       expect(await chooseLook({ theme: "dark" }, guard)).toBe(false);
-      expect(getAppearance().error).toMatch(/^Not saved \(ui\.theme\): (could not reach the server|the server could not complete this|the answer could not be read)\. It applies on this device only until it is saved\.$/);
+      expect(getAppearance().error).toMatch(/^Not saved \(Theme\): (could not reach the server|the server could not complete this|the answer could not be read)\. It applies on this device only until it is saved\.$/);
       expect(FAKE.store.has("u-alice|ui.theme")).toBe(false);
     });
   }
@@ -88,7 +91,7 @@ describe("a look choice (theme)", () => {
     await loaded();
     plan = { method: "PUT", key: /ui\.theme$/, how: "502", apply: true, readDown: true };
     expect(await chooseLook({ theme: "dark" }, guard)).toBe(false);
-    expect(getAppearance().error).toBe("ui.theme: The answer did not come back, so this may or may not have been saved. It applies on this device only until it is saved.");
+    expect(getAppearance().error).toBe("Theme: The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved.");
     expect(getAppearance().look.theme).toBe("dark");
   });
   it("a real refusal (400) says what it said, with no read", async () => {
@@ -96,7 +99,7 @@ describe("a look choice (theme)", () => {
     plan = null;
     FAKE.registry.find((r: any) => r.key === "ui.theme")!.validation = { enum: ["light"] };
     await chooseLook({ theme: "dark" }, guard);
-    expect(getAppearance().error).toMatch(/^Not saved \(ui\.theme\): /);
+    expect(getAppearance().error).toMatch(/^Not saved \(Theme\): /);
     expect(getAppearance().error).not.toMatch(/may or may not/);
   });
 });
@@ -129,7 +132,7 @@ describe("saved themes", () => {
     await loaded();
     plan = { method: "PUT", key: /ui\.saved_themes$/, how: "502", apply: true, readDown: true };
     const r = await saveTheme("Evening", guard);
-    expect(r).toEqual({ ok: false, message: "The answer did not come back, so this may or may not have been saved." });
+    expect(r).toEqual({ ok: false, message: "The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved." });
   });
   it("delete, 504, landed: gone from the list", async () => {
     await loaded();
@@ -174,7 +177,58 @@ describe("back to the workbench default", () => {
     expect(await chooseLook({ accent: "rose" }, guard)).toBe(true);
     plan = { method: "DELETE", key: /ui\.accent$/, how: "drop", apply: false };
     expect(await resetToWorkbenchDefault(guard)).toBe(false);
-    expect(getAppearance().error).toMatch(/^Not saved \(ui\.accent\): could not reach the server/);
+    expect(getAppearance().error).toMatch(/^Not saved \(Accent colour\): could not reach the server/);
     expect(getAppearance().stored.accent).toBe(true);
   });
+});
+
+describe("the person changes while the read-back of a lost answer is out", () => {
+  for (const readOk of [true, false]) {
+    it(`saved themes, not landed, read ${readOk ? "answers" : "fails"}: nothing of alice's sentence reaches bob`, async () => {
+      await loaded();
+      plan = { method: "PUT", key: /ui\.saved_themes$/, how: "502", apply: false };
+      onRead = () => { me = "u-bob"; syncAppearanceSubject("u-bob"); };
+      failOne = !readOk;
+      const r = await saveTheme("Mine", guard);
+      expect(r.ok).toBe(false);
+      await new Promise((r2) => setTimeout(r2, 50));
+      expect(getAppearance().error, "bob's page must carry none of alice's sentence").toBeNull();
+    });
+    it(`theme, not landed, read ${readOk ? "answers" : "fails"}: nothing of alice's sentence reaches bob`, async () => {
+      await loaded();
+      plan = { method: "PUT", key: /ui\.theme$/, how: "502", apply: false };
+      onRead = () => { me = "u-bob"; syncAppearanceSubject("u-bob"); };
+      failOne = !readOk;
+      await chooseLook({ theme: "dark" }, guard);
+      await new Promise((r2) => setTimeout(r2, 50));
+      expect(getAppearance().error, "bob's page must carry none of alice's sentence").toBeNull();
+    });
+  }
+  it("theme: every read fails after the switch: alice's 'may or may not' is not written for bob", async () => {
+    await loaded();
+    plan = { method: "PUT", key: /ui\.theme$/, how: "502", apply: false };
+    onRead = () => { me = "u-bob"; failAll = true; syncAppearanceSubject("u-bob"); };
+    await chooseLook({ theme: "dark" }, guard);
+    await new Promise((r2) => setTimeout(r2, 120));
+    expect(String(getAppearance().error ?? "")).not.toMatch(/answer did not come back|Theme: /);
+  });
+});
+
+describe("a key is named in plain words, never by its stored name", () => {
+  const CASES: [string, Record<string, string>, RegExp][] = [
+    ["ui.theme", { theme: "dark" }, /ui\.theme$/], ["ui.accent", { accent: "rose" }, /ui\.accent$/], ["ui.density", { density: "compact" }, /ui\.density$/], ["ui.text_size", { textSize: "16" }, /ui\.text_size$/],
+  ];
+  const NAME: Record<string, string> = { "ui.theme": "Theme", "ui.accent": "Accent colour", "ui.density": "Density", "ui.text_size": "Text size" };
+  for (const [key, patch, re] of CASES) {
+    it(`${key}: not landed says (${NAME[key]}); unknown says ${NAME[key]}: ...; neither shows the key`, async () => {
+      await loaded();
+      plan = { method: "PUT", key: re, how: "502", apply: false };
+      await chooseLook(patch as never, guard);
+      expect(getAppearance().error).toBe(`Not saved (${NAME[key]}): the server could not complete this. It applies on this device only until it is saved.`);
+      plan = { method: "PUT", key: re, how: "502", apply: true, readDown: true };
+      await chooseLook(patch as never, guard);
+      expect(getAppearance().error).toBe(`${NAME[key]}: The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved.`);
+      expect(getAppearance().error).not.toMatch(/ui\./);
+    });
+  }
 });

@@ -93,7 +93,7 @@ for (const a of ACTIONS) {
       await open();
       plan = { path: a.path, method: a.method, how: "502", apply: true, readDown: true };
       a.go();
-      await waitFor(() => expect(msg()).toBe("The answer did not come back, so this may or may not have been saved."), { timeout: 4000 });
+      await waitFor(() => expect(msg()).toBe("The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved."), { timeout: 4000 });
     });
   });
 }

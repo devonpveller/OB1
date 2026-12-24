@@ -7,6 +7,7 @@
 //   GET  /__wire                     every response body the settings routes sent, with the mode it was sent to
 //   GET  /__store                    the stored values
 import http from "node:http";
+import { withLoss } from "./lost-switches.mjs"; // rw-lost-answers-honest: /__lose, /__readdown (an answer that is lost, reads that are down, a late landing, a second person)
 
 const KEY = process.env.LAB_KEY || "";
 const R = (o) => ({ position: 10, help: "", default: null, env: null, validation: {}, editable: true, tag: o.tier === "admin" ? "admin_all" : "only_you", ...o });
@@ -53,7 +54,7 @@ let mode = "alice";
 const log = [];
 const wire = [];
 
-http.createServer((req, res) => {
+http.createServer(withLoss((req, res) => {
   const json = (o, s = 200) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   if (req.url === "/__log") return json(log);
   if (req.url === "/__wire") return json(wire);
@@ -168,4 +169,4 @@ http.createServer((req, res) => {
   if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });
   if (p === "/workbench/contract/cleanup/reopen-candidates") return json({ candidates: [] });
   json({ error: "not found" }, 404);
-}).listen(9000, () => console.log("stub up"));
+})).listen(Number(process.env.STUB_PORT || 9000), () => console.log("stub up"));

@@ -6,6 +6,7 @@
 //   GET  /__log                every request seen (method, url, mode, whether the door key was present, body)
 //   GET  /__db                 the fake's documents (path, owner, history, raw file once saved) and trail, for the driver's checks
 import http from "node:http";
+import { withLoss } from "./lost-switches.mjs"; // rw-lost-answers-honest: /__lose, /__readdown (an answer that is lost, reads that are down, a late landing, a second person)
 import { createFake, PEOPLE, uid } from "./docs-fake.mjs";
 import { createGapsFake } from "./gaps-fake.mjs";
 import { createVersionsFake } from "./versions-fake.mjs";
@@ -111,7 +112,7 @@ let log = [];
 let account = { alice: new Map(), bob: new Map() };
 const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
 
-http.createServer((req, res) => {
+http.createServer(withLoss((req, res) => {
   const json = (o, s = 200) => { res.writeHead(s, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(o)); };
   let raw = "";
   req.on("data", (c) => (raw += c));
@@ -174,4 +175,4 @@ http.createServer((req, res) => {
     if (r) return json(r.body, r.status);
     json({ error: "not found" }, 404);
   });
-}).listen(9000, () => console.log("stub up"));
+})).listen(Number(process.env.STUB_PORT || 9000), () => console.log("stub up"));

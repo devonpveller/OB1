@@ -7,8 +7,9 @@
 import { ApiError } from "./api";
 
 export type Outcome = "refused" | "unknown";
-export function outcomeOf(e: unknown): Outcome {
-  return e instanceof ApiError && (e.status === 0 || (e.status >= 400 && e.status < 500)) ? "refused" : "unknown";
+// `alsoLost`: statuses a caller reads as a lost answer although they are 4xx (components/textcheck/known.ts: 0, 408 and 499: the app's own door, a time-out and a closed request). Chat and Voices pass none.
+export function outcomeOf(e: unknown, alsoLost: readonly number[] = []): Outcome {
+  return e instanceof ApiError && !alsoLost.includes(e.status) && (e.status === 0 || (e.status >= 400 && e.status < 500)) ? "refused" : "unknown";
 }
 export const isLost = (e: unknown): boolean => outcomeOf(e) === "unknown";
 
@@ -60,4 +61,4 @@ export function sameValue(a: unknown, b: unknown): boolean {
 
 // The words every screen shares. "may or may not" is the wording Chat ("may or may not have been flagged") and Voices ("may still have been saved") already use.
 export const ANSWER_LOST = "The answer did not come back";
-export const LOST_UNSURE = `${ANSWER_LOST}, so this may or may not have been saved.`;
+export const LOST_UNSURE = `${ANSWER_LOST}, so this may or may not have been saved. Reload the page to see what is saved.`;
