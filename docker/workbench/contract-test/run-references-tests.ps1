@@ -423,16 +423,8 @@ try {
     # this runner compared against the operation count, but dredd-hooks.js skips operations and one operation can carry two
     # transactions). The skip list is the one file both runners dot-source (dredd-skip-ops.ps1): lab-throughput.test.ps1 checks that neither carries its own.
     . (Join-Path $PSScriptRoot 'dredd-skip-ops.ps1')  # rw-lab-scan-drift: $skipOps, the contract runner's own list (one file)
-    $expected = 0; $hookSkipped = 0
-    foreach ($p in $docJson.paths.PSObject.Properties) {
-      foreach ($op in $p.Value.PSObject.Properties) {
-        $skip = $false
-        foreach ($e in $skipOps) { if ($p.Name -match $e.re -and (-not $e.methods -or $e.methods -contains $op.Name)) { $skip = $true } }
-        if ($skip) { $hookSkipped++; continue }
-        $expected += @($op.Value.responses.PSObject.Properties | Where-Object { $_.Name -match '^2\d\d$' -or $_.Name -eq '501' }).Count
-      }
-    }
-    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and [int]$dm.Groups[1].Value -eq $expected) "Dredd: $($dm.Value) (expected passing 2xx/501 transactions: $expected; operations in the document: $ops, skipped by the hooks: $hookSkipped)"
+    $exp = Get-DreddExpected $docJson  # dredd-skip-ops.ps1 (shared with run-contract-tests.ps1): minus the transactions the hooks skip on purpose; skipped and total are checked too
+    Check (Test-DreddSummary $dm $exp) "Dredd: $($dm.Value) (expected: $($exp.Passing) passing, $($exp.Skipped) skipped, $($exp.Total) total; passing = 2xx/501 transactions of the run operations minus those the hooks skip on purpose; operations in the document: $ops, skipped by the hooks: $($exp.OpsSkipped))"
     $null = Dk rm -f $wbName
     Remove-Item $vB -Recurse -Force -ErrorAction SilentlyContinue
   }

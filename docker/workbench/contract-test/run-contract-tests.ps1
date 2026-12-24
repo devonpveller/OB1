@@ -600,16 +600,8 @@ try {
   # Counted from the document, never a hard-coded +N: a skipped or missing transaction still fails this check.
   # Each entry is a path pattern and, when only some of its operations are skipped, their methods.
   . (Join-Path $PSScriptRoot 'dredd-skip-ops.ps1')  # rw-lab-scan-drift: $skipOps, shared with run-references-tests.ps1
-  $expected = 0; $hookSkipped = 0
-  foreach ($p in $docJson.paths.PSObject.Properties) {
-    foreach ($op in $p.Value.PSObject.Properties) {
-      $skip = $false
-      foreach ($e in $skipOps) { if ($p.Name -match $e.re -and (-not $e.methods -or $e.methods -contains $op.Name)) { $skip = $true } }
-      if ($skip) { $hookSkipped++; continue }
-      $expected += @($op.Value.responses.PSObject.Properties | Where-Object { $_.Name -match '^2\d\d$' -or $_.Name -eq '501' }).Count
-    }
-  }
-  Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and [int]$dm.Groups[1].Value -eq $expected) "Dredd: $($dm.Value) (expected passing 2xx/501 transactions: $expected; operations in the document: $ops, skipped by the hooks: $hookSkipped)"
+  $exp = Get-DreddExpected $docJson  # dredd-skip-ops.ps1: passing = documented 2xx/501 of the run operations minus the transactions the hooks skip on purpose; skipped and total are checked too
+  Check (Test-DreddSummary $dm $exp) "Dredd: $($dm.Value) (expected: $($exp.Passing) passing, $($exp.Skipped) skipped, $($exp.Total) total; passing = 2xx/501 transactions of the run operations minus those the hooks skip on purpose; operations in the document: $($exp.Ops), skipped by the hooks: $($exp.OpsSkipped))"
 
   # ---------------------------------------------------------------- 6. eleven-router smoke
   if (-not $DreddOnly -and -not $Prebuilt) {
