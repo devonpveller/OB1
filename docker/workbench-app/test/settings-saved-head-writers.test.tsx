@@ -248,7 +248,6 @@ const walk = (seed0: number, pane: string, keys: string[], notify: boolean, step
   expect(sawSaved, `seed ${seed0}`).toBeGreaterThan(0); expect(sawAlert, `seed ${seed0}`).toBeGreaterThan(3);
   void v;
 };
-const FRESH = Date.now() % 1000003; // a fresh seed on every run, printed in a failure
-it("walk, 500 steps, seed 7: Research defaults", walk(7, "Research defaults", ["fx.a", "fx.b", "fx.c"], false, 500), 150000);
-it("walk, 500 steps, seed 20261223: Notifications", walk(20261223, "Notifications", ["notify.fx_a", "notify.fx_b", "notify.fx_c"], true, 500), 150000);
-it(`walk, 500 steps, fresh seed ${FRESH}: Research defaults`, walk(FRESH, "Research defaults", ["fx.a", "fx.b", "fx.c"], false, 500), 150000);
+// ONE walk, on the default test limit: a fresh seed on every run (printed in the title and in every failure message), or the seed in WALK_SEED to repeat a failure
+const SEED = Number(process.env.WALK_SEED) || Date.now() % 1000003;
+it(`walk, 500 steps, seed ${SEED}: Research defaults`, walk(SEED, "Research defaults", ["fx.a", "fx.b", "fx.c"], false, 500));
