@@ -42,7 +42,9 @@ import {
   type NeedState, type NeedStatus, type NotFiled, type SearchRecord,
 } from "./report.ts";
 
+import { isEmptyAnswerError } from "./llm.ts";
 import { runLimits, type RunLimits } from "./limits.ts";
+import { REPORT_MAX_TRIES, REPORT_RETRY_BUDGET_MS, reportMissingText, type ReportTrace, writeWithRetries } from "./report-text.ts";
 
 // Tunables (env-read; reading env does not start a server).
 const env = (k: string, d: string) => Deno.env.get(k) ?? d;
@@ -111,6 +113,8 @@ const SOURCE_SLICE_CHARS = parseInt(env("SOURCE_SLICE_CHARS", "4000"), 10);
 // Interactive (owui) topic research may run longer than the shared default: a
 // correct answer is worth minutes. Digest/article/notebook paths are unaffected —
 // this is applied only on the default topic-research path for origin "owui".
+// rw-report-never-empty: the retries of a step that needs text (the report, the findings) together run no longer than this
+const REPORT_RETRY_BUDGET = parseInt(env("REPORT_RETRY_BUDGET_MS", String(REPORT_RETRY_BUDGET_MS)), 10);
 const MAX_WALL_MS_OWUI = parseInt(env("MAX_WALL_MS_OWUI", String(MAX_WALL_MS)), 10);
 // rwr-settings-defaults: the env values above are the FALLBACK. runResearch lays the admin's stored limits (set from the workbench's
 // Settings, read through public.setting_get(NULL, key)) over them at the start of every run, see limits.ts.
@@ -164,7 +168,7 @@ export type AdmissionClient = (req: {
 }) => Promise<{ outcome: string; admits: boolean; reason: string; source_id: string | null }>;
 export interface Deps {
   embed(text: string): Promise<number[]>;
-  chat(system: string, user: string, opts?: { json?: boolean; nothink?: boolean }): Promise<string>;
+  chat(system: string, user: string, opts?: { json?: boolean; nothink?: boolean; timeoutMs?: number }): Promise<string>;
   /** rw-p5a-intake: `opts.categories` = the SearXNG categories a contract class routes the search to
    *  (contract.ts CLASS_SEARCH_CATEGORIES; absent = the gateway's default). */
   searchWeb(query: string, k: number, opts?: { categories?: string[] }): Promise<SearchHit[]>;
@@ -495,6 +499,9 @@ export function filedUrl(url: string, finalUrl: string | null | undefined, isCom
   return finalUrl && finalUrl !== url && isCommunity(finalUrl) && !isCommunity(url) ? finalUrl : url;
 }
 export interface RunOptions {
+  /** rw-report-never-empty: epoch ms of the caller's own deadline (the digest's per-job one); a retry of a step that needs
+   *  text never starts if it could not end before it. Absent = no caller deadline. */
+  deadlineAtMs?: number;
   threadId?: string | null;
   origin?: string;
   confidenceFloor?: number;
@@ -562,6 +569,10 @@ export interface RunResult {
   /** Human-facing report rendering of `synthesis` (same [Source N] citations),
    *  structured by the classified report template (templates.ts). */
   prose: string;
+  /** rw-report-never-empty: set only when the report step needed more than its first try (`written_after_retry`) or when
+   *  no text came (`missing`: `prose` then starts with the notice, then the findings). Absent on a run that went as it
+   *  always did. */
+  reportTrace?: ReportTrace | null;
   /** Which report template rendered `prose` (templates.ts id; "" if skipped). */
   reportType: string;
   needs: string[];
@@ -632,7 +643,9 @@ export interface RunResult {
 export type Progress = (phase: string, message: string, counters?: Record<string, number>) => Promise<void>;
 
 async function jsonChat(deps: Deps, sys: string, user: string): Promise<Record<string, unknown>> {
-  const raw = await deps.chat(sys, user, { json: true, nothink: true });
+  let raw = "";
+  // an empty answer is no answer: the planner's callers always took {} for it (their defaults), and still do
+  try { raw = await deps.chat(sys, user, { json: true, nothink: true }); } catch (e) { if (!isEmptyAnswerError(e)) throw e; }
   try { return JSON.parse(raw); } catch { return {}; }
 }
 
@@ -1613,6 +1626,25 @@ export async function runResearch(
   let pool: Page[] = staged;
   let reuseUrls = new Set<string>();
 
+  // rw-report-never-empty: a call that needs TEXT (the findings, the report). An empty answer is asked again, at most twice,
+  // the last time without reasoning (report-text.ts); when none comes the step goes on with "" as before and says so in its progress.
+  const textChat = (s: string, u: string, o?: { json?: boolean; nothink?: boolean; timeoutMs?: number }) =>
+    o ? deps.chat(s, u, o) : deps.chat(s, u);
+  const needText = async (what: string, sys: string, user: string): Promise<string> => {
+    const w = await writeWithRetries(textChat, sys, user,
+      { findingsChars: user.length, budgetMs: REPORT_RETRY_BUDGET, deadlineAtMs: opts.deadlineAtMs });
+    if (w.trace?.state === "written_after_retry") {
+      await progress("synthesize", `${what}: the model gave no text at first; written on try ${w.trace.tries.length} of ${REPORT_MAX_TRIES}`,
+        { text_retries: w.trace.tries.length - 1 });
+    }
+    if (!w.text) {
+      // still no text: the step goes on as it always did with "" (no findings), but now the record says so
+      await progress("synthesize", `${what} could not be written: no text after ${w.trace!.tries.length} ${w.trace!.tries.length === 1 ? "try" : "tries"} (${w.trace!.reason})`,
+        { text_missing: 1 });
+    }
+    return w.text;
+  };
+
   /**
    * The topic-path synthesis, as a closure because the gap-closing pass runs it
    * a SECOND time over the merged pool. Everything it reads - `staged`, the
@@ -1650,20 +1682,20 @@ export async function runResearch(
     const sourceList = pool
       .map((p, i) => sourceLine(p, i, i < staged.length ? SOURCE_SLICE_CHARS : 900))
       .join("\n\n");
-    return (await deps.chat(
+    return await needText("the findings",
       `${INJECTION_GUARD}\n\n${SYNTH_SYS}`,
       `QUESTION: ${query}\n\nKNOWN CLAIMS (already grounded - when you assert one, cite the [Source N] shown next to it):\n${claimList}\n\nSOURCES:\n${sourceList || "(none gathered)"}`,
-    )).trim();
+    );
   };
 
   let rawSynthesis: string;
   if (articleMode) {
     // Pass 1 — ground the article itself (the article is the only staged source
     // here; OB known claims resolve gaps where they can).
-    const articleSynth = (await deps.chat(
+    const articleSynth = await needText("the findings",
       `${INJECTION_GUARD}\n\n${ARTICLE_SYNTH_SYS}`,
       `QUESTION: ${query}\n\nKNOWN CLAIMS (already-grounded Open Brain knowledge — supporting context; use to RESOLVE gaps where possible):\n${claimList}\n\nARTICLE:\n${staged.map((p, i) => sourceLine(p, i, ARTICLE_SOURCE_CHARS)).join("\n\n")}`,
-    )).trim();
+    );
 
     // Pass 2 — bounded PRELIMINARY research on the gaps the article + OB left open.
     let prelimSynth = "";
@@ -1729,10 +1761,10 @@ export async function runResearch(
         }
         if (staged.length > base) {
           const gapSources = staged.slice(base).map((p, i) => sourceLine(p, base + i)).join("\n\n");
-          prelimSynth = (await deps.chat(
-            `${INJECTION_GUARD}\n\n${PRELIM_GAP_SYNTH_SYS}`,
-            `OPEN GAPS (from the article):\n${gapLines.map((g, i) => `${i + 1}. ${g}`).join("\n")}\n\nPRELIMINARY SOURCES (the article is [Source 1], already covered):\n${gapSources}`,
-          )).trim();
+          prelimSynth = await needText("the preliminary findings",
+              `${INJECTION_GUARD}\n\n${PRELIM_GAP_SYNTH_SYS}`,
+              `OPEN GAPS (from the article):\n${gapLines.map((g, i) => `${i + 1}. ${g}`).join("\n")}\n\nPRELIMINARY SOURCES (the article is [Source 1], already covered):\n${gapSources}`,
+          );
           if (!dryRun && sessionId) {
             await mapLimit(staged.slice(base), FETCH_CONCURRENCY, async (p) => {
               try { const emb = await deps.embed(`${p.title}\n\n${p.content}`.slice(0, EMBEDDING_MAX_CHARS)); await stageSource(client, sessionId, p, emb); } catch { /* best-effort */ }
@@ -1898,9 +1930,15 @@ export async function runResearch(
         gapRound = null;                       // never twice, whatever happens below
         const added = await run(targets);
         if (added.length) {
-          rawSynthesis = await synthesizeTopic();
-          ({ synthesis, cited } = await harden(rawSynthesis));
-          needsStatus = reconcileNeedsStatus(needsStatus, synthesis);
+          // a second synthesis that comes back without text must not replace the first one, which has text
+          const again = await synthesizeTopic();
+          if (!again.trim() && synthesis.trim()) {
+            await progress("synthesize", "the findings could not be written again after the gap-closing pass; the first findings stand", { findings_kept: 1 });
+          } else {
+            rawSynthesis = again;
+            ({ synthesis, cited } = await harden(rawSynthesis));
+            needsStatus = reconcileNeedsStatus(needsStatus, synthesis);
+          }
         }
         const answeredAfter = needsStatus.filter((n) => n.status === "answered").length;
         gapPass = { added: added.length, answeredBefore, answeredAfter, total: needsStatus.length };
@@ -2113,6 +2151,7 @@ export async function runResearch(
   const partialNeeds = needsStatus.filter((n) => n.status === "partial").length;
   let prose = "";
   let reportType = "";
+  let reportTrace: ReportTrace | null = null;
   if (synthesis.trim()) {
     try {
       // PARTLY-answered needs count toward the threshold now (report.ts). The
@@ -2127,9 +2166,19 @@ export async function runResearch(
       await progress("synthesize",
         `report template: ${choice.template.name}${choice.purpose ? ` (purpose: ${choice.purpose})` : ""}` +
         `${classify ? "" : " (evidence too thin to classify)"}`);
-      prose = (await deps.chat(renderSys(choice.template), `QUESTION: ${query}\n\nGROUNDED ANSWER:\n${synthesis}`)).trim();
+      // rw-report-never-empty: the first try is the call it always was; an empty answer is asked again (at most twice, the
+      // last time without reasoning), always with the WHOLE findings
+      const w = await writeWithRetries(textChat, renderSys(choice.template), `QUESTION: ${query}\n\nGROUNDED ANSWER:\n${synthesis}`,
+        { findingsChars: synthesis.length, budgetMs: REPORT_RETRY_BUDGET, deadlineAtMs: opts.deadlineAtMs });
+      prose = w.text;
+      reportTrace = w.trace;
+      if (w.trace?.state === "written_after_retry") {
+        await progress("synthesize", `the report came on try ${w.trace.tries.length} of ${REPORT_MAX_TRIES}`,
+          { report_retries: w.trace.tries.length - 1 });
+      }
     } catch (e) {
       await progress("synthesize", `report rendering skipped: ${(e as Error).message}`);
+      reportTrace = { state: "missing", reason: "gateway_error", finish: null, tries: [], findings_chars: synthesis.length, added_ms: 0 };
     }
   }
   // Phase 4.1 — the footer states how much of the QUESTION was answered. It is
@@ -2209,6 +2258,15 @@ export async function runResearch(
         [...proseUngrounded.numbers, ...proseUngrounded.urls, ...proseUngrounded.names].slice(0, 8).join(", "),
         { prose_ungrounded: leaks });
     }
+  }
+  // rw-report-never-empty: no text came. The run still finishes with its findings, and the first line of its report says
+  // so. Set AFTER the checks above, which judge a report a model wrote: the notice and the findings are not one.
+  if (!prose && synthesis.trim() && reportTrace?.state === "missing") {
+    prose = reportMissingText(synthesis);
+    reportType = "";
+    await progress("synthesize",
+      `the readable report could not be written (${reportTrace.reason}${reportTrace.finish ? `, stop reason ${reportTrace.finish}` : ""}); the findings follow`,
+      { report_missing: 1 });
   }
   const entailRec = entailment as EntailmentRecord | null;
   const entailFooter = entailRec ? { lines: entailRec.lines, demoted: entailRec.demoted } : null;
@@ -2361,6 +2419,7 @@ export async function runResearch(
     metrics, curator, backstop,
     gapPass, proseUngrounded, renderFidelity,
     outcome: "complete",
+    ...(reportTrace ? { reportTrace } : {}),
     needsStatus,
     searchRecord,
     ungroundedNumbers,

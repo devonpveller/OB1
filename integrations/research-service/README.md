@@ -70,7 +70,7 @@ POST /research/jobs/:id/cancel   body? { "reason": "..." }
   -> 200 { status: <terminal>, note: "already terminal" } | 404
 
 GET  /research/jobs/:id/stream   -> SSE: one `data:` event per poll until terminal
-GET  /health                     -> { ok, db, model }   (`ok` is DB-only)
+GET  /health                     -> { ok, db, model, reports, answers }   (`ok` is DB-only)
 ```
 
 ### The intake fetch (research-workbench P5a, rw-p5a-intake)
@@ -134,6 +134,31 @@ for `categories=general,science` - the category the scholarly engines answer (se
   starting `model_down:`). `model.reason` is a fixed code (`upstream_unresolvable`,
   `upstream_refused`, `queue_unreachable`, `gateway_unreachable`,
   `model_unreachable`), never gateway text.
+
+### A finished research always ends with a readable report, or says it could not be written (rw-report-never-empty)
+
+An answer without text (content missing, null or blank, only reasoning, cut off by the length limit, an error in the
+stream) is never taken as an answer: `llm.ts` throws `EmptyAnswerError` (with the reason and the gateway's stop reason)
+and counts it. The steps that need text ask again: the report step and the findings steps try at most THREE times (the
+first as it always was, then at most two more; the last without reasoning, the `:nothink` alias), every time with the
+whole findings. Nothing is shortened; an input the model cannot take is not retried, it can only fail again. The added
+time is bounded: a retry starts only if a try as long as the first fits in `REPORT_RETRY_BUDGET_MS` (default 900000, 15
+minutes for all the retries of one step) and before the caller's own `deadline_at`; each retry is held to what is left.
+
+If no report text comes the run still finishes with its findings, and the report text is the notice, then the findings:
+
+    **The readable report could not be written. The findings follow.**
+
+The same text reaches the chat message, `result.prose`, the stored report (`sources.metadata.prose_synthesis`) and the
+workbench. `result.report_trace` holds the record (state `missing` or `written_after_retry`, the reason, the stop
+reason, each try, the added time); it is absent on a run whose first answer had text. `GET /health` shows
+`reports.without_report` (runs since start that ended with the notice), `reports.written_after_retry`, and `answers`
+(empty answers by reason, and every answer by stop reason).
+
+Writing the report again for a finished run, from its stored findings and with no search: `rewrite-report.ts`, run by the
+operator inside the container (`docker exec openbrain-research deno run --allow-net --allow-env rewrite-report.ts
+<job-id> [--apply]`; without `--apply` it only previews). It refuses a run that has a report of any length, and its writes
+carry that condition themselves. It prints sizes and states, never the report.
 
 ### Job trees (research-workbench P4a)
 

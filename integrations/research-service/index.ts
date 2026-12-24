@@ -29,7 +29,8 @@ import { runResearch, type Deps, type SearchHit, type Page, type Progress, type 
 import { createStagingSession, stageSource } from "./kb.ts";
 import { screenSources } from "./injection.ts";
 import { resolveContract } from "./contract.ts";
-import { createChat, isModelDownError, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
+import { createChat, isModelDownError, mergeAnswerStats, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
+import { ReportStats } from "./report-text.ts";
 import { cancelQueued, DeadlineError, Dispatcher, JobCancelled, jobStatus, markCancelled, parseDeadline, pauseForModelDown, SlotGate, type ClaimedJob } from "./jobs.ts";
 import { ONCE_FOR_S, requestRef, startedBefore } from "./start-ref.ts";
 import { type Caller, callerFor, inletRef, MismatchLog, onBehalfOf, parseCallers, parseServiceCallers, promptOwner, requestKindOf, resolveOrigin } from "./origin.ts";
@@ -433,6 +434,7 @@ const llm = createChat({
   fetchTimeoutMs: CHAT_FETCH_TIMEOUT_MS, probeTimeoutMs: MODEL_PROBE_TIMEOUT_MS,
   health: modelHealth,
 });
+const reportStats = new ReportStats();
 function chat(system: string, user: string, opts: ChatOpts = {}, queueUser = ""): Promise<string> {
   return llm.chat(system, user, opts, queueUser);
 }
@@ -978,6 +980,8 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
       dryRun: options?.dry_run === true,
       contract: contract ?? undefined,
       jobId, refineryId: refinery_id ?? null, requestKind,
+      // rw-report-never-empty: a retry of a step that needs text never runs past the caller's own deadline
+      deadlineAtMs: typeof options?.deadline_at === "string" && Number.isFinite(Date.parse(options.deadline_at)) ? Date.parse(options.deadline_at) : undefined,
       sources: sourcesModeOf(options?.sources), // rwr-research-sources: absent on every inlet but the start door
       onEvent: async (ev) => {
         await appendEvent(client, jobId, rootId, ev)
@@ -1056,7 +1060,10 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
       entailment: res.entailment, verdicts: res.verdicts, admission_trail: res.admissionTrail,
       line_credibility: res.lineCredibility, fold: res.fold,
       rendered, // chat-facing markdown; absent on jobs cached before this field
+      // rw-report-never-empty: the record of a report step that needed more than its first try (absent on a run that did not)
+      ...(res.reportTrace ? { report_trace: res.reportTrace } : {}),
     });
+    reportStats.note(res.reportTrace);
     const progressJson = JSON.stringify({
       phase: outcome.status === "error" ? "error" : "done",
       message: `outcome=${res.outcome} backstop=${res.backstop} curator=${outcome.state}`,
@@ -1427,7 +1434,10 @@ Deno.serve({ port: PORT }, async (req) => {
     try { const c = await pool.connect(); try { await c.queryArray("SELECT 1"); db = true; } finally { c.release(); } } catch { /* */ }
     // `model` is informational (the model-down latch); `ok` stays DB-only so a
     // model outage does not make the container look unhealthy and get restarted.
-    return Response.json({ ok: db, db, service: "openbrain-research", model: modelHealth.snapshot() }, { status: db ? 200 : 503 });
+    // rw-report-never-empty: `reports.without_report` counts the runs since start that ended with the notice instead of a
+    // written report; `answers` is what the model's answers looked like (empty by reason, stop reasons), research and branch lane.
+    return Response.json({ ok: db, db, service: "openbrain-research", model: modelHealth.snapshot(),
+      reports: reportStats.snapshot(), answers: mergeAnswerStats(llm.stats(), branchLlm.stats()) }, { status: db ? 200 : 503 });
   }
 
   // REPO-SOURCES-WIRING RS.1: ingest an onboarded repo's docs + structural manifests as
