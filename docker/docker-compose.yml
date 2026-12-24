@@ -1721,7 +1721,9 @@ services:
       - app-net
       - search-gw-net   # ai-stack_default: the `vpn` proxy for the export's resolver (P6a), search-gateway's /v1/fetch
     healthcheck:
-      test: ["CMD", "deno", "eval", "const r=await fetch('http://localhost:8000/health');Deno.exit(r.ok?0:1)"]
+      # rw-wb-db-pool-reconnect: /health is always HTTP 200 and carries db in its body, so the status code alone said "healthy" while the database
+      # pool was dead (2026-12-20). Healthy now means 200 AND db:true; interval/retries/start_period unchanged (unhealthy ~90 s into an outage).
+      test: ["CMD", "deno", "eval", "const r=await fetch('http://localhost:8000/health');const b=await r.json();Deno.exit(r.ok&&b.db===true?0:1)"]
       interval: 30s
       timeout: 5s
       retries: 3

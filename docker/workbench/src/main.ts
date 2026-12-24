@@ -10,6 +10,7 @@ import { sweepExpiredImpersonations, users as workspaceUsers } from "./identity/
 import { jobConfig, startNightlyScan } from "./contracts/scan_job.ts";
 import { flushExpiredRefusals, logRefusal } from "./identity/refusal_log.ts";
 import { sweepStaleJobs } from "./intake/repo.ts";
+import { waitForDatabase } from "./db/start_wait.ts";
 import { purgeOlderThan } from "./contracts/repo/attention.ts";
 import { startExpirySweeper } from "./data_export/jobs.ts";
 import { DEFAULT_IDENTITY_LOG, privateViewConfig, privateViewsMode } from "./identity/private_view.ts";
@@ -19,6 +20,10 @@ await ready();
 
 // Make sure we can commit notes / the Changes log into the vault (best-effort).
 await ensureVaultRepo();
+
+// review 1 B2: the pool is lazy, so a start while the database is down no longer exits. Wait here, before every step that needs the database (the reconcile,
+// the sweep of interrupted jobs, the recovery of interrupted uploads) and before the listener, so each of them runs once, as when that start crashed and was restarted.
+await waitForDatabase();
 
 // Nightly: empty the notes trash (hard-remove `trashed: true` notes) just before
 // the viewer's daily clean rebuild, so they're gone for good ahead of the 1am
