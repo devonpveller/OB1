@@ -22,7 +22,7 @@ import {
   loadCredibilityModel, reportCredibility, type ReportCredibility, type ScholarlyRecord, type ScoredClaim,
   weightFor, communityOf,
 } from "./credibility.ts";
-import { derivedQuestion, scrubList, withoutPromptSpans, withoutPromptSpansKeepLines } from "./prompt-private.ts";
+import { derivedQuestion, scrubList, withoutPromptSpansKeepLines } from "./prompt-private.ts";
 import { assess, type AdmissionContext, type Assessment, finalScore, subjectTokens, type TrailEntry, trailEntry } from "./admission.ts";
 import { linkedDois, type ScholarlyResolver } from "./scholarly.ts";
 import { type CuratorFilingOptions, deliverToCurator, type FiledRecord } from "./curator-filed.ts";
@@ -44,7 +44,7 @@ import {
 
 import { isEmptyAnswerError } from "./llm.ts";
 import { runLimits, type RunLimits } from "./limits.ts";
-import { askWithExtraTries, NoFindingsError, REPORT_MAX_TRIES, REPORT_RETRY_BUDGET_MS, reportMissingText, type ReportTrace } from "./report-text.ts";
+import { askWithExtraTries, NoFindingsError, REPORT_MAX_TRIES, REPORT_RETRY_BUDGET_MS, reportMissingText, type ReportTrace, withheldCopy } from "./report-text.ts";
 
 // Tunables (env-read; reading env does not start a server).
 const env = (k: string, d: string) => Deno.env.get(k) ?? d;
@@ -499,8 +499,8 @@ export function filedUrl(url: string, finalUrl: string | null | undefined, isCom
   return finalUrl && finalUrl !== url && isCommunity(finalUrl) && !isCommunity(url) ? finalUrl : url;
 }
 export interface RunOptions {
-  /** rw-report-never-empty: epoch ms of the caller's own deadline (the digest's per-job one); a retry of a step that needs
-   *  text never starts if it could not end before it. Absent = no caller deadline. */
+  /** rw-report-never-empty: epoch ms of the caller's own deadline (the digest's per-job one). A caller that set one gets NO retries of an
+   *  empty answer (report-text.ts). Absent = no caller deadline. */
   deadlineAtMs?: number;
   threadId?: string | null;
   origin?: string;
@@ -569,9 +569,9 @@ export interface RunResult {
   /** Human-facing report rendering of `synthesis` (same [Source N] citations),
    *  structured by the classified report template (templates.ts). */
   prose: string;
-  /** rw-report-never-empty: set only when the report step needed more than its first try (`written_after_retry`) or when
-   *  no text came (`missing`: `prose` then starts with the notice, then the findings). Absent on a run that went as it
-   *  always did. */
+  /** rw-report-never-empty: the record of a report that was not written on the first call (`written_after_retry`) or not at all
+   *  (`missing`: the first answer was empty or an error, and `prose` then starts with the notice, then the findings). Absent when
+   *  the first answer had text. */
   reportTrace?: ReportTrace | null;
   /** Which report template rendered `prose` (templates.ts id; "" if skipped). */
   reportType: string;
@@ -2324,7 +2324,7 @@ export async function runResearch(
       // P3a - the claim kind the weight table read for this run, stamped on every claim it files.
       claim_kind: claimKind.kind,
       credibility_model: model.modelVersion,
-      prose: withoutPromptSpans(prose, query), // human-readable rendering (curator → sources.metadata)
+      prose: withheldCopy(prose, query), // human-readable rendering (curator → sources.metadata)
       report_type: reportType || undefined, // template id (curator → sources.metadata → wiki)
       needs: scrubList(needs, query),    // the decomposed sub-questions (breadcrumbs)
       followup_queries: scrubList(followupQueries, query), // refined/deepen queries across rounds (breadcrumbs)
@@ -2364,7 +2364,7 @@ export async function runResearch(
           await client.queryObject(
             `UPDATE public.sources SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid AND metadata ? 'prose_synthesis'`,
             // the same withholding as the first filing (the question's own words): a re-stated footer must not undo it
-            [synthesisId, JSON.stringify({ prose_synthesis: withoutPromptSpans(prose, query) })],
+            [synthesisId, JSON.stringify({ prose_synthesis: withheldCopy(prose, query) })],
           );
         } catch (e) {
           await progress("persist", `the stored report footer was not re-stated: ${(e as Error).message}`, { footer_restated: 0 });

@@ -10,20 +10,22 @@
  *      (since 2026-12-21) is the LOWEST reasoning effort (`reasoning_effort: low`), not none (inference/README.md). Whatever
  *      happens in a retry - an error, an outage, too slow, not enough time - ends the retries and returns the outcome that
  *      was held when the first answer came back empty. Only a person's stop (JobCancelled / AbortError) goes through.
- *   3. THE RETRIES ARE BOUNDED: one clock for all of them (REPORT_RETRY_BUDGET_MS) and each is held to what is left; a retry
- *      starts only if a try as long as the first fits. The caller decides whether retries are allowed at all (`extra`): the
- *      service gives none to a caller that set a deadline of its own.
+ *   3. THE RETRIES ARE BOUNDED: one clock per STEP for its retries (REPORT_RETRY_BUDGET_MS, 15 minutes; a run has three such steps at
+ *      most, so at most 45 minutes in all) and each is held to what is left; a retry starts only if a try as long as the first fits.
+ *      The caller decides whether retries are allowed at all (`extra`): the service gives none to a caller that set a deadline of
+ *      its own. An outage a retry meets is told to nobody (no latch, no pause): the next ordinary call finds out by itself.
  *
  * Pure of I/O: the model arrives as `ask`, the clock as `now`.
  */
 import { hasReadableText, isEmptyAnswerError, type EmptyReason } from "./llm.ts";
+import { withoutPromptSpans } from "./prompt-private.ts";
 
 /** The first line of a report that could not be written. One sentence, plain words, in the same place everywhere. */
 export const REPORT_NOTICE = "**The readable report could not be written. The findings follow.**";
 
 /** At most this many tries in all: the first, and two more. */
 export const REPORT_MAX_TRIES = 3;
-/** The retries together may not run longer than this (ms) unless the env says otherwise. */
+/** The retries of ONE step together may not run longer than this (ms) unless the env says otherwise (three steps at most: 45 minutes in all). */
 export const REPORT_RETRY_BUDGET_MS = 900_000;
 
 /** `gateway_error`: the call ended in an error: a retry met one, or the FIRST answer of the report did (the base swallows that and ends the run without a report: the notice says so). */
@@ -116,6 +118,27 @@ export class NoFindingsError extends Error {
 /** The text of a report that could not be written: the notice, then the findings, whole. */
 export function reportMissingText(synthesis: string): string {
   return `${REPORT_NOTICE}\n\n${synthesis}`;
+}
+
+/** The text a FILED copy carries: the question's own words withheld from the report, the notice (which is not the question's text, so a short
+ *  question such as "report" must not blank a word of it) put back untouched at the top. One function: the filing, the re-stated footer and the rewrite use it. */
+export function withheldCopy(prose: string, question: string): string {
+  if (!startsWithNotice(prose)) return withoutPromptSpans(prose, question);
+  const rest = prose.trimStart().slice(REPORT_NOTICE.length);
+  return REPORT_NOTICE + withoutPromptSpans(rest, question);
+}
+
+/** The chat message for a run that ended in error. One sentence about what was kept, and it is true: a run without findings keeps its pages. */
+export function failedMessage(jobId: string, failure: string, noFindings: boolean): string {
+  return [
+    "",
+    "",
+    "> \u26a0 Deep research job `" + jobId + "` FAILED: " + failure,
+    ">",
+    "> " + (noFindings ? "" : "Nothing was grounded and nothing was stored. ") + "Do NOT answer the question from " +
+      "your own knowledge or other web/fetch tools \u2014 say the research failed and " +
+      "offer to re-run it.",
+  ].join("\n");
 }
 
 /** Does a stored report text begin with the notice? (the rewrite step may replace exactly these, and a missing one) */

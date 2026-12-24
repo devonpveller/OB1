@@ -253,24 +253,36 @@ Deno.test("D6 (JSON calls): `{}` and `[]` are real structured answers (no gaps, 
   await assertRejects(() => llm.chat("s", "u"), EmptyAnswerError);
 });
 
-Deno.test("a pure-extra call that meets an outage tells the latch (the dispatcher stops claiming) without failing the calls of the run that goes on", async () => {
-  let down = true;
+Deno.test("an outage met by a pure-extra call is told to NOBODY: no latch, and another run's call that is waiting out the same outage gets its answer", async () => {
+  // the model is away for the first 250 ms. Run A's EXTRA call (bounded to 60 ms) meets it; run B's ordinary call starts at 80 ms and waits its own down budget (400 ms).
+  const t0 = Date.now();
   const health = new ModelHealth(() => {});
   const llm = createChat({
-    base: "http://stand-in/v1", apiKey: "k", model: "m", nothinkSuffix: ":nothink", retryBudgetMs: 60, downBudgetMs: 20, fetchTimeoutMs: 300, probeTimeoutMs: 50, health,
-    sleep: () => new Promise((r) => setTimeout(r, 2)), backoff: () => 2, log: () => {},
-    // the first calls meet the outage; after that the model answers
-    fetch: (() => Promise.resolve(down ? new Response("llm-queue: [Errno -3] Temporary failure in name resolution", { status: 502 }) : new Response(body({ content: "fine" }), { status: 200 }))) as unknown as typeof fetch,
+    base: "http://stand-in/v1", apiKey: "k", model: "m", nothinkSuffix: ":nothink", retryBudgetMs: 2000, downBudgetMs: 400, fetchTimeoutMs: 300, probeTimeoutMs: 50, health,
+    sleep: () => new Promise((r) => setTimeout(r, 10)), backoff: () => 10, log: () => {},
+    fetch: (() => Promise.resolve(Date.now() - t0 < 250
+      ? new Response("llm-queue: [Errno -3] Temporary failure in name resolution", { status: 502 })
+      : new Response(body({ content: "B's text" }), { status: 200 }))) as unknown as typeof fetch,
   });
-  await assertRejects(() => llm.chat("s", "u", { extra: true }), Error);
-  down = false; // the outage was a blip
-  assertEquals([health.isDown, health.blocksCalls], [true, false], "the service knows; no call is failed by it");
-  assertEquals(await llm.chat("s", "u"), "fine", "the run's own next call is made, as on the base");
-  assertEquals(health.isDown, false, "and an answer clears it");
-  // a REAL call that meets the outage latches it for everyone, as before
-  down = true;
+  const a = llm.chat("s", "u", { extra: true, timeoutMs: 60 }).then(() => "text", (e) => e as Error);
+  await new Promise((r) => setTimeout(r, 80));
+  const b = llm.chat("s", "u");
+  const ra = await a;
+  assert(ra instanceof Error, "A's extra call met the outage");
+  assertEquals(health.isDown, false, "nobody was told: no latch for anyone to fail fast on");
+  assertEquals(await b, "B's text", "B waited out the outage itself, as on the base");
+  assertEquals(health.isDown, false);
+});
+
+Deno.test("a REAL call that meets the outage latches it, as before", async () => {
+  const health = new ModelHealth(() => {});
+  const llm = createChat({
+    base: "http://stand-in/v1", apiKey: "k", model: "m", nothinkSuffix: ":nothink", retryBudgetMs: 2000, downBudgetMs: 40, fetchTimeoutMs: 300, probeTimeoutMs: 50, health,
+    sleep: () => new Promise((r) => setTimeout(r, 5)), backoff: () => 5, log: () => {},
+    fetch: (() => Promise.resolve(new Response("llm-queue: [Errno -3] Temporary failure in name resolution", { status: 502 }))) as unknown as typeof fetch,
+  });
   await assertRejects(() => llm.chat("s", "u"), Error);
-  assertEquals([health.isDown, health.blocksCalls], [true, true]);
+  assertEquals(health.isDown, true);
 });
 
 Deno.test("D3/E7: a bounded call that ends at its bound names what the gateway really said (503, 429), not a bare time-out", async () => {

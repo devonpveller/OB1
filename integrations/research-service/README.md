@@ -151,11 +151,11 @@ The rule everything below is built on, so that a run never ends worse than on th
    document no other switch). The outcome the base would have had is held first (the report: the notice and the findings; the
    preliminary findings and the second synthesis: what the run goes on with). Whatever happens in a retry (an error, an outage, too
    slow, no time) ends the retries and returns the held outcome; nothing of it reaches the job layer: the retry is marked `extra`, so
-   an outage it meets tells the service's latch (the dispatcher stops claiming and probes) without failing the calls of the run
-   that goes on and without pausing it. Only a person's stop goes through.
+   an outage it meets is told to NOBODY (no latch, no probe, no pause of its run, no failing of another run's call): the next
+   ordinary call finds out by itself, as on the base. Only a person's stop goes through.
 3. **No retries for a caller that set a deadline** (the digest reads the findings; a report retry can only cost it). Without
-   one, the retries share one clock, `REPORT_RETRY_BUDGET_MS` (15 minutes), each held to what is left, and a retry starts only if a
-   try as long as the first fits.
+   one, the retries of a STEP share one clock, `REPORT_RETRY_BUDGET_MS` (15 minutes per step; a run has three such steps at most, so up
+   to 45 minutes in all), each held to what is left, and a retry starts only if a try as long as the first fits.
 
 "Empty" is drawn once, in `llm.ts` `hasReadableText`: after the reasoning is taken out (think and thinking blocks; text before a bare
 closing tag only if readable text follows it), a letter or a digit in any script must remain. Invisible characters, a lone rule, an

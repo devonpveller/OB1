@@ -21,7 +21,7 @@
  */
 import { Pool } from "postgres";
 import { createChat, ModelHealth } from "./llm.ts";
-import { steeredQuery, treeEstimate } from "./tree.ts";
+import { steeredQuery } from "./tree.ts";
 import { type FiledNote, type ReportPatch, rewriteReport, type RewriteStore, type StoredJob } from "./report-rewrite.ts";
 import { REPORT_NOTICE } from "./report-text.ts";
 
@@ -40,8 +40,14 @@ export function dbStore(pool: Pool): RewriteStore {
              FROM research_jobs WHERE id = $1::uuid`, [jobId]);
         const row = r.rows[0] as (StoredJob & { parent: string | null; root: string | null; anchor: string | null }) | undefined;
         if (!row) return null;
-        // a steered branch ran, asked and filed under its steered question (the same function the service uses)
-        if (row.parent && row.root) row.run_query = steeredQuery(row.query, row.anchor, (await treeEstimate(c, row.root).catch(() => ({ estimate: "" }))).estimate);
+        // a steered branch ran, asked and filed under its steered question (the same function the service uses) with the topic and anchor of
+        // THE TIME it started, which the steer's own record holds; where it does not, the words are not known: the filed copy is not written
+        if (row.parent) {
+          const st = await c.queryObject<{ topic_estimate: string; anchor: string }>(
+            `SELECT topic_estimate, anchor FROM public.research_steers WHERE child_job_id = $1::uuid`, [jobId]);
+          if (st.rows.length) row.run_query = steeredQuery(row.query, st.rows[0].anchor, st.rows[0].topic_estimate);
+          else row.question_unrecorded = true;
+        }
         return row;
       } finally { c.release(); }
     },
@@ -56,9 +62,9 @@ export function dbStore(pool: Pool): RewriteStore {
           [job.id, stamp, REPORT_NOTICE]);
         const persist = ((job.result?.curator as Record<string, unknown> | undefined)?.persist ?? {}) as Record<string, unknown>;
         let stored = false;
-        let note: FiledNote = "no_filed_copy";
+        let note: FiledNote = patch.shared ? "no_filed_copy" : "question_unrecorded";
         const meta = JSON.stringify({ prose_synthesis: patch.curator_prose, report_type: patch.report_type });
-        if (res.rows.length && typeof persist.synthesis_id === "string" && persist.synthesis_id) {
+        if (patch.shared && res.rows.length && typeof persist.synthesis_id === "string" && persist.synthesis_id) {
           // The shared row is ONE row per question (research_key): the same question asked twice gives two runs with the same
           // synthesis_id, and the row holds the findings and citations of the run that FILED last (the 'filed' events are numbered
           // in filing order; a run without one is ordered by its finish time). It is written only if it still belongs to exactly
@@ -84,7 +90,7 @@ export function dbStore(pool: Pool): RewriteStore {
             stored = s.rows.length > 0;
             note = stored ? "written" : "has_report";
           }
-        } else if (res.rows.length && persist.report === "private") {
+        } else if (patch.shared && res.rows.length && persist.report === "private") {
           const s = await c.queryObject(
             `UPDATE public.research_private_reports SET metadata = metadata || $2::jsonb
               WHERE job_id = $1::uuid AND ${EMPTY_OR_NOTICE("metadata->>'prose_synthesis'", "$3::text")} RETURNING job_id`,

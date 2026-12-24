@@ -30,7 +30,7 @@ import { createStagingSession, stageSource } from "./kb.ts";
 import { screenSources } from "./injection.ts";
 import { resolveContract } from "./contract.ts";
 import { createChat, isModelDownError, mergeAnswerStats, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
-import { NoFindingsError, ReportStats } from "./report-text.ts";
+import { failedMessage, NoFindingsError, ReportStats } from "./report-text.ts";
 import { cancelQueued, DeadlineError, Dispatcher, JobCancelled, jobStatus, markCancelled, parseDeadline, pauseForModelDown, SlotGate, type ClaimedJob } from "./jobs.ts";
 import { ONCE_FOR_S, requestRef, startedBefore } from "./start-ref.ts";
 import { type Caller, callerFor, inletRef, MismatchLog, onBehalfOf, parseCallers, parseServiceCallers, promptOwner, requestKindOf, resolveOrigin } from "./origin.ts";
@@ -854,7 +854,7 @@ function jobSeams(base: Deps, signal: AbortSignal, state: SeamState, jobId: stri
       } catch (e) {
         // Only a LATCHED outage (the short budget spent, or the flag already set) is
         // recorded; chat() itself rides out a blip, so this never fires on one.
-        // (a PURE EXTRA call - a retry of an empty answer, report-text.ts - tells the service's latch of an outage but never takes its run with it)
+        // (a PURE EXTRA call - a retry of an empty answer, report-text.ts - meets an outage in silence: llm.ts tells no latch, and its run is not paused by it)
         if (isModelDownError(e) && (e as ModelDownError).latched && !o?.extra) state.modelDown ??= e as ModelDownError;
         throw e;
       }
@@ -1059,7 +1059,7 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
       entailment: res.entailment, verdicts: res.verdicts, admission_trail: res.admissionTrail,
       line_credibility: res.lineCredibility, fold: res.fold,
       rendered, // chat-facing markdown; absent on jobs cached before this field
-      // rw-report-never-empty: the record of a report step that needed more than its first try (absent on a run that did not)
+      // rw-report-never-empty: the record of a report that was not written on the first call or not at all (absent when the first answer had text)
       ...(res.reportTrace ? { report_trace: res.reportTrace } : {}),
     });
     reportStats.note(res.reportTrace);
@@ -1136,15 +1136,7 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
     await settleBeforeAnnounce(claimedAt);
     await notifyChat(
       options?.callback,
-      [
-        "",
-        "",
-        "> \u26a0 Deep research job `" + jobId + "` FAILED: " + failure,
-        ">",
-        "> Nothing was grounded and nothing was stored. Do NOT answer the question from " +
-          "your own knowledge or other web/fetch tools \u2014 say the research failed and " +
-          "offer to re-run it.",
-      ].join("\n"),
+      failedMessage(jobId, failure, e instanceof NoFindingsError),
       jobId,
     ).catch(() => {});
   } finally {

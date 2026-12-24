@@ -159,20 +159,14 @@ export class ModelHealth {
   #reason = "";
   #code: DownCode | null = null;
   #lastCheck: number | null = null;
-  #quiet = false;
   constructor(private readonly log: (line: string) => void = console.log) {}
 
   get isDown(): boolean { return this.#downSince !== null; }
-  /** Calls fail fast only on a latch a REAL call set. A "quiet" latch (set by a pure-extra retry, rw-report-never-empty) is the
-   *  service's knowledge of an outage - the dispatcher stops claiming and probes - but does not fail the calls of a run that
-   *  is going on: its own next call meets the outage itself, exactly as it would on the base. */
-  get blocksCalls(): boolean { return this.#downSince !== null && !this.#quiet; }
   get downSince(): number | null { return this.#downSince; }
   get reason(): string { return this.#reason; }
   get code(): DownCode | null { return this.#code; }
 
-  markDown(reason: string, now: number, code: DownCode = "model_unreachable", quiet = false): void {
-    this.#quiet = this.#downSince === null ? quiet : this.#quiet && quiet;
+  markDown(reason: string, now: number, code: DownCode = "model_unreachable"): void {
     if (this.#downSince === null) {
       this.#downSince = now;
       this.log(`[model] DOWN: ${reason} - pausing research until a probe succeeds`);
@@ -187,7 +181,6 @@ export class ModelHealth {
       this.log(`[model] UP again after ${Math.round((now - this.#downSince) / 1000)}s down`);
     }
     this.#downSince = null;
-    this.#quiet = false;
     this.#reason = "";
     this.#code = null;
     this.#lastCheck = now;
@@ -214,8 +207,8 @@ export interface ChatOpts {
   /** rw-boundary-core (plan 09 D9): LiteLLM request tags (`metadata.tags`) - the boundary's proposer calls are
    *  tagged `request-boundary` on the research service's own key (no new consumer). */
   tags?: string[];
-  /** rw-report-never-empty: this call is a PURE EXTRA (a retry of an empty answer): a model outage it meets must not pause the run
-   *  (the service's latch still learns of it); a person's stop still goes through. */
+  /** rw-report-never-empty: this call is a PURE EXTRA (a retry of an empty answer): an outage it meets is told to NOBODY (no latch, no
+   *  pause of its run); the next ordinary call finds out by itself, as on the base. A person's stop still goes through. */
   extra?: boolean;
   /** rw-report-never-empty: bound this call (its request and its retry budget) to this many ms; absent = the
    *  configured budgets. A caller with a deadline of its own asks for less, never more. */
@@ -327,7 +320,7 @@ export function createChat(cfg: ChatConfig) {
       // The latch: once the model is confirmed down, nobody spends a budget on it.
       // Fail-open callers (the injection / relevance screens) get NO shortcut before
       // the latch: a blip is waited out exactly like any other call (round 2).
-      if (cfg.health.blocksCalls) throw new ModelDownError(cfg.health.reason, true, cfg.health.code ?? "model_unreachable");
+      if (cfg.health.isDown) throw new ModelDownError(cfg.health.reason, true, cfg.health.code ?? "model_unreachable");
       // ONE clock for a bounded call: each request, each wait and the call's own retries all end at `deadline`
       const left = deadline - now();
       if (bounded && left <= 0) throw new Error(lastFailure || `chat: no response within ${opts.timeoutMs}ms`);
@@ -353,7 +346,7 @@ export function createChat(cfg: ChatConfig) {
         const code = downCode(a.status, a.detail);
         downStartedAt ??= now();
         if (now() - downStartedAt >= cfg.downBudgetMs || now() >= deadline) {
-          cfg.health.markDown(reason, now(), code, opts.extra === true);
+          if (!opts.extra) cfg.health.markDown(reason, now(), code);
           throw new ModelDownError(reason, true, code);
         }
         log(`${label} (upstream down); retry in ${Math.round(backoff(i) / 1000)}s [attempt ${i + 1}]`);

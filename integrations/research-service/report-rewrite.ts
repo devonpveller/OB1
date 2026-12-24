@@ -18,17 +18,19 @@ import type { Deps } from "./harness.ts";
 import { type EntailmentFooter, coverageFooter, entailmentFooterLine, shouldClassifyTemplate, type NeedState, type SearchRecord, emptySearchRecord } from "./report.ts";
 import { classifyReport, DEFAULT_TEMPLATE_ID, renderSys, templateById } from "./templates.ts";
 import { renderResult } from "./lib.ts";
-import { withoutPromptSpans } from "./prompt-private.ts";
-import { askWithExtraTries, REPORT_RETRY_BUDGET_MS, REPORT_NOTICE, startsWithNotice, type ReportTrace } from "./report-text.ts";
+import { askWithExtraTries, REPORT_RETRY_BUDGET_MS, REPORT_NOTICE, startsWithNotice, type ReportTrace, withheldCopy } from "./report-text.ts";
 
 /** What the step says about the filed copy (the shared `sources` row or the idea's private report). */
-export type FiledNote = "written" | "no_filed_copy" | "shared_with_newer_run" | "hidden" | "has_report" | "private_copy_not_written";
+export type FiledNote = "written" | "no_filed_copy" | "shared_with_newer_run" | "hidden" | "has_report" | "question_unrecorded";
 
 export interface StoredJob {
   id: string;
   query: string;
-  /** the question the run asked and filed under: for a steered branch the query plus the tree's origin question and topic (tree.ts steeredQuery); absent = `query` */
+  /** the question the run asked and filed under: for a steered branch the query plus the origin question and the topic AT THE TIME, from the
+   *  steer's own record (tree.ts steeredQuery); absent = `query` */
   run_query?: string;
+  /** a steered branch whose record does not say which words its question held: its report is written, its filed copy is not */
+  question_unrecorded?: boolean;
   status: string;
   request_kind: string | null;
   result: Record<string, unknown> | null;
@@ -42,6 +44,8 @@ export interface ReportPatch {
   report_type: string;
   /** the copy the curator stores (the prompt's spans withheld, as at the run) */
   curator_prose: string;
+  /** false: the filed copy is not written (the question the run asked under is not on record) */
+  shared: boolean;
   rewritten: { at: string; replaced: "nothing" | "notice"; tries: number; added_ms: number };
   /** the run's record of the miss, now marked `rewritten` (absent when the run had none) */
   report_trace?: ReportTrace;
@@ -119,7 +123,8 @@ export async function rewriteReport(
     report_type: choice.template.id,
     // the shared copy never carries the question's own words (a privacy rule; the run's own report may): the SAME function and the
     // SAME question the run's filing uses (harness.ts), for a steered branch the origin question and topic included
-    curator_prose: withoutPromptSpans(prose, query),
+    curator_prose: withheldCopy(prose, query),
+    shared: !job.question_unrecorded,
     ...(r.report_trace ? { report_trace: { ...(r.report_trace as ReportTrace), state: "rewritten" as const } } : {}),
     rewritten: { at: new Date(now()).toISOString(), replaced, tries: w.trace ? w.trace.tries.length : 1, added_ms: w.trace?.added_ms ?? 0 },
   };
