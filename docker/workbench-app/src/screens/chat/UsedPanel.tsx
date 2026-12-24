@@ -10,7 +10,8 @@
 //  - a button that starts a write locks every button from the first press until the answer, on every path (a ref, not just state);
 //  - the rows are written ONE AT A TIME and the page's epoch and the signed-in person are checked before EACH write (used-data runBatch);
 //  - some rows may succeed and some fail: the panel says which, un-ticks the ones that went through, keeps the failed ones ticked, and Retry
-//    sends only the failed ones: a row that went through is never written a second time (the page remembers it; a flag has no dedupe on the server);
+//    sends only the failed ones: a row that went through is never written a second time (the page remembers it; for a flag the person's own open flags are read first,
+//    and the server keeps one open flag per person and item);
 //  - the words are the app's own: no server text, no title in a failure, nothing kept in the browser, nothing in the page title or address;
 //  - a private or held source is named by state and has no tick and no Flag: nothing of it can be added, saved or flagged from here;
 //  - the lists scroll inside the panel and the action bar stays above them; on a narrow screen the panel can be folded away so it never traps

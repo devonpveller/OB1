@@ -171,7 +171,7 @@ const NO_FIX = wordsTable({
   "forbidden": words("No. The server decides who may do this, and it said you may not; nothing in your settings changes that here."),
   "flags-timeout": words("No. It is not something in your settings: the server did not answer the read of your flags in time."),
   "flags-unread": words("No. It is not something in your settings: the server did not answer the read of your flags, or answered with something the page could not use."),
-  "flags-incomplete": words("No. The page reads at most the newest 500 of your open flags of one kind, and the server does not page them."),
+  "flags-incomplete": words("No. The page reads at most the newest 500 of your open flags of one kind."),
   "no-document-bound": words("No. The document may have been moved or removed; this chat stays bound to it."),
   "no-document-idea": words("No. The idea's document may have been moved or removed; the idea stays bound to it."),
   gone: words("No. Those items are gone, or were never yours to use."),

@@ -317,7 +317,7 @@ describe("acceptance: some rows succeed and some fail", () => {
     expect(fake.saved.rows().length).toBe(3);
     expect(ticked().length).toBe(0);
   });
-  it("pressing the same action again on a row that already went through sends nothing for it (a flag has no dedupe on the server)", async () => {
+  it("pressing the same action again on a row that already went through sends nothing for it", async () => {
     const s = await tickAll3();
     fireEvent.click(act$("act-flag"));
     await waitFor(() => expect(screen.getByTestId("used-note").textContent).toMatch(/Flagged 3/));

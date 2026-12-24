@@ -105,13 +105,13 @@ export async function writeSave(r: UsedRow): Promise<Out> {
   return { ok: false, why: o.kind };
 }
 // ── Flag it: ONE function (flagOnce) is the only way to flag, for the bar, the row and Retry ──
-// A flag has no dedupe on the server (flags.ts inserts; init-flags.sql has no unique rule), so right before a batch the person's own OPEN flags are read,
-// ONCE per kind of row in it (the route filters by state and by item kind; it has no paging and no item filter, so the newest 500 of one kind are what can
-// be read), and only what is not there is sent. Retry reads again. The read has the same person and epoch check as a write, before it starts and before its
+// The server keeps ONE open flag per person and item (rw-flag-once, slot 823) and answers a repeat with the first flag and `already_flagged: true`; before
+// that slot is applied it does not, so right before a batch the person's own OPEN flags are read, ONCE per kind of row in it (the newest 500 of one kind:
+// the route can also page and filter by item, which this page does not use yet), and only what is not there is sent. Retry reads again. The read has the same person and epoch check as a write, before it starts and before its
 // answer is used, and it gives up after FLAG_READ_TIMEOUT.ms (the request is aborted: api() takes a signal, as on rwr-doc-details-fid). A read that fails,
 // times out or is incomplete (more open flags of that kind than the route returns) sends nothing for that kind and says which. The person check also stays
-// before every single write (runBatch). What this cannot close is a flag made elsewhere between the read and the write (another tab, a late landing):
-// that needs a server rule (findings).
+// before every single write (runBatch). A flag made elsewhere between the read and the write (another tab, a late landing) is the server's to catch: its
+// answer says so and the row counts as "already", never as newly flagged (postFlag).
 export const FLAG_READ_LIMIT = 500;
 export const FLAG_READ_TIMEOUT = { ms: 12000 };
 // the check of who is signed in ends like any other read: after this long without an answer it is "unknown" (nothing is sent; the panel is never stuck)
@@ -156,7 +156,8 @@ export async function readFlagSnapshot(rows: readonly UsedRow[], guard: Guard): 
 async function postFlag(r: UsedRow, from: { kind: "document" | "source"; ref: string }): Promise<Out> {
   try {
     const { data } = await api<any>("POST", "/workbench/contract/flags", { item_kind: r.kind, item_id: r.id, reason: "other", from: { kind: from.kind, ref: from.ref } });
-    return data && typeof data.id === "string" ? OK : { ok: false, why: "maybe" };
+    if (!data || typeof data.id !== "string") return { ok: false, why: "maybe" };
+    return data.already_flagged === true ? ALREADY : OK; // an older server answers without the field: a new flag
   } catch (e) {
     return outOfError(e, { 404: { ok: false, why: "gone" } });
   }
