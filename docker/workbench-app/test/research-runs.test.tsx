@@ -21,7 +21,6 @@ const REPORT = "ALPHA-REPORT-TEXT";
 let RUN = ""; // alice's finished run (a steer branch, a gap pass; sources; claims)
 let LIVE = ""; // alice's running run
 let streams = 0;
-let streamAsks = 0; // stream REQUESTS that have reached the fake (whatever it answers); never reset by stub(), so a test that re-stubs mid-way is still counted
 let listDelay = 0; // ms the list read waits (a real network takes time; the fake does not)
 let dropFirst = false; // the next stream is closed by the "server" right after its first card
 
@@ -67,6 +66,9 @@ function stub() {
   priv.reset(); priv.dropAll("alice"); // alice has no private jobs here: the 210 the shared fake plants would make this file's timing depend on that list
   seed(); streams = 0; dropFirst = false; listDelay = 0;
   setFetcher(async (u, init) => {
+    // rw-app-gate-under-load: a real fetch given a signal that has been aborted rejects at once; this fake did not look at the signal, so on a slow host the stream answer of a screen that
+    // was already gone still arrived, its callback ran, and the screen read the run again (the "stray read" of the findings: Research.tsx `later`), into the NEXT test's request log.
+    if (init?.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
     const url = new URL(u, "http://x");
     const method = (init?.method ?? "GET").toUpperCase();
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -76,7 +78,6 @@ function stub() {
     if (p === "/workbench/auth/me") return j({ mode: "forward-auth" });
     if (p === "/workbench/settings") return j({ admin: false, settings: [] });
     if (listDelay && p === "/workbench/contract/research/runs") await new Promise((r) => setTimeout(r, listDelay));
-    if (/\/stream$/.test(p)) streamAsks++;
     const pv = priv.handle(who, method, u);
     if (pv) return j(pv.body, pv.status);
     const a = fake.handle(method, u, body, sub);
@@ -99,21 +100,7 @@ beforeEach(() => {
   window.history.pushState({}, "", "/");
   stub();
 });
-// rw-app-gate-under-load: THE STRAY READ (a defect of the screen, filed as "Found on the way" in the item's findings, not fixed here): a running run's stream
-// callback (`later` in Research.tsx RunDetail) can still fire after the screen is gone; it arms a REFRESH_MS timer whose `load()` sends
-// GET /workbench/contract/research/runs/<that run> BEFORE it looks at `alive`. On a slow host the stream answer comes after the test has ended, so the read lands in the
-// NEXT test's request log (bob's "no request names alice's run" saw it). The test that opened a stream therefore ends by waiting until every stream it
-// asked for has been delivered and then past the timers it can arm; the next test's own assertion is unchanged and still catches a read by bob's screen.
-let streamAsksAtStart = 0;
-beforeEach(() => { streamAsksAtStart = streamAsks; });
-afterEach(async () => {
-  const asked = requestLog().filter((r) => /\/stream(\?|$)/.test(r.url)).length;
-  cleanup();
-  if (asked > 0) {
-    await waitFor(() => expect(streamAsks - streamAsksAtStart).toBeGreaterThanOrEqual(asked));
-    await new Promise((r) => setTimeout(r, 2 * 250 + 100)); // REFRESH_MS twice (the timer, then the read it sends), plus a margin
-  }
-});
+afterEach(() => cleanup());
 
 describe("the list: state counts and the three groupings", () => {
   it("lists the person's own runs with the server's counts; the failed one is under Stopped; archived are apart", async () => {
