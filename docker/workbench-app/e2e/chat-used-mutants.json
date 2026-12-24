@@ -836,8 +836,8 @@
       "id": "S7-prev-any-action",
       "why": "an unknown Save makes a later flag of the same row look unknown",
       "file": "src/screens/chat/UsedPanel.tsx",
-      "find": "lasts.filter((l) => l.action === action && l.why === \"maybe\")",
-      "replace": "lasts.filter((l) => l.why === \"maybe\")"
+      "find": "const slot = tag + \"|\" + r.key;",
+      "replace": "const slot = r.key;"
     },
     {
       "id": "S8-refusal-kept",
