@@ -26,9 +26,10 @@ const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "l
 const SRC_A = ITEMS.source[0].id;
 const seed = () => {
   docs.db().docs.set(PUNCT, { ...docs.db().docs.get(CPU), id: uid(PUNCT), title: "ALPHA punctuation notes", raw: undefined, body: "x" });
-  const mk = (who, reason, note, from) => flags.handle(PEOPLE[who], "POST", "/workbench/contract/flags", { item_kind: "source", item_id: SRC_A, reason, note, from });
+  const mk = (who, reason, note, from, item = SRC_A) => flags.handle(PEOPLE[who], "POST", "/workbench/contract/flags", { item_kind: "source", item_id: item, reason, note, from });
   mk("alice", "wrong_claim", MARK, { kind: "document", ref: CPU });
-  mk("alice", "duplicate", "ALPHA second flag", { kind: "document", ref: PUNCT });
+  // rw-flag-once: one open flag per person and item, so alice's second flag is on the other planted source (moved: it was SRC_A twice)
+  mk("alice", "duplicate", "ALPHA second flag", { kind: "document", ref: PUNCT }, ITEMS.source[1].id);
   mk("bob", "low_quality", "BRAVO-FLAG-NOTE", { kind: "source", ref: SRC_A });
 };
 seed();

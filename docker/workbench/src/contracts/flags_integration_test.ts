@@ -21,7 +21,7 @@ const pool = !ignore
     user: Deno.env.get("CONTRACT_TEST_DB_USER") ?? "postgres", password: Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "",
   }, 3, true)
   : null;
-// F1..F8 name the acceptance statements (test-plans/rwr-flags-api.md)
+// F1..F8 and F9..F15 (rw-flag-once) name the acceptance statements (test-plans/rwr-flags-api.md)
 const t = (name: string, fn: () => Promise<void>) => Deno.test({ name, ignore, fn, sanitizeOps: false, sanitizeResources: false });
 
 async function sql<T = Record<string, any>>(text: string, args: unknown[] = []): Promise<T[]> {
@@ -52,8 +52,17 @@ async function call(who: string, method: string, path: string, body?: unknown, r
   } catch { /* not json */ }
   return { status: r.status, json, text };
 }
-const mk = (who: string, over: Record<string, unknown> = {}) =>
+// rw-flag-once (slot 823): a person has ONE open flag per item, so a case that wants "a new flag" first takes back the person's earlier open
+// flag on that item (what a person would do), straight in the database. The cases of the rule itself (F9-F15) use `post`, which does not.
+const post = (who: string, over: Record<string, unknown> = {}) =>
   call(who, "POST", FL, { item_kind: "source", item_id: SRC, reason: "low_quality", note: "n", from: { kind: "source", ref: SRC }, ...over });
+const mk = async (who: string, over: Record<string, unknown> = {}) => {
+  if (who !== "admin") {
+    await sql(`UPDATE public.user_flags SET state = 'withdrawn' WHERE owner_sub = $1 AND item_kind = $2 AND item_id = $3 AND state = 'open'`,
+      [who, String(over.item_kind ?? "source"), String(over.item_id ?? SRC)]);
+  }
+  return post(who, over);
+};
 
 // the shared knowledge a flag must not touch: every row of these tables, hashed
 const SHARED = ["sources", "source_chunks", "claims", "claim_sources", "reference_records", "reference_holders", "source_trail_events",

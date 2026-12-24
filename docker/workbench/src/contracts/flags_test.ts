@@ -49,7 +49,8 @@ function reader(db: Db) {
 Deno.test("a flag writes only its own row: nothing is written to the flagged item's table", async () => {
   const { db, log } = recorder();
   const f = await createFlag(db, reader(db), WHO, { item_kind: "source", item_id: SRC, reason: "low_quality", note: "n", from: { kind: "source", ref: SRC } });
-  assertEquals(f.flagged_by, null);
+  assertEquals(f.flag.flagged_by, null);
+  assertEquals(f.already, false);
   const writes = log.filter((l) => /^(INSERT|UPDATE|DELETE)/i.test(l));
   assertEquals(writes.length, 1);
   assert(/^INSERT INTO public\.user_flags/.test(writes[0]), writes[0]);
