@@ -1,0 +1,262 @@
+{
+  "_what": "rw-upload-pool-reconnect: single-edit mutants of the real files. run-upload-pool-mutants.ts applies each `from` -> `to` in `file` (exactly one match), runs `tests`, restores the file, and says whether the tests went red (killed) or stayed green (SURVIVED). No full copies of the files: a mutant is its edit, so it cannot go stale silently (a `from` that no longer matches is an error).",
+  "tests": {
+    "pool": "src/util/upload_store_pool_test.ts",
+    "startup": "src/db/startup_step_test.ts",
+    "finish": "src/uploads/finish_outage_test.ts",
+    "health": "src/db/health_uploads_test.ts",
+    "driver": "src/db/pool_driver_test.ts",
+    "order": "src/db/start_wait_test.ts"
+  },
+  "mutants": [
+    {
+      "id": "u01-old-pool",
+      "what": "the anchor's 'the old pool': the worker builds the library's own Pool (no bound, a lost slot per failed connect)",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "import type { PoolOptions, ResilientPool } from \"../db/resilient_pool.ts\";",
+          "to": "import type { PoolOptions, ResilientPool } from \"../db/resilient_pool.ts\";\nimport { Pool as LibPool } from \"postgres\";"
+        },
+        {
+          "from": "  return pool ??= protectedPool(conn, 2, {",
+          "to": "  return pool ??= new LibPool(conn, 2, true) as unknown as ResilientPool; protectedPool(conn, 2, {"
+        }
+      ],
+      "tests": [
+        "pool"
+      ]
+    },
+    {
+      "id": "u02-permit-not-given-back",
+      "what": "the anchor's 'a permit not given back': saveVia never releases its client",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "    c.release();\n  }\n}\n\n// Read a job's stored file back.",
+          "to": "    void c;\n  }\n}\n\n// Read a job's stored file back."
+        }
+      ],
+      "tests": [
+        "pool"
+      ]
+    },
+    {
+      "id": "u03-statement-twice-after-failure",
+      "what": "the anchor's 'a piece written twice after a retry': a failed save is sent again on the same connection",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "      try { await c.queryObject(\"ROLLBACK\"); } catch { /* connection already broken: nothing to roll back */ }\n      throw e;",
+          "to": "      try { await c.queryObject(\"ROLLBACK\"); } catch { /* connection already broken: nothing to roll back */ }\n      await c.queryObject(\"BEGIN\"); await c.queryObject(r.jobSql, r.jobArgs); await c.queryObject(\"COMMIT\");\n      throw e;"
+        }
+      ],
+      "tests": [
+        "pool"
+      ]
+    },
+    {
+      "id": "u04-clean-up-tried-once",
+      "what": "the anchor's 'the clean-up tried only once': a failed step is thrown at the first failure (main.ts logs it and goes on)",
+      "file": "src/db/startup_step.ts",
+      "edits": [
+        {
+          "from": "      if (!retryable(e)) throw e;",
+          "to": "      throw e;"
+        }
+      ],
+      "tests": [
+        "startup"
+      ]
+    },
+    {
+      "id": "u05-hung-request-never-ends",
+      "what": "the request's time limit never fires: a hung statement holds the worker for ever",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "      }, p.limitMs);",
+          "to": "      }, 2_000_000_000);"
+        }
+      ],
+      "tests": [
+        "pool"
+      ]
+    },
+    {
+      "id": "u06-ping-behind-the-queue",
+      "what": "the health ping waits behind the upload queue",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "      pingOne(conn!).then(",
+          "to": "      chain.then(() => pingOne(conn!)).then("
+        }
+      ],
+      "tests": [
+        "pool"
+      ]
+    },
+    {
+      "id": "u07-health-without-uploads",
+      "what": "/health does not carry the uploads field",
+      "file": "src/routes/health.ts",
+      "edits": [
+        {
+          "from": "    uploads,\n",
+          "to": ""
+        }
+      ],
+      "tests": [
+        "health"
+      ]
+    },
+    {
+      "id": "u08-health-always-true",
+      "what": "the ping says true when it cannot reach the database (a failed ping and a time-out)",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "fail: () => { clearTimeout(timer); done(false); }",
+          "to": "fail: () => { clearTimeout(timer); done(true); }"
+        },
+        {
+          "from": "waiting.delete(id); done(false); }, storeLimits.pingMs);",
+          "to": "waiting.delete(id); done(true); }, storeLimits.pingMs);"
+        }
+      ],
+      "tests": [
+        "pool",
+        "health"
+      ]
+    },
+    {
+      "id": "u09-retry-a-statement-error",
+      "what": "a failure the server answered (ERROR) is retried for ever too",
+      "file": "src/db/startup_step.ts",
+      "edits": [
+        {
+          "from": "const retryable = opts.retryable ?? isOutage;",
+          "to": "const retryable = opts.retryable ?? (() => true);"
+        }
+      ],
+      "tests": [
+        "startup"
+      ]
+    },
+    {
+      "id": "u10-unbounded-log",
+      "what": "a reminder line on every failed try",
+      "file": "src/db/startup_step.ts",
+      "edits": [
+        {
+          "from": "} else if (now() - lastLine >= remindMs) {",
+          "to": "} else {"
+        }
+      ],
+      "tests": [
+        "startup"
+      ]
+    },
+    {
+      "id": "u11-no-attempts-0",
+      "what": "the shared pool parameters lose `connection: { attempts: 0 }` (the driver reconnects inside a statement again; main pool AND worker)",
+      "file": "src/db/pool_params.ts",
+      "edits": [
+        {
+          "from": "    connection: { attempts: 0 },\n",
+          "to": ""
+        }
+      ],
+      "tests": [
+        "driver",
+        "pool"
+      ]
+    },
+    {
+      "id": "u12-no-repair-for-reopen",
+      "what": "a failed join that could not reopen the session owes nothing",
+      "file": "src/uploads/sessions.ts",
+      "edits": [
+        {
+          "from": "await reopen(r.id).catch(() => owe(r.id, \"reopening the upload after a failed join\", () => reopen(r.id)));",
+          "to": "await reopen(r.id).catch(() => {});"
+        }
+      ],
+      "tests": [
+        "finish"
+      ]
+    },
+    {
+      "id": "u13-repair-unguarded",
+      "what": "the owed reopen is not guarded by state = 'finishing' and no job",
+      "file": "src/uploads/sessions.ts",
+      "edits": [
+        {
+          "from": "SET state = 'open', updated_at = now() WHERE id = $1::uuid AND state = 'finishing' AND job_id IS NULL`, [id]);",
+          "to": "SET state = 'open', updated_at = now() WHERE id = $1::uuid`, [id]);"
+        }
+      ],
+      "tests": [
+        "finish"
+      ]
+    },
+    {
+      "id": "u14-no-repair-for-failed-add",
+      "what": "an add that could not be made, with the database away, owes nothing",
+      "file": "src/uploads/sessions.ts",
+      "edits": [
+        {
+          "from": ".catch(() => { owe(r.id, \"ending the upload whose add could not be made\", () => failFinishing(r.id, why)); return []; });",
+          "to": ".catch(() => []);"
+        }
+      ],
+      "tests": [
+        "finish"
+      ]
+    },
+    {
+      "id": "u15-password-in-the-failure-text",
+      "what": "the worker's failure text is built without the configured password as a secret",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "return reasonText(e, conn ? [conn.password] : []);",
+          "to": "return reasonText(e, []);"
+        }
+      ],
+      "tests": [
+        "pool"
+      ]
+    },
+    {
+      "id": "u16-main-runs-the-sweep-bare",
+      "what": "main.ts runs the sweep without untilDone",
+      "file": "src/main.ts",
+      "edits": [
+        {
+          "from": "await untilDone(\"the start-up sweep of interrupted jobs\", () => sweepStaleJobs(docDeps.db), { reason: reasonOf })",
+          "to": "await sweepStaleJobs(docDeps.db)"
+        }
+      ],
+      "tests": [
+        "startup",
+        "order"
+      ]
+    },
+    {
+      "id": "u17-waiting-requests-not-failed",
+      "what": "when the worker is replaced the requests queued behind the hung one are not answered",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "    clearTimeout(w.timer);\n    w.fail(new Error(why));",
+          "to": "    clearTimeout(w.timer);"
+        }
+      ],
+      "tests": [
+        "pool"
+      ]
+    }
+  ]
+}

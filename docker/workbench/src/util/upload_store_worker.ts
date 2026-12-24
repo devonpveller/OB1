@@ -2,7 +2,16 @@
 // two costly things the request thread must never do with an upload: turn its bytes into the text form
 // Postgres reads, and push that text down the socket. One transaction per upload: the job row and its payload
 // commit together or not at all.
-import { Pool } from "postgres";
+//
+// rw-upload-pool-reconnect: the connection is a PROTECTED pool (db/pool_params.ts: the same ResilientPool and the same driver parameters as the main pool,
+// one copy of the rules), not the library's own Pool: after an outage the old one lost a slot on every failed connect and, with the database back, answered
+// nothing until the workbench was restarted. Nothing is ever tried twice here: a failed save or read is ONE failed request (a statement that was sent is not
+// sent again; the caller's retry is a new request), and the transaction is all-or-nothing, so a cut leaves no job row without its bytes and no bytes without
+// their job.
+import type { PoolOptions, ResilientPool } from "../db/resilient_pool.ts";
+import type { PoolClient } from "postgres";
+import { type Conn, protectedPool } from "../db/pool_params.ts";
+import { reasonText } from "../db/reason.ts";
 
 export type StoreRequest = {
   id: number;
@@ -12,8 +21,10 @@ export type StoreRequest = {
   bytes: Uint8Array; // a copy owned by this message
 };
 export type ReadRequest = { id: number; read: string }; // a job's stored payload, by job id
+export type PingRequest = { id: number; ping: true }; // is the database reachable from here (the answer to /health's "uploads")
 export type StoreReply = {
   id: number;
+  started?: true; // the worker took this request off its queue: the caller's time limit starts now (it is not told for a ping)
   row?: Record<string, unknown>;
   payload?: { filename: string; buf: ArrayBuffer } | null; // the answer to a ReadRequest (null = no payload row)
   error?: string;
@@ -41,12 +52,39 @@ export function hexOf(b: Uint8Array): string {
   return ASCII.decode(out);
 }
 
-export type Conn = { hostname: string; port: number; database: string; user: string; password: string };
-let pool: Pool | null = null;
+export type { Conn };
+let pool: ResilientPool | null = null;
+// this thread's pool, for tests and the lab (null until the first request); a worker's own module instance has its own
+export function uploadPool(): ResilientPool | null {
+  return pool;
+}
+// Options of the pool this thread builds on its first request (tests shorten the connect bound; nothing sets them in production)
+export const uploadPoolOptions: PoolOptions = {};
+function poolFor(conn: Conn): ResilientPool {
+  return pool ??= protectedPool(conn, 2, {
+    ...(Deno.env.get("DB_POOL_TRACE") === "1" ? { trace: (m: string) => console.log(`[upload-store pool ${new Date().toISOString()}] ${m}`) } : {}),
+    ...uploadPoolOptions,
+  });
+}
+// close this thread's pool (tests); the next request builds a new one
+export async function resetUploadPool(): Promise<void> {
+  const p = pool;
+  pool = null;
+  await p?.end();
+}
+// the one-line answer of a failed request: the driver's message and code, no password, no connection string (db/reason.ts)
+export function failureText(e: unknown, conn: Conn | null): string {
+  return reasonText(e, conn ? [conn.password] : []);
+}
 
 export async function storeOne(conn: Conn, r: StoreRequest): Promise<Record<string, unknown>> {
   work.storeOne++;
-  pool ??= new Pool(conn, 2);
+  return await saveVia(poolFor(conn), r);
+}
+
+// The save itself, over any pool that hands out clients (the seam the unit tests use with fakes): ONE transaction, each statement sent once, the client given
+// back on every path (a connect that fails has nothing to give back: the pool keeps its own permit book).
+export async function saveVia(pool: { connect(): Promise<PoolClient> }, r: StoreRequest): Promise<Record<string, unknown>> {
   const hex = hexOf(r.bytes);
   const c = await pool.connect();
   try {
@@ -74,8 +112,7 @@ export async function storeOne(conn: Conn, r: StoreRequest): Promise<Record<stri
 // and the bytes go back by transfer.
 export async function readOne(conn: Conn, jobId: string): Promise<{ filename: string; buf: ArrayBuffer } | null> {
   work.readOne++;
-  pool ??= new Pool(conn, 2);
-  const c = await pool.connect();
+  const c = await poolFor(conn).connect();
   try {
     const r = (await c.queryObject<{ filename: string; bytes: Uint8Array }>(
       `SELECT filename, bytes FROM public.import_job_payloads WHERE job_id = $1`, [jobId])).rows[0];
@@ -88,6 +125,17 @@ export async function readOne(conn: Conn, jobId: string): Promise<{ filename: st
   }
 }
 
+// Can this thread's pool reach the database: a real `SELECT 1` through the protected pool (a bounded connect; the permit comes back in `finally`).
+export async function pingOne(conn: Conn): Promise<true> {
+  const c = await poolFor(conn).connect();
+  try {
+    await c.queryObject("SELECT 1");
+    return true;
+  } finally {
+    c.release();
+  }
+}
+
 // Only a real worker listens; imported on the main thread (tests use hexOf / storeOne) this is a no-op.
 const WGS = (globalThis as { WorkerGlobalScope?: new () => unknown }).WorkerGlobalScope;
 const inWorker = !!WGS && self instanceof (WGS as unknown as { new (): unknown });
@@ -95,27 +143,39 @@ if (inWorker) {
   let conn: Conn | null = null;
   // One upload at a time: the encode is the long part and runs here either way; a queue keeps memory at one hex copy.
   let chain: Promise<unknown> = Promise.resolve();
-  (self as unknown as { onmessage: (ev: MessageEvent<{ conn: Conn } | StoreRequest | ReadRequest>) => void }).onmessage = (ev) => {
+  (self as unknown as { onmessage: (ev: MessageEvent<{ conn: Conn } | StoreRequest | ReadRequest | PingRequest>) => void }).onmessage = (ev) => {
     const m = ev.data;
     if ("conn" in m) { conn = m.conn; return; }
+    // a ping is NOT queued behind an upload (it would say nothing while a big one runs): it takes the pool's second connection
+    if ("ping" in m) {
+      pingOne(conn!).then(
+        () => (self as unknown as { postMessage(r: StoreReply): void }).postMessage({ id: m.id, row: {}, inWorker }),
+        (e) => (self as unknown as { postMessage(r: StoreReply): void }).postMessage({ id: m.id, error: failureText(e, conn), inWorker }),
+      );
+      return;
+    }
     if ("read" in m) {
       chain = chain.then(async () => {
+        (self as unknown as { postMessage(r: StoreReply): void }).postMessage({ id: m.id, started: true });
         let reply: StoreReply;
         try {
           reply = { id: m.id, payload: await readOne(conn!, m.read), inWorker };
         } catch (e) {
-          reply = { id: m.id, error: String((e as Error)?.message ?? e).slice(0, 500), inWorker };
+          reply = { id: m.id, error: failureText(e, conn), inWorker };
+          console.error(`[upload-store] a read of a stored file failed: ${reply.error}`);
         }
         (self as unknown as { postMessage(r: StoreReply, t: Transferable[]): void }).postMessage(reply, reply.payload ? [reply.payload.buf] : []);
       });
       return;
     }
     chain = chain.then(async () => {
+      (self as unknown as { postMessage(r: StoreReply): void }).postMessage({ id: m.id, started: true });
       let reply: StoreReply;
       try {
         reply = { id: m.id, row: await storeOne(conn!, m), inWorker };
       } catch (e) {
-        reply = { id: m.id, error: String((e as Error)?.message ?? e).slice(0, 500), inWorker };
+        reply = { id: m.id, error: failureText(e, conn), inWorker };
+        console.error(`[upload-store] a save failed: ${reply.error}`);
       }
       (self as unknown as { postMessage(r: StoreReply): void }).postMessage(reply);
     });

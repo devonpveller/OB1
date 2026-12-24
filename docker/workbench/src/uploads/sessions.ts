@@ -126,6 +126,9 @@ export interface UploadDeps {
     // run the add (fire and forget)
     run(jobId: string): void;
   };
+  // rw-upload-pool-reconnect: how often, and for how long, a state write that could not be made (the database was away) is tried again (defaults 2 s, 30 min)
+  repairEveryMs?: number;
+  repairGiveUpMs?: number;
 }
 
 export function uploadSessions(deps: UploadDeps) {
@@ -197,6 +200,42 @@ export function uploadSessions(deps: UploadDeps) {
                OR (s.state = 'done' AND NOT EXISTS (SELECT 1 FROM public.import_jobs j WHERE j.id = s.job_id AND j.status = 'held')))`, [sub],
     ))[0].n);
 
+  // rw-upload-pool-reconnect: a finish that fails because the database went away leaves its session 'finishing' (the claim was written before the join), and the write that
+  // ends that state - back to 'open', or to 'failed' with the reason - fails for the same reason. A 'finishing' session takes no piece, cannot be finished again and cannot be
+  // cancelled ("this upload is being finished already"), and only a restart of the workbench (recoverOnStart) or the 24 h sweep ever moved it. So the write the failed request
+  // could not make is OWED: it is tried again every `repairEveryMs` until it lands (at most `repairGiveUpMs`, then the restart / sweep remain). It is the same statement the
+  // request would have made, guarded by `state = 'finishing'` (and no job): it cannot touch a session that moved on, a finish that is really running (this one is not: it failed),
+  // or one that finished. Each try is a whole statement, never repeated inside one.
+  const repairs = new Set<Promise<void>>();
+  const repairEvery = deps.repairEveryMs ?? 2000;
+  const repairGiveUp = deps.repairGiveUpMs ?? 30 * 60_000;
+  const owe = (id: string, what: string, run: () => Promise<void>) => {
+    const p: Promise<void> = (async () => {
+      const t0 = performance.now();
+      for (;;) {
+        await new Promise<void>((r) => setTimeout(r, repairEvery));
+        try {
+          await run();
+          console.log(`[uploads] ${what} for ${id}: done after the database came back`);
+          return;
+        } catch (e) {
+          if (performance.now() - t0 > repairGiveUp) {
+            console.error(`[uploads] ${what} for ${id}: still not written after ${Math.round(repairGiveUp / 1000)} s (${(e as Error).message}); a restart or the sweep will clear it`);
+            return;
+          }
+        }
+      }
+    })().finally(() => { repairs.delete(p); });
+    repairs.add(p);
+  };
+  const reopen = async (id: string) => {
+    await db.query(`UPDATE public.upload_sessions SET state = 'open', updated_at = now() WHERE id = $1::uuid AND state = 'finishing' AND job_id IS NULL`, [id]);
+  };
+  const failFinishing = async (id: string, reason: string) => {
+    const ended = await db.query(`UPDATE public.upload_sessions SET state = 'failed', reason = $2, updated_at = now() WHERE id = $1::uuid AND state = 'finishing' AND job_id IS NULL RETURNING id`, [id, reason]);
+    if (ended.length) await store.remove(id).catch(() => {});
+  };
+
   // a session that can no longer finish: its bytes are removed, the row keeps the reason (until the sweep)
   const failSession = async (id: string, reason: string) => {
     await db.query(`UPDATE public.upload_sessions SET state = 'failed', reason = $2, updated_at = now() WHERE id = $1::uuid`, [id, reason]);
@@ -210,6 +249,8 @@ export function uploadSessions(deps: UploadDeps) {
 
   return {
     limits: limitsView,
+    // the writes still owed after an outage (tests and the lab wait on them)
+    repairsDone: async (): Promise<void> => { await Promise.all([...repairs]); },
 
     async start(who: Identity, b: { filename?: unknown; size?: unknown; sha256?: unknown }): Promise<UploadView> {
       if (!who.sub) throw new UploadRefused(400, "an upload needs a signed-in person");
@@ -374,11 +415,11 @@ export function uploadSessions(deps: UploadDeps) {
       try {
         joined = await store.assemble(r.id, have);
       } catch (e) {
-        await db.query(`UPDATE public.upload_sessions SET state = 'open', updated_at = now() WHERE id = $1::uuid AND state = 'finishing'`, [r.id]);
+        await reopen(r.id).catch(() => owe(r.id, "reopening the upload after a failed join", () => reopen(r.id)));
         throw e;
       }
       const refuse = async (reason: string, detail: Record<string, unknown>): Promise<never> => {
-        await failSession(r.id, reason);
+        await failSession(r.id, reason).catch(() => owe(r.id, "ending the refused upload", () => failFinishing(r.id, reason)));
         throw new UploadRefused(422, reason, detail);
       };
       if (joined.damaged) {
@@ -406,7 +447,8 @@ export function uploadSessions(deps: UploadDeps) {
         });
       } catch (e) {
         const why = `the file was joined and verified but could not be added (${e instanceof UploadRefused ? e.message : "an internal error"}): start the upload again`;
-        const ended = await db.query(`UPDATE public.upload_sessions SET state = 'failed', reason = $2, updated_at = now() WHERE id = $1::uuid AND state = 'finishing' RETURNING id`, [r.id, why]).catch(() => []);
+        const ended = await db.query(`UPDATE public.upload_sessions SET state = 'failed', reason = $2, updated_at = now() WHERE id = $1::uuid AND state = 'finishing' RETURNING id`, [r.id, why])
+          .catch(() => { owe(r.id, "ending the upload whose add could not be made", () => failFinishing(r.id, why)); return []; });
         if (ended.length) await store.remove(r.id).catch(() => {});
         throw e;
       }

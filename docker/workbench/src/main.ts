@@ -10,7 +10,8 @@ import { sweepExpiredImpersonations, users as workspaceUsers } from "./identity/
 import { jobConfig, startNightlyScan } from "./contracts/scan_job.ts";
 import { flushExpiredRefusals, logRefusal } from "./identity/refusal_log.ts";
 import { sweepStaleJobs } from "./intake/repo.ts";
-import { waitForDatabase } from "./db/start_wait.ts";
+import { reasonOf, waitForDatabase } from "./db/start_wait.ts";
+import { untilDone } from "./db/startup_step.ts";
 import { purgeOlderThan } from "./contracts/repo/attention.ts";
 import { startExpirySweeper } from "./data_export/jobs.ts";
 import { DEFAULT_IDENTITY_LOG, privateViewConfig, privateViewsMode } from "./identity/private_view.ts";
@@ -63,8 +64,9 @@ scheduleEmptyTrash();
 reconcileOnStart(docDeps);
 // rw-p5a-intake round 3 (R2): imports and adds that were in flight when the last process stopped are failed (retryable)
 // round 4 (reviewer N4): AWAITED, before the listener starts - no request can see (or retry) a job the sweep is about to fail
+// rw-upload-pool-reconnect: tried again until it has run (the database can answer waitForDatabase()'s probe and go away again): no start that skips it
 try {
-  const n = await sweepStaleJobs(docDeps.db);
+  const n = await untilDone("the start-up sweep of interrupted jobs", () => sweepStaleJobs(docDeps.db), { reason: reasonOf });
   if (n) console.log(`[intake] ${n} job(s) interrupted by the restart marked failed`);
 } catch (e) {
   console.error("[intake] the start-up sweep failed:", (e as Error).message);
@@ -87,7 +89,7 @@ startExpirySweeper(docDeps.db);
 // rwr-upload-sessions: a finish the last process did not complete reopens (before the listener); then the sweep removes
 // uploads untouched for UPLOAD_ABANDON_HOURS with their pieces, and any directory on the volume that is no session's
 try {
-  const n = await uploads.recoverOnStart();
+  const n = await untilDone("the start-up recovery of interrupted uploads", () => uploads.recoverOnStart(), { reason: reasonOf });
   if (n) console.log(`[uploads] ${n} finish(es) interrupted by the restart reopened`);
 } catch (e) {
   console.error("[uploads] the start-up recovery failed:", (e as Error).message);
