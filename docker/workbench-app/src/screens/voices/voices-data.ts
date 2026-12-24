@@ -7,6 +7,7 @@
 // share item's. Nothing here asks for a model route (the server has none: phase J), a pitch (the voice engine has none) or a
 // user: a field the screen shows is a field the server stores.
 import { api, ApiError, blob } from "../../lib/api";
+import { isLost } from "../../lib/lost-answer";
 
 export const LIMIT = 500;
 const enc = encodeURIComponent;
@@ -184,7 +185,7 @@ export const LATE_WORDS = "The server did not answer in time, and the change may
 // door refused the address, status 0: nothing was sent). A thrown error that is not an ApiError (a dropped connection) and any 5xx are UNKNOWN: the write may
 // have happened, so the screen takes the time-out path (stamp, read the lists, keep the edits).
 function refusal(e: unknown, fallback: string): { ok: false; message: string; notAvailable?: boolean; unknown?: true } {
-  if (!(e instanceof ApiError) || e.status >= 500) return { ok: false, message: LATE_WORDS, unknown: true };
+  if (!(e instanceof ApiError) || isLost(e)) return { ok: false, message: LATE_WORDS, unknown: true };
   {
     const msg = str((e.body as any)?.error);
     if (e.status === 404) return { ok: false, message: "That is not available any more.", notAvailable: true };

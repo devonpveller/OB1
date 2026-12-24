@@ -84,27 +84,73 @@ export async function readDocText(path: string): Promise<string> {
   if (!isObj(data) || typeof data.content !== "string") throw new Error(UNEXPECTED);
   return data.content;
 }
-export async function readChange(id: string): Promise<Change> {
-  const { data } = await api<any>("GET", url(id));
+export async function readChange(id: string, signal?: AbortSignal): Promise<Change> {
+  const { data } = await api<any>("GET", url(id), undefined, signal ? { signal } : {});
   return changeOf(data);
 }
-export async function decidePart(id: string, partId: string, what: { decision?: Decision; comment?: string }): Promise<Change> {
-  const { data } = await api<any>("POST", url(id, "/decide"), { part_id: partId, ...what });
+export async function decidePart(id: string, partId: string, what: { decision?: Decision; comment?: string }, signal?: AbortSignal): Promise<Change> {
+  const { data } = await api<any>("POST", url(id, "/decide"), { part_id: partId, ...what }, signal ? { signal } : {});
   return changeOf(data);
 }
-export async function decideAll(id: string, all: "accepted" | "rejected"): Promise<Change> {
-  const { data } = await api<any>("POST", url(id, "/decide"), { all });
+export async function decideAll(id: string, all: "accepted" | "rejected", signal?: AbortSignal): Promise<Change> {
+  const { data } = await api<any>("POST", url(id, "/decide"), { all }, signal ? { signal } : {});
   return changeOf(data);
 }
-export async function mergeChange(id: string): Promise<Merged> {
-  const { data } = await api<any>("POST", url(id, "/merge"));
+export async function mergeChange(id: string, signal?: AbortSignal): Promise<Merged> {
+  const { data } = await api<any>("POST", url(id, "/merge"), undefined, signal ? { signal } : {});
   if (!isObj(data) || !Number.isInteger(data.version)) throw new Error(UNEXPECTED);
   return { version: data.version, applied: num(data.applied) ?? 0, citesToPlace: num(data.cites_to_place) ?? 0, change: changeOf(data.change) };
 }
-export async function discardChange(id: string): Promise<Change> {
-  const { data } = await api<any>("POST", url(id, "/discard"));
+export async function discardChange(id: string, signal?: AbortSignal): Promise<Change> {
+  const { data } = await api<any>("POST", url(id, "/discard"), undefined, signal ? { signal } : {});
   return changeOf(data);
 }
+
+// -- after a LOST answer (lib/lost-answer.ts): the change is read again and these say what it shows --
+// One table per action: landed (the read shows the write), notLanded (it shows the state from before), other (it shows something else: another person or device
+// decided, merged or discarded first), unsure (the read failed too). Each is true in the state that picks it, and none says who did it.
+export type Verdict = "landed" | "not-landed" | "other";
+export type LostWords = { landed: (c: Change) => string; notLanded: string; other: (c: Change) => string; unsure: string };
+const BACK = "The answer did not come back";
+const mergedAs = (c: Change) => `merged as v${c.mergedVersion ?? "?"}`;
+const nowShows = (c: Change) => c.state === "merged" ? `The change is now ${mergedAs(c)}.` : c.state === "discarded" ? "The change is now discarded." : "";
+export const LOST: Record<"decide" | "all" | "comment" | "merge" | "discard", LostWords> = {
+  decide: { landed: () => `${BACK}. The part now shows your decision.`, notLanded: "The decision was not saved. Nothing was changed.",
+    other: (c) => nowShows(c) || "Not saved as you chose: the part now shows the decision the server holds.", unsure: `${BACK}, so this decision may or may not have been saved.` },
+  all: { landed: () => `${BACK}. The parts now show your decisions.`, notLanded: "The decisions were not saved. Nothing was changed.",
+    other: (c) => nowShows(c) || "Not saved as you chose: the parts now show the decisions the server holds.", unsure: `${BACK}, so these decisions may or may not have been saved.` },
+  comment: { landed: () => `${BACK}. The part now shows your comment.`, notLanded: "The comment was not saved. Nothing was changed.",
+    other: (c) => nowShows(c) || "Not saved as you wrote it: the part now shows what the server holds.", unsure: `${BACK}, so this comment may or may not have been saved.` },
+  merge: { landed: (c) => `${BACK}. The change is now ${mergedAs(c)}.`, notLanded: "Not merged. Nothing was changed.",
+    other: (c) => c.state === "discarded" ? "Not merged: the change is discarded." : "Not merged: the change is not in the state it was in.", unsure: `${BACK}, so this change may or may not be merged. Merge and Discard wait until it can be read.` },
+  discard: { landed: () => `${BACK}. The change is now discarded.`, notLanded: "Not discarded. Nothing was changed.",
+    other: (c) => c.state === "merged" ? `Not discarded: the change is already ${mergedAs(c)}.` : "Not discarded: the change is not in the state it was in.", unsure: `${BACK}, so this change may or may not be discarded. Merge and Discard wait until it can be read.` },
+};
+/** What a read of the change shows for a decision on one part. */
+export function verdictDecide(before: Change, c: Change, partId: string, decision: Decision): Verdict {
+  const p = c.partsList.find((x) => x.id === partId);
+  if (c.state !== "open") return "other";
+  if (p && p.decision === decision) return "landed";
+  const b = before.partsList.find((x) => x.id === partId);
+  return p && b && p.decision === b.decision && p.comment === b.comment ? "not-landed" : "other";
+}
+export function verdictComment(before: Change, c: Change, partId: string, text: string): Verdict {
+  const p = c.partsList.find((x) => x.id === partId);
+  if (c.state !== "open") return "other";
+  if (p && p.decision === "sent_back" && p.comment === text) return "landed";
+  const b = before.partsList.find((x) => x.id === partId);
+  return p && b && p.decision === b.decision && p.comment === b.comment ? "not-landed" : "other";
+}
+export function verdictAll(before: Change, c: Change, how: Decision): Verdict {
+  if (c.state !== "open") return "other";
+  const was = before.partsList.filter((p) => p.decision === "undecided");
+  const now = new Map(c.partsList.map((p) => [p.id, p.decision]));
+  if (was.every((p) => now.get(p.id) === how)) return "landed";
+  if (was.every((p) => now.get(p.id) === "undecided")) return "not-landed";
+  return "other";
+}
+export const verdictMerge = (c: Change): Verdict => c.state === "merged" ? "landed" : c.state === "open" ? "not-landed" : "other";
+export const verdictDiscard = (c: Change): Verdict => c.state === "discarded" ? "landed" : c.state === "open" ? "not-landed" : "other";
 
 // A failure the person can read. A 404 (missing, malformed, someone else's, an unknown part) is always the one fixed sentence; any other
 // 4xx shows the server's own short reason (it never echoes the caller's input); anything else says nothing was changed.

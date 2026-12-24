@@ -5,6 +5,7 @@
 // Every key says who can see it by `tag`, a column of its registry row (slot 550); the legend below names the four tags.
 import { api, isSubjectChanged } from "../../lib/api";
 import { failureText, UnreadableAnswer, readable } from "../../lib/failure-text";
+import { isLost, LOST_UNSURE, readBack, sameValue, untilKnown, withLimit } from "../../lib/lost-answer";
 
 export type Tag = "only_you" | "on_server" | "cloud" | "admin_all";
 
@@ -161,8 +162,8 @@ const keyUrl = (key: string, admin: boolean) => `${URL}${admin ? "/admin" : ""}/
 // (x-ob-expect-subject) and the server refuses one whose session is someone else's (412 subject_changed) before reading or writing anything.
 // A refused read throws (the screen says it could not read, naming nobody); a refused write answers { other: true }: nothing of it is shown or
 // merged, and the screen reads again (onStale). null = no header, as before.
-export async function loadSettings(subject: string | null = null): Promise<Loaded> {
-  const opts = { expectSubject: subject };
+export async function loadSettings(subject: string | null = null, signal?: AbortSignal): Promise<Loaded> {
+  const opts = { expectSubject: subject, ...(signal ? { signal } : {}) };
   const { data } = await api<{ admin?: boolean; settings?: Setting[] }>("GET", URL, undefined, opts);
   if (!data || typeof data !== "object" || (typeof (data as { text?: unknown }).text === "string" && !Array.isArray(data.settings))) throw new UnreadableAnswer("no settings");
   const admin = data.admin === true; // the server's answer, never a guess
@@ -208,19 +209,20 @@ export async function guardedWrite<T>(w: Who, now: () => Who, run: () => Promise
   return { kind: "ran", value };
 }
 
-export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string; other?: true };
+// `lost`: the answer was lost (lib/lost-answer.ts: a dropped connection, 502, 503, 504, a time-out, an answer that is not the server's own), so the write may have landed: the screen reads the state again (settleSetting / settleLimit) before it says anything
+export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string; other?: true; lost?: true };
 // a write the server refused as subject_changed: "other" (never a failure sentence, never "Saved")
 export const isOther = (r: unknown): boolean => !!r && typeof r === "object" && (r as { ok?: unknown }).ok === false && (r as { other?: unknown }).other === true;
 const otherResult = (e: unknown) => ({ ok: false as const, status: (e as { status: number }).status, message: "", other: true as const });
 // What a failed write says: lib/failure-text.ts (only a 400, 404 or 409 keeps the registry words; a 403 and every other 4xx, a 5xx, no answer and an unreadable 200 say a fixed sentence, never the body).
-const failure = (e: unknown): { ok: false; status: number; message: string } => ({ ok: false, ...failureText(e) });
+const failure = (e: unknown): { ok: false; status: number; message: string; lost?: true } => ({ ok: false, ...failureText(e), ...(isLost(e) ? { lost: true as const } : {}) });
 const fail = (e: unknown): SaveResult => failure(e);
 
 // One write, versioned: the version is the one this screen last read, so a change made on another browser meanwhile is
 // refused (409) instead of overwritten; the answer is the row as stored.
 export async function saveSetting(s: Setting, value: unknown, subject: string | null = null): Promise<SaveResult> {
   try {
-    const { data } = await api<Setting>("PUT", keyUrl(s.key, s.tier === "admin"), s.tier === "admin" ? { value } : { value, version: s.version }, { expectSubject: subject });
+    const { data } = await withLimit((signal) => api<Setting>("PUT", keyUrl(s.key, s.tier === "admin"), s.tier === "admin" ? { value } : { value, version: s.version }, { expectSubject: subject, signal }));
     return { ok: true, row: { ...s, ...readable(data) } };
   } catch (e) {
     if (isSubjectChanged(e)) return otherResult(e);
@@ -232,12 +234,49 @@ export async function saveSetting(s: Setting, value: unknown, subject: string | 
 export async function resetSetting(s: Setting, subject: string | null = null): Promise<SaveResult> {
   try {
     const q = s.tier === "admin" ? "" : `?version=${s.version}`;
-    const { data } = await api<Setting>("DELETE", keyUrl(s.key, s.tier === "admin") + q, undefined, { expectSubject: subject });
+    const { data } = await withLimit((signal) => api<Setting>("DELETE", keyUrl(s.key, s.tier === "admin") + q, undefined, { expectSubject: subject, signal }));
     return { ok: true, row: { ...s, ...readable(data) } };
   } catch (e) {
     if (isSubjectChanged(e)) return otherResult(e);
     return fail(e);
   }
+}
+
+// ---- after a LOST answer: read what the server holds and say what it shows (lib/lost-answer.ts) ----
+// A row: landed (the stored value is what was sent, or the row is back at its default after a reset), not-landed (it holds the value it held when the page read it: the same
+// version), changed (the version moved and the value is not ours: another browser wrote), unknown (the read failed, timed out or does not hold the row).
+export type Settled = { kind: "landed"; row: Setting } | { kind: "not-landed"; row: Setting } | { kind: "changed"; row: Setting } | { kind: "unknown" };
+export const settleSetting = (s: Setting, wanted: { reset: true } | { value: unknown }, subject: string | null = null): Promise<Settled> => untilKnown(() => settleSettingOnce(s, wanted, subject));
+async function settleSettingOnce(s: Setting, wanted: { reset: true } | { value: unknown }, subject: string | null): Promise<Settled> {
+  const got = await readBack((signal) => loadSettings(subject, signal));
+  if (!got.ok) return { kind: "unknown" };
+  const row = (s.tier === "admin" ? got.value.shared : got.value.user).find((x) => x.key === s.key);
+  if (!row) return { kind: "unknown" };
+  if ("reset" in wanted ? row.is_default : !row.is_default && sameValue(row.value, wanted.value)) return { kind: "landed", row };
+  return { kind: row.version === s.version ? "not-landed" : "changed", row };
+}
+export type SettledGroup = { kind: "landed" | "not-landed" | "changed"; group: LimitGroup } | { kind: "unknown" };
+export const settleLimit = (before: LimitGroup, preset: string | null, subject: string | null = null): Promise<SettledGroup> => untilKnown(() => settleLimitOnce(before, preset, subject));
+async function settleLimitOnce(before: LimitGroup, preset: string | null, subject: string | null): Promise<SettledGroup> {
+  const got = await readBack((signal) => loadLimits(subject, signal));
+  if (!got.ok) return { kind: "unknown" };
+  const group = got.value.find((x) => x.group === before.group);
+  if (!group) return { kind: "unknown" };
+  if (preset === null ? group.values.every((v) => v.is_default) : group.current === preset) return { kind: "landed", group };
+  return { kind: sameValue(group, before) ? "not-landed" : "changed", group };
+}
+// The one sentence after a lost answer that the read-back could not settle (a row, a limit group, a theme). The other outcomes use words that already exist:
+// landed is "Saved", not landed is the "Not saved: ..." it always said (now known to be true), another browser's write is "Changed on another browser. Showing the latest value."
+export { LOST_UNSURE };
+
+// What a screen does with a LOST answer for one row (every kind of row: a field, the hidden-suggestions row, a notification switch, the start screen's reset): read the row
+// again, then say what it shows. "other": the person changed meanwhile (nothing of it is shown). "saved": it landed (the row as stored). "stale": another browser wrote.
+// "refused": it did not land (the first answer's own words are true now). "unsure": the read failed too.
+export type AfterLost = { kind: "other" } | { kind: "saved"; row: Setting } | { kind: "stale" } | { kind: "refused" } | { kind: "unsure" };
+export async function afterLost(row: Setting, wanted: { reset: true } | { value: unknown }, w: Who, now: () => Who): Promise<AfterLost> {
+  const t = await settleSetting(row, wanted, w.subject); 
+  if (!sameWho(w, now())) return { kind: "other" };
+  return t.kind === "landed" ? { kind: "saved", row: t.row } : t.kind === "changed" ? { kind: "stale" } : t.kind === "not-landed" ? { kind: "refused" } : { kind: "unsure" };
 }
 
 // ---- the admin research limits (rwr-settings-defaults): named presets inside fixed ranges, never a number typed in ----
@@ -248,15 +287,15 @@ export type LogLine = { id: number; at: string; actor: string; action: string; k
 
 const LIMITS = `${URL}/admin/limits`;
 // rwr-callers-subject: the admin limits calls carry the page's subject too (null = no header, as before); a refused read throws, a refused write is { other: true }
-export async function loadLimits(subject: string | null = null): Promise<LimitGroup[]> {
-  const { data } = await api<{ groups?: LimitGroup[] }>("GET", LIMITS, undefined, { expectSubject: subject });
+export async function loadLimits(subject: string | null = null, signal?: AbortSignal): Promise<LimitGroup[]> {
+  const { data } = await api<{ groups?: LimitGroup[] }>("GET", LIMITS, undefined, { expectSubject: subject, ...(signal ? { signal } : {}) });
   return Array.isArray(data.groups) ? data.groups : [];
 }
-export type LimitResult = { ok: true; group: LimitGroup } | { ok: false; status: number; message: string; other?: true };
+export type LimitResult = { ok: true; group: LimitGroup } | { ok: false; status: number; message: string; other?: true; lost?: true };
 const limitFail = (e: unknown): LimitResult => (isSubjectChanged(e) ? otherResult(e) : failure(e));
 export async function applyPreset(group: string, preset: string, subject: string | null = null): Promise<LimitResult> {
   try {
-    const { data } = await api<LimitGroup>("PUT", `${LIMITS}/${encodeURIComponent(group)}`, { preset }, { expectSubject: subject });
+    const { data } = await withLimit((signal) => api<LimitGroup>("PUT", `${LIMITS}/${encodeURIComponent(group)}`, { preset }, { expectSubject: subject, signal }));
     return { ok: true, group: readable(data) };
   } catch (e) {
     return limitFail(e);
@@ -264,7 +303,7 @@ export async function applyPreset(group: string, preset: string, subject: string
 }
 export async function resetGroup(group: string, subject: string | null = null): Promise<LimitResult> {
   try {
-    const { data } = await api<LimitGroup>("DELETE", `${LIMITS}/${encodeURIComponent(group)}`, undefined, { expectSubject: subject });
+    const { data } = await withLimit((signal) => api<LimitGroup>("DELETE", `${LIMITS}/${encodeURIComponent(group)}`, undefined, { expectSubject: subject, signal }));
     return { ok: true, group: readable(data) };
   } catch (e) {
     return limitFail(e);
