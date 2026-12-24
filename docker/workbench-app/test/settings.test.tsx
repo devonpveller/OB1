@@ -94,6 +94,8 @@ const open = async (who: string, admin: boolean, srv = SRV) => {
   render(<App />);
   await screen.findByTestId("settings");
   await screen.findByTestId("spanel");
+  // rwr-set-account-privacy: the screen opens on Account; these cases are about the Start screen section (what used to open first)
+  fireEvent.click(screen.getByTestId("sec-user-ui"));
 };
 const pick = async (name: RegExp | string) => { fireEvent.click(await screen.findByRole("button", { name })); };
 
@@ -111,7 +113,7 @@ describe("the frame: sections, legend, stance", () => {
     await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy());
     const nav = screen.getByTestId("snav");
     await waitFor(() => expect(within(nav).getByText("Yours")).toBeTruthy());
-    await waitFor(() => expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Start screen", "Research defaults", "Podcasts and voices", "Attention"]));
+    await waitFor(() => expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Account and sign-in", "Privacy defaults", "Research defaults", "Attention", "Podcasts and voices", "Start screen"])); // the canvas's order (rwr-set-account-privacy)
     expect(screen.queryByTestId("admin-heading")).toBeNull();
     expect(screen.queryByText("Admin only")).toBeNull();
   });
@@ -121,27 +123,26 @@ describe("the frame: sections, legend, stance", () => {
     const nav = screen.getByTestId("snav");
     await waitFor(() => expect(within(nav).getByText("Admin only")).toBeTruthy());
     expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "Start screen", "Research defaults", "Podcasts and voices", "Attention", "Podcast archive", "Research and curator limits"]);
-    await pick("Research and curator limits");
-    await waitFor(() => expect(screen.getByTestId("section-title").textContent).toBe("Research and curator limits"));
+      "Account and sign-in", "Privacy defaults", "Research defaults", "Attention", "Podcasts and voices", "Start screen", "Research limits", "Podcast archive"]);
+    await pick("Research limits");
+    await waitFor(() => expect(screen.getByTestId("section-title").textContent).toBe("Research limits"));
     // the research limits are one preset group with its own tag (no per-key number rows: rwr-settings-defaults)
     expect(await screen.findByTestId("limits")).toBeTruthy();
-    await waitFor(() => expect(within(screen.getByTestId("spanel")).getAllByTestId("tag").map((t) => t.textContent)).toEqual(["Admin changes it for everyone"]));
+    await waitFor(() => expect(within(screen.getByTestId("spanel")).getAllByTestId("tag").map((t) => t.textContent)).toEqual(["Admin"]));
   });
 
   it("the legend names the four tags, and the cloud tag says no setting carries it yet", async () => {
     await open("u-alice", false);
-    expect(within(screen.getByTestId("legend")).getAllByRole("listitem").map((l) => l.querySelector(".tag")!.textContent)).toEqual([
-      "Only you", "Stays on this server", "Sent to a cloud provider", "Admin changes it for everyone"]);
-    await waitFor(() => expect(screen.getByTestId("legend-cloud").textContent).toMatch(/No setting carries this tag yet/));
+    expect(Array.from(screen.getByTestId("stance").querySelectorAll(".tag")).map((l) => l.textContent)).toEqual([
+      "Only you", "Stays on this server", "Sent to a cloud provider", "Admin"]); // the canvas's strip (rwr-set-account-privacy): the chip is "Admin"
+    await waitFor(() => expect(screen.getByTestId("legend-cloud").textContent).toMatch(/no setting does yet/));
   });
 
-  it("the privacy stance block says nothing about cloud (its wording waits for the cloud items)", async () => {
+  it("the title row says nothing about cloud (the stance itself is the Privacy defaults pane, which says what is true: see settings-account-privacy.test.tsx)", async () => {
     await open("u-alice", false);
-    const stance = screen.getByTestId("stance").cloneNode(true) as HTMLElement;
-    stance.querySelector("[data-testid=legend]")!.remove(); // the legend defines the tag; the stance prose must not claim anything
-    expect(stance.textContent).not.toMatch(/cloud/i);
-    expect(stance.textContent).toMatch(/only to you/);
+    // rwr-set-account-privacy: the strip IS the legend now; the title row's sentence must not claim anything about the cloud, and says whose the settings are
+    expect(document.querySelector(".set-title")!.textContent).not.toMatch(/cloud/i);
+    expect(document.querySelector(".set-title")!.textContent).toMatch(/belong to your account/);
   });
 
   it("every row carries a tag from its registry row; a row without one says 'No tag' (never a guessed one)", async () => {
@@ -149,6 +150,7 @@ describe("the frame: sections, legend, stance", () => {
     window.history.pushState({}, "", "/settings");
     render(<App />);
     await screen.findByTestId("spanel");
+    fireEvent.click(screen.getByTestId("sec-user-ui")); // the screen opens on Account (rwr-set-account-privacy)
     await waitFor(() => expect(within(screen.getByTestId("setting-ui.start_screen")).getByTestId("tag").textContent).toBe("Only you"));
     await pick("Research defaults");
     await waitFor(() => expect(within(screen.getByTestId("setting-refinery.dormancy_days")).getByTestId("tag").textContent).toBe("Stays on this server"));
@@ -273,12 +275,12 @@ describe("save as you go", () => {
     expect(within(row).queryByTestId("control")).toBeNull();
   });
 
-  it("an admin changes a shared setting at the admin route, tagged 'Admin changes it for everyone'", async () => {
+  it("an admin changes a shared setting at the admin route, tagged 'Admin'", async () => {
     SRV.store.set("*|podcast.archive_destination", { value: { mount: "podcast-archive" }, version: 1 });
     await open("u-root", true);
     await pick("Podcast archive");
     const row = screen.getByTestId("setting-podcast.archive_destination");
-    await waitFor(() => expect(within(row).getByTestId("tag").textContent).toBe("Admin changes it for everyone"));
+    await waitFor(() => expect(within(row).getByTestId("tag").textContent).toBe("Admin"));
     await waitFor(() => expect(within(row).getByTestId("readonly").textContent).toMatch(/mount: podcast-archive/)); // a destination has its own editor, later
   });
 });

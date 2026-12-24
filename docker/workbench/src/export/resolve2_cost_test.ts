@@ -362,7 +362,7 @@ Deno.test("A7-5r (placement, not meaning): the drawn text's verdict is read befo
   const pdf = { key: "pdf", ...def("pdf") } as Record<string, unknown>;
   const noFace = { ...pdf, metadata: { ...(pdf.metadata as Record<string, unknown>), mainfont: "No Such Face Nine" } };
   const style = { key: "ieee", ...fxEntries("citation_styles").find((e) => e.key === "ieee")!.definition };
-  const cslDir = new URL("../../csl", import.meta.url).pathname;
+  const cslDir = decodeURIComponent(new URL("../../csl", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
   const run = async (md: string, format: Record<string, unknown>) => {
     try {
       await render({ md, refs: fixtureRefs(1), format, style, cslDir, wrapNone: true, secrets: SECRETS } as never);

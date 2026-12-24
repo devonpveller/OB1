@@ -29,7 +29,7 @@ describe("voices.css is scoped to the Cast and voices screen", () => {
   it("every inner flex row wraps and the grid collapses at phone width (no sideways scroll inside main at 400 px)", () => {
     expect(css).toMatch(/@media \(max-width: 760px\)[\s\S]*\.voices \.vgrid \{ grid-template-columns: minmax\(0, 1fr\)/);
     const rules = strip(css).split("}");
-    for (const sel of [".voices .vtabs", ".voices .opt", ".voices .vopts", ".voices .sample", ".voices .order li", ".voices .vfoot-row", ".voices .vform-top"]) {
+    for (const sel of [".voices .vtabs", ".voices .sample", ".voices .order li", ".voices .vfoot-row", ".voices .vform-top"]) {
       const rule = rules.find((r) => r.trim().startsWith(sel + " {")) ?? "";
       expect(rule, sel).toMatch(/flex-wrap:\s*wrap|overflow-wrap:\s*anywhere/);
     }

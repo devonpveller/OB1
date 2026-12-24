@@ -87,7 +87,7 @@ beforeEach(() => {
 describe("the Notifications section", () => {
   it("is a section of Yours beside the start screen, with a row per kind: the three classes switchable, sign-in always on", async () => {
     await open("u-alice");
-    await waitFor(() => expect(within(screen.getByTestId("snav")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Start screen", "Notifications", "Attention"]));
+    await waitFor(() => expect(within(screen.getByTestId("snav")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Account and sign-in", "Privacy defaults", "Attention", "Start screen", "Notifications"]));
     await waitFor(() => expect(screen.getByTestId("section-title").textContent).toBe("Notifications"));
     const rows = within(screen.getByTestId("notifications")).getAllByTestId(/^setting-/).map((r) => r.getAttribute("data-key"));
     expect(rows).toEqual(["notify.informational", "notify.structural", "notify.transient", "notify.sign_in_new_device"]);

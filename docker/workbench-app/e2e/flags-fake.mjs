@@ -81,6 +81,7 @@ export function createFlagsFake({ ownsDocument, admins = [], now = () => Date.no
   let seq = 0;
   let adminSubs = new Set(admins);
   const planted = new Set(); // extra existing source ids
+  const extra = { source: new Set(), claim: new Set(), reference: new Set() }; // rwr-chat-used-panel: items another fake planted (the Chat lab's own universe)
   const itemsSnapshot = () => JSON.stringify(ITEMS);
   const flagId = () => `f1a90000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
   const shape = (r, withOwner) => ({
@@ -92,6 +93,7 @@ export function createFlagsFake({ ownsDocument, admins = [], now = () => Date.no
   const invalid = (message) => ({ status: 400, body: { error: "invalid request", detail: { issues: [{ message }] } } });
   const unreg = (registry, value) => ({ status: 422, body: { error: `'${value}' is not a registered ${registry}`, detail: { registry, value } } });
   const exists = (kind, id, sub) => {
+    if (extra[kind]?.has(id)) return true;
     const t = ITEMS[kind]?.find((x) => x.id === id);
     if (!t) return false;
     return !(kind === "reference" && t.heldBy && t.heldBy !== sub);
@@ -132,10 +134,13 @@ export function createFlagsFake({ ownsDocument, admins = [], now = () => Date.no
         if (!exists("source", f.ref, who.sub) && !planted.has(f.ref)) return { status: 404, body: { error: "no such source" } };
       }
       if (!exists(body.item_kind, body.item_id, who.sub)) return { status: 404, body: { error: `no such ${body.item_kind}` } };
+      // rw-flag-once (slot 823): one OPEN flag per person, kind and item: the person's own open flag is returned as it is, 200
+      const old = rows.find((x) => x.owner_sub === who.sub && x.item_kind === body.item_kind && x.item_id === body.item_id && x.state === "open");
+      if (old) return { status: 200, body: { ...shape(old, false), already_flagged: true } };
       const at = new Date(now()).toISOString();
       const r = { id: flagId(), owner_sub: who.sub, item_kind: body.item_kind, item_id: body.item_id, reason: body.reason, note: body.note ?? "", from_kind: f.kind, from_ref: f.ref, state: "open", created_at: at, updated_at: at };
       rows.push(r);
-      return { status: 201, body: shape(r, false) };
+      return { status: 201, body: { ...shape(r, false), already_flagged: false } };
     }
     if (!id && method === "GET") {
       const scope = u.searchParams.get("scope");
@@ -145,10 +150,29 @@ export function createFlagsFake({ ownsDocument, admins = [], now = () => Date.no
       if (state && !STATES.includes(state)) return unreg("flag_states", state);
       if (kind && !ITEM_KINDS.includes(kind)) return unreg("flag_item_kinds", kind);
       const all = scope === "all";
-      const mine = rows.filter((r) => (all || r.owner_sub === who.sub) && (!state || r.state === state) && (!kind || r.item_kind === kind));
+      // rw-flag-once: item_ids (needs item_kind, at most 100 uuids) and after (a paged read: next) - repo/flags.ts listFlags
+      const idsRaw = u.searchParams.get("item_ids"), afterRaw = u.searchParams.get("after");
+      let ids = null;
+      if (idsRaw !== null) {
+        ids = [...new Set(idsRaw.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean))];
+        if (ids.length === 0) return bad("item_ids is empty");
+        if (ids.length > 100) return bad("item_ids holds at most 100 ids; ask again for the rest");
+        if (!ids.every((x) => UUIDISH.test(x))) return bad("item_ids must be ids");
+        if (!kind) return bad("item_ids needs item_kind");
+      }
+      const paged = ids !== null || afterRaw !== null;
+      const mine = rows.filter((r) => (all || r.owner_sub === who.sub) && (!state || r.state === state) && (!kind || r.item_kind === kind) && (!ids || ids.includes(r.item_id)));
       const lim = Math.max(1, Math.min(500, Number(u.searchParams.get("limit") || 100)));
       const sorted = [...mine].sort((a, b) => b.created_at.localeCompare(a.created_at) || (a.id < b.id ? -1 : 1));
-      return { status: 200, body: { flags: sorted.slice(0, lim).map((r) => shape(r, all)), total: mine.length } };
+      if (!paged) return { status: 200, body: { flags: sorted.slice(0, lim).map((r) => shape(r, all)), total: mine.length } };
+      let from = 0;
+      if (afterRaw) {
+        const at = sorted.findIndex((r) => `${r.created_at}|${r.id}` === decodeURIComponent(afterRaw));
+        if (at < 0) return bad("after is not a page marker from this list");
+        from = at + 1;
+      }
+      const page = sorted.slice(from, from + lim), last = page[page.length - 1];
+      return { status: 200, body: { flags: page.map((r) => shape(r, all)), total: mine.length, next: from + lim < sorted.length && last ? encodeURIComponent(`${last.created_at}|${last.id}`) : null } };
     }
     if (id && method === "GET") {
       const r = UUIDISH.test(id) ? rows.find((x) => x.id === id && (admin || x.owner_sub === who.sub)) : null;
@@ -162,6 +186,10 @@ export function createFlagsFake({ ownsDocument, admins = [], now = () => Date.no
       if (body.state !== undefined && !STATES.includes(body.state)) return unreg("flag_states", body.state);
       const r = rows.find((x) => x.id === id && x.owner_sub === who.sub);
       if (!r) return NO_FLAG;
+      // rw-flag-once: back to open while another open flag of the person is on the same item: refused, nothing changed
+      if (body.state === "open" && rows.some((x) => x !== r && x.owner_sub === r.owner_sub && x.item_kind === r.item_kind && x.item_id === r.item_id && x.state === "open")) {
+        return { status: 409, body: { error: "This item is already flagged by you with another open flag. Take that one back first, then reopen this one.", detail: { rule: "one_open_flag" } } };
+      }
       if (body.reason !== undefined) r.reason = body.reason;
       if (body.note !== undefined) r.note = body.note;
       if (body.state !== undefined) r.state = body.state;
@@ -176,6 +204,7 @@ export function createFlagsFake({ ownsDocument, admins = [], now = () => Date.no
     rows: () => rows,
     setAdmins(subs) { adminSubs = new Set(subs); },
     plantSource(id) { planted.add(id); },
+    plantItem(kind, id) { extra[kind]?.add(id); if (kind === "source") planted.add(id); },
     itemsSnapshot,
   };
 }

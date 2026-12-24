@@ -1,6 +1,6 @@
-// The Chat screen (rwr-chat): every chat in the list and every header says what it is about; Add to references asks which document
-// when none is locked (and sends nothing first); Use this: steer lands on the run the chat is about and no other; Save as a revision
-// appears on idea chats only and adds a revision to that idea; Add both sources; Search results mode (a search, no model call); the
+// The Chat screen (rwr-chat): every chat in the list and every header says what it is about; Use this: steer lands on the run a choice chat is
+// about and no other; Save as a revision appears on idea chats only and adds a revision to that idea; Search results mode (a search, no model call); the
+// panel "Used in this chat" and its four actions (Add to references, Add to Coverage, Save for reading, Flag it) are in chat-used.test.tsx; the
 // list holds only the caller's chats; the two-identity planted-marker test; a refusal shown as a refusal (never an empty chat or a
 // crash); a person switch without a reload; nothing private in the page title or the browser's storage; no list widget outside the
 // picker. The back end is e2e/chat-fake.mjs, the SAME module the headless-Chromium lab serves.
@@ -48,7 +48,8 @@ const openRoom = async (room: string) => {
   await screen.findByTestId("chat-open");
   await waitFor(() => expect(window.location.search).toContain(room));
 };
-const posts = () => requestLog().filter((r) => r.method !== "GET").map((r) => r.method + " " + r.url);
+// the source-states read is a POST that changes nothing (a read of up to 200 ids): it is not a write
+const posts = () => requestLog().filter((r) => r.method !== "GET" && !/contract\/source-states$/.test(r.url)).map((r) => r.method + " " + r.url);
 const send = (q: string) => {
   fireEvent.change(screen.getByTestId("compose-text"), { target: { value: q } });
   fireEvent.click(screen.getByTestId("compose-send"));
@@ -58,7 +59,6 @@ const ask = async (q: string) => {
   send(q);
   await waitFor(() => expect(screen.getAllByTestId("msg").length).toBe(before + 2));
 };
-const lockAlicesDocument = () => fake.account.alice.set("ui.locked_document", { value: fake.CPU, version: 1 });
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); who = "alice"; seed(); stub();
@@ -73,7 +73,7 @@ describe("acceptance: every chat says what it is about", () => {
     await boot();
     expect(rows().length).toBe(6);
     for (const r of rows()) {
-      expect(r.querySelector("[data-testid=chat-row-kind]")!.textContent).toMatch(/^(Document|Library|Choice|Source|Idea|Research run)$/); // FAILS if any chat shows no subject
+      expect(r.querySelector("[data-testid=chat-row-kind]")!.textContent).toMatch(/^(Document|Whole library|Choice|Source|Idea|Research run)$/); // FAILS if any chat shows no subject
     }
     await waitFor(() => expect(rows().map((r) => r.querySelector("[data-testid=chat-row-title]")!.textContent).every((t) => t && t !== "...")).toBe(true));
     const byKind = Object.fromEntries(rows().map((r) => [r.getAttribute("data-kind"), r.textContent]));
@@ -93,12 +93,12 @@ describe("acceptance: every chat says what it is about", () => {
   it("the header of each kind names its subject, what it can see and where its citations go", async () => {
     await boot();
     const want: [string, string, RegExp, RegExp][] = [
-      [ids.rLibrary, "Library", /shared library, plus your own private sources and thoughts/, /nowhere until you pick a document/],
-      [ids.rDoc, "Document", /this document's text and the references it holds/, /this document/],
-      [ids.rIdea, "Idea", /whole shared library/, /this idea/],
-      [ids.rSession, "Research run", /whole shared library/, /this research run/],
-      [ids.rSource, "Source", /this one source/, /this source/],
-      [ids.rChoice, "Choice", /the run, the choice it raised and its options/, /this research run \(an answer used as a steer lands here\)/],
+      [ids.rLibrary, "Whole library", /shared library, plus your own private sources and thoughts/, /^asks which document$/],
+      [ids.rDoc, "Document", /the document text and the references it holds/, /ALPHA Upgrading the CPU \(this document\)/],
+      [ids.rIdea, "Idea", /whole shared library/, /^asks which document when you add a reference$/],
+      [ids.rSession, "Research run", /whole shared library/, /^asks which document when you add a reference$/],
+      [ids.rSource, "Source", /this one source/, /^asks which document when you add a reference$/],
+      [ids.rChoice, "Choice", /the run, the choice that is waiting, and what each option would change/, /this research run \(an answer used as a steer lands here\)/],
     ];
     for (const [room, kind, see, goes] of want) {
       await openRoom(room);
@@ -108,6 +108,15 @@ describe("acceptance: every chat says what it is about", () => {
       expect(screen.getByTestId("head-goes").textContent).toMatch(goes);
       expect(screen.getByTestId("change-about")).toBeTruthy();
     }
+  });
+  it("a library chat says its locked document is chosen for you, and an idea chat names the idea's document (the canvas's words, where they are true)", async () => {
+    fake.account.alice.set("ui.locked_document", { value: fake.CPU, version: 1 });
+    fake.ideas.ideas.get(ids.idea).document = { path: fake.CPU, title: "ALPHA Upgrading the CPU" };
+    await boot();
+    await openRoom(ids.rLibrary);
+    await waitFor(() => expect(screen.getByTestId("head-goes").textContent).toBe("asks which document; your locked one (ALPHA Upgrading the CPU) is chosen for you"));
+    await openRoom(ids.rIdea);
+    await waitFor(() => expect(screen.getByTestId("head-goes").textContent).toBe("ALPHA Upgrading the CPU (the idea's document)"));
   });
   it("the back link of a document chat goes to that document, a source chat to the source", async () => {
     await boot();
@@ -124,7 +133,7 @@ describe("acceptance: every chat says what it is about", () => {
     fireEvent.click(screen.getByTestId("about-idea"));
     await waitFor(() => expect(screen.getAllByTestId("about-idea-row").length).toBe(1)); // only alice's idea
     fireEvent.click(screen.getByTestId("about-library"));
-    await waitFor(() => expect(screen.getByTestId("head-kind").textContent).toBe("Library"));
+    await waitFor(() => expect(screen.getByTestId("head-kind").textContent).toBe("Whole library"));
     expect(rows().length).toBe(6); // the library chat already existed: the same one, no new chat
     expect(rowOf(ids.rIdea)).toBeTruthy();
   });
@@ -140,6 +149,7 @@ describe("asking", () => {
     expect(screen.getAllByTestId("msg-text")[1].textContent).toMatch(/Point 1 is supported \[1\]/);
     await waitFor(() => expect(screen.getAllByTestId("cite").map((c) => c.textContent).join(" ")).toMatch(/ALPHA Socket guide/));
     expect(screen.getAllByTestId("cite-ref").length).toBe(2);
+    expect(screen.getByTestId("cites").textContent).toMatch(/^from \[1\]/);
     expect(posts()).toEqual([`POST /workbench/rooms/${ids.rSession}/chat`]);
   });
   it("a document chat says the answer came from the local model and marks the document cite private", async () => {
@@ -151,13 +161,13 @@ describe("asking", () => {
     expect(cites[0].getAttribute("data-kind")).toBe("document");
     expect(cites[0].textContent).toMatch(/This document/);
     expect(cites[0].textContent).toMatch(/only you can see this/);
-    expect(within(cites[0]).queryByTestId("act-add")).toBeNull(); // a document is not a source to cite
+    expect(within(cites[0]).queryByTestId("cite-link")).toBeNull(); // a document is not a source to open from here
   });
   it("chat off: the box is disabled and says why; nothing is asked", async () => {
     fake.hook("chat", { state: "off" });
     await boot();
     await openRoom(ids.rSession);
-    expect((screen.getByTestId("compose-text") as HTMLTextAreaElement).disabled).toBe(true);
+    expect((screen.getByTestId("compose-text") as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByTestId("compose-hint").textContent).toMatch(/not switched on/);
     expect(posts()).toEqual([]);
   });
@@ -178,134 +188,35 @@ describe("asking", () => {
   });
 });
 
-describe("acceptance: Add to references asks which document first", () => {
-  it("with no locked document it asks, sends nothing before a document is chosen, then adds to the chosen one", async () => {
-    await boot();
-    await openRoom(ids.rSession);
-    await ask("what fits?");
-    await waitFor(() => expect(screen.getAllByTestId("act-add").length).toBe(2));
-    clearRequestLog();
-    fireEvent.click(screen.getAllByTestId("act-add")[0]);
-    const picker = await screen.findByTestId("picker");
-    expect(picker.getAttribute("data-mode")).toBe("single");
-    expect(posts()).toEqual([]); // nothing silently picked, nothing sent
-    fireEvent.change(screen.getByTestId("picker-q"), { target: { value: "ALPHA" } });
-    await waitFor(() => expect(within(screen.getByTestId("picker-list")).getAllByRole("option").length).toBeGreaterThan(0));
-    fireEvent.click(within(screen.getByTestId("picker-list")).getAllByRole("option").find((o) => /Upgrading the CPU/.test(o.textContent!))!);
-    expect(posts()).toEqual([]);
-    fireEvent.click(screen.getByTestId("picker-ok"));
-    await waitFor(() => expect(screen.getByTestId("say-text").textContent).toMatch(/1 added/));
-    const rowsAdded = [...fake.refs.state().pending.values()].filter((r: any) => r.owner === "u-alice" && r.added_from === "chat" && r.source_id);
-    expect(rowsAdded.map((r: any) => [r.path, r.source_id])).toEqual([[fake.CPU, fake.S_SOCKET]]);
-    expect(posts()).toEqual(["POST /workbench/contract/documents/pending-refs"]);
-  });
-  it("with a locked document it adds to that document without asking", async () => {
-    lockAlicesDocument();
-    await boot();
-    await openRoom(ids.rSession);
-    await ask("what fits?");
-    await waitFor(() => expect(screen.getAllByTestId("act-add").length).toBe(2));
-    // the locked document is read into the shell after sign-in: wait for the rail
-    await waitFor(() => expect(document.body.textContent).toMatch(/ALPHA Upgrading the CPU/));
-    fireEvent.click(screen.getAllByTestId("act-add")[1]);
-    await waitFor(() => expect(screen.getByTestId("say-text").textContent).toMatch(/1 added/));
-    expect(screen.queryByTestId("picker")).toBeNull();
-    expect([...fake.refs.state().pending.values()].some((r: any) => r.added_from === "chat" && r.path === fake.CPU && r.source_id === fake.S_POWER)).toBe(true);
-  });
-  it("cancelling the picker adds nothing", async () => {
-    await boot();
-    await openRoom(ids.rSession);
-    await ask("what fits?");
-    await waitFor(() => expect(screen.getAllByTestId("act-add").length).toBe(2));
-    clearRequestLog();
-    fireEvent.click(screen.getAllByTestId("act-add")[0]);
-    await screen.findByTestId("picker");
-    fireEvent.keyDown(screen.getByTestId("picker"), { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("picker")).toBeNull());
-    expect(posts()).toEqual([]);
-  });
-});
-
-describe("acceptance: Add both sources", () => {
-  it("is offered when an answer cites two sources, adds both to the chosen document, and says so", async () => {
-    lockAlicesDocument();
-    await boot();
-    await openRoom(ids.rSession);
-    await ask("compare");
-    const both = await screen.findByTestId("act-both");
-    expect(both.textContent).toBe("Add both sources");
-    await waitFor(() => expect(document.body.textContent).toMatch(/ALPHA Upgrading the CPU/));
-    clearRequestLog();
-    fireEvent.click(both);
-    await waitFor(() => expect(screen.getByTestId("say-text").textContent).toMatch(/2 added/));
-    expect(posts()).toEqual(Array(2).fill("POST /workbench/contract/documents/pending-refs"));
-    const added = [...fake.refs.state().pending.values()].filter((r: any) => r.added_from === "chat" && r.source_id).map((r: any) => r.source_id).sort();
-    expect(added).toEqual([fake.S_SOCKET, fake.S_POWER].sort());
-  });
-  it("is not offered for one cite, and says Add all N for more", async () => {
-    fake.hook("answer-cites", { n: 1 });
-    await boot();
-    await openRoom(ids.rSession);
-    await ask("one");
-    await waitFor(() => expect(screen.getAllByTestId("act-add").length).toBe(1));
-    expect(screen.queryByTestId("act-both")).toBeNull();
-    cleanup(); fake.hook("answer-cites", { n: 3 });
-    await boot(`/chat?room=${ids.rIdea}`);
-    await screen.findByTestId("chat-open");
-    await ask("three");
-    expect((await screen.findByTestId("act-both")).textContent).toBe("Add all 3 sources");
-  });
-  it("a library answer's private cite is never offered for a document", async () => {
-    await boot();
-    await openRoom(ids.rLibrary);
-    await ask("what do I know?");
-    await waitFor(() => expect(screen.getAllByTestId("cite").length).toBe(3));
-    const priv = screen.getAllByTestId("cite").find((c) => c.getAttribute("data-kind") === "private_source")!;
-    expect(priv.textContent).toMatch(/Your private source/);
-    expect(within(priv).queryByTestId("act-add")).toBeNull();
-    expect(screen.getByTestId("act-both").textContent).toBe("Add both sources"); // the two shared ones only
-    expect(document.body.textContent).not.toMatch(/ALPHA my private notes/); // a private title is not fetched or shown
-  });
-});
-
 describe("acceptance: Use this: steer lands on the run the chat is about", () => {
-  it("a research-run chat steers THAT run (not another), from the run's own steering point", async () => {
+  it("a choice chat steers THAT run (the one that raised the choice, not another), from the run's own steering point", async () => {
     await boot();
-    await openRoom(ids.rSession);
+    await openRoom(ids.rChoice);
     await ask("narrow it");
     clearRequestLog();
     fireEvent.click(await screen.findByTestId("act-steer"));
     await waitFor(() => expect(screen.getByTestId("say-text").textContent).toMatch(/steer .* added to the run/));
-    expect(posts()).toEqual([`POST /workbench/contract/sessions/${ids.run}/steer`]);
-    expect(requestLog().some((r) => r.url === `/workbench/contract/research/runs/${ids.run}`)).toBe(true);
-    const mine = fake.runs.find(ids.run);
+    expect(posts()).toEqual(["POST /workbench/text-check", `POST /workbench/contract/sessions/${ids.choice}/steer`]);
+    expect(requestLog().some((r) => r.url === `/workbench/contract/research/runs/${ids.choice}`)).toBe(true);
+    const mine = fake.runs.find(ids.choice);
     expect(mine.nodes.filter((n: any) => n.kind === "steer").length).toBe(1);
     expect(mine.nodes.find((n: any) => n.kind === "steer").query).toMatch(/^ANSWER about "narrow it"/);
-    expect(fake.runs.find(ids.choice).nodes.length).toBe(1); // no other run moved
+    expect(fake.runs.find(ids.run).nodes.length).toBe(1); // no other run moved
     expect(fake.runs.find(ids.runBob).nodes.length).toBe(1);
   });
-  it("a choice chat steers the run that raised the choice", async () => {
+  it("a run with no point to steer from says so and sends no steer", async () => {
+    fake.runs.find(ids.choice).step = null;
     await boot();
     await openRoom(ids.rChoice);
-    await ask("which?");
-    fireEvent.click(await screen.findByTestId("act-steer"));
-    await waitFor(() => expect(screen.getByTestId("say-text").textContent).toMatch(/added to the run/));
-    expect(fake.runs.find(ids.choice).nodes.filter((n: any) => n.kind === "steer").length).toBe(1);
-    expect(fake.runs.find(ids.run).nodes.filter((n: any) => n.kind === "steer").length).toBe(0);
-  });
-  it("a run with no point to steer from says so and sends no steer", async () => {
-    fake.runs.find(ids.run).step = null;
-    await boot();
-    await openRoom(ids.rSession);
     await ask("x");
     clearRequestLog();
     fireEvent.click(await screen.findByTestId("act-steer"));
     await waitFor(() => expect(screen.getByTestId("say-text").textContent).toMatch(/no point to steer/));
     expect(posts()).toEqual([]);
   });
-  it("is not offered on a library, document, idea or source chat", async () => {
+  it("is not offered on a library, document, idea, source or research-run chat (the canvas draws it on the choice chat only)", async () => {
     await boot();
-    for (const room of [ids.rLibrary, ids.rDoc, ids.rIdea, ids.rSource]) {
+    for (const room of [ids.rLibrary, ids.rDoc, ids.rIdea, ids.rSource, ids.rSession]) {
       await openRoom(room);
       await ask("x");
       await waitFor(() => expect(screen.getAllByTestId("msg").length).toBe(2));
@@ -445,13 +356,13 @@ describe("a refusal is shown as a refusal, never an empty chat or a crash", () =
     await openRoom(ids.rDoc);
     expect(screen.getByTestId("subject-gone")).toBeTruthy();
     expect(screen.getByTestId("head-title").textContent).toBe("No longer available");
-    await waitFor(() => expect((screen.getByTestId("compose-text") as HTMLTextAreaElement).disabled).toBe(true));
+    await waitFor(() => expect((screen.getByTestId("compose-text") as HTMLInputElement).disabled).toBe(true));
     // opening a NEW document chat while acting as is refused too, with the one message
     const r = fake.handle("POST", "/workbench/rooms", { subject_kind: "document", subject_id: ids.doc }, "alice");
     expect(r.status).toBe(404);
     // a library chat is not private to the user's documents: still open
     await openRoom(ids.rLibrary);
-    expect((screen.getByTestId("compose-text") as HTMLTextAreaElement).disabled).toBe(false);
+    expect((screen.getByTestId("compose-text") as HTMLInputElement).disabled).toBe(false);
   });
   it("a failed list read says so and offers a retry; a 200 that is not the list is a failure, not an empty list", async () => {
     fake.hook("fail-list", { on: true });
@@ -476,9 +387,10 @@ describe("a person switch without a reload", () => {
     await waitFor(() => expect(rows().length).toBe(6));
     await openRoom(ids.rSession);
     await ask("hello");
-    await waitFor(() => expect(screen.getAllByTestId("act-add").length).toBe(2));
-    fireEvent.click(screen.getAllByTestId("act-add")[0]);
-    await screen.findByTestId("picker");
+    await waitFor(() => expect(screen.getAllByTestId("used-row").length).toBe(2));
+    fireEvent.click(screen.getAllByTestId("used-tick")[0]);
+    fireEvent.click(screen.getByTestId("act-refs"));
+    await screen.findByTestId("used-ask");
     fireEvent.change(screen.getByTestId("compose-text"), { target: { value: "ALPHA unsent draft" } });
     expect(document.body.textContent).toMatch(/ALPHA/);
     who = "bob";
@@ -488,7 +400,8 @@ describe("a person switch without a reload", () => {
     await waitFor(() => expect(rows().length).toBe(3));
     expect(window.location.search).toBe(""); // dropped, not read as bob's
     expect(screen.queryByTestId("chat-refused")).toBeNull();
-    expect(screen.queryByTestId("picker")).toBeNull();
+    expect(screen.queryByTestId("used")).toBeNull();
+    expect(screen.queryByTestId("used-ask")).toBeNull();
     expect(screen.queryByTestId("compose")).toBeNull();
     expect(document.documentElement.outerHTML).not.toMatch(/ALPHA|unsent draft|CPU/);
   });

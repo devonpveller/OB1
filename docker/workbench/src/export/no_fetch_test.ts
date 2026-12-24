@@ -23,6 +23,7 @@ import { createExporter } from "./exporter.ts";
 import { ImagesTooLarge, MAX_IMAGES, vaultImages } from "./images.ts";
 import { type MdNode, parseMarkdown } from "./markdown.ts";
 import { unpreparedImage } from "./pandoc_read.ts";
+import { startOf } from "./pandoc_run.ts";
 import { fxEntries } from "./registry_fixtures.ts";
 import { type FormatDef, INPUT_FORMAT, literalMarkdown, prepareDocument, render, RenderFailed, type RenderInput, type StyleDef } from "./render.ts";
 import type { Resolver } from "./resolver.ts";
@@ -292,6 +293,11 @@ Deno.test("NF-12 (the first layer): the raw content of a formula or of code stay
   }
   // and an ordinary formula is written as it was
   assertMatch(prepareDocument("$$\n-x = 5\n+ y\n$$\n", [], fmt("md")).markdown, /^\$\$\n-x = 5\n\+ y\n\$\$\n$/);
+});
+
+Deno.test("NF-11 (the start): everywhere but on a Windows host pandoc starts in a group of its own and under its limits", () => {
+  for (const os of ["linux", "darwin", "freebsd", ""]) assertEquals(startOf(["-t", "plain"], ["--cpu=5:5"], os), ["setsid", ["prlimit", "--cpu=5:5", "pandoc", "-t", "plain"]], os);
+  assertEquals(startOf(["-t", "plain"], ["--cpu=5:5"], "windows"), ["pandoc", ["-t", "plain"]]);
 });
 
 Deno.test("NF-11: a run stopped for time ends at once, with everything it started (under the product's own permissions)", async () => {

@@ -83,6 +83,8 @@ foreach ($fx in @(@('content/tool/tool-fixture', 'Tool Fixture', 'An entity page
 
 $script:fail = 0
 $script:made = @{ net = $false; containers = @(); images = @(); dirs = @($evStage, $stage, $stage0, $vault, $baseDir) }
+# rw-mutant-runner-align: a mutant is killed by a named failing case or the SQL check's own FAIL line, never by a crash
+. (Join-Path $PSScriptRoot 'mutant-verdict.ps1')
 function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
@@ -365,7 +367,10 @@ try {
         $chk2 = (Dk exec $db psql -U postgres -d openbrain -X -A -t -f /tmp/c804.sql | Out-String).Trim()
         Save "mutant-$Mutant-check.log" $chk2
       }
-      $killed = ($sum.Success -and [int]$sum.Groups[3].Value -ge 1) -or ($chk2 -match 'jobs owner scope check: FAIL') -or ($script:fail -gt 0) -or (-not $sum.Success)
+      # rw-mutant-runner-align: killed = a NAMED failing case (the deno summary says >= 1 failed) or the named SQL check saying FAIL. It used to be
+      # killed also on any earlier failed Check and on a missing summary, so a workbench that did not start or a run that crashed 'killed' every mutant.
+      $killed = (Get-LabKillVerdict $sum.Success $(if ($sum.Success) { [int]$sum.Groups[3].Value } else { 0 }) $chk2 'jobs owner scope check: FAIL') -eq 'killed'
+      if (-not $killed -and -not $sum.Success -and $chk2 -notmatch 'jobs owner scope check: (PASS|FAIL)') { Write-Host "    MUTANT ERROR $Mutant : the run broke with no test summary and no SQL check answer; this is not a kill" }
       Write-Host "    mutant $Mutant : cases failing=$(($cases.Keys | Where-Object { $cases[$_] -eq 'FAILED' }) -join ',') check=$(if ($chk2 -match 'FAIL') { 'FAIL' } elseif ($chk2) { 'PASS' } else { 'n/a' }) ($($sum.Value))"
       $script:fail = 0
       Check $killed "MUTANT $Mutant is killed"

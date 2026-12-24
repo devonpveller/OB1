@@ -30,8 +30,12 @@ const enc = encodeURIComponent;
 const bad = () => new Error("unexpected answer");
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-export async function readHubs(path: string): Promise<{ hubs: Hub[]; runs: string[] }> {
-  const { data } = await api<any>("GET", `/workbench/contract/documents/coverage?path=${enc(path)}`);
+export async function readHubs(path: string, signal?: AbortSignal): Promise<{ hubs: Hub[]; runs: string[] }> {
+  const { data } = await api<any>("GET", `/workbench/contract/documents/coverage?path=${enc(path)}`, undefined, signal ? { signal } : {});
+  return hubsOf(data);
+}
+/** the hubs (and the session ids) of an answer of the coverage route; a wrong shape throws */
+export function hubsOf(data: any): { hubs: Hub[]; runs: string[] } {
   if (!data || !Array.isArray(data.hubs)) throw bad();
   const hubs: Hub[] = [];
   for (const h of data.hubs) {
@@ -93,12 +97,12 @@ export function hubTitle(h: Hub, via: Map<string, Via>): string {
 }
 
 // The pages next to each topic's centre that the document does not already touch. Distance 0 is the centre itself.
-export async function readNearby(hubs: Hub[]): Promise<{ nearby: Nearby[]; unread: number }> {
+export async function readNearby(hubs: Hub[], signal?: AbortSignal): Promise<{ nearby: Nearby[]; unread: number }> {
   const touched = new Set(hubs.flatMap((h) => [h.slug, ...h.seeds]));
   const take = hubs.slice(0, HUBS_NEARBY);
   const per = await Promise.all(take.map(async (h) => {
     try {
-      const { data } = await api<any>("GET", `/workbench/contract/neighbours?id=${enc(h.slug)}&depth=1&limit=40`);
+      const { data } = await api<any>("GET", `/workbench/contract/neighbours?id=${enc(h.slug)}&depth=1&limit=40`, undefined, signal ? { signal } : {});
       return { h, nodes: Array.isArray(data?.nodes) ? data.nodes : null };
     } catch { return { h, nodes: null }; }
   }));

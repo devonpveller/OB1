@@ -1,0 +1,244 @@
+heat pump noise limits in terraced houses
+What is the seasonal coefficient of performance of air-source heat pumps below -10 °C?
+Kahneman and Tversky (1979) showed that people weigh losses about twice as heavily as gains.
+Marie Curie won the Nobel Prize in Physics in 1903 and in Chemistry in 1911. How did her work change radiotherapy?
+Find studies published after 2015 on vitamin D and fractures in adults over 65.
+Smith et al. (2021) report a hazard ratio of 0.82 (95% CI 0.71-0.94, p = 0.003) in 12,451 patients.
+The Volkswagen ID.4 has a 77 kWh battery and a WLTP range of 520 km.
+Compare the TP-Link Archer AX55 with the ASUS RT-AX58U for a 120 square metre flat.
+Which soils suit blueberries, and how fast does sulphur lower pH from 6.8 to 5.0?
+PostgreSQL 16.4 uses more memory than 15.8 when work_mem is 256MB and max_connections = 200.
+Does intermittent fasting (16:8) reduce HbA1c in people with type 2 diabetes?
+Barcelona introduced superblocks in 2016. What happened to traffic, noise and rents?
+The Treaty of Westphalia was signed on 24 October 1648 in Osnabrück and Münster.
+Einstein, Podolsky and Rosen, Physical Review 47, 777-780 (1935).
+doi:10.1038/s41586-021-03819-2 AlphaFold accuracy on membrane proteins
+arXiv:1706.03762 Attention Is All You Need: which later work replaced sinusoidal position encodings?
+ISBN 978-0-14-044913-6. Which translation of The Odyssey is closest to the Greek?
+Trial NCT04368728 enrolled 43,548 participants, of whom 21,720 received BNT162b2.
+The population of Lagos grew from 1 414 000 in 1970 to 15 388 000 in 2021.
+How does Lithium iron phosphate (LiFePO4) compare with NMC for home storage of 10-15 kWh?
+Water, CAS 7732-18-5, boils at 99.97 °C at 101.325 kPa.
+ISO 9001:2015 against ISO 27001:2022: which controls overlap?
+Rent rose 34% between 2015 and 2023 in Berlin, 41% in Leipzig and 12% in Essen.
+The Louvre had 8.9 million visitors in 2023. Is the timed entry working?
+What did Hannah Arendt mean by the banality of evil?
+Toni Morrison's Beloved and the slave narrative tradition
+Is Ozempic linked to gastroparesis? Look for cohort studies, not case reports.
+Rosalind Franklin's Photo 51 was taken in May 1952 by Raymond Gosling.
+The Great Fire of London began on 2 September 1666 in Pudding Lane.
+Compare the 1918, 1957, 1968 and 2009 influenza pandemics by age of the dead.
+Route 66 ran from Chicago to Santa Monica, 2,448 miles in all.
+Wall Street reacted to the Federal Reserve's 25 basis point cut.
+How did Broadway theatres recover after 2021? Give weekly gross figures.
+A four lane road carries about 1,800 vehicles per lane per hour.
+Section 230 of the Communications Decency Act and recent court rulings
+Brown v. Board of Education, 347 U.S. 483 (1954), and its effect on school districts in Kansas
+What makes sourdough sour? 500 g flour, 350 g water, 100 g starter, 10 g salt.
+Nginx returns 502 when the upstream at 127.0.0.1:8080 closes the connection early.
+docker run -p 8080:80 -v /data:/var/lib/data nginx:1.27-alpine
+Which licence lets a company use a library without sharing its own source: MIT, Apache-2.0 or GPL-3.0?
+See https://en.wikipedia.org/wiki/Heat_pump and https://www.iea.org/reports/the-future-of-heat-pumps
+https://github.com/denoland/deno/issues/12345 describes the timer leak in 2.3.3.
+The @types/node package must match the runtime's major version.
+Patients received 5 mg/kg every 12 hours for 10 days; the median time to recovery was 4.2 days.
+Mean age was 54.3 (SD 11.2); 61% were women; 1,204 of 3,310 smoked.
+Amazon, Microsoft and Google together hold about 66% of the cloud market.
+Did the Marshall Plan speed up growth in West Germany, or was it currency reform?
+Tokyo, Osaka and Nagoya are linked by the Tokaido Shinkansen, opened on 1 October 1964.
+Mount Everest is 8,848.86 m high, according to the 2020 survey by China and Nepal.
+Coordinates 52.5200 N, 13.4050 E: how much solar energy falls on a south facing roof?
+How long do vinyl windows last? Some sellers say 20-40 years.
+The company reported revenue of $1,234,567,890 and a net loss of $45.6 million.
+Vincent van Gogh lived in Arles from February 1888 to May 1889.
+Why did Nokia lose the smartphone market to Apple and Samsung?
+Sleep apnoea: is a mandibular device as good as CPAP when the AHI is below 30?
+Noam Chomsky and B. F. Skinner disagreed about how children learn language.
+According to Thomas Piketty, the return on capital exceeds growth over long periods.
+The placebo group lost 2.4 kg and the treated group 14.9 kg after 68 weeks.
+Which bird has the longest migration? The Arctic tern covers 70,000 km a year.
+Find evidence that open offices lower productivity. Bernstein and Turban (2018) used sensors.
+Rust 1.80 against Go 1.23 for a network proxy: memory use and tail latency
+The Beatles recorded Abbey Road between 22 February and 20 August 1969.
+Baker Street station opened on 10 January 1863.
+A Nightmare on Elm Street and the slasher film of the 1980s
+Downing Street said the budget would be announced on 30 October.
+What is the difference between a will and a trust in Scotland?
+Why do cats purr? Frequencies of 25 to 150 Hz are often named.
+Compare term life insurance with whole life insurance for a family of four.
+Average electricity prices: 0.29 EUR per kWh in Spain, 0.40 in Germany, 0.17 in Hungary.
+How safe is rooftop solar when a lithium battery stands in the garage?
+Does the Mediterranean diet lower the risk of dementia? PREDIMED had 7,447 participants.
+The James Webb Space Telescope was launched on 25 December 2021 from Kourou.
+Key findings: 42% of respondents work from home at least 2 days a week; commuting time fell by 28 minutes a day; no change in reported stress.
+1. What drives demand for copper? 2. How much comes from recycling? 3. Which mines open before 2030?
+Is it legal to record a phone call in France without consent?
+Compare Slack, Microsoft Teams and Mattermost for a company of 50 people.
+What did Judge Learned Hand decide in United States v. Carroll Towing Co., 159 F.2d 169?
+Mean sea level rose 3.7 mm per year from 2006 to 2018 (IPCC AR6).
+Gustav Mahler was born in Kaliste in 1860 and died in Vienna in 1911.
+Frida Kahlo (1907-1954) painted 55 self-portraits.
+Bitcoin fell from $69,044 on 10 November 2021 to $15,476 a year later.
+Which microphone suits a small room: Shure SM7B, Rode PodMic or Audio-Technica AT2020?
+How do bees find their way? Work by Karl von Frisch and later critics
+In 1994 Nelson Mandela became president of South Africa. What became of the RDP housing plan?
+The Suez Canal is 193.3 km long; about 12% of world trade passes through it.
+The adverse event rate was 3/1,000 with the drug and 5/1,000 without it.
+Does noise from wind turbines at 500 m harm sleep? WHO suggests 45 dB Lden.
+CRISPR-Cas9 off-target effects in human embryos: what is known since 2018?
+A 12-lead ECG shows ST elevation of 2 mm in V1 to V4.
+Compare tile, slate and metal roofs: price per square metre, weight and life span.
+How did the Black Death change wages in England between 1348 and 1400?
+What did the European Court of Justice say in Schrems II (C-311/18)?
+GDPR article 17 gives a right to erasure. What are the exceptions?
+Why does my sourdough collapse when I bake it at 250 °C?
+My document argues that remote work helps small towns. What is the evidence against that?
+I think heat pumps are cheaper over 15 years. Is that true for old houses?
+We found no effect of class size on reading scores in grades 4 to 8.
+The author claims that 70% of startups fail. Where does that figure come from?
+My notes say the Dutch built 2,400 km of cycle highways. Is this correct?
+I read Daniel Kahneman's book and wonder which of its studies failed to replicate.
+Our team wants to move from Jenkins to GitHub Actions. What breaks?
+How do I prune a 10 year old apple tree?
+My father had a stroke. What helps recovery of speech after six months?
+Which exercises help after knee replacement at age 70?
+How do landlords in Vienna set rents under the 1994 tenancy act?
+Child Development and Screen Time: what do longitudinal studies show?
+Partner Violence Prevention: evaluated programmes in Sweden and Norway
+Client Onboarding Process: best practice in accounting firms
+Doctor Who and British television in 1963
+Professor Geoffrey Hinton left Google in May 2023. What did he say about risk?
+Dr. Anthony Fauci led NIAID from 1984 to 2022.
+Sir Isaac Newton and Gottfried Wilhelm Leibniz both claimed calculus.
+Mr. Darcy and Elizabeth Bennet: pride and class in Pride and Prejudice
+The study by Andersson, Larsson & Berg (2020, Lancet 396, pp. 1204-1213) had 1,100 patients.
+Gabriel García Márquez and magical realism in One Hundred Years of Solitude
+Johann Sebastian Bach wrote the Goldberg Variations in 1741.
+Serena Williams won 23 Grand Slam singles titles.
+Lionel Messi moved from Barcelona to Paris Saint-Germain in August 2021.
+Greta Thunberg began her school strike in August 2018. Did protests change policy?
+Jean-Jacques Rousseau's The Social Contract and the French Revolution
+Ada Lovelace's notes on the Analytical Engine: was it the first program?
+The Wright Brothers flew 37 metres at Kitty Hawk on 17 December 1903.
+What did John Maynard Keynes think of the gold standard?
+Interview with Satya Nadella on Azure growth of 29% in the quarter
+Greta Gerwig's Barbie took 1.45 billion dollars at the box office.
+Shigeru Miyamoto and the design of Super Mario Bros.
+San Francisco, Los Angeles and New York compared on zoning reform
+The Buenos Aires subway opened in 1913, the first in Latin America.
+Is the water in Lake Constance safe to swim in after heavy rain?
+Day trip from Lisbon to Sintra: trains, prices and crowds in October
+Rio de Janeiro favelas and cable cars: who used them?
+Hong Kong's MTR runs at a profit. Which parts of the model travel?
+Saint Petersburg founded 1703; population 5,600,044 in 2021
+Opening hours of the Rijksmuseum, and quiet times on weekdays 9:00-17:00
+How did Copenhagen reach 62% of commuters by bike?
+The Danube floods of 2002 and 2013: levels at Passau of 10.81 m and 12.89 m
+Kubernetes 1.31 drops support for cgroup v1. How do we migrate 40 nodes?
+Error E0502: cannot borrow `x` as mutable because it is also borrowed as immutable
+ERROR 2024-11-03 12:44:01.223 [main] timeout after 30000 ms
+sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+commit d2666ac9 changed the build. What does --frozen do in deno cache?
+Request id 3f2504e0-4f89-11d3-9a0c-0305e82c3301 appears twice in the log.
+IPv6 address 2001:db8::1 and prefix length 64: how does SLAAC form the host part?
+What is the MTU of a WireGuard tunnel over PPPoE? 1420 or 1412?
+Compare Llama 3.1 70B, Qwen2.5 72B and Mistral Large on long documents of 32,000 tokens.
+RTX 4090 with 24 GB against two RTX 3090 cards for a 70B model in 4 bit
+Speech recognition: Whisper large-v3 has a word error rate of 8.4% on noisy audio.
+Python 3.13 without the global lock: what do benchmarks say?
+Does HTTP/3 help on mobile networks with 2% packet loss?
+Zigbee and Z-Wave sensors: battery life of 2 years or more
+Part number 0986494524 brake pads: which cars do they fit?
+Bosch WAN28281GB washing machine error code E18
+Boeing 737-800 fuel burn is about 2,500 kg per hour. How does the A320neo compare?
+The Tesla Model 3 weighs 1,760 kg. How does weight change tyre wear?
+Lego set 10497 has 1,254 pieces. Why do sets gain value?
+Zeiss 50mm f/1.4 sharpness on a 45 megapixel sensor
+UN Security Council Resolution 242 of 22 November 1967
+Directive 2010/63/EU on the protection of animals used for research
+H.R. 3590, the Affordable Care Act: effect on uninsured rates in 2010-2016
+Title IX and women's college sport since 1972
+How did the 2008 crisis start? Lehman Brothers filed on 15 September 2008 with $613 billion of debt.
+P/E of 21.4 against a ten year mean of 17.6: is the S&P 500 dear?
+Index funds against active funds: fees of 0.07% and 0.85%
+The Bank of Japan ended negative rates on 19 March 2024.
+What is a fair rent increase when inflation is 6.1%?
+How is capital gains tax set in Portugal for shares held 365 days?
+Average price of a two bedroom flat: 312,000 pounds in Leeds, 498,000 in Bristol.
+The mortgage was 250 000 euros at 3.8% over 25 years. Fixed or variable?
+Vitamin B12 below 200 pg/mL: when is treatment needed?
+BRCA1 carriers have a lifetime risk of 72% for breast cancer.
+Ibuprofen 400 mg against paracetamol 1000 mg after tooth extraction
+ICD-10 code F41.1 and the GAD-7 scale: cut-offs of 5, 10 and 15
+Long COVID after omicron: prevalence at 12 weeks was 4.5%.
+Alzheimer's disease, lecanemab and brain swelling: 12.6% against 1.7%
+Parkinson's and exercise: does boxing help?
+Down syndrome screening at 11 to 13 weeks: how exact is the NT scan?
+The World Health Organization advises less than 5 g of salt a day.
+Do statins help people over 75 with no heart disease?
+How strong is the link between lead in petrol and crime? Nevin (2000), Reyes (2007).
+Milgram's experiments: 26 of 40 went to 450 volts.
+Zimbardo's Stanford prison study: what did Le Texier find in the archives?
+The Dunning-Kruger effect: artefact or real?
+Piaget, Vygotsky and Bruner on learning through play
+Homework in primary school: Cooper, Robinson and Patall (2006)
+Finland's PISA score in maths fell from 548 in 2006 to 484 in 2022.
+How do children learn to read in shallow scripts such as Finnish and Spanish?
+Compare phonics with whole language teaching in grade 1.
+Weather on 12 July 2023 in Phoenix: 43 °C for the 13th day in a row
+Coral bleaching at 4 degree heating weeks and 8 degree heating weeks
+Microplastics in bottled water: 240,000 particles per litre
+Peat bogs hold 30% of soil carbon on 3% of the land.
+Emperor penguins at Halley Bay: breeding failed in 2016, 2017 and 2018.
+How many trees offset a flight from London to New York, 5,570 km?
+Tomato 'San Marzano' or 'Roma' for sauce: yield per plant and Brix
+Bread flour type 550, 405 and 1050: protein and use
+Espresso at 9 bar, 93 °C and 18 g in, 36 g out in 28 seconds
+How long does cooked rice keep at 5 °C?
+Oak, ash or beech for a table top of 220 x 95 cm?
+Insulating a loft: 270 mm of mineral wool gives a U-value of 0.16.
+Beam size for a 4.2 m span with a load of 2.5 kN per square metre
+Underfloor heating pipe spacing of 100, 150 or 200 mm with a heat pump
+Knee wall or full height wall in an attic bedroom?
+Lime mortar mix 1:3 and frost
+Building permit rules for a garden shed under 30 cubic metres in Bavaria
+The bridge collapsed 5 minutes after the last train had crossed.
+Genealogy: how were surnames given in Iceland before 1900?
+The census of 1881 lists 25,974,439 people in England and Wales.
+Napoleon Bonaparte was born on 15 August 1769 in Ajaccio.
+Abraham Lincoln was shot on 14 April 1865 at Ford's Theatre.
+Martin Luther King Jr. spoke at the Lincoln Memorial on 28 August 1963.
+Agatha Christie, Murder on the Orient Express, 1934: sources of the plot
+Leonardo da Vinci's notebooks and the design of flying machines
+Shakespeare's sonnets: who was the Fair Youth?
+How did Pablo Picasso and Georges Braque start Cubism?
+Bob Dylan's Highway 61 Revisited and electric folk in 1965
+Miles Davis, Kind of Blue: recorded in two sessions, 2 March and 22 April 1959
+Usain Bolt ran 9.58 seconds in Berlin on 16 August 2009.
+Marathon training: 4 runs a week or 6 for a time under 3:30?
+Chess: is the London System good below 1600 Elo?
+World Cup 1998 final: Zidane scored twice, France 3 Brazil 0
+The answer from two agreeing sources: heat pumps cut gas use by 60 to 80%, but the saving in money depends on the ratio of prices. Germany pays 3.4 times as much per kWh for power as for gas, the Netherlands 1.9 times and Sweden 1.1 times. What happened after the 2023 subsidy change?
+Summary. The review by Lee and Park covers 38 trials with 9,214 people. Most trials ran for less than 12 weeks. The authors found a small effect on pain (SMD 0.24) and none on function. Funding came from industry in 21 of the 38 trials. Which independent trials exist?
+Open question: the report states that cities with congestion charges (London 2003, Stockholm 2006, Milan 2008) saw traffic fall by 14 to 20%. It does not say whether the fall lasted. Look for data after ten years, and for effects on shops.
+The Center for Disease Control and the World Bank give different figures for Malawi: 1,320 and 1,041 dollars per head. Why?
+Johns Hopkins University and Imperial College London modelled the spread in March 2020.
+Goldman Sachs and Morgan Stanley became bank holding companies on 21 September 2008.
+Ben & Jerry's, Marks and Spencer, and Procter & Gamble: who owns the brands now?
+Contact Energy and Mercury NZ: which has more geothermal power?
+Customer number growth at Netflix: 260.28 million at the end of 2023
+Phone sales fell 11.3% in the second quarter to 286 million units.
+What does the number 1984 stand for in Orwell's title?
+Call centres in Manila: wages, night work and staff leaving within 12 months
+Please compare e-mail encryption with S/MIME and PGP for a school of 900 pupils.
+Card payments in Sweden: cash was used in 8% of purchases in 2022.
+Passport power ranking 2024: visa-free access to 194 countries
+Birth rates in South Korea fell to 0.72 in 2023.
+Who was born on the same day as the moon landing, 20 July 1969? A myth about birthdays and probability
+The birthday paradox: with 23 people the chance is 50.7%.
+Names: why did Emma and Noah become popular?
+Is Tim Hortons cheaper than Starbucks in Toronto?
+Wendy's, Arby's and Popeyes: marketing on social media since 2017
+Is the Mary Rose better preserved than the Vasa?
+How accurate is Jane Goodall's early work at Gombe?
+What are the arguments of Peter Singer and Tom Regan on animals?

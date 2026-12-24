@@ -497,6 +497,16 @@ database `contract-test/run-contract-tests.ps1` creates; it suppresses, severs a
 
 ## Running sessions (research-workbench P4b)
 
+**A person's own text is looked at before it becomes internet searches** (rw-research-text-check, `src/textcheck/`). Three doors
+send one: `POST /workbench/documents/research`, `POST /workbench/contract/gaps/research` and `POST .../sessions/{id}/steer`. Each
+request carries `review: { state }`: `checked` (the server looks again with its fixed rules and refuses what it finds),
+`shown` (the person confirmed exactly these words) or, for a steer typed by hand, `typed`. Without it nothing starts (409
+`text_not_reviewed`). `POST /workbench/text-check` answers where the private details are; it starts and stores nothing. What is
+looked for, and what is not, is `src/textcheck/contract.ts`; it does not find everything. A new door takes a `Reviewed`
+(`textcheck/rule.ts`), which only that rule makes.
+The same research asked for again (the same person, place and words) while its run waits or works, or within 15 minutes of its start,
+answers that run with `repeated: running | done` (`again_in_s`: from when it would start anew) and starts nothing; after a failed or stopped run, or later, it starts a new one.
+
 `GET /workbench/contract/sessions` lists every running research session as one card of one shape,
 whatever started it (D17): origin badge, link back to the inlet where the job carries a reference
 (OWUI chat under `WORKSPACE_OWUI_BASE_URL`, shipped blank = no link; the workspace document; an idea's

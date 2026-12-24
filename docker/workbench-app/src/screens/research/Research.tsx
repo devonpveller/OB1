@@ -16,6 +16,9 @@
 //    Report are stubs until they exist); "Established so far" (rwr-stance-map) and "A choice is waiting" (rwr-choice-point) are not
 //    drawn until those items land;
 //  - every failure says what happened, whether the person can fix it, what happens next, and has Try again and Show details (Failure).
+import { sameWords } from "../../components/textcheck/edit";
+import { already, maybe, notNoted, OUT_OF_DATE, QUIET, refused } from "../../components/textcheck/words";
+import { isNothing, outOfDate, Starts } from "../../components/textcheck/known";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ScreenProps } from "../../routes";
 import { navigate } from "../../lib/router";
@@ -219,6 +222,7 @@ function RunView({ id, subject, view, onView, changed }: { id: string; subject: 
   const [busy, setBusy] = useState(false);
   const [about, setAbout] = useState(false); // the shared About dialog ("Discuss it as a podcast") for this run
   const [note, setNote] = useState<Note | null>(null);
+  const steers = useRef(new Starts()); // the steers sent from here whose answer never came
   const alive = useRef(true);
   const token = useRef(0);
   const running = state.state === "ok" && state.d.running;
@@ -291,11 +295,33 @@ function RunView({ id, subject, view, onView, changed }: { id: string; subject: 
   const doArchive = () => run(() => archiveRun(id), () => toast({ message: "Archived.", undoLabel: "Undo", onUndo: () => { void unarchiveRun(id).then(() => { void load(); changed(); }); } }));
   const doUnarchive = () => run(() => unarchiveRun(id), () => toast({ message: "Unarchived." }));
   const doStop = () => run(() => cancelRun(id), () => { setConfirmFor(null); toast({ message: "Stopped." }); });
-  const doSend = () => {
-    const text = draft.trim();
-    if (!text || !stepId) return;
-    return run(() => steerRun(id, stepId, text), () => { setForm(false); setDraft(""); toast({ message: "Steered: a new branch is on its way." }); },
-      "This run can no longer be steered.");
+  // rw-research-text-check: the person typed these words, and the line under the box says where they go. A steer whose answer is lost
+  // may have started, so "Nothing was changed" is said only when the server said no and no earlier one is open
+  const doSend = async () => {
+    const text = sameWords(draft);
+    if (!text || !stepId || busy) return;
+    setBusy(true); setNote(null);
+    const ended = steers.current.begin(text);
+    const { out, repeated, known } = await steerRun(id, stepId, text);
+    ended(known ?? "runs");
+    if (!alive.current) return;
+    setBusy(false);
+    if (!known) {
+      setForm(false); setDraft("");
+      toast({ message: repeated ? already(repeated, "text") : "Steered: a new branch is on its way." });
+      void load(); changed();
+      return;
+    }
+    const retry = () => void doSend();
+    if (known.kind !== "refused") {
+      setNote({ what: known.kind === "unknown" ? "No clear answer came back." : "The workbench could not note it.", next: known.kind === "unknown" ? maybe(known) : notNoted(known, false), details: statusDetails(out.ok ? 0 : out.status), retry });
+      void load();
+      return;
+    }
+    const m = say(out, retry, "This run can no longer be steered.")!;
+    const next = outOfDate(known.error) ? OUT_OF_DATE : m.next;
+    setNote({ ...m, next: refused(steers.current.past(), isNothing(steers.current.past()) ? next : next.replace(/^Nothing was changed\. /, "")) });
+    if (!out.ok && out.kind === "conflict") void load();
   };
   const doReport = async () => {
     if (busy) return;
@@ -388,7 +414,7 @@ function RunView({ id, subject, view, onView, changed }: { id: string; subject: 
             <form className="rs-form" data-testid="steer-form" onSubmit={(e) => { e.preventDefault(); void doSend(); }}>
               <label htmlFor="rs-draft">Which way should it go?</label>
               <textarea id="rs-draft" rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} data-testid="steer-text" maxLength={2000} />
-              <p className="meta">This starts a new branch from the run's next steering point. The rest of the run carries on.</p>
+              <p className="meta">This starts a new branch from the run's next steering point. The rest of the run carries on. <span data-testid="steer-quiet">{QUIET.typed}</span></p>
               <div className="rs-form-actions">
                 <button type="button" onClick={() => { setForm(false); setDraft(""); }} data-testid="steer-cancel">Cancel</button>
                 <button type="submit" className="btn pri" disabled={busy || !draft.trim()} data-testid="steer-send">Send</button>

@@ -1,0 +1,871 @@
+{
+  "_howto": "rwr-chat-used-panel mutants. Each one edits ONE file of src/ (find -> replace, find must occur exactly once), runs the named vitest cases and must make at least one of them go RED. node e2e/run-chat-used-mutants.mjs [id ...]  (from OB1/docker/workbench-app; restores every file, also on a crash). A mutant that hangs the run is not a pass: each run has a hard time limit.",
+  "tests": "test/chat-used.test.tsx test/chat-used-r2.test.tsx test/chat-used-r3.test.tsx test/chat-used-r4b.test.tsx test/chat-used-r5.test.tsx test/chat-used-r6.test.tsx test/chat-used-r7.test.tsx test/chat-used-r8.test.tsx test/chat-used-r9.test.tsx test/chat-used-say.test.ts test/chat.test.tsx test/chat-css-scope.test.ts",
+  "mutants": [
+    {
+      "id": "M-epoch",
+      "why": "the page's epoch is no longer checked before each write (anchor mutant 1)",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "    if (stale()) return \"stale\";\n    const st = await within(signedState(subject), \"unknown\" as const, GUARD_TIMEOUT.ms);\n    if (stale()) return \"stale\";",
+      "replace": "    const st = await within(signedState(subject), \"unknown\" as const, GUARD_TIMEOUT.ms);",
+      "expect": "same person"
+    },
+    {
+      "id": "M-person",
+      "why": "who is signed in is no longer asked before each write (anchor mutant 2)",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "    const st = await within(signedState(subject), \"unknown\" as const, GUARD_TIMEOUT.ms);",
+      "replace": "    const st = \"same\" as Awaited<ReturnType<typeof signedState>>;",
+      "expect": "person changes after the first write|signed out|cannot be read"
+    },
+    {
+      "id": "M-done-skip",
+      "why": "a row that already went through is written again (Retry and a second press)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "    if (done.has(k)) { res.set(r.key, { state: \"already\" }); continue; }",
+      "replace": "",
+      "expect": "Retry sends ONLY|already went through"
+    },
+    {
+      "id": "M-untick-all",
+      "why": "a failed row is un-ticked with the ones that went through",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "      if (x.state === \"done\") { done++; okKeys.add(r.key); } else if (x.state === \"already\") { already++; okKeys.add(r.key); }\n      else if (x.why === \"stopped\")",
+      "replace": "      okKeys.add(r.key);\n      if (x.state === \"done\") { done++; } else if (x.state === \"already\") { already++; }\n      else if (x.why === \"stopped\")",
+      "expect": "Retry sends ONLY|gone item"
+    },
+    {
+      "id": "M-lock",
+      "why": "the lock is never taken (the ref is not set), so a second press, a row Flag or the question's button can start a second write while one is out",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "busyRef.current = action; lastAction.current = action; stopRef.current = false;",
+      "replace": "lastAction.current = action; stopRef.current = false;",
+      "expect": "locked on every path|never comes"
+    },
+    {
+      "id": "M-private-tick",
+      "why": "a private source can be ticked (the tick button takes a click and the tick survives the filter)",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "onClick={() => { if (!disabled) onToggle(); }}",
+      "replace": "onClick={() => onToggle()}",
+      "expect": "named by state",
+      "also": [
+        {
+          "file": "src/screens/chat/used-model.ts",
+          "find": "const live = new Set(rows.filter((r) => !r.priv).map((r) => r.key));",
+          "replace": "const live = new Set(rows.map((r) => r.key));"
+        }
+      ]
+    },
+    {
+      "id": "M-private-listed-shared",
+      "why": "a private source is treated as a shared one (its title is asked for)",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "export const isSharedCite = (c: Cite) => (c.kind === \"source\" || c.kind === \"reference\") && !c.private && !c.held && c.sourceId !== \"\";",
+      "replace": "export const isSharedCite = (c: Cite) => (c.kind === \"source\" || c.kind === \"reference\" || c.kind === \"private_source\") && c.sourceId !== \"\";",
+      "expect": "named by state"
+    },
+    {
+      "id": "M-coverage-sources",
+      "why": "Add to Coverage is sent the ticked sources too",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const rows = action === \"coverage\" ? tickedRows.filter((r) => r.kind === \"claim\") : tickedRows;",
+      "replace": "const rows = tickedRows;",
+      "expect": "CLAIMS only"
+    },
+    {
+      "id": "M-ask-first",
+      "why": "with no document chosen the references go to the locked one without asking",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "      if (refsTarget) { void run(\"refs\", rows, refsTarget); return; }",
+      "replace": "      if (refsTarget || lockedDoc) { void run(\"refs\", rows, refsTarget ?? lockedDoc); return; }",
+      "expect": "locked one is chosen for the person"
+    },
+    {
+      "id": "M-key-by-position",
+      "why": "a source's tick key is made from its position in the answer, not from the item",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "export const sourceKey = (id: string) => \"source:\" + lc(id);",
+      "replace": "let __n = 0; export const sourceKey = (id: string) => \"source:\" + lc(id) + \"#\" + (__n++ % 3);",
+      "expect": "pure model|ticks follow the item|counts and lists"
+    },
+    {
+      "id": "M-dedupe",
+      "why": "a source cited by two answers is listed twice",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "        if (seen.has(key)) continue;\n        seen.add(key);\n        const st = stateOf[lc(c.sourceId)];",
+      "replace": "        const st = stateOf[lc(c.sourceId)];",
+      "expect": "sources and"
+    },
+    {
+      "id": "M-came-last",
+      "why": "a row names the LAST answer it came up in instead of the first",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "  for (const { e, answer } of answers(entries)) {\n    for (const c of e.cites) {\n      if (isSubjectCite(c)) continue;",
+      "replace": "  for (const { e, answer } of [...answers(entries)].reverse()) {\n    for (const c of e.cites) {\n      if (isSubjectCite(c)) continue;",
+      "expect": "sources and|pure model"
+    },
+    {
+      "id": "M-claims-overwrite",
+      "why": "a failed claims read wipes the claims already known",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "      setClaims((prev) => new Map([...prev, ...m]));",
+      "replace": "      setClaims(() => new Map([...m]));",
+      "expect": "nothing already known"
+    },
+    {
+      "id": "M-failcard-false-retry",
+      "why": "a gone item offers Retry (it would not help)",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "\"flags-unread\", \"flags-timeout\", \"signed-out\", \"unknown\"]);",
+      "replace": "\"flags-unread\", \"flags-timeout\", \"signed-out\", \"unknown\", \"gone\", \"full\"]);",
+      "expect": "gone item"
+    },
+    {
+      "id": "M-claims-batch-rowwise",
+      "why": "the claims are committed one source at a time (the panel changes while an answer is still being handled)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  const out = new Map<string, ClaimsRead>();\n  let at = 0;",
+      "replace": "  const out = new Map<string, ClaimsRead>(); void isStale;\n  let at = 0; if (ids.length > 1) ids = ids.slice(0, 1);",
+      "expect": "sources and"
+    },
+    {
+      "id": "M-hidden-title",
+      "why": "a hidden or erased source is shown by its title (the state does not replace it)",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "export const isHiddenState = (s: ChipState | undefined): boolean => !!s && HIDDEN_STATES.includes(s);",
+      "replace": "export const isHiddenState = (s: ChipState | undefined): boolean => false;",
+      "expect": "STATE"
+    },
+    {
+      "id": "M-title-before-state",
+      "why": "a title is asked for before the source's state is known (a hidden source's title is read)",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "  const wanted = shared.filter((id) => stateOf[id.toLowerCase()] === \"active\" && !(id in titleOf));",
+      "replace": "  const wanted = shared.filter((id) => !(id in titleOf));",
+      "expect": "STATE"
+    },
+    {
+      "id": "M-chip-private-link",
+      "why": "a private source's label in the 'from' chip becomes a link",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "{isSharedCite(c) ? <Link to={itemUrl(\"source\", c.sourceId)} data-testid=\"cite-link\">{label}</Link>",
+      "replace": "{true ? <Link to={itemUrl(\"source\", c.sourceId)} data-testid=\"cite-link\">{label}</Link>",
+      "expect": "chip"
+    },
+    {
+      "id": "T-from",
+      "why": "a flag from a document chat is recorded as from the source, not the document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "(room.kind === \"document\" && present ? { kind: \"document\", ref: present.path } : { kind: \"source\", ref: r.sourceId })",
+      "replace": "({ kind: \"source\", ref: r.sourceId })"
+    },
+    {
+      "id": "T-doc-locked-wins",
+      "why": "a document chat's references go to the LOCKED document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const refsTarget: Doc | null = present;",
+      "replace": "const refsTarget: Doc | null = (room.kind === \"document\" && locked ? { path: locked.id, title: locked.title } : null) ?? present;"
+    },
+    {
+      "id": "T-doc-cov-locked-wins",
+      "why": "a document chat's Coverage goes to the LOCKED document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const covTarget: Doc | null = present ?? (room.kind === \"library\" ? lockedDoc : null);",
+      "replace": "const covTarget: Doc | null = (room.kind === \"document\" ? lockedDoc : null) ?? present ?? (room.kind === \"library\" ? lockedDoc : null);"
+    },
+    {
+      "id": "T-run-cov",
+      "why": "a run or source chat offers Coverage to the locked document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "present ?? (room.kind === \"library\" ? lockedDoc : null);",
+      "replace": "present ?? lockedDoc;"
+    },
+    {
+      "id": "T-idea-wait",
+      "why": "an idea chat does not wait for the idea's document: a fast press asks for another document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const refsWaiting = doc.kind === \"loading\";",
+      "replace": "const refsWaiting = false;"
+    },
+    {
+      "id": "T-epoch-after-who",
+      "why": "the epoch is not checked again after the whoami answer",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "    const st = await within(signedState(subject), \"unknown\" as const, GUARD_TIMEOUT.ms);\n    if (stale()) return \"stale\";",
+      "replace": "    const st = await within(signedState(subject), \"unknown\" as const, GUARD_TIMEOUT.ms);"
+    },
+    {
+      "id": "T-any-chunk",
+      "why": "claims of every passage of a cited source are listed, not only the cited passage's",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "for (const cl of r.byChunk.get(c.chunk) ?? []) {",
+      "replace": "for (const cl of [...r.byChunk.values()].flat()) {"
+    },
+    {
+      "id": "T-reference-kind",
+      "why": "a document's reference is not a shared source, so it has no usable row",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "(c.kind === \"source\" || c.kind === \"reference\") &&",
+      "replace": "c.kind === \"source\" &&"
+    },
+    {
+      "id": "T-held-shared",
+      "why": "a held source without the private mark is treated as shared (parse and model both)",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "!c.private && !c.held && c.sourceId",
+      "replace": "!c.private && c.sourceId",
+      "also": [
+        {
+          "file": "src/screens/chat/chat-data.ts",
+          "find": "private: c?.private === true || c?.held === true,",
+          "replace": "private: c?.private === true,"
+        }
+      ]
+    },
+    {
+      "id": "T-private-reader",
+      "why": "the claims of a reader answer marked private are listed",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "    if (data.private === true) return { state: \"gone\" }; // a private source is named by state only: its claims are never listed\n",
+      "replace": ""
+    },
+    {
+      "id": "T-save-favourite",
+      "why": "Save for reading saves a favourite",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "\"reading\");",
+      "replace": "\"favourite\");"
+    },
+    {
+      "id": "T-added-from",
+      "why": "the reference is recorded as added from the library",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "{ claim_id: r.id }), added_from: \"chat\" }",
+      "replace": "{ claim_id: r.id }), added_from: \"library\" }"
+    },
+    {
+      "id": "T-claims-unknown",
+      "why": "claims are read for a source whose state could not be checked",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "=== \"active\"), [entries, stateOf]);",
+      "replace": "!== \"suppressed\" && stateOf[id.toLowerCase()] !== undefined), [entries, stateOf]);"
+    },
+    {
+      "id": "T-lock-after-ask",
+      "why": "the question's button sends to the document that is locked NOW, not the one chosen",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "void run(\"refs\", tickedRows, pickedDoc); }",
+      "replace": "void run(\"refs\", tickedRows, lockedDoc ?? pickedDoc); }"
+    },
+    {
+      "id": "T-goes-lock",
+      "why": "the library header names no locked document",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "return ctx.lockedTitle ? ",
+      "replace": "return false ? "
+    },
+    {
+      "id": "T-bound-everywhere",
+      "why": "every chat says it is bound to a document",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "{room.kind === \"document\" && doc.kind === \"present\" && <span className=\"meta chat-bound\"",
+      "replace": "{<span className=\"meta chat-bound\""
+    },
+    {
+      "id": "R2-flag-reason",
+      "why": "the flag's reason is not 'other'",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "item_id: r.id, reason: \"other\"",
+      "replace": "item_id: r.id, reason: \"low_quality\""
+    },
+    {
+      "id": "R2-cov-title",
+      "why": "Coverage is sent the shortened title",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "const t = coverageText(r.text);",
+      "replace": "const t = coverageText(r.title);"
+    },
+    {
+      "id": "R2-cov-long",
+      "why": "a claim at 2,000 characters or more is sent (cut by the reader)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  if (chars(text) > COVERAGE_MAX) return { why: \"too-long\" };\n",
+      "replace": ""
+    },
+    {
+      "id": "R2-epoch-key",
+      "why": "the screen does not start afresh when the page state is reset for the same person",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "key={known + \"|\" + epochNow}",
+      "replace": "key={known}"
+    },
+    {
+      "id": "R2-idea-failed-as-none",
+      "why": "an unreadable idea document is shown as 'none'",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "catch (e) { return e instanceof NotAvailable ? \"gone\" : \"failed\"; }",
+      "replace": "catch { return null; }"
+    },
+    {
+      "id": "R2-gone-not-blocked",
+      "why": "a gone document does not stop references",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const blocked = doc.kind === \"gone\";",
+      "replace": "const blocked = false;"
+    },
+    {
+      "id": "R2-lock-follow",
+      "why": "the selection does not follow the lock while the question is open",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "if (askRef && !manualPick.current) setChosen(locked?.id ?? null);",
+      "replace": ""
+    },
+    {
+      "id": "R2-sentence-always",
+      "why": "the question says the locked one is chosen even when it is not",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "askQuestion(!!lockedDoc && chosen === lockedDoc.path)",
+      "replace": "askQuestion(!!lockedDoc)"
+    },
+    {
+      "id": "R2-focus",
+      "why": "focus is not sent anywhere after the question, Cancel or OK",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "if (focusReq) { barEls.current[focusReq.a]?.focus(); setFocusReq(null); }",
+      "replace": "if (focusReq) { setFocusReq(null); }"
+    },
+    {
+      "id": "R2-new-chat",
+      "why": "+ New chat can shrink",
+      "file": "src/screens/chat/chat.css",
+      "find": ".chat .chat-new { margin: 4px 0 8px; flex: none; height: 36px; }",
+      "replace": ".chat .chat-new { margin: 4px 0 8px; }"
+    },
+    {
+      "id": "R2-say-gap",
+      "why": "an empty live region adds the row gap",
+      "file": "src/screens/chat/chat.css",
+      "find": ".chat .msg-say:empty { margin-top: -6px; }",
+      "replace": ""
+    },
+    {
+      "id": "R2-back-words",
+      "why": "the library back button says the old words",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "label: \"Open in the library\"",
+      "replace": "label: \"Back to the Library\""
+    },
+    {
+      "id": "R2-idea-see",
+      "why": "an idea chat says only the shared library",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "\"the whole shared library, plus this idea's own held sources (only you)\"",
+      "replace": "\"the whole shared library\""
+    },
+    {
+      "id": "R2-notick-reason",
+      "why": "every untickable row says only you can see it",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "${title}: ${noTick ?? \"it cannot be ticked\"}, so it cannot be ticked",
+      "replace": "${title}: only you can see this, so it cannot be ticked"
+    },
+    {
+      "id": "R3-flag-limit",
+      "why": "only the newest 100 flags are asked for",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "limit=${FLAG_READ_LIMIT}`",
+      "replace": "limit=100`"
+    },
+    {
+      "id": "R3-flag-state",
+      "why": "the read asks for flags of every state (withdrawn ones count and 500 of them can block)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "?state=open&item_kind=${kind}&limit",
+      "replace": "?item_kind=${kind}&limit"
+    },
+    {
+      "id": "R3-flag-partial",
+      "why": "a list of flags that was cut short is taken as the whole list",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  if (data.total > data.flags.length) return { ok: false, why: \"flags-incomplete\" };\n",
+      "replace": ""
+    },
+    {
+      "id": "R3-flag-withdrawn",
+      "why": "a withdrawn flag counts as flagged",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (f && f.state === \"open\" && f.item_kind === kind",
+      "replace": "if (f && f.item_kind === kind"
+    },
+    {
+      "id": "R3-flag-refkind",
+      "why": "a flag on a reference counts for a source",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "f.item_kind === kind && typeof f.item_id",
+      "replace": "typeof f.item_id"
+    },
+    {
+      "id": "R3-flag-case",
+      "why": "the flags' ids are compared case-sensitively",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "has.add(`${kind}:${f.item_id.toLowerCase()}`)",
+      "replace": "has.add(`${kind}:${f.item_id}`)"
+    },
+    {
+      "id": "R3-flag-guard-before",
+      "why": "the person is not checked before the flags are read",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  const g1 = await guard();\n  if (g1 !== \"ok\") return { ok: false, why: g1 };\n",
+      "replace": ""
+    },
+    {
+      "id": "R3-flag-guard-after",
+      "why": "the person is not checked before the flags answer is used",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  const g2 = await guard(); // the answer is used only for the person it was asked for\n  if (g2 !== \"ok\") return { ok: false, why: g2 };\n",
+      "replace": ""
+    },
+    {
+      "id": "R3-cov-cut",
+      "why": "Coverage is sent the claim cut at 2,000 units",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  return { text };\n}\nexport async function writeCoverage",
+      "replace": "  return { text: text.slice(0, 2000) };\n}\nexport async function writeCoverage"
+    },
+    {
+      "id": "R3-cov-exact",
+      "why": "a claim of exactly 2,000 characters is refused",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (chars(text) > COVERAGE_MAX)",
+      "replace": "if (chars(text) >= COVERAGE_MAX)"
+    },
+    {
+      "id": "R3-cov-count",
+      "why": "the length is counted in UTF-16 units, not characters",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (chars(text) > COVERAGE_MAX)",
+      "replace": "if (text.length > COVERAGE_MAX)"
+    },
+    {
+      "id": "R3-reader-cut",
+      "why": "the reader's claim text is cut at 2,000 units",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "list.push({ id: x.claim_id, text: x.text })",
+      "replace": "list.push({ id: x.claim_id, text: x.text.slice(0, 2000) })"
+    },
+    {
+      "id": "R3-bound-words",
+      "why": "a bound document that vanished says choose another document",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "const bound = o.bound && why === \"no-document\" && !o.idea;",
+      "replace": "const bound = false;"
+    },
+    {
+      "id": "R3-vanished",
+      "why": "a bound document that vanished is still offered",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "if (bound && fails.has(\"no-document\")) onVanished();",
+      "replace": "void 0;"
+    },
+    {
+      "id": "R3-idea-gone-failed",
+      "why": "a deleted idea is treated as a dropped connection",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "e instanceof NotAvailable ? \"gone\" : \"failed\"",
+      "replace": "\"failed\""
+    },
+    {
+      "id": "R3-focus-return",
+      "why": "focus is not handed back after a card closes",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "if (!a || a === document.body) { panelEl.current?.querySelector<HTMLElement>(`[data-testid=\"${ret}\"]`)?.focus(); returnTo.current = null; }",
+      "replace": ""
+    },
+    {
+      "id": "R3-person-pick",
+      "why": "the person's pick is remembered for the next question",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "manualPick.current = false; setAskRef(true);",
+      "replace": "setAskRef(true);"
+    },
+    {
+      "id": "S3-flag-no-read",
+      "why": "a flag is sent without reading the person's own flags first",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  if (read.has.has(`${r.kind}:${r.id.toLowerCase()}`)) return ALREADY;\n",
+      "replace": ""
+    },
+    {
+      "id": "S3-wrong-kind-read",
+      "why": "a claim's duplicate check uses the source flags read",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "const read = snap.get(r.kind);",
+      "replace": "const read = snap.get(\"source\");"
+    },
+    {
+      "id": "S3-read-every-write",
+      "why": "flag reads happen again for each kind per row (speed)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (rows.some((r) => r.kind === kind)) snap.set(kind, await readOpenFlags(kind, guard));",
+      "replace": "snap.set(kind, await readOpenFlags(kind, guard));"
+    },
+    {
+      "id": "S3-idea-gone-lock",
+      "why": "a gone idea no longer blocks: Coverage goes to the locked document",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "if (ideaDoc === \"gone\") return { kind: \"gone\", whose: \"idea\" };",
+      "replace": "if (ideaDoc === \"gone\") return { kind: \"none\" };"
+    },
+    {
+      "id": "S3-raw-length",
+      "why": "the length is counted before the blanks are trimmed",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (chars(text) > COVERAGE_MAX)",
+      "replace": "if (chars(raw) > COVERAGE_MAX)"
+    },
+    {
+      "id": "S3-clip-units",
+      "why": "the title is cut in UTF-16 units, so half an emoji can remain",
+      "file": "src/screens/chat/used-model.ts",
+      "find": "return cps.slice(0, CLAIM_TITLE_MAX - 1).join(\"\")",
+      "replace": "return t.slice(0, CLAIM_TITLE_MAX - 1)"
+    },
+    {
+      "id": "S3-403",
+      "why": "a 403 is a plain 'failed' for every action",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "    if (e.status === 403) return { ok: false, why: \"forbidden\" };\n",
+      "replace": ""
+    },
+    {
+      "id": "S3-bar-in-scroll",
+      "why": "the action bar scrolls away with the lists (the region opens before the bar)",
+      "file": "src/screens/chat/chat.css",
+      "find": ".chat .used-scroll { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; flex: 1; overflow-y: auto; }",
+      "replace": ".chat .used-scroll { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; flex: 1; }"
+    },
+    {
+      "id": "S3-stop-ignored",
+      "why": "Stop does nothing",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (opts.stop?.()) { res.set(r.key, { state: \"skipped\", why: \"stopped\" }); continue; } // Stop: what was started",
+      "replace": "// Stop: what was started",
+      "also": [
+        {
+          "file": "src/screens/chat/used-data.ts",
+          "find": "    if (opts.stop?.()) { res.set(r.key, { state: \"skipped\", why: \"stopped\" }); continue; } // Stop is asked again",
+          "replace": "    // Stop is asked again"
+        }
+      ]
+    },
+    {
+      "id": "S3-flag-timeout-off",
+      "why": "a flags read that never answers is never given up",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (got === \"timeout\") return { ok: false, why: \"flags-timeout\" };",
+      "replace": "if (got === \"timeout\") return { ok: false, why: \"flags-unread\" };"
+    },
+    {
+      "id": "S5-maybe-as-denied",
+      "why": "a lost answer is worded as a certain 'not done'",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "export const isDenied = (w: Why): w is DeniedWhy => CERTAINTY[w] !== \"unknown\";",
+      "replace": "export const isDenied = (w: Why): w is DeniedWhy => true;"
+    },
+    {
+      "id": "S5-rest",
+      "why": "the rest of a batch is worded as the whole batch",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "const rest = o.partial && why === \"no-document\" ? \"-rest\" : \"\";",
+      "replace": "const rest = \"\";"
+    },
+    {
+      "id": "S5-row-ticked",
+      "why": "one row's own Flag it speaks of ticked rows",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "const rest = o.partial && why === \"no-document\" ? \"-rest\" : \"\";\n  const row = o.from === \"row\" && action === \"flag\";",
+      "replace": "const rest = o.partial && why === \"no-document\" ? \"-rest\" : \"\";\n  const row = false;"
+    },
+    {
+      "id": "S5-claims-pending",
+      "why": "'No claim used yet.' while the cited sources' states have not come back",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "  if (f.statesPending > 0) return \"checking\";\n",
+      "replace": ""
+    },
+    {
+      "id": "S5-claims-unknown",
+      "why": "'No claim used yet.' beside the card that says claims are not shown",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "  if (f.failedReads > 0 || f.statesUnknown > 0) return null;\n",
+      "replace": ""
+    },
+    {
+      "id": "S5-doc-cap",
+      "why": "a search that stopped at 50 says it showed all",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "(capped ? `Showing",
+      "replace": "(false ? `Showing"
+    },
+    {
+      "id": "S5-header-gone-idea",
+      "why": "the header of a gone idea or document says the citation asks which document",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "case \"gone\": return d.whose === \"idea\" ? \"nowhere: this idea is no longer available\" : \"nowhere: the idea's document is no longer available\";",
+      "replace": "case \"gone\": return asks;"
+    },
+    {
+      "id": "S5-header-loading",
+      "why": "the header does not follow the idea's document lookup",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "case \"loading\": return \"looking up the idea's document\";",
+      "replace": "case \"loading\": return asks;"
+    },
+    {
+      "id": "S5-save-lost",
+      "why": "a save whose answer was lost is worded as not saved",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (o.kind === \"failed\") return o.status !== undefined && o.status >= 400 && o.status < 500 ? outOfError(new ApiError(o.status, {})) : { ok: false, why: \"maybe\" };",
+      "replace": "if (o.kind === \"failed\") return { ok: false, why: \"failed\" };"
+    },
+    {
+      "id": "S5-bound-line-gone",
+      "why": "the 'Bound to this document' line stays after the document is gone",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "{room.kind === \"document\" && doc.kind === \"present\" && <span className=\"meta chat-bound\"",
+      "replace": "{room.kind === \"document\" && !s.gone && <span className=\"meta chat-bound\""
+    },
+    {
+      "id": "S5-hint-loading",
+      "why": "an idea's hint does not say its document is being looked up",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "  if (f.doc.kind === \"loading\") return \"Looking up the idea's document...\";\n",
+      "replace": ""
+    },
+    {
+      "id": "V-read-guard-before",
+      "why": "the flags are read without asking who is signed in first",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  const g1 = await guard();\n  if (g1 !== \"ok\") return { ok: false, why: g1 };\n",
+      "replace": ""
+    },
+    {
+      "id": "V-read-guard-after",
+      "why": "the read's answer is used without asking who is signed in",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  if (g2 !== \"ok\") return { ok: false, why: g2 };\n",
+      "replace": "  void g2;\n"
+    },
+    {
+      "id": "V-all-states",
+      "why": "flags of every state are asked for",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "?state=open&item_kind",
+      "replace": "?item_kind"
+    },
+    {
+      "id": "V-incomplete-blind",
+      "why": "an incomplete list is taken as whole",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  if (data.total > data.flags.length) return { ok: false, why: \"flags-incomplete\" };\n",
+      "replace": ""
+    },
+    {
+      "id": "V-label-decides",
+      "why": "the row's label decides what the bar flags",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const rows = action === \"coverage\" ? tickedRows.filter((r) => r.kind === \"claim\") : tickedRows;",
+      "replace": "const rows = action === \"coverage\" ? tickedRows.filter((r) => r.kind === \"claim\") : action === \"flag\" ? tickedRows.filter((r) => !flagged.has(r.key)) : tickedRows;"
+    },
+    {
+      "id": "V-units",
+      "why": "the length is counted in UTF-16 units",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "chars(text) > COVERAGE_MAX",
+      "replace": "text.length > COVERAGE_MAX"
+    },
+    {
+      "id": "V-private-claims",
+      "why": "claims of an answer marked private are listed",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "    if (data.private === true) return { state: \"gone\" }; // a private source is named by state only: its claims are never listed\n",
+      "replace": ""
+    },
+    {
+      "id": "V-vanish-other",
+      "why": "any missing document (also a chosen one) blocks the chat",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "if (bound && fails.has(\"no-document\")) onVanished();",
+      "replace": "if (fails.has(\"no-document\")) onVanished();"
+    },
+    {
+      "id": "V-vanish-never",
+      "why": "a vanished bound document does not block",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "if (bound && fails.has(\"no-document\")) onVanished();",
+      "replace": ""
+    },
+    {
+      "id": "V-incomplete-retry",
+      "why": "an incomplete list offers Retry",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "\"flags-unread\", \"flags-timeout\", \"signed-out\", \"unknown\"]);",
+      "replace": "\"flags-unread\", \"flags-timeout\", \"flags-incomplete\", \"signed-out\", \"unknown\"]);"
+    },
+    {
+      "id": "V-focus-steal",
+      "why": "focus is taken back even after a click elsewhere",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "document.addEventListener(\"pointerdown\", clear, true); return",
+      "replace": "return"
+    },
+    {
+      "id": "V-from-claim",
+      "why": "a claim is flagged from the claim's id",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "{ kind: \"source\", ref: r.sourceId })",
+      "replace": "{ kind: \"source\", ref: r.id })"
+    },
+    {
+      "id": "S6-status-map",
+      "why": "any answer is read as unknown (the status is not looked at)",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "if (e instanceof ApiError && e.status >= 400 && e.status < 500) {",
+      "replace": "if (false) {"
+    },
+    {
+      "id": "S6-5xx-failed",
+      "why": "a 5xx is called a certain refusal",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "  return { ok: false, why: \"maybe\" };\n}\nexport async function writeRefs",
+      "replace": "  return { ok: false, why: \"failed\" };\n}\nexport async function writeRefs"
+    },
+    {
+      "id": "S6-stop-after-guard",
+      "why": "Stop is not asked again after the check of who is signed in",
+      "file": "src/screens/chat/used-data.ts",
+      "find": "    if (opts.stop?.()) { res.set(r.key, { state: \"skipped\", why: \"stopped\" }); continue; } // Stop is asked again",
+      "replace": "    // Stop is asked again"
+    },
+    {
+      "id": "S6-row-hint",
+      "why": "a row's own Flag it says it works on the ticked rows",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "o.from === \"row\" ? WORKING_ROW :",
+      "replace": "false ? WORKING_ROW :"
+    },
+    {
+      "id": "S6-stopping",
+      "why": "Stop shows nothing at once",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "(o.stopping ? STOPPING :",
+      "replace": "(false ? STOPPING :"
+    },
+    {
+      "id": "S6-note-focus",
+      "why": "focus drops to the page when Stop goes away",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "    if (hadStop) setNoteFocus((n) => n + 1);\n",
+      "replace": ""
+    },
+    {
+      "id": "S6-save-promise",
+      "why": "Save's card promises 'already saved'",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "the server keeps one copy of an item, so a repeat does not make a second one.",
+      "replace": "one that the server kept is reported as already saved."
+    },
+    {
+      "id": "S6-idea-card",
+      "why": "an idea chat's card says this chat's document",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "idea: room.kind === \"idea\",",
+      "replace": "idea: false,"
+    },
+    {
+      "id": "S6-guard-timeout",
+      "why": "a sign-in check that never answers is waited for",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "within(signedState(subject), \"unknown\" as const, GUARD_TIMEOUT.ms)",
+      "replace": "signedState(subject)"
+    },
+    {
+      "id": "S6-stop-reset",
+      "why": "after one Stop every later batch stops at once",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "stopRef.current = false; setStopping(false);",
+      "replace": "setStopping(false);"
+    },
+    {
+      "id": "S6-retry-row",
+      "why": "Retry of a row's own flag forgets that it is the row's own",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "l.target, l.from);",
+      "replace": "l.target);"
+    },
+    {
+      "id": "S6-idea-vanish",
+      "why": "an idea's vanished document is still named and open",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "    if (vanished) return { kind: \"gone\", whose: \"idea-document\" };\n",
+      "replace": ""
+    },
+    {
+      "id": "S6-unknown-note",
+      "why": "the note does not count the unknown rows",
+      "file": "src/screens/chat/used-say.ts",
+      "find": "  if (f.unknown) bits.push(",
+      "replace": "  if (false) bits.push("
+    },
+    {
+      "id": "S6-cap",
+      "why": "the 50 cap is said for every list",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "docs.length >= DOC_SEARCH_CAP",
+      "replace": "docs.length >= 1"
+    },
+    {
+      "id": "S7-unsettled-not-kept",
+      "why": "an answer-less outcome (Stop, a failed read, a change of person) settles an unknown row",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "x.why && CERTAINTY[x.why] === \"not-sent\") x =",
+      "replace": "x.why && false) x ="
+    },
+    {
+      "id": "S7-prev-any-action",
+      "why": "an unknown Save makes a later flag of the same row look unknown",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "const slot = tag + \"|\" + r.key;",
+      "replace": "const slot = r.key;"
+    },
+    {
+      "id": "S8-refusal-kept",
+      "why": "a real refusal does not settle an unknown row",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "CERTAINTY[x.why] === \"not-sent\") x =",
+      "replace": "true) x ="
+    },
+    {
+      "id": "S9-msgs-static",
+      "why": "the hidden message headings are positioned against the page again (a tall empty area under long chats)",
+      "file": "src/screens/chat/chat.css",
+      "find": "flex: 1; min-height: 0; overflow: auto; position: relative; }",
+      "replace": "flex: 1; min-height: 0; overflow: auto; }"
+    },
+    {
+      "id": "S9-stop-wide",
+      "why": "Stop runs across the whole panel width",
+      "file": "src/screens/chat/chat.css",
+      "find": ".chat .used-stop { align-self: flex-start; }",
+      "replace": ""
+    },
+    {
+      "id": "S9-foot-in-scroll",
+      "why": "the footer scrolls with the lists again",
+      "file": "src/screens/chat/UsedPanel.tsx",
+      "find": "        </div>\n        <span className=\"meta used-foot\">{FOOT}</span>\n      </div>\n    </section>",
+      "replace": "        <span className=\"meta used-foot\">{FOOT}</span>\n        </div>\n      </div>\n    </section>"
+    }
+  ]
+}

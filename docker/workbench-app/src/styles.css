@@ -326,6 +326,7 @@ a.row:hover { background: var(--bg); }
 .doc-main { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .sel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 34px; }
 .sel-bar .docs-err { flex-basis: 100%; }
+.quiet-line { margin: 0; } /* rw-research-text-check: what a button does with the text, by the button */
 .doc-edit { padding: 0; min-width: 0; }
 .doc-editor { position: relative; min-height: 360px; padding: 14px 18px; font-size: 15px; line-height: 1.6; min-width: 0; }
 .doc-editor .cm-editor { background: transparent; color: var(--fg); }
@@ -431,6 +432,10 @@ a.row:hover { background: var(--bg); }
 
 /* What's shifting (rwr-shift-lanes): header, filter bar, lanes and cards, the trail pane BESIDE the list, two drawers. Scoped to .removals; measured against canvas v95 project/Removals.dc.html. */
 .main:has(> .removals) { display: flex; flex-direction: column; overflow: auto; } /* the list and the pane scroll in their own regions, not the page (the canvas's frame) */
+.main:has(> .chat) { display: flex; flex-direction: column; padding-top: 20px; padding-bottom: 20px; } /* the canvas's Chat frame: main padding 20px 28px, the cards fill the height and scroll inside (main scrolls only when their minimum sizes do not fit) */
+.screen.chat { max-width: none; flex: 1; min-height: 0; } /* the list card, the chat and the 340 px panel use the width main has (the canvas: 1152 px at 1440) */
+@media (max-width: 800px) { .screen.chat { flex: none; } }
+@media (max-width: 520px) { .main:has(> .chat) { padding: 12px; } }
 .removals { max-width: none; width: 100%; flex: 1; min-height: 0; gap: 14px; }
 .removals h3.lost-h, .removals .lost-h { display: block; margin: 0 0 4px; font-size: 12px; font-family: var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
 .removals [data-status="hidden"], .removals [data-status="trashed"] { --sc: var(--amber-text); --st: var(--amber-soft); }

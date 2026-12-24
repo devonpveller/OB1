@@ -5,7 +5,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ID_RE, KINDS, LANG_RE, MAX_SEATS, MODES, NAME_TAKEN, NO_SUCH, ROUTE_RE, USES, VOICE_RE } from "../e2e/voices-fake.mjs";
+import { createFake, ID_RE, KINDS, LANG_RE, MAX_SEATS, MODES, NAME_TAKEN, NO_SUCH, ROUTE_RE, USES, VOICE_RE } from "../e2e/voices-fake.mjs";
 import { FORMAT_KINDS, FORMAT_USES, MAX_SEATS as APP_SEATS, SPEED_MAX, SPEED_MIN } from "../src/screens/voices/voices-data";
 
 const BASE = resolve(__dirname, "../../workbench/src/contracts");
@@ -66,5 +66,13 @@ describe.skipIf(!have)("the fake matches the server's cast source", () => {
     const repo = src("repo/cast.ts");
     expect(repo).toMatch(/FROM public\.podcast_voice_links v WHERE v\.owner_sub = \$1/);
     expect(repo).toMatch(/v\.id = \$1 AND v\.owner_sub = \$2/);
+  });
+  it("a limit counts characters, not UTF-16 units: 120 emoji is a valid name and 121 is not (the server's schema does not count an emoji as two)", () => {
+    const f = createFake();
+    const v = f.seed.voice(f.people.alice.sub, {});
+    const post = (name: string) => f.handle("POST", "/workbench/contract/cast/presenters", { name, voice_id: v }, "alice").status;
+    const e = String.fromCodePoint(0x1F600);
+    expect(post(e.repeat(120))).toBe(201);
+    expect(post(e.repeat(121))).toBe(400);
   });
 });

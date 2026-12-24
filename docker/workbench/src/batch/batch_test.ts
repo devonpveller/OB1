@@ -15,7 +15,7 @@ import { RegistryReader } from "../contracts/registry.ts";
 import type { AdmissionScorer } from "../contracts/logic/reopen.ts";
 import { unavailableScorer } from "../contracts/logic/reopen.ts";
 import { createContractApp, openApiDocument } from "../contracts/app.ts";
-import { type GatePage, gateClient, GateRefusal } from "../fetch-gate/client.ts";
+import { type GatePage, GATE_LOOKUP_REASON, gateClient, GateRefusal, LOOKUP_FAILED_TEXT } from "../fetch-gate/client.ts";
 import { USER_ONLY } from "../middleware/identity.ts";
 import { capFor, isUploadRoute } from "../middleware/body_limit.ts";
 import { parseMultipart } from "../util/multipart_worker.ts";
@@ -299,6 +299,13 @@ Deno.test("runner: the search gate's refusal text is the job's reason, unchanged
   await runBatchJob(deps(w2, { gate: () => Promise.reject(new Error("ECONNRESET to 10.1.2.3:5432 password=hunter2")) }).d, "J1");
   assertEquals([w2.job.status, w2.job.error], ["failed", FAIL.failed]);
   assert(!String(w2.job.error).includes("hunter2"), "another service's words never reach the row");
+});
+
+Deno.test("runner (rw-link-lookup-repair): the gate's 'name could not be looked up' is the job's own words, not the gate's text and not a verdict on the page", async () => {
+  const w = world({ who_sees: "only_me", url: "https://example.org/a", filename: null });
+  await runBatchJob(deps(w, { gate: () => Promise.reject(new GateRefusal("error", GATE_LOOKUP_REASON, null)) }).d, "J1");
+  assertEquals([w.job.status, w.job.error], ["failed", LOOKUP_FAILED_TEXT]);
+  assertEquals(w.privateRows.length, 0, "nothing kept");
 });
 
 Deno.test("runner: a job cancelled while queued is not run; a cancel that lands while fetching stops it before it writes", async () => {

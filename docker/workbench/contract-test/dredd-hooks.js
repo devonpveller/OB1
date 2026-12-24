@@ -25,6 +25,10 @@ const CLEANUP_WRITE = /\/cleanup\/(sources\/\{id\}\/(sever|erase)|process-all|to
 // 7. rwr-flags-api: a flag by id is a per-user row the fixture does not seed (the caller's own or 404); GET/PATCH /flags/{id}
 //    are exercised by src/contracts/flags_integration_test.ts (run-flags-tests.ps1). Create and list are checked here.
 const FLAG_BY_ID = /\/flags\/\{id\}/;
+// rw-flag-once: POST /flags documents two answers, 201 (new) and 200 (the person's own open flag was there before). Dredd sends the same
+// example body for each; the 200 one can only be true after the 201 one, so it is not a Dredd transaction: flag_once_integration_test.ts F9/F10 run it.
+const isFlagAlready = (t) => !!(t && t.request && t.request.method === 'POST' && /\/workbench\/contract\/flags$/.test(String(t.request.uri || '')) &&
+  String(t.expected && t.expected.statusCode) === '200');
 // 8. rwr-cleanup: a dismissal by id is a per-user row the fixture does not seed (the caller's own or 404); DELETE
 //    /cleanup/dismissals/{id} is exercised by src/contracts/dismissals_integration_test.ts. List and create are checked here.
 const DISMISSAL_BY_ID = /\/cleanup\/dismissals\/\{id\}/;
@@ -220,7 +224,7 @@ hooks.beforeEach((transaction, done) => {
     transaction.request.headers['X-Test-Sub'] = 'lab-caster-0001';
   }
   const code = String(transaction.expected && transaction.expected.statusCode);
-  transaction.skip = !(/^2\d\d$/.test(code) || code === '501') || NEEDS_RESEARCH.test(String(transaction.name || '')) || CLEANUP_WRITE.test(String(transaction.name || '')) || FLAG_BY_ID.test(String(transaction.name || '')) || PENDING_BY_ID.test(String(transaction.name || '')) || DISMISSAL_BY_ID.test(String(transaction.name || '')) || SUGGESTION_BY_ID.test(String(transaction.name || '')) || SAVED_BY_ID.test(String(transaction.name || '')) || EXPORT_BY_ID.test(String(transaction.name || '')) || PRIVATE_BY_ID.test(String(transaction.name || '')) || RUN_DOCUMENT.test(String(transaction.name || '')) || isResearchStart(transaction) || isGapSkipped(transaction) || isSampleSkipped(transaction);
+  transaction.skip = !(/^2\d\d$/.test(code) || code === '501') || NEEDS_RESEARCH.test(String(transaction.name || '')) || CLEANUP_WRITE.test(String(transaction.name || '')) || FLAG_BY_ID.test(String(transaction.name || '')) || isFlagAlready(transaction) || PENDING_BY_ID.test(String(transaction.name || '')) || DISMISSAL_BY_ID.test(String(transaction.name || '')) || SUGGESTION_BY_ID.test(String(transaction.name || '')) || SAVED_BY_ID.test(String(transaction.name || '')) || EXPORT_BY_ID.test(String(transaction.name || '')) || PRIVATE_BY_ID.test(String(transaction.name || '')) || RUN_DOCUMENT.test(String(transaction.name || '')) || isResearchStart(transaction) || isGapSkipped(transaction) || isSampleSkipped(transaction);
   done();
 });
 

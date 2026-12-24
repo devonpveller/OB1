@@ -49,6 +49,7 @@ if ($Evidence -and (Test-Path $Evidence) -and @(Get-ChildItem -Force $Evidence).
 
 $label = "ai-stack.harness.owner=$Id"
 $ct = $PSScriptRoot
+. (Join-Path $ct 'mutant-verdict.ps1')  # rw-mutant-runner-align: Get-InitRefusalVerdict
 $wb = Split-Path -Parent $ct
 $dockerDir = Split-Path -Parent $wb
 $ob1 = Split-Path -Parent $dockerDir
@@ -329,8 +330,14 @@ try {
       [System.IO.File]::WriteAllText($mf, $good.Replace($m.find, $m.replace))
       $null = Psql-File $revert "revert before mutant $($m.id)"
       $mi = Psql-File $mf "mutant $($m.id) init"
-      if ($mi.rc -ne 0) {
-        $killed = $true; $how = "its init refused (exit $($mi.rc))"
+      # rw-mutant-runner-align: an init that exits non-zero kills the mutant only with the migration's OWN refusal ('refused, nothing changed'); a SQL
+      # syntax error or a psql / docker failure also exits non-zero and proves nothing
+      $iv = Get-InitRefusalVerdict $mi.rc $mi.msg 'refused, nothing changed'
+      if ($iv -eq 'killed') {
+        $killed = $true; $how = "its init refused (exit $($mi.rc)): $($mi.msg)"
+      } elseif ($iv -eq 'error') {
+        $killed = $false; $how = "MUTANT ERROR: its init exited $($mi.rc) without the migration's own refusal (not a kill): $($mi.msg)"
+        $null = Psql-File $revert "revert after the errored mutant $($m.id)"
       } else {
         $mt = Invoke-Test 'migrated'
         $mc = Case-Results $mt.out

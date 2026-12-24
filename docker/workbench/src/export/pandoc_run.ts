@@ -13,6 +13,13 @@ export const NO_NETWORK: Record<string, string> = Object.fromEntries([
   ["no_proxy", ""], ["NO_PROXY", ""],
 ]);
 
+// The program that is started, and its arguments. One start, not two: setsid becomes prlimit, prlimit becomes pandoc (a
+// start holds the workbench's thread, 40 to 110 ms on a busy host), and pandoc never runs a moment without its limits.
+// Only a Windows host, where the tests may run (rw-export-host-styles) and neither program exists, starts pandoc itself:
+// no group, no limits but the wall clock. Pure (the OS is a parameter), so it is tested on any host.
+export const startOf = (args: string[], limits: string[], os: string): [string, string[]] =>
+  os === "windows" ? [PANDOC, args] : ["setsid", ["prlimit", ...limits, PANDOC, ...args]];
+
 export interface PandocRun {
   cwd?: string; // the scratch directory, also pandoc's HOME; none for a run that touches no file
   timeoutMs: number;
@@ -38,11 +45,10 @@ export async function runPandoc(args: string[], o: PandocRun): Promise<PandocRes
   const env: Record<string, string> = { PATH: Deno.env.get("PATH") ?? "/usr/local/bin:/usr/bin:/bin", HOME: o.cwd ?? "/nonexistent", LANG: "C.UTF-8", ...NO_NETWORK };
   const fonts = Deno.env.get("TYPST_FONT_PATHS");
   if (fonts) env.TYPST_FONT_PATHS = fonts;
-  // one start, not two: setsid becomes prlimit, prlimit becomes pandoc (a start holds the workbench's thread, 40 to
-  // 110 ms on a busy host), and pandoc never runs a moment without its limits
   const cpu = String(Math.max(1, Math.ceil(o.timeoutMs / 1000)));
   const limits = [`--cpu=${cpu}:${cpu}`, ...(o.maxFile ? [`--fsize=${o.maxFile}:${o.maxFile}`] : [])];
-  const child = new Deno.Command("setsid", { args: ["prlimit", ...limits, PANDOC, ...args], cwd: o.cwd, clearEnv: true, env, stdin: o.stdin ? "piped" : "null", stdout: "piped", stderr: "piped" }).spawn();
+  const [program, argv] = startOf(args, limits, Deno.build.os);
+  const child = new Deno.Command(program, { args: argv, cwd: o.cwd, clearEnv: true, env, stdin: o.stdin ? "piped" : "null", stdout: "piped", stderr: "piped" }).spawn();
   let timedOut = false;
   const kill = () => {
     for (const p of [-child.pid, child.pid]) { // the group; the process alone if it is not one yet

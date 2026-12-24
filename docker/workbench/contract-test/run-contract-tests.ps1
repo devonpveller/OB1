@@ -88,6 +88,10 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
+# rw-mutant-runner-align (N4): a -MutantFilter that matches no [4a3] mutant is refused before any docker call (it used to judge nothing and pass).
+. (Join-Path $PSScriptRoot 'mutant-verdict.ps1')
+$mfp = Get-MutantFilterProblem $MutantFilter (Join-Path $PSScriptRoot 'hidden-source-mutants.json')
+if ($mfp) { Write-Host "REFUSED: $mfp"; exit 2 }
 . (Join-Path $PSScriptRoot 'harness-subnet.ps1')
 if (-not (Get-Command Test-HarnessSubnet -ErrorAction SilentlyContinue) -or -not (Get-Command Split-HarnessSubnet -ErrorAction SilentlyContinue)) { Write-Host 'REFUSED: harness-subnet.ps1 did not load (the -Subnet rule is not checked; fail closed)'; exit 2 }
 $w = Test-HarnessSubnet $Subnet
@@ -102,19 +106,23 @@ $dockerDir = Split-Path -Parent $wb                  # .../OB1/docker
 $ob1 = Split-Path -Parent $dockerDir                 # .../OB1
 $repo = Split-Path -Parent $ob1                      # the ai-stack checkout (for the smoke script)
 $rand = -join ((48..57 + 97..102) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
+# rw-lab-mask-wbrole: every generated secret is made by New-LabSecret (generated AND registered in one call); the mask covers every writer, scanned at the end.
+# (the ob_workbench role passwords come from Use-ObWorkbenchRole, which registers them the same way, and are also read from $script:wbRole[*].pw)
+. (Join-Path $PSScriptRoot 'lab-secrets.ps1')
 $net = "rwp0-net-$rand"
-$dbA = "rwp0-dba-$rand"; $dbB = "rwp0-dbb-$rand"; $wbName = "rwp0-wb-$rand"; $embName = "rwp0-embed-$rand"; $resName = "rwp0-res-$rand"; $extName = "rwp0-ext-$rand"; $fsKey = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+$dbA = "rwp0-dba-$rand"; $dbB = "rwp0-dbb-$rand"; $wbName = "rwp0-wb-$rand"; $embName = "rwp0-embed-$rand"; $resName = "rwp0-res-$rand"; $extName = "rwp0-ext-$rand"; $fsKey = New-LabSecret 'RESEARCH_FILE_SCORER_KEY' 32 hex
 $short = ($Id -replace '^wt-', '')
 $tag = "openbrain-workbench:wt-$short"
 $testTag = "openbrain-workbench:wt-$short-test"
 $dreddTag = "rw-dredd:wt-$short"
-$pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
-$wbPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
-$appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
-$key = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+$pw = New-LabSecret 'POSTGRES_PASSWORD' 24
+$appPw = New-LabSecret 'DB_PASSWORD (ob_app_memory)' 24
+$key = New-LabSecret 'WORKBENCH_KEY' 32 hex
 if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "rwp0-evidence-$rand" }
+Add-LabLogDir $Evidence   # the directory the evidence gate publishes the logs to: the end-of-run scan must be able to see a canary there
 # The evidence gate (T2-6): logs are staged HERE; -Evidence is not touched until the end.
 $evStage = Join-Path $env:TEMP "rwp0-evstage-$rand"
+$rawDir = Join-Path $env:TEMP "rwp0-hsmut-raw-$rand"   # the raw copy of a failed [4a3] mutant's output: its OWN folder (not %TEMP% itself), masked, and scanned at the end
 New-Item -ItemType Directory -Force $evStage | Out-Null
 . (Join-Path $PSScriptRoot 'evidence-gate.ps1')
 $stage = Join-Path $env:TEMP "rwp0-initdb-$rand"
@@ -125,15 +133,15 @@ function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')  # rw-lab-engine-retry
-. (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # [4a3]: killed / survived / MUTANT ERROR
 function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
 function Save([string]$name, [string]$text) {
   # into the STAGING directory; Publish-Evidence copies it to -Evidence after the guard (T2-6)
-  [System.IO.File]::WriteAllText((Join-Path $evStage $name), $text, (New-Object System.Text.UTF8Encoding $false))
+  Write-LabLog $evStage $name $text
 }
 # a log the evidence gate would drop for its size (16384 bytes) is kept whole: colour codes stripped, split in parts of at most 15000 characters
 function SaveParts([string]$name, [string]$text) {
-  $plain = [regex]::Replace($text, "$([char]27)\[[0-9;]*m", '')
+  # mask FIRST, then cut: a secret across the 15000-character cut would survive whole over two part files if each part were masked alone
+  $plain = Protect-LabText ([regex]::Replace($text, "$([char]27)\[[0-9;]*m", ''))
   $stem = [System.IO.Path]::GetFileNameWithoutExtension($name)
   $n = 1
   for ($i = 0; $i -lt $plain.Length; $i += 15000) { Save ("{0}.part{1}.log" -f $stem, $n) $plain.Substring($i, [Math]::Min(15000, $plain.Length - $i)); $n++ }
@@ -421,11 +429,12 @@ try {
       # keep the raw output (evidence + a temp file whose path is printed) and fail the run; a survivor fails it too.
       $label2 = if ($vd.Kind -eq 'error') { 'MUTANT ERROR' } else { 'MUTANT SURVIVED' }
       Fail "${label2}: $($m.name) (exit $rcM, $($vd.Failed.Count) failing test(s))"
-      $rawPath = Join-Path $env:TEMP "rwp0-hsmut-raw-$rand-$($mutLog.Count).log"
-      [System.IO.File]::WriteAllText($rawPath, $vd.Clean, (New-Object System.Text.UTF8Encoding $false))
+      $rawPath = Join-Path $rawDir "mutant-$($mutLog.Count).log"
+      New-Item -ItemType Directory -Force $rawDir | Out-Null
+      Write-LabLog $rawDir (Split-Path -Leaf $rawPath) $vd.Clean   # masked like every log; $rawDir is scanned at the end
       SaveParts ("hidden-source-mutant-{0}-{1}.log" -f $vd.Kind, $mutLog.Count) $vd.Clean
       Write-Host "  raw output kept: $rawPath (and in the evidence as hidden-source-mutant-$($vd.Kind)-$($mutLog.Count).part*.log); the last 30 lines:"
-      (($vd.Clean -split "`n") | Select-Object -Last 30) | ForEach-Object { Write-Host "    | $_" }
+      (($vd.Clean -split "`n") | Select-Object -Last 30) | ForEach-Object { Write-Host "    | $(Protect-LabText $_)" }
     }
     Remove-Item -Recurse -Force $mdir
   }
@@ -440,8 +449,8 @@ try {
   Save 'research-build.log' $o
   Check ($script:rc -eq 0) "image $rsTag built"
   if ($script:rc -eq 0) { $made.images += $rsTag }
-  $kOwui = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
-  $kAo = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+  $kOwui = New-LabSecret 'RESEARCH_E2E_OWUI_KEY' 32 hex
+  $kAo = New-LabSecret 'RESEARCH_E2E_AO_KEY' 32 hex
   $o = Dk run -d --name $rsName --label $label --network $net -e "DB_HOST=$dbA" -e DB_USER=ob_app_memory `
     -e "DB_PASSWORD=$appPw" -e "MCP_ACCESS_KEY=$key" -e "RESEARCH_CALLERS=owui-tool=owui:$kOwui;agent-org=mattermost:$kAo" `
     -e CHAT_API_BASE=http://unreachable.invalid/v1 -e EMBEDDING_API_BASE=http://unreachable.invalid/v1 `
@@ -462,7 +471,7 @@ try {
   Save 'origin-e2e.log' $o
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))
   Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "origin binding e2e: $($sum.Value)"
-  $rsLogs = (Dk logs $rsName) -replace $kOwui, '***' -replace $kAo, '***' -replace $key, '***'
+  $rsLogs = Dk logs $rsName   # masked by Save (every registered secret)
   Save 'research-service.log' $rsLogs
   $mm = @(($rsLogs -split "`n") | Where-Object { $_ -match 'origin mismatch: caller=agent-org claimed=agent recorded=mattermost' })
   Check ($mm.Count -eq 1) "the agent-org mismatch is logged ONCE with the caller named, though sent 3 times ($($mm.Count))"
@@ -515,7 +524,7 @@ try {
     $o = Dk run --rm --label $label --network $net -v "${wb}:/w" $tag deno run --allow-net `
       --allow-write=/w/src/contracts/schemas/examples.ts /w/contract-test/record-examples.ts "http://${wbName}:8000" $key `
       /w/src/contracts/schemas/examples.ts
-    Save 'record-examples.log' ($o -replace $key, '***')
+    Save 'record-examples.log' $o
     Check ($script:rc -eq 0) "examples recorded: $o"
     Write-Host '  next: deno task contract:gen, then run again without -RecordExamples'
     throw 'recorded'
@@ -550,7 +559,7 @@ try {
     -e "CONTRACT_SCOPE_E2E_URL=http://${wbName}:8000" -e "CONTRACT_SCOPE_E2E_KEY=$key" `
     -e "CONTRACT_SCOPE_E2E_DB_HOST=$dbB" -e "CONTRACT_SCOPE_E2E_DB_PASSWORD=$pw" -e CONTRACT_SCOPE_E2E_CALLS=/calls/calls.json `
     $testTag deno test --config /app/deno.json --no-lock --cached-only --allow-net --allow-env --allow-read /k8s/contract-scope.e2e.test.ts
-  Save 'contract-scope-e2e.log' ($o -replace $key, '***')
+  Save 'contract-scope-e2e.log' $o
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed( \(\d+ steps?\))? \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))
   $line = @(($o -split "`n") | Where-Object { $_ -match 'SUMMARY calls=' }) | Select-Object -First 1
   Check ($line -match 'leaking_calls=0 ') "cloud scoping probe: $(([string]$line).Trim() -replace ' control_hits_by_tool=.*$', '')"
@@ -568,9 +577,9 @@ try {
   $gen = Join-Path $wb 'src\contracts\generated'
   $o = Dk run --rm --label $label --network $net -v "${gen}:/spec:ro" -v "${ct}:/ct:ro" $dreddTag `
     /spec/openapi.json "http://${wbName}:8000" --header "X-Brain-Key: $key" --hookfiles=/ct/dredd-hooks.js
-  Save 'dredd.log' ($o -replace $key, '***')
+  Save 'dredd.log' $o
   # the failing transactions alone (dredd.log can exceed the capture cap)
-  Save 'dredd-failures.log' ((((($o -replace $key, '***') -replace '\x1b\[[0-9;]*m', '') -split "`n") | Where-Object { $_ -match '^(fail|error):|statusCode|expected|real' } | Select-Object -First 60) -join "`n")
+  Save 'dredd-failures.log' (((($o -replace '\x1b\[[0-9;]*m', '') -split "`n") | Where-Object { $_ -match '^(fail|error):|statusCode|expected|real' } | Select-Object -First 60) -join "`n")
   $clean = $o -replace '\x1b\[[0-9;]*m', ''
   $dm = ([regex]'complete: (\d+) passing, (\d+) failing, (\d+) errors, (\d+) skipped, (\d+) total').Match($clean)
   # Every operation's success (or typed 501) example must pass; the documented error shapes are
@@ -591,16 +600,8 @@ try {
   # Counted from the document, never a hard-coded +N: a skipped or missing transaction still fails this check.
   # Each entry is a path pattern and, when only some of its operations are skipped, their methods.
   . (Join-Path $PSScriptRoot 'dredd-skip-ops.ps1')  # rw-lab-scan-drift: $skipOps, shared with run-references-tests.ps1
-  $expected = 0; $hookSkipped = 0
-  foreach ($p in $docJson.paths.PSObject.Properties) {
-    foreach ($op in $p.Value.PSObject.Properties) {
-      $skip = $false
-      foreach ($e in $skipOps) { if ($p.Name -match $e.re -and (-not $e.methods -or $e.methods -contains $op.Name)) { $skip = $true } }
-      if ($skip) { $hookSkipped++; continue }
-      $expected += @($op.Value.responses.PSObject.Properties | Where-Object { $_.Name -match '^2\d\d$' -or $_.Name -eq '501' }).Count
-    }
-  }
-  Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and [int]$dm.Groups[1].Value -eq $expected) "Dredd: $($dm.Value) (expected passing 2xx/501 transactions: $expected; operations in the document: $ops, skipped by the hooks: $hookSkipped)"
+  $exp = Get-DreddExpected $docJson  # dredd-skip-ops.ps1: passing = documented 2xx/501 of the run operations minus the transactions the hooks skip on purpose; skipped and total are checked too
+  Check (Test-DreddSummary $dm $exp) "Dredd: $($dm.Value) (expected: $($exp.Passing) passing, $($exp.Skipped) skipped, $($exp.Total) total; passing = 2xx/501 transactions of the run operations minus those the hooks skip on purpose; operations in the document: $($exp.Ops), skipped by the hooks: $($exp.OpsSkipped))"
 
   # ---------------------------------------------------------------- 6. eleven-router smoke
   if (-not $DreddOnly -and -not $Prebuilt) {
@@ -840,6 +841,9 @@ try {
   $localAfter = LocalSnapshot
   Check (-not (Compare-Object $localBefore $localAfter)) 'no :local image changed'
 }
+# rw-lab-mask-wbrole: the end-of-run secret scan over every log the run published; a hit fails the run
+Write-Host '[9] secret scan'
+$null = Assert-LabLogsClean @($Evidence, $rawDir)
 Write-Host "evidence: $Evidence"
 if ($script:fail) { Write-Host "$($script:fail) check(s) FAILED"; exit 1 }
 Write-Host 'all checks passed'

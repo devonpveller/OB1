@@ -86,9 +86,9 @@ import { refetchClient, researchClient } from "./documents/clients.ts";
 import { createContractApp, openApiDocument } from "./contracts/app.ts";
 import { contractDeps } from "./contracts/wiring.ts";
 import { createDocument, DocError, readDocument } from "./documents/repo.ts";
-import * as refinery from "./documents/refinery.ts";
-import { Conflict, NotFound } from "./contracts/repo/lifecycle.ts";
-import { ResearchUnavailable } from "./contracts/repo/gaps.ts";
+import { gapQueue } from "./documents/gap_queue.ts";
+import type { RefineryDeps } from "./documents/refinery.ts";
+import { textCheckRouter } from "./textcheck/routes.ts";
 import type { Identity } from "./middleware/identity.ts";
 import { ownDocumentsReader } from "./data_export/documents.ts";
 import { privateViewsMode } from "./identity/private_view.ts";
@@ -135,19 +135,7 @@ const cdeps = {
       throw e;
     }
   },
-  // rwr-doc-gaps-api: "research these" queues ONE gap-kind run through the existing research path (the refinery module's
-  // queueResearch: the workspace caller key, the local model, the prompt kept owner-scoped in research_prompts). Whatever
-  // goes wrong is answered without the service's own words.
-  queueGapResearch: async (path: string, query: string, who: Identity) => {
-    try {
-      const r = await refinery.queueResearch(docDeps, path, { query, kind: "gap" }, who);
-      return { job_id: r.job_id };
-    } catch (e) {
-      if (e instanceof DocError && e.status === 404) throw new NotFound("no such document");
-      if (e instanceof DocError && e.status === 409) throw new Conflict(e.message); // not listed yet: save the document first
-      throw new ResearchUnavailable("the research run could not be queued");
-    }
-  },
+  queueGapResearch: gapQueue((): RefineryDeps => docDeps), // rwr-doc-gaps-api
 };
 // rwr-cleanup-scan: what the nightly scan (main.ts) and "Scan again" run with: the gate client, the workbench's own embedding key, the D15 scorer
 export const scanDeps = { db: cdeps.db, registry: cdeps.registry, gateFetch: cdeps.gateFetch, privateEmbed: cdeps.privateEmbed ?? null, scorer: cdeps.scorer, limits: cdeps.scanLimits };
@@ -258,6 +246,7 @@ app.route("/workbench/documents", documentsLifecycleRouter(docDeps)); // rwr-doc
 app.route("/workbench/documents", documentsVersionsRouter(docDeps)); // rwr-doc-versions-api - numbered versions, named snapshots, restore a version, compare (literal paths)
 app.route("/workbench/documents", documentsChangesRouter(docDeps)); // rwr-doc-changes-api (slot 790) - proposed changes: create from a full text, decide per part, merge, discard (literal paths)
 app.route("/workbench/documents", documentsRouter(docDeps)); // research-workbench P2b — user documents (D12)
+app.route("/workbench/text-check", textCheckRouter()); // rw-research-text-check - private details in a text before it becomes internet searches; starts nothing
 app.route("/workbench/workspace", workspaceRouter(cdeps.db)); // research-workbench P2b — the bell's acknowledgement
 app.route("/workbench/idea-schedule", ideaScheduleRouter(cdeps.db)); // rw-idea-schedule - when research on my ideas starts; research now
 app.route("/workbench/rooms", roomsRouter({ db: cdeps.db, embed: cdeps.embed, privateEmbed: cdeps.privateEmbed, docs: { db: cdeps.db, reg: cdeps.registry } })); // rw-p8a3-room - the research room (per user) and its scoped chat

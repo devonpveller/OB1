@@ -24,7 +24,7 @@ import type { RegistryReader } from "../contracts/registry.ts";
 import type { AdmissionScorer } from "../contracts/logic/reopen.ts";
 import { admission } from "../contracts/repo/lifecycle.ts";
 import { tombstoneForUrl } from "../contracts/repo/sources.ts";
-import { type GateFetch, GateRefusal, GateUnavailable, isGateError } from "../fetch-gate/client.ts";
+import { type GateFetch, GATE_LOOKUP_REASON, GateRefusal, GateUnavailable, isGateError, LOOKUP_FAILED_TEXT } from "../fetch-gate/client.ts";
 import { fileContentType, type IntakeContentType } from "../intake/content_types.ts";
 import type { Extract } from "../intake/pipeline.ts";
 import * as repo from "./repo.ts";
@@ -166,7 +166,8 @@ export async function runBatchJob(deps: BatchRunDeps, jobId: string): Promise<vo
     }
     await deps.dropPayload(jobId).catch(() => {});
   } catch (e) {
-    if (e instanceof GateRefusal) return void await fail(db, jobId, e.reason);
+    // rw-link-lookup-repair: a lookup that did not answer is not the gate judging the page: its own words
+    if (e instanceof GateRefusal) return void await fail(db, jobId, e.reason === GATE_LOOKUP_REASON ? LOOKUP_FAILED_TEXT : e.reason);
     if (e instanceof GateUnavailable) return void await fail(db, jobId, e.message);
     if (isGateError(e)) return void await fail(db, jobId, FAIL.fetch);
     log(`[batch] job ${jobId} failed: ${String((e as Error)?.message ?? e).slice(0, 500)}`);

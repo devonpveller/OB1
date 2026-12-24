@@ -1,0 +1,35 @@
+/* The shared fixed-set controls (rwr-voices-pickers-r2): Segmented.tsx and ChoiceMenu.tsx. Every rule starts with .cc (the root class both components
+   draw), so nothing here reaches anything else; colour only through the tokens. The segmented set is the canvas's .seg / .sg: ONE joined group, 1px
+   border, 8px radius, 12.5px text, the chosen one a solid accent fill; the radios inside are visually hidden but are the tab stop and take the arrow
+   keys, so the focus ring is drawn on the segment (:focus-within). The menu is the canvas's .dd / .menu / .mh / .mi. Everything wraps, so nothing is
+   wider than the screen at 400 px: at phone width an open menu is a block in the flow under its button. */
+.cc.segwrap { display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: 100%; min-width: 0; align-items: stretch; align-self: stretch; }
+.cc .seg { display: flex; width: 100%; box-sizing: border-box; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.cc .seg-o { position: relative; display: inline-flex; align-items: center; padding: 6px 12px; border: 0; border-right: 1px solid var(--line-strong); border-radius: 0; background: var(--panel); color: light-dark(#000, var(--fg)); font-size: 12.5px; cursor: pointer; min-width: 0; max-width: 100%; }
+.cc .seg-o:last-child { border-right: 0; }
+.cc .seg-o:hover { background: var(--sunken); }
+.cc .seg-o.on, .cc .seg-o.on:hover { background: var(--accent); color: var(--on-accent); }
+.cc .seg-o input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.cc .seg-o:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+.cc .seg-t { overflow-wrap: anywhere; min-width: 0; }
+.cc.choice { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; min-width: 0; }
+.cc .dd { min-width: 240px; max-width: 100%; height: 32px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: light-dark(#000, var(--fg)); font: inherit; font-size: 13px; display: flex; align-items: center; gap: 8px; padding: 0 10px; cursor: pointer; box-sizing: border-box; text-align: left; }
+.cc .dd:hover { border-color: var(--muted); }
+.cc .dd .dd-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc .dd .caret { margin-left: auto; color: var(--muted); font-size: 10px; }
+.cc .menu { position: absolute; left: 0; top: 36px; z-index: 20; width: 300px; max-width: calc(100vw - 80px); max-height: 280px; overflow: auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 10px 30px rgba(29, 35, 39, .14); padding: 6px; box-sizing: content-box; }
+.cc .menu-q { width: 100%; box-sizing: border-box; margin: 0 0 4px; font: inherit; font-size: 13px; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 8px; }
+.cc .menu-none { padding: 6px 8px; margin: 0; }
+.cc .mh { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); padding: 8px 8px 4px; }
+.cc .mi { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: light-dark(#000, var(--fg)); font: inherit; font-size: 13px; text-align: left; padding: 7px 8px; border-radius: 5px; cursor: pointer; box-sizing: border-box; min-width: 0; }
+.cc .mi:hover { background: var(--sunken); }
+.cc .mi.mion { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.cc .mi .mi-t { min-width: 0; overflow-wrap: anywhere; }
+.cc .mi .mi-n { margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+.cc .menu-q:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.cc .menu-count { padding: 2px 8px 4px; margin: 0; }
+.cc .mi.mi-add { font-weight: 600; border-top: 1px solid var(--line); border-radius: 0 0 5px 5px; margin-top: 4px; }
+.cc .menu-reason { padding: 6px 8px; margin: 0; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .cc .menu { position: static; flex: 1 1 100%; width: auto; max-width: 100%; box-sizing: border-box; }
+}

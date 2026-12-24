@@ -68,4 +68,4 @@ http.createServer((req, res) => {
     if (a.wav) { const w = wav(); res.writeHead(200, { "content-type": "audio/wav", "cache-control": "no-store", "content-length": w.length }); return res.end(w); }
     json(a.body, a.status);
   });
-}).listen(9000, () => console.log("stub up"));
+}).listen(Number(process.env.STUB_PORT || 9000), () => console.log("stub up"));

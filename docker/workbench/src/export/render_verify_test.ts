@@ -27,7 +27,7 @@ import { createResolver } from "./resolver.ts";
 import { renderSafeCsl } from "./csl.ts";
 import { PdfDocument } from "./pdf_read.ts";
 
-const CSL_DIR = new URL("../../csl", import.meta.url).pathname;
+const CSL_DIR = decodeURIComponent(new URL("../../csl", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
 const fmt = (k: string) => ({ key: k, ...fxEntries("export_formats").find((e) => e.key === k)!.definition }) as FormatDef;
 const style = (k: string) => ({ key: k, ...fxEntries("citation_styles").find((e) => e.key === k)!.definition }) as StyleDef;
 const input = (md: string, f: string, extra: Partial<RenderInput> = {}): RenderInput =>

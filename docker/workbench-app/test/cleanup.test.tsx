@@ -56,7 +56,8 @@ function stub() {
 
 const flag = (id: Id, reason: string, o: { note?: string; from?: { kind: string; ref: string }; item?: string } = {}) => {
   const r = flags.handle(PEOPLE[id], "POST", "/workbench/contract/flags", {
-    item_kind: "source", item_id: o.item ?? SRC_A, reason, note: o.note ?? "", from: o.from ?? { kind: "source", ref: SRC_A },
+    // rw-flag-once: one open flag per person and item, so a second flag of the same person goes on the next source (moved: both used SRC_A)
+    item_kind: "source", item_id: o.item ?? ITEMS.source.map((x) => x.id).find((sid) => !flags.rows().some((r: any) => r.owner_sub === PEOPLE[id].sub && r.item_id === sid && r.state === "open")) ?? SRC_A, reason, note: o.note ?? "", from: o.from ?? { kind: "source", ref: SRC_A },
   })!;
   expect(r.status, JSON.stringify(r.body)).toBe(201);
   return r.body.id as string;

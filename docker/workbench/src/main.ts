@@ -2,6 +2,7 @@
 // empty-trash, the start-up reconcile and the server.
 import { app, docDeps, scanDeps, seam, uploadCfg, uploads } from "./app.ts";
 import { config } from "./config.ts";
+import { ready } from "./textcheck/rule.ts";
 import { emptyDocumentsTrash, reconcileOnStart } from "./routes/documents.ts";
 import { ensureVaultRepo } from "./util/vault.ts";
 import { emptyTrash } from "./repositories/notes.ts";
@@ -9,12 +10,21 @@ import { sweepExpiredImpersonations, users as workspaceUsers } from "./identity/
 import { jobConfig, startNightlyScan } from "./contracts/scan_job.ts";
 import { flushExpiredRefusals, logRefusal } from "./identity/refusal_log.ts";
 import { sweepStaleJobs } from "./intake/repo.ts";
+import { waitForDatabase } from "./db/start_wait.ts";
 import { purgeOlderThan } from "./contracts/repo/attention.ts";
 import { startExpirySweeper } from "./data_export/jobs.ts";
 import { DEFAULT_IDENTITY_LOG, privateViewConfig, privateViewsMode } from "./identity/private_view.ts";
 
+// rw-research-text-check: the first look at a text builds the word list; done here, not in a person's request
+await ready();
+
 // Make sure we can commit notes / the Changes log into the vault (best-effort).
 await ensureVaultRepo();
+
+// review 1 B2: the pool is lazy, so a start while the database is down does not exit (the old server did not either: it listened and skipped the
+// clean-up). Wait here, before every step that needs the database (the reconcile, the sweep of interrupted jobs, the recovery of interrupted uploads) and
+// before the listener, so each of them runs once, after the database answers.
+await waitForDatabase();
 
 // Nightly: empty the notes trash (hard-remove `trashed: true` notes) just before
 // the viewer's daily clean rebuild, so they're gone for good ahead of the 1am

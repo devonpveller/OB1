@@ -14,6 +14,8 @@
 //   * the stream of ANOTHER person's run is the shared card: no prompt, no steer text, no step ids.
 // It speaks the wire shapes only; the screen's fetch door (lib/api.ts) and the e2e stub's HTTP server are its two callers.
 
+import { reviewRefusal, sameWords, textCheck } from "./text-check-fake.mjs";
+
 export const PREFIX = "/workbench/contract";
 const NO_RUN = "no research run with this id";
 const iso = (t) => new Date(t).toISOString();
@@ -79,6 +81,7 @@ export function createRunsFake(opts = {}) {
 
   /** One request. `sub` = the signed-in subject (the identity seam). Returns { status, body }. */
   function handle(method, url, body, sub) {
+    if (method === "POST" && String(url).split("?")[0] === "/workbench/text-check") return textCheck(body); // textcheck/routes.ts
     const u = new URL(url, "http://x");
     const p = u.pathname;
     method = method.toUpperCase();
@@ -127,7 +130,11 @@ export function createRunsFake(opts = {}) {
       if (run.status === "cancelled" || run.status === "error") return { status: 409, body: { error: `a ${run.status} session is not steered` } };
       if (!body || typeof body.text !== "string" || !body.text.trim() || typeof body.step_id !== "string") return { status: 400, body: { error: "invalid request" } };
       if (body.step_id !== run.step) return { status: 400, body: { error: "this session has no such step" } };
-      const child = addNode(run, { kind: "steer", status: "queued", query: body.text, parent: run.id, rooted: body.step_id });
+      const no = reviewRefusal(body.review, [body.text], { typed: true }); // rw-research-text-check (routes/sessions.ts)
+      if (no) return no;
+      const there = run.nodes.find((n) => n.kind === "steer" && n.query === sameWords(body.text) && (n.status === "queued" || n.status === "running"));
+      if (there) return { status: 201, body: { steer: { steer_id: id("d"), child_job_id: there.id, root_job_id: run.id, parent_job_id: run.id, step_id: body.step_id, steer_kind: "human" }, card: {}, repeated: "running" } };
+      const child = addNode(run, { kind: "steer", status: "queued", query: sameWords(body.text), parent: run.id, rooted: body.step_id });
       run.steers = (run.steers ?? 0) + 1;
       emit(run.id);
       return { status: 201, body: { steer: { steer_id: id("d"), child_job_id: child.id, root_job_id: run.id, parent_job_id: run.id, step_id: body.step_id, steer_kind: "human" }, card: {} } };

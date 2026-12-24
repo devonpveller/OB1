@@ -4,7 +4,7 @@ import { assert, assertEquals } from "jsr:@std/assert@1";
 import type { Db } from "./db.ts";
 import { RegistryReader } from "./registry.ts";
 import { ActingAsAnother, actsAsSelf, getSuggestion, listSuggestions, runScan, type ScanDeps } from "./repo/suggestions.ts";
-import { GateRefusal, GateUnavailable } from "../fetch-gate/client.ts";
+import { GATE_LOOKUP_REASON, GateRefusal, GateUnavailable } from "../fetch-gate/client.ts";
 import { scanOnce } from "./repo/suggestions.ts";
 import { jobConfig, nightOf, shouldRun } from "./scan_job.ts";
 import { DEAD_LINK_FAILS, parseWindow } from "./logic/suggestions.ts";
@@ -117,6 +117,17 @@ Deno.test("T3 a gate that is not there skips the check by name and the scan goes
   const d = fake(p);
   const withheld = await runScan(mk(d.db, { gateFetch: () => Promise.reject(new GateRefusal("withheld", "withheld: intake did not label this page clean", 200)) }), A, null);
   assertEquals([withheld.watching, withheld.created.dead_link], [0, 0]);
+});
+
+Deno.test("T3 (rw-link-lookup-repair) a gate that could not look the name up gives no dead-link verdict: not watching, not created, three times over", async () => {
+  const day = 24 * 3600 * 1000, t = Date.parse("2026-03-10T03:00:00Z");
+  const open = [{ key: `dead:${S3}`, state: "watching", evidence: { checks: [{ at: new Date(t - 2 * day).toISOString(), reason: "x" }, { at: new Date(t - day).toISOString(), reason: "x" }] } }];
+  const { db } = fake({ open, urls: { [S3]: "https://x.example/p" } });
+  const sum = await runScan(mk(db, { gateFetch: () => Promise.reject(new GateRefusal("error", GATE_LOOKUP_REASON, null)) }), A, null);
+  assertEquals([sum.watching, sum.created.dead_link], [0, 0], "the lookup outage is not a third failed check");
+  const other = fake({ slice: [S3], urls: { [S3]: "https://x.example/p" } });
+  const still = await runScan(mk(other.db, { gateFetch: () => Promise.reject(new GateRefusal("error", "error: the page could not be fetched (network)", null)) }), A, null);
+  assertEquals(still.watching, 1, "a real network failure still counts");
 });
 
 Deno.test("T3 the third failed check of the week opens the suggestion; the earlier two are the stored list", async () => {

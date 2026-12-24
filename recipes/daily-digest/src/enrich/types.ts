@@ -73,6 +73,8 @@ export interface DayReportEntry {
   };
   /** Why this entry is email-only / skipped. */
   note?: string;
+  /** rw-link-lookup-repair: email-only because the link's address could not be looked up (not a verdict on the link). */
+  lookupFailed?: boolean;
 }
 
 /** The full day report handed to S4 and written to /reports. */
@@ -87,6 +89,11 @@ export interface DayReport {
     enriched: number;
     emailOnly: number;
     previouslySeen: number;
+    /** rw-link-lookup-repair: links the research boundary answered for, and of those the ones whose address could not be looked up */
+    linksTried?: number;
+    lookupFailed?: number;
   };
+  /** rw-link-lookup-repair: set when at least 3 links were tried and none could be looked up */
+  degraded?: boolean;
   entries: DayReportEntry[];
 }

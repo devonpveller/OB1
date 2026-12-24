@@ -422,7 +422,7 @@ describe("selected-text toolbar: Research this", () => {
     await waitFor(() => expect(screen.getByTestId("sel-bar").textContent).toMatch(/5 characters selected/));
     fireEvent.click(b());
     await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Research queued on the selected text\./));
-    expect(bodies.filter((x) => x.url === "/workbench/documents/research").map((x) => x.body)).toEqual([{ path: CPU, query: "ALPHA", kind: "research" }]);
+    expect(bodies.filter((x) => x.url === "/workbench/documents/research").map((x) => x.body)).toEqual([{ path: CPU, query: "ALPHA", kind: "research", review: { state: "checked" } }]);
     // the toast does not carry the words
     expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA/);
     select(3, 3);
@@ -433,7 +433,7 @@ describe("selected-text toolbar: Research this", () => {
     select(0, 5);
     const orig = fake.handle;
     vi.spyOn(fake, "handle").mockImplementation((p: string, m: string, u: string, bd?: any) =>
-      u === "/workbench/documents/research" ? { status: 503, body: { error: "the research service is not configured" } } : orig(p, m, u, bd));
+      u === "/workbench/documents/research" ? { status: 503, body: { error: "the research service is not configured", code: "not_started" } } : orig(p, m, u, bd));
     fireEvent.keyDown(view().contentDOM, { key: "r", ctrlKey: true, altKey: true });
     await waitFor(() => expect(screen.getByTestId("research-err").textContent).toBe("Research is not set up on this stack yet."));
   });

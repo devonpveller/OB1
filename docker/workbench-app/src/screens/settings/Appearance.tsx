@@ -4,6 +4,7 @@
 // Appearance): the same labels and descriptions, and a radio group wherever the mockup had a short list (never a native
 // <select>: one-picker rule). The start screen row is the frame's own generic row, passed in as children.
 import { useId, useRef, useState } from "react";
+import { useSaveState } from "./save-state";
 import { TagChip } from "./TagChip";
 import { checkSignedIn, guardedWrite, NOT_CONFIRMED, resetSetting, type Setting, type Who } from "./settings-data";
 import {
@@ -73,7 +74,11 @@ export function Appearance({ rows, onRow, who, onStale, children }: { rows: Sett
     }, { stale });
     return { guard, stale };
   };
-  const pick = (patch: Partial<Look>) => void chooseLook(patch, click(who()).guard);
+  // picking a look writes through the store, not through run(): count the picks that are out
+  const [picks, setPicks] = useState(0);
+  const pick = (patch: Partial<Look>) => { setPicks((n) => n + 1); void chooseLook(patch, click(who()).guard).finally(() => setPicks((n) => n - 1)); };
+  // what the pane shows: a write out, the store's sentence (it outlives the pane, so a pane opened again shows it at once) or this pane's own, or nothing
+  useSaveState(busy || picks > 0 ? "saving" : ap.error || guardMsg ? "refused" : "idle");
   const resetAll = () => void run(async () => {
     // Two awaited writes, each judged for the person who pressed the button (rwr-settings-guards-r2): whoami is asked before EACH one and the page
     // (turn, state epoch, subject) is looked at again after it. startRow is that person's row; if the person changes while the look keys are being
@@ -99,7 +104,6 @@ export function Appearance({ rows, onRow, who, onStale, children }: { rows: Sett
 
   return (
     <div data-testid="appearance" className="appearance">
-      <p className="meta">How the workbench looks for you. The screens themselves have a fixed layout.</p>
 
       <div className="box ap-preview-box">
         <div className="ap-preview" data-testid="ap-preview" aria-label="Preview of your choices" role="group">

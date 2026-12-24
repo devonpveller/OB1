@@ -105,6 +105,7 @@ const open = async (subject = "u-alice", pane?: string) => {
   render(<Settings subject={subject} whoAnswered />);
   await screen.findByTestId("spanel");
   if (pane) { fireEvent.click(await screen.findByTestId("sec-" + pane)); await screen.findByTestId("section-title"); }
+  else { fireEvent.click(within(screen.getByTestId("snav")).getAllByRole("button")[2]); await screen.findByTestId("section-title"); } // rwr-set-account-privacy: the screen opens on Account; these cases are about the first registry section
 };
 const openLibrary = () => open("u-alice", "user-library");
 const settle = (ms = 60) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
@@ -262,7 +263,10 @@ describe("fixtures of varying size (acceptance: 0, 1, typical, large)", () => {
   it("0 settings in the pane: no control, a plain empty state", async () => {
     start([]);
     render(<Settings subject="u-alice" whoAnswered />);
-    await screen.findByTestId("settings-empty");
+    // rwr-set-account-privacy: the screen always has Account and Privacy (and Attention), so it opens on Account; with no registry row there is no section and no control
+    await screen.findByTestId("spanel");
+    expect(screen.getByTestId("section-title").textContent).toBe("Account and sign-in");
+    expect(within(screen.getByTestId("snav")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Account and sign-in", "Privacy defaults", "Attention"]);
     expect(document.querySelectorAll("[data-testid=control]").length).toBe(0);
   });
 
