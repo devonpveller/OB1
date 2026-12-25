@@ -7,15 +7,16 @@
 //   B5  through the pool's instrumented client: the driver (a fake here) sees a string, never the Uint8Array
 //   B6  an array argument holding bytes is left to the driver (which refuses it); no site in src passes one
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { Buffer } from "node:buffer";
 import { encodeArgument } from "https://deno.land/x/postgres@v0.19.3/query/encode.ts";
 import { byteaText, encodeByteArgs } from "./bytes_arg.ts";
 import { ResilientPool } from "./resilient_pool.ts";
 
+// a Buffer (node:buffer) is a Uint8Array subclass; importing node:buffer would add @types/node to deno.lock, so the subclass is built here
+class Buf extends Uint8Array {}
 const BS = String.fromCharCode(92); // one backslash: the bytea text starts with it
 const random = (n: number) => { const b = new Uint8Array(n); let x = 12345; for (let i = 0; i < n; i++) { x = (x * 1103515245 + 12345) & 0x7fffffff; b[i] = x >> 16; } return b; };
 
-Deno.test("B1: the text is exactly the driver's encodeBytes for 0 bytes, all 256 values, 1 MiB, a view with a byteOffset and a Buffer", () => {
+Deno.test("B1: the text is exactly the driver's encodeBytes for 0 bytes, all 256 values, 1 MiB, a view with a byteOffset and a Uint8Array subclass (what a Buffer is)", () => {
   assertEquals(byteaText(new Uint8Array(0)), encodeArgument(new Uint8Array(0)));
   const all = Uint8Array.from({ length: 256 }, (_, i) => i);
   assertEquals(byteaText(all), encodeArgument(all));
@@ -24,9 +25,9 @@ Deno.test("B1: the text is exactly the driver's encodeBytes for 0 bytes, all 256
   const view = mib.subarray(1000, 5000); // a view: byteOffset 1000, length 4000, over a larger buffer
   assertEquals(view.byteOffset, 1000);
   assertEquals(byteaText(view), encodeArgument(view));
-  const buf = Buffer.from(all);
+  const buf = new Buf(all);
   assertEquals(byteaText(buf), encodeArgument(buf));
-  const bufView = Buffer.from(mib.buffer, 77, 999);
+  const bufView = new Buf(mib.buffer, 77, 999);
   assertEquals(byteaText(bufView), encodeArgument(bufView));
   assertEquals(byteaText(Uint8Array.of(0, 15, 16, 255)), BS + "x000f10ff");
 });
