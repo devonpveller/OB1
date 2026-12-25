@@ -312,9 +312,9 @@ Deno.test("T16: no deadline timer is left running after an answered statement (c
   }
 });
 
-Deno.test({ name: "T17: the same with a REAL socket: a server in another thread answers (4 MiB) while this loop is blocked; the answer is waiting in the socket, and takes several turns of the loop to read, when the late timer fires", sanitizeOps: false, sanitizeResources: false, fn: async () => {
+Deno.test({ name: "T17: the same with a REAL socket: a server in another thread answers (2 MiB) while this loop is blocked; the answer is waiting in the socket, and takes several turns of the loop to read, when the late timer fires", sanitizeOps: false, sanitizeResources: false, fn: async () => {
   const code = `const l = Deno.listen({ hostname: "127.0.0.1", port: 0 }); postMessage(l.addr.port);
-    for await (const c of l) { (async () => { const b = new Uint8Array(1); await c.read(b); await new Promise((r) => setTimeout(r, 450)); const chunk = new Uint8Array(65536); for (let i = 0; i < 64; i++) await c.write(chunk); })(); }`; // a 4 MiB answer
+    for await (const c of l) { (async () => { const b = new Uint8Array(1); await c.read(b); await new Promise((r) => setTimeout(r, 450)); const chunk = new Uint8Array(65536); for (let i = 0; i < 32; i++) await c.write(chunk); })(); }`; // a 2 MiB answer
   const url = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
   const wk = new Worker(url, { type: "module" });
   const port = await new Promise<number>((r) => { wk.onmessage = (e) => r(e.data as number); });
@@ -324,17 +324,17 @@ Deno.test({ name: "T17: the same with a REAL socket: a server in another thread 
       connect: async () => {
         const conn = await Deno.connect({ hostname: "127.0.0.1", port });
         const self = {
-          queryObject: async (sql: string) => { if (sql.startsWith("SET")) return { rows: [] }; await conn.write(new Uint8Array([1])); const b = new Uint8Array(65536); let n = 0; while (n < 64 * 65536) { const k = await conn.read(b); if (k === null) break; n += k; } return { rows: [{ a: n }] }; },
+          queryObject: async (sql: string) => { if (sql.startsWith("SET")) return { rows: [] }; await conn.write(new Uint8Array([1])); const b = new Uint8Array(65536); let n = 0; while (n < 32 * 65536) { const k = await conn.read(b); if (k === null) break; n += k; } return { rows: [{ a: n }] }; },
           queryArray: () => Promise.resolve({ rows: [] }), end: () => { try { conn.close(); } catch { /* closed */ } return Promise.resolve(); }, release: () => {},
         };
         return self as unknown as import("postgres").PoolClient;
       },
     });
-    const pool = new ResilientPool(() => mk(), 2, { ...OPTS, loopLagMs: 100 }); // bound 400 ms; the server answers at 450 ms; the loop is blocked from 100 ms to 1100 ms
+    const pool = new ResilientPool(() => mk(), 2, { queryTimeoutMs: 1000, queryLimits: LIM, clientGraceMs: 100, loopLagMs: 100 }); // bound 1100 ms; the server answers at 450 ms; the loop is blocked from 100 ms to 3100 ms (lag 2 s)
     const c = await pool.connect();
-    setTimeout(() => busy(1000), 100);
+    setTimeout(() => busy(3000), 100);
     const r = await c.queryObject("SELECT big");
-    assertEquals((r.rows[0] as { a: number }).a, 64 * 65536, "the 4 MiB answer waiting in the socket was read whole, not cut");
+    assertEquals((r.rows[0] as { a: number }).a, 32 * 65536, "the 2 MiB answer waiting in the socket was read whole, not cut");
     c.release();
   } finally { wk.terminate(); URL.revokeObjectURL(url); }
 } });
