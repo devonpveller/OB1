@@ -17,9 +17,9 @@ export const storeStats = { workerSaves: 0, lastInWorker: false, replaced: 0 };
 // later upload and read behind it for ever, and nothing ever replaced the worker. When the limit passes, that request fails with a clean error and the
 // worker is TERMINATED and replaced (the open connection is closed with it, so the database rolls the transaction back: no job row without its bytes);
 // the requests queued behind it fail with the same error and the next one starts a fresh worker. A save is allowed `baseMs` plus `perMiBMs` for each MiB
-// (the body cap is 32 MiB; a 32 MiB save takes about 3 s when the database answers); a read `readMs`; the health question `pingMs` (1.5 s: the compose healthcheck gives /health 5 s; an unanswered question is `uploads: false`). Long on purpose: a pause
+// (the body cap is 32 MiB; a 32 MiB save takes about 3 s when the database answers); a read `readMs`; a worker that has not said it is up within `startMs` is replaced like one that hangs. Long on purpose: a pause
 // of the database of a minute is waited out, and only a database that has gone silent for good costs a restart of the worker.
-export const storeLimits = { baseMs: 60_000, perMiBMs: 3_000, readMs: 120_000, pingMs: 1_500, startMs: 8_000 };
+export const storeLimits = { baseMs: 60_000, perMiBMs: 3_000, readMs: 120_000, startMs: 8_000, askEveryMs: 10_000, staleMs: 30_000 };
 const MiB = 1024 * 1024;
 
 // The worker and the timers go through these so the tests can drive them: a fake worker, and a clock that moves only when the test says (a save slower than a second
@@ -28,19 +28,22 @@ export const storeHooks = {
   make: (url: string): Worker => new Worker(url, { type: "module" }),
   after: (fn: () => void, ms: number): unknown => setTimeout(fn, ms),
   clear: (t: unknown): void => clearTimeout(t as ReturnType<typeof setTimeout>),
+  now: (): number => performance.now(),
 };
 
-// workers that have said they are up (the module and its dependencies are loaded), and the questions waiting for that
+// workers that have said they are up (the module and its dependencies are loaded), and the clocks of the ones that have not yet
 const ready = new WeakSet<object>();
-const onReady = new Map<object, (() => void)[]>();
+const startClocks = new Map<object, unknown>();
 
-type Pending = { ping?: true; ok: (r: StoreReply) => void; fail: (e: Error) => void; limitMs: number; timer?: unknown };
+type Pending = { ok: (r: StoreReply) => void; fail: (e: Error) => void; limitMs: number; timer?: unknown };
 let worker: Worker | null = null;
 let seq = 0;
 const waiting = new Map<number, Pending>();
 
 function dead(why: string) {
   worker = null;
+  health.asking = false;
+  health.waitingForReady = false;
   for (const [, w] of waiting) {
     storeHooks.clear(w.timer);
     w.fail(new Error(why));
@@ -53,10 +56,16 @@ function start(): Worker {
   const w = storeHooks.make(new URL("./upload_store_worker.ts", import.meta.url).href);
   w.onmessage = (ev: MessageEvent<StoreReply>) => {
     if (w !== worker) return; // a worker that was replaced says nothing more
-    if ((ev.data as { ready?: boolean }).ready) {
+    const d = ev.data as { ready?: boolean; pong?: boolean; ok?: boolean; id: number };
+    if (d.ready) {
       ready.add(w);
-      for (const fn of onReady.get(w) ?? []) fn();
-      onReady.delete(w);
+      storeHooks.clear(startClocks.get(w));
+      startClocks.delete(w);
+      if (health.waitingForReady) { health.waitingForReady = false; ask(w); }
+      return;
+    }
+    if (d.pong) { // the answer to the health question (only the one in flight counts)
+      if (health.asking && d.id === health.id) settle(d.ok === true);
       return;
     }
     const p = waiting.get(ev.data.id);
@@ -76,7 +85,6 @@ function start(): Worker {
     waiting.delete(ev.data.id);
     storeHooks.clear(p.timer);
     if (ev.data.error !== undefined) p.fail(new Error(ev.data.error));
-    else if (p.ping) p.ok(ev.data);
     else {
       storeStats.workerSaves++;
       storeStats.lastInWorker = ev.data.inWorker === true;
@@ -84,6 +92,14 @@ function start(): Worker {
     }
   };
   w.onerror = (ev) => { ev.preventDefault?.(); dead(`the upload store worker failed: ${ev.message}`); };
+  // a worker that does not get up within its start limit is replaced like one that hangs (every request fails with the same clean error)
+  startClocks.set(w, storeHooks.after(() => {
+    if (worker !== w || ready.has(w)) return;
+    storeStats.replaced++;
+    console.error(`[upload-store] the worker did not start within ${Math.round(storeLimits.startMs / 1000)} s: it is replaced`);
+    w.terminate();
+    dead(`the upload store worker did not start within ${Math.round(storeLimits.startMs / 1000)} s and was restarted: send the file again`);
+  }, storeLimits.startMs));
   w.postMessage({ conn: { hostname: config.db.host, port: config.db.port, database: config.db.database, user: config.db.user, password: config.db.password } });
   worker = w;
   return w;
@@ -125,26 +141,42 @@ export function readPayload(jobId: string): Promise<{ filename: string; bytes: U
   });
 }
 
-// Can the upload store's own connection reach the database right now: a real `SELECT 1` in the worker, through its protected pool, not queued behind an
-// upload. Never throws, never waits longer than `storeLimits.pingMs`; false says "the upload store cannot reach the database" (it is /health's `uploads`).
-// It starts the worker when none is running (a worker that was never asked has not failed, but it is the only way to know), and it never replaces one.
-export function uploadStoreHealthy(): Promise<boolean> {
-  return new Promise<boolean>((done) => {
-    let w: Worker;
-    try { w = start(); } catch { done(false); return; }
-    const ask = () => {
-      const id = ++seq;
-      const timer = storeHooks.after(() => { waiting.delete(id); done(false); }, storeLimits.pingMs);
-      waiting.set(id, { ok: () => { storeHooks.clear(timer); done(true); }, fail: () => { storeHooks.clear(timer); done(false); }, limitMs: storeLimits.pingMs, ping: true });
-      try { w.postMessage({ id, ping: true } as PingRequest); } catch { waiting.delete(id); storeHooks.clear(timer); done(false); }
-    };
-    if (ready.has(w)) { ask(); return; }
-    // A worker that has not finished starting is not a database that cannot be reached: the question's own clock starts when the worker says it is up (a cold start loads the
-    // module and the driver, which on a cold host took more than the question's limit), and the start has its own, longer one.
-    let over = false;
-    const startTimer = storeHooks.after(() => { over = true; done(false); }, storeLimits.startMs);
-    onReady.set(w, [...(onReady.get(w) ?? []), () => { if (over) return; storeHooks.clear(startTimer); ask(); }]);
-  });
+// What /health says about the upload store: the LAST KNOWN answer, at once, never waiting for anything. One question at a time is asked in the background (a `SELECT 1` through
+// a pool of the worker's own, size 1), at most every `askEveryMs` and only when somebody asks /health. `null` = nobody has had an answer yet (the first /health after a start: it
+// starts the worker and asks; the honest answer is "not known yet", not a false alarm and not a promise); `false` when the last answer was "cannot reach", or when the last
+// answer is older than `staleMs` (a question that never came back is a failure, not good news); `true` otherwise.
+const health = { value: null as boolean | null, at: 0, firstAskAt: -Infinity, askedAt: -Infinity, asking: false, waitingForReady: false, id: 0 };
+function settle(v: boolean) {
+  health.value = v;
+  health.at = storeHooks.now();
+  health.asking = false;
+}
+function ask(w: Worker) {
+  const id = ++seq;
+  health.id = id;
+  try { w.postMessage({ id, ping: true } as PingRequest); } catch { settle(false); }
+}
+// tests: forget every answer and every question in flight
+export function forgetUploadsHealth() { Object.assign(health, { value: null, at: 0, firstAskAt: -Infinity, askedAt: -Infinity, asking: false, waitingForReady: false, id: 0 }); }
+export function uploadsHealth(): boolean | null {
+  const now = storeHooks.now();
+  const inFlight = health.asking && now - health.askedAt < storeLimits.staleMs; // a question lost for 30 s is not waited for
+  if (!inFlight && now - health.askedAt >= storeLimits.askEveryMs) {
+    health.askedAt = now;
+    if (health.firstAskAt === -Infinity) health.firstAskAt = now;
+    health.asking = true;
+    // Starting a worker thread costs the calling thread about 100 ms: it is done right after this call returns (a timer of 0), so /health itself never pays it.
+    storeHooks.after(() => {
+      try {
+        const w = start();
+        if (ready.has(w)) ask(w); else health.waitingForReady = true; // the worker is still loading: ask when it says it is up (its start has its own limit)
+      } catch {
+        settle(false);
+      }
+    }, 0);
+  }
+  if (health.value === null) return now - health.firstAskAt > storeLimits.staleMs ? false : null;
+  return now - health.at <= storeLimits.staleMs ? health.value : false;
 }
 
 export function closeUploadStore(): void {

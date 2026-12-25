@@ -5,13 +5,14 @@
 import { Hono } from "hono";
 import { dbHealthy } from "../db/pool.ts";
 import { rest } from "../db/rest.ts";
-import { uploadStoreHealthy } from "../util/upload_store.ts";
+import { uploadsHealth } from "../util/upload_store.ts";
 
 export const health = new Hono();
 
 health.get("/", async (c) => {
   // rw-upload-pool-reconnect: `uploads` is false when the upload store's own connection (it has its own, in its worker) cannot reach the database
-  const [db, restOk, uploads] = await Promise.all([dbHealthy(), rest.restHealthy(), uploadStoreHealthy()]);
+  const [db, restOk] = await Promise.all([dbHealthy(), rest.restHealthy()]);
+  const uploads = uploadsHealth(); // the last known answer, at once (null = not known yet)
   return c.json({
     ok: true,
     service: "openbrain-workbench",

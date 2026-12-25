@@ -17,42 +17,47 @@ const store = await import("../util/upload_store.ts");
 const { pool } = await import("./pool.ts");
 
 const get = async () => {
+  const t = performance.now();
   const r = await health.request("/");
-  return { status: r.status, body: await r.json() as Record<string, unknown> };
+  return { status: r.status, body: await r.json() as Record<string, unknown>, ms: performance.now() - t };
 };
+const until = async (ms: number, f: () => Promise<boolean>) => { const t = performance.now(); while (performance.now() - t < ms) { if (await f()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
+store.storeLimits.askEveryMs = 50; // the question is asked at most this often; production 10 s
 
-Deno.test({ name: "H1: /health carries `uploads`: true while the database answers", ...opts, fn: async () => {
+Deno.test({ name: "H1: /health carries `uploads`: null the first time (not known yet), then true while the database answers; the other fields are untouched", ...opts, fn: async () => {
   db.s.cutNew = false;
-  const r = await get();
-  assertEquals(r.status, 200);
-  assertEquals(r.body.uploads, true);
-  assertEquals(r.body.db, true);
-  assertEquals(r.body.ok, true);
-  assertEquals(r.body.service, "openbrain-workbench");
-  assert("rest" in r.body, "the other fields are still there");
+  const first = await get();
+  assertEquals(first.status, 200);
+  assertEquals(first.body.uploads, null, "nobody has had an answer yet: unknown, the call did not wait for one");
+  assertEquals(first.body.db, true);
+  assertEquals(first.body.ok, true);
+  assertEquals(first.body.service, "openbrain-workbench");
+  assert("rest" in first.body, "the other fields are still there");
+  assertEquals(await until(6000, async () => (await get()).body.uploads === true), true, "then true");
 } });
 
-Deno.test({ name: "H2: it says uploads:false (and db:false) while the database refuses, still with status 200; and true again after, with no restart", ...opts, fn: async () => {
+Deno.test({ name: "H2: it says uploads:false while the database refuses new connections, still with status 200; and true again after, with no restart", ...opts, fn: async () => {
   db.s.cutNew = true; db.cut();
-  const r = await get();
-  assertEquals(r.status, 200, "the status stays 200 (the compose healthcheck reads the fields)");
-  assertEquals(r.body.uploads, false);
-  assertEquals(r.body.db, false);
+  assertEquals(await until(8000, async () => (await get()).body.uploads === false), true, "false");
+  assertEquals((await get()).status, 200, "the status stays 200 (the compose healthcheck reads the fields)");
   db.s.cutNew = false;
-  const again = await get();
-  assertEquals([again.body.uploads, again.body.db], [true, true]);
+  assertEquals(await until(8000, async () => (await get()).body.uploads === true), true, "true again");
 } });
 
-Deno.test({ name: "H3: only the upload store failing shows as uploads:false while db stays true (the two connections are separate)", ...opts, fn: async () => {
-  // the main pool already holds a good connection; the worker's pool is reset and the database then refuses NEW connections only
-  const ok = await get();
-  assertEquals(ok.body.uploads, true);
+Deno.test({ name: "H3: only the upload store failing shows as uploads:false while db stays true (the two connections are separate); the upload part of the call is under 50 ms in every state", ...opts, fn: async () => {
+  assertEquals(await until(6000, async () => (await get()).body.uploads === true), true);
   store.closeUploadStore(); // a new worker, with no connection yet
+  store.forgetUploadsHealth();
   db.s.cutNew = true;
+  let slowest = 0;
+  const one = async () => { const t = performance.now(); const v = store.uploadsHealth(); slowest = Math.max(slowest, performance.now() - t); return v; };
+  await one(); // null while the new worker starts
+  assertEquals(await until(8000, async () => (await one()) === false), true, "false: the upload store has no connection and cannot make one");
   const r = await get();
   assertEquals(r.body.db, true, "the main pool's open connection still answers");
-  assertEquals(r.body.uploads, false, "the upload store has no connection and cannot make one");
   db.s.cutNew = false;
+  assertEquals(await until(8000, async () => (await one()) === true), true);
+  assert(slowest < 50, `an answer took ${slowest} ms`);
 } });
 
 Deno.test({ name: "cleanup", ...opts, fn: async () => {

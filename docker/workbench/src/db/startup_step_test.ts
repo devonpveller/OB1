@@ -110,6 +110,13 @@ Deno.test({ name: "S6: between two tries the step waits `everyMs` (no busy loop 
   assertEquals(slept, [2000, 2000, 2000], "one pause after each failed try");
 } });
 
+Deno.test({ name: "S7: the DEFAULT pause between two tries is 2 s (no busy loop in production, where nobody passes `everyMs`)", ...opts, fn: async () => {
+  const slept: number[] = [];
+  let calls = 0;
+  await untilDone("x", () => { calls++; return calls < 3 ? Promise.reject(new Error("down")) : Promise.resolve(1); }, { log: () => {}, now: () => 0, sleep: (ms) => { slept.push(ms); return Promise.resolve(); } });
+  assertEquals(slept, [2000, 2000]);
+} });
+
 Deno.test({ name: "S5: stopping the process while a step is being retried works at once (SIGTERM, not a kill after a time-out)", ignore: Deno.build.os !== "linux", ...opts, fn: async () => {
   const mod = new URL("./startup_step.ts", import.meta.url).href;
   const code = `import { untilDone } from ${JSON.stringify(mod)}; console.log("started"); await untilDone("x", () => Promise.reject(new Error("down")), { everyMs: 50, log: () => {} }); console.log("never");`;

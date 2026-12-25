@@ -113,25 +113,6 @@
       ]
     },
     {
-      "id": "u08-health-always-true",
-      "what": "the ping says true when it cannot reach the database (a failed ping and a time-out)",
-      "file": "src/util/upload_store.ts",
-      "edits": [
-        {
-          "from": "fail: () => { storeHooks.clear(timer); done(false); }",
-          "to": "fail: () => { storeHooks.clear(timer); done(true); }"
-        },
-        {
-          "from": "waiting.delete(id); done(false); }, storeLimits.pingMs);",
-          "to": "waiting.delete(id); done(true); }, storeLimits.pingMs);"
-        }
-      ],
-      "tests": [
-        "pool",
-        "health"
-      ]
-    },
-    {
       "id": "u09-retry-a-statement-error",
       "what": "a failure the server answered (ERROR) is retried for ever too",
       "file": "src/db/startup_step.ts",
@@ -345,20 +326,6 @@
       ]
     },
     {
-      "id": "t09-health-question-ten-minutes",
-      "what": "the health question's limit is ten minutes",
-      "file": "src/util/upload_store.ts",
-      "edits": [
-        {
-          "from": "pingMs: 1_500",
-          "to": "pingMs: 600_000"
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
       "id": "t14-startup-retry-without-a-pause",
       "what": "the start-up retry does not pause between tries",
       "file": "src/db/startup_step.ts",
@@ -373,13 +340,13 @@
       ]
     },
     {
-      "id": "t18-ping-without-a-clock",
-      "what": "the worker's health question has no clock of its own",
+      "id": "n3-health-question-takes-an-upload-permit",
+      "what": "the health question goes through the UPLOAD pool again (two hung questions hold both permits)",
       "file": "src/util/upload_store_worker.ts",
       "edits": [
         {
-          "from": "ms`)), limitMs); });",
-          "to": "ms`)), 600000); });"
+          "from": "(healthPool ??= protectedPool(conn, 1, { ...uploadPoolOptions })).connect()",
+          "to": "poolFor(conn).connect()"
         }
       ],
       "tests": [
@@ -387,17 +354,172 @@
       ]
     },
     {
-      "id": "t19-cold-start-counted-against-the-question",
-      "what": "the health question's clock starts before the worker says it is up (a cold start reads as a database that cannot be reached)",
+      "id": "n4-start-limit-ten-minutes",
+      "what": "a worker that never gets up is given ten minutes",
       "file": "src/util/upload_store.ts",
       "edits": [
         {
-          "from": "    if (ready.has(w)) { ask(); return; }",
-          "to": "    ask(); return;"
+          "from": "startMs: 8_000",
+          "to": "startMs: 600_000"
         }
       ],
       "tests": [
         "guards"
+      ]
+    },
+    {
+      "id": "n5-start-clock-not-cleared",
+      "what": "the start clock is not cleared when the worker says it is up",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "      storeHooks.clear(startClocks.get(w));\n",
+          "to": ""
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "n6-health-clock-ten-minutes",
+      "what": "the one clock of the health question is ten minutes",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "export const HEALTH_LIMIT_MS = 1200;",
+          "to": "export const HEALTH_LIMIT_MS = 600000;"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "n8-ready-never-recorded",
+      "what": "the worker's ready message is not recorded",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "      ready.add(w);\n",
+          "to": ""
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "h2-stale-answer-kept",
+      "what": "an answer older than 30 s is still reported",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "return now - health.at <= storeLimits.staleMs ? health.value : false;",
+          "to": "return health.value;"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "h3-ask-on-every-call",
+      "what": "a question on every /health call (not at most every 10 s)",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "if (!inFlight && now - health.askedAt >= storeLimits.askEveryMs) {",
+          "to": "if (!inFlight) {"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "h5-no-cap-on-the-health-pool",
+      "what": "the health pool has no cap on unanswered connects (a socket per question)",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "(healthPool ??= protectedPool(conn, 1, { ...uploadPoolOptions }))",
+          "to": "(healthPool ??= protectedPool(conn, 1, { ...uploadPoolOptions, maxUnanswered: 100000 }))"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "h6-answer-of-another-question-taken",
+      "what": "an answer to another question settles the one in flight",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "if (health.asking && d.id === health.id) settle(d.ok === true);",
+          "to": "if (health.asking) settle(d.ok === true);"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "h7-uploads-always-true",
+      "what": "the field says true whatever the answer",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "  if (health.value === null) return",
+          "to": "  if (health.value !== null) return true;\n  if (health.value === null) return"
+        }
+      ],
+      "tests": [
+        "pool",
+        "health"
+      ]
+    },
+    {
+      "id": "n9-unanswered-question-never-retried",
+      "what": "a question lost for ever is waited for for ever",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "const inFlight = health.asking && now - health.askedAt < storeLimits.staleMs;",
+          "to": "const inFlight = health.asking;"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "t14b-default-pause-zero",
+      "what": "the DEFAULT pause of the start-up retry is 0",
+      "file": "src/db/startup_step.ts",
+      "edits": [
+        {
+          "from": "const everyMs = opts.everyMs ?? 2000;",
+          "to": "const everyMs = opts.everyMs ?? 0;"
+        }
+      ],
+      "tests": [
+        "startup"
+      ]
+    },
+    {
+      "id": "t19b-password-keyword-not-stripped",
+      "what": "a `password=` assignment is not removed from a reason",
+      "file": "src/db/reason.ts",
+      "edits": [
+        {
+          "from": "\"$1=***\")",
+          "to": "\"$&\")"
+        }
+      ],
+      "tests": [
+        "pool"
       ]
     }
   ]

@@ -147,6 +147,7 @@ async function sessionScenario(again = false) {
   await wbCall("POST", "/workbench/documents/property", { path: made.path, key: "idea", value: "upload lab" });
   await wbCall("POST", "/workbench/documents/refinery/start", { path: made.path });
   const refineryId = JSON.parse((await wbCall("GET", `/workbench/documents/state?path=${encodeURIComponent(made.path)}`)).text).refinery.id as string;
+  out({ setup: "done" }); // the document and its refinery exist: a runner that wants a fault AFTER every set-up waits for this line
   const data = pattern(sizeMb * MiB, again ? 5 : 3);
   data.set(new TextEncoder().encode("%PDF-1.4\n"), 0);
   const piece = pieceMb * MiB;

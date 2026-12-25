@@ -6,10 +6,11 @@
 //   flap=S    on the FIRST connection after this is set: let the first `SELECT 1` be answered, then close it and refuse every new connection for S seconds (a database
 //             that answers the start-up probe and goes away again)
 //   cut=S     refuse every new connection for S seconds
+//   (every answer shows `accepted`: how many connections the clients have opened since the proxy started)
 // GET /state shows the settings. Lab only: no authentication, listens inside the run's own internal network.
 const listen = Number(Deno.env.get("LISTEN") ?? "5432");
 const [thost, tport] = (Deno.env.get("TARGET") ?? "db:5432").split(":");
-const state = { bps: 0, drop: false, flap: 0, refuseUntil: 0, flapArmed: false };
+const state = { bps: 0, drop: false, flap: 0, refuseUntil: 0, flapArmed: false, accepted: 0 }; // accepted = connections the clients opened (a socket count)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const dec = new TextDecoder();
 // Conn.write may write less than it is given: loop until all of it is out (a proxy that drops the rest corrupts the stream and the client waits for good)
@@ -28,6 +29,7 @@ Deno.serve({ port: Number(Deno.env.get("CTRL") ?? "9000"), onListen: () => {} },
 });
 
 async function handle(c: Deno.Conn) {
+  state.accepted++;
   if (Date.now() < state.refuseUntil) { c.close(); return; }
   let t: Deno.Conn;
   try { t = await Deno.connect({ hostname: thost, port: Number(tport) }); } catch { c.close(); return; }

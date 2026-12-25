@@ -21,6 +21,7 @@ const within = async <T>(ms: number, p: Promise<T>): Promise<T | "NO ANSWER"> =>
   return r;
 };
 const opts = { sanitizeOps: false, sanitizeResources: false };
+const until = async (ms: number, f: () => boolean) => { const t = performance.now(); while (performance.now() - t < ms) { if (f()) return true; await new Promise((r) => setTimeout(r, 25)); } return false; };
 const conn = (port: number) => ({ hostname: "127.0.0.1", port, database: "x", user: "x", password: "s3cr3t-pw" });
 const req = (over: Partial<StoreRequest> = {}): StoreRequest => ({ id: 1, jobSql: "INSERT INTO j VALUES ($1) RETURNING id", jobArgs: ["a"], filename: "f.bin", bytes: new Uint8Array([1, 2, 3]), ...over });
 
@@ -120,7 +121,7 @@ const JOB = `INSERT INTO public.import_jobs (status, filename) VALUES ('queued',
 
 Deno.test({ name: "U4: a statement that never answers: the request fails at its limit, the worker is replaced, the requests behind it fail with it, the next one works", ...opts, fn: async () => {
   store.closeUploadStore();
-  Object.assign(store.storeLimits, { baseMs: 700, perMiBMs: 0, pingMs: 3000 });
+  Object.assign(store.storeLimits, { baseMs: 700, perMiBMs: 0, askEveryMs: 50, staleMs: 30_000 });
   db.s.hang = true; db.s.cutNew = false;
   const replaced0 = store.storeStats.replaced;
   const t0 = performance.now();
@@ -134,24 +135,29 @@ Deno.test({ name: "U4: a statement that never answers: the request fails at its 
   assert(!rs.join().includes("s3cr3t-pw"), "no password in the error");
   // the replacement works: its own connection, its own pool
   db.s.hang = false;
-  assertEquals(await within(5000, store.uploadStoreHealthy()), true, "the next request is served by a new worker");
+  store.forgetUploadsHealth();
+  assertEquals(await until(5000, () => store.uploadsHealth() === true), true, "the next request is served by a new worker");
   store.closeUploadStore();
 } });
 
-Deno.test({ name: "U5: the health ping is false while the database cannot be reached, true when it can, and not queued behind a hung upload", ...opts, fn: async () => {
+Deno.test({ name: "U5: /health's answer is false while the database cannot be reached, true when it can, and not queued behind a hung upload; every call is immediate", ...opts, fn: async () => {
   store.closeUploadStore();
-  Object.assign(store.storeLimits, { baseMs: 20_000, perMiBMs: 0, pingMs: 3000 });
-  db.s.cutNew = true; // the database answers the connect and closes it: every ping fails
-  assertEquals(await within(6000, store.uploadStoreHealthy()), false, "unreachable: the answer is false, not a throw and not a hang");
+  store.forgetUploadsHealth();
+  Object.assign(store.storeLimits, { baseMs: 20_000, perMiBMs: 0, askEveryMs: 50, staleMs: 30_000 });
+  const slowest = { ms: 0 };
+  const seen = () => { const t = performance.now(); const v = store.uploadsHealth(); slowest.ms = Math.max(slowest.ms, performance.now() - t); return v; };
+  assertEquals(seen(), null, "not asked yet");
+  db.s.cutNew = true; // the database answers the connect and closes it: every question fails
+  assertEquals(await until(6000, () => seen() === false), true, "unreachable: false");
   db.s.cutNew = false;
-  assertEquals(await within(6000, store.uploadStoreHealthy()), true, "reachable again, no restart of anything: true");
-  // an upload hangs (holds the worker's one queue and one of its two connections); the ping still gets its answer
+  assertEquals(await until(6000, () => seen() === true), true, "reachable again, no restart of anything: true");
+  // an upload hangs (holds the worker's one queue and one of its two connections); the question still gets its answer
   db.s.hang = true;
   const hung = store.insertJobWithPayload(JOB, [], "h.bin", new Uint8Array(10)).catch((e: Error) => e.message);
-  await new Promise((r) => setTimeout(r, 400));
-  const t0 = performance.now();
-  assertEquals(await within(3500, store.uploadStoreHealthy()), true, "the ping is not queued behind the hung upload");
-  assert(performance.now() - t0 < 2000);
+  await new Promise((r) => setTimeout(r, 300));
+  store.forgetUploadsHealth(); // nothing known: the answer can only come from a question that is NOT queued behind the hung upload
+  assertEquals(await until(6000, () => seen() === true), true, "a question is answered while an upload hangs: it is not queued behind it");
+  assert(slowest.ms < 50, `a call took ${slowest.ms} ms: /health never waits`);
   store.closeUploadStore(); // fails the hung upload (the store was closed)
   await within(2000, hung);
   db.s.hang = false;
@@ -171,6 +177,7 @@ Deno.test({ name: "U7: the failure text the worker sends back (and so the log) k
   const c = conn(1);
   const t = worker.failureText(new Error(`could not connect with postgres://x:${c.password}@db:5432/x (password=${c.password}) using ${c.password}`), c);
   assert(!t.includes(c.password) && !t.includes("postgres://"), t);
+  assert(!worker.failureText(new Error("could not log in: password=hunter2 refused"), c).includes("hunter2"), "a `password=` assignment is removed even when it is not the configured password");
   assertEquals(worker.failureText({ message: "no such table", fields: { code: "42P01" } }, c), "42P01: no such table");
   assert(worker.failureText(new Error("x".repeat(900)), c).length <= 203);
 } });

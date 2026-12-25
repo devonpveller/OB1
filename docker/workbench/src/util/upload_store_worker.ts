@@ -70,8 +70,8 @@ function poolFor(conn: Conn): ResilientPool {
 export async function resetUploadPool(): Promise<void> {
   const p = pool;
   pool = null;
-  const q = pingPool;
-  pingPool = null;
+  const q = healthPool;
+  healthPool = null;
   await p?.end();
   await q?.end();
 }
@@ -133,35 +133,21 @@ export async function readVia(pool: { connect(): Promise<PoolClient> }, jobId: s
   }
 }
 
-// Can this thread reach the database: a real `SELECT 1` through a pool of its OWN (size 1), never one of the upload pool's two permits: a question that hangs on a
-// connection that went quiet must not be able to hold what uploads need. The question has a clock (`limitMs`): when it passes, the connection it holds is closed and the
-// ping pool is dropped (the next question builds a fresh one), so a hung question costs one socket for a moment, not a permit for good.
-let pingPool: ResilientPool | null = null;
-export async function pingOne(conn: Conn, limitMs = 1200): Promise<true> {
-  const p = pingPool ??= protectedPool(conn, 1, { ...uploadPoolOptions });
-  let held: PoolClient | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const asked = (async () => {
-    const c = await p.connect();
-    held = c;
-    try {
-      await c.queryObject("SELECT 1");
-      return true as const;
-    } finally {
-      c.release();
-    }
-  })();
-  const clock = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`the upload store's health question did not answer within ${limitMs} ms`)), limitMs); });
+// Can this thread reach the database: a `SELECT 1` through ONE pool of size 1 that lives as long as the worker (its own, so a question that hangs cannot hold one of the upload
+// pool's two permits). Its connects have the ResilientPool's bound and its cap on unanswered connects (a database that accepts and never answers costs a handful of sockets, not
+// one per question). One clock ends a question: a connection that stays quiet for `limitMs` is closed, the query fails, the permit comes back, and the pool retires that
+// generation by itself. Nothing is dropped and rebuilt.
+export const HEALTH_LIMIT_MS = 1200;
+let healthPool: ResilientPool | null = null;
+export async function pingOne(conn: Conn, limitMs = HEALTH_LIMIT_MS): Promise<true> {
+  const c = await (healthPool ??= protectedPool(conn, 1, { ...uploadPoolOptions })).connect();
+  const clock = setTimeout(() => { c.end().catch(() => {}); }, limitMs);
   try {
-    return await Promise.race([asked, clock]);
-  } catch (e) {
-    if (pingPool === p) pingPool = null;
-    asked.catch(() => {});
-    held?.end().catch(() => {});
-    p.end().catch(() => {});
-    throw e;
+    await c.queryObject("SELECT 1");
+    return true;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(clock);
+    c.release();
   }
 }
 
@@ -179,8 +165,8 @@ if (inWorker) {
     // a ping is NOT queued behind an upload (it would say nothing while a big one runs): it takes the pool's second connection
     if ("ping" in m) {
       pingOne(conn!).then(
-        () => (self as unknown as { postMessage(r: StoreReply): void }).postMessage({ id: m.id, row: {}, inWorker }),
-        (e) => (self as unknown as { postMessage(r: StoreReply): void }).postMessage({ id: m.id, error: failureText(e, conn), inWorker }),
+        () => (self as unknown as { postMessage(r: unknown): void }).postMessage({ id: m.id, pong: true, ok: true }),
+        () => (self as unknown as { postMessage(r: unknown): void }).postMessage({ id: m.id, pong: true, ok: false }),
       );
       return;
     }
