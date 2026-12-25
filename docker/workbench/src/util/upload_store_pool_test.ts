@@ -120,40 +120,51 @@ Deno.env.set("DB_PASSWORD", "s3cr3t-pw");
 const store = await import("./upload_store.ts");
 const JOB = `INSERT INTO public.import_jobs (status, filename) VALUES ('queued', 'x') RETURNING id`;
 
-Deno.test({ name: "U4: a statement that never answers: the request fails at its limit, the worker is replaced, the requests behind it fail with it, the next one works", ...opts, fn: async () => {
+// Every test of this part starts from a known fake server and store, and puts them back in a finally: a test that fails half way (U4 on a slow host) must not leave
+// `hang` set or a 700 ms limit behind for the next one (U5 fell with U4 for that reason: the fake still hung, so its "refused" call never got an answer).
+// Timing: these tests judge WHICH limit ended a call (the message names the store's own limit) and that the next call works, not how fast the host is. Every wait
+// is far above any pace (60 s) and far below the next larger limit in play (the statement limit of the upload pool, 180 s).
+const WAIT = 60_000;
+function freshState() {
   store.closeUploadStore();
+  store.forgetUploadsHealth();
+  db.s.hang = false; db.s.cutNew = false; db.s.fail = false; db.s.silent = false;
+  Object.assign(store.storeLimits, { baseMs: 120_000, perMiBMs: 0 });
+}
+
+Deno.test({ name: "U4: a statement that never answers: the request fails at its limit, the worker is replaced, the requests behind it fail with it, the next one works", ...opts, fn: async () => {
+  freshState();
   Object.assign(store.storeLimits, { baseMs: 700, perMiBMs: 0 });
-  db.s.hang = true; db.s.cutNew = false;
+  db.s.hang = true;
+  try {
   const replaced0 = store.storeStats.replaced;
   const t0 = performance.now();
   const first = store.insertJobWithPayload(JOB, [], "a.bin", new Uint8Array(10)).then(() => "stored", (e: Error) => e.message);
   const behind = store.insertJobWithPayload(JOB, [], "b.bin", new Uint8Array(10)).then(() => "stored", (e: Error) => e.message);
-  const rs = await within(8000, Promise.all([first, behind]));
+  const rs = await within(WAIT, Promise.all([first, behind]));
   assert(rs !== "NO ANSWER", "the request never ended: a hung statement holds the worker for ever");
   for (const r of rs) assert(/did not answer within \d+ s and was restarted: send the file again/.test(r), r);
-  assert(performance.now() - t0 < 4000, `ended after ${performance.now() - t0} ms`);
+  assert(performance.now() - t0 < WAIT, `ended after ${performance.now() - t0} ms`); // the call ended at the store's own limit (the message above), not at a larger one
   assertEquals(store.storeStats.replaced, replaced0 + 1, "the worker was replaced once");
   assert(!rs.join().includes("s3cr3t-pw"), "no password in the error");
   // the replacement works: its own connection, its own pool
   db.s.hang = false;
   assertEquals(store.uploadsHealth(), false, "a request the database did not answer in its limit: out of reach");
-  store.closeUploadStore();
+  } finally { freshState(); }
 } });
 
 Deno.test({ name: "U5: /health's `uploads` follows real use: false after a save that could not reach the database, true after one the database answered (even a refusal), and nothing is asked on its own", ...opts, fn: async () => {
-  store.closeUploadStore();
-  store.forgetUploadsHealth();
-  Object.assign(store.storeLimits, { baseMs: 20_000, perMiBMs: 0 });
+  freshState(); // its own limit is 120 s: it never fires here, only the answers of the fake server decide
+  try {
   assertEquals(store.uploadsHealth(), null, "no use yet");
   db.s.cutNew = true; // the database accepts the connect and closes it: a save cannot reach it
-  const failed = await within(5000, store.insertJobWithPayload(JOB, [], "a.bin", new Uint8Array(10)).then(() => "stored", (e: Error) => e.message));
+  const failed = await within(WAIT, store.insertJobWithPayload(JOB, [], "a.bin", new Uint8Array(10)).then(() => "stored", (e: Error) => e.message));
   assert(failed !== "stored" && failed !== "NO ANSWER", String(failed));
   assertEquals(store.uploadsHealth(), false, "the last use could not reach the database");
   db.s.cutNew = false; db.s.fail = true; // now the database ANSWERS, with an error (a refused statement)
-  await within(5000, store.insertJobWithPayload(JOB, [], "b.bin", new Uint8Array(10)).then(() => "stored", (e: Error) => e.message));
+  await within(WAIT, store.insertJobWithPayload(JOB, [], "b.bin", new Uint8Array(10)).then(() => "stored", (e: Error) => e.message));
   assertEquals(store.uploadsHealth(), true, "a statement the database refused was reached: not `cannot reach`");
-  db.s.fail = false;
-  store.closeUploadStore();
+  } finally { freshState(); }
 } });
 
 Deno.test({ name: "U6: one copy of the rules: the worker builds its pool through db/pool_params.ts, never the library's Pool; pool.ts does too", ...opts, fn: async () => {

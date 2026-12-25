@@ -186,7 +186,7 @@ try {
   if ($script:rc -ne 0) { throw 'image' }
 
   Say '[3] the lab database and workbench'
-  $dbLimits = if ($Phases -contains 'uploads') { @('--cpus', '3', '--memory', '4g') } else { @() }
+  $dbLimits = if ($Phases -contains 'uploads') { @('--cpus', '3', '--memory', '4g') } else { @('--cpus', '2', '--memory', '3g') }   # rw-db-query-timeout: a limit on every lab container
   $o = Dk run -d --name $db --label $labelKv @dbLimits --network $net --network-alias openbrain-db -e "POSTGRES_PASSWORD=$pw" -e POSTGRES_DB=openbrain -v "${stage}:/docker-entrypoint-initdb.d:ro" $PgImage
   if ($script:rc -ne 0) { Fail "db did not start: $o"; throw 'db' }
   $script:made.containers += $db
@@ -207,6 +207,7 @@ try {
     if ($AbBaseSrc) { $wbArgs += @('-v', "${AbBaseSrc}:/base/src:ro") }
   }
   foreach ($ov in $Overlay) { $kv = $ov -split '=', 2; $wbArgs += @('-v', "$($kv[0]):/app/src/$($kv[1]):ro") }
+  if ($Phases -notcontains 'uploads') { $wbArgs = @($wbArgs[0..1] + @('--cpus', '2', '--memory', '2g') + $wbArgs[2..($wbArgs.Count - 1)]) }   # rw-db-query-timeout
   $wbArgs += @($wbTag, 'deno', 'run', '--allow-net', '--allow-env', '--allow-read', '--allow-write', '--allow-run', 'src/main.ts')
   $startDown = $Phases -contains 'startdown'
   if ($startDown) {
