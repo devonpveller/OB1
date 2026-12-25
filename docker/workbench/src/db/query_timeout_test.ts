@@ -314,7 +314,7 @@ Deno.test("T16: no deadline timer is left running after an answered statement (c
 
 Deno.test({ name: "T17: the same with a REAL socket: a server in another thread answers (4 MiB) while this loop is blocked; the answer is waiting in the socket, and takes several turns of the loop to read, when the late timer fires", sanitizeOps: false, sanitizeResources: false, fn: async () => {
   const code = `const l = Deno.listen({ hostname: "127.0.0.1", port: 0 }); postMessage(l.addr.port);
-    for await (const c of l) { (async () => { const b = new Uint8Array(1); await c.read(b); await new Promise((r) => setTimeout(r, 450)); const chunk = new Uint8Array(65536); for (let i = 0; i < 64; i++) await c.write(chunk); c.close(); })(); }`; // a 4 MiB answer
+    for await (const c of l) { (async () => { const b = new Uint8Array(1); await c.read(b); await new Promise((r) => setTimeout(r, 450)); const chunk = new Uint8Array(65536); for (let i = 0; i < 64; i++) await c.write(chunk); })(); }`; // a 4 MiB answer
   const url = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
   const wk = new Worker(url, { type: "module" });
   const port = await new Promise<number>((r) => { wk.onmessage = (e) => r(e.data as number); });
@@ -324,7 +324,7 @@ Deno.test({ name: "T17: the same with a REAL socket: a server in another thread 
       connect: async () => {
         const conn = await Deno.connect({ hostname: "127.0.0.1", port });
         const self = {
-          queryObject: async (sql: string) => { if (sql.startsWith("SET")) return { rows: [] }; await conn.write(new Uint8Array([1])); const b = new Uint8Array(65536); let n = 0; for (;;) { const k = await conn.read(b); if (k === null) break; n += k; } return { rows: [{ a: n }] }; },
+          queryObject: async (sql: string) => { if (sql.startsWith("SET")) return { rows: [] }; await conn.write(new Uint8Array([1])); const b = new Uint8Array(65536); let n = 0; while (n < 64 * 65536) { const k = await conn.read(b); if (k === null) break; n += k; } return { rows: [{ a: n }] }; },
           queryArray: () => Promise.resolve({ rows: [] }), end: () => { try { conn.close(); } catch { /* closed */ } return Promise.resolve(); }, release: () => {},
         };
         return self as unknown as import("postgres").PoolClient;

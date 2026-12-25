@@ -1,8 +1,10 @@
+// NOTE: this helper is named *_test.ts on purpose. The static inventory tests of other folders (hidden_inventory_test, private_claim_reads_test, attention A11) read every
+// non-test .ts file as text and fail on a file that merely NAMES the large tables; this file and the allow-list must name them, so they are test files that hold no test.
 // rw-db-query-timeout (test 1, D1 and D2): the check that keeps the class from coming back. A statement that reads a large table and has no limit tag has the
 // 10 s default; D1 (a note save, links x 74,000 pages) and D2 (a hidden-reports read beside two tagged twins) were such statements. Two rules, found by reading
 // the source text of every non-test file under src/ (the statements are template literals starting with SELECT or WITH):
 //   R1  a statement that uses HIDDEN_RUN_SETS_CTE starts with a limit tag (the CTE reads every research job's result: 1 to 7 s at live size)
-//   R2  a statement that reads one of the large tables without a condition on a key is either tagged or on the allow-list (limit_tags_allowlist.ts), which gives a
+//   R2  a statement that reads one of the large tables without a condition on a key is either tagged or on the allow-list (limit_tags_allowlist_test.ts), which gives a
 //       reason for every entry
 // A statement is identified by its file and the first 70 characters of its normalised text, never by a line number (lines move).
 export const BIG_TABLES = [
@@ -61,7 +63,7 @@ export async function scanTree(root: string): Promise<Found[]> {
     for await (const e of Deno.readDir(dir)) {
       const p = `${dir}/${e.name}`, r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory) await walk(p, r);
-      else if (e.name.endsWith(".ts") && !e.name.endsWith("_test.ts") && !r.startsWith("textcheck/") && r !== "db/limit_tags_scan.ts" && r !== "db/limit_tags_allowlist.ts") {
+      else if (e.name.endsWith(".ts") && !e.name.endsWith("_test.ts") && !r.startsWith("textcheck/")) {
         all.push(...scanText(r, await Deno.readTextFile(p)));
       }
     }

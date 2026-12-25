@@ -1,3 +1,4 @@
+// NOTE: named *_test.ts on purpose, see limit_tags_scan_test.ts (static inventory tests of other folders read non-test files as text).
 // rw-db-query-timeout (test 1): the allow-list of limit_tags_test.ts R2. Each entry is a statement that reads a large table without a condition on a key, has NO limit tag and is
 // allowed to keep the 10 s default; the reason says why. A statement is identified by its file and the first 70 characters of its normalised text. A new untagged read of a large table
 // that is not here fails the test: tag it (limit:scan) or add it here with a reason someone can check.
