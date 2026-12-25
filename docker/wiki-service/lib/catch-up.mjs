@@ -1,22 +1,35 @@
 /**
- * catch-up - how the compile works through the changed entities in portions (rw-wiki-compile-portions).
+ * catch-up - how a compile works through the changed entities (rw-wiki-compile-portions). Every decision is here; the effects
+ * come in as `io` (wiki-service.mjs wires them, catch-up.test.mjs plays them).
  *
- * The state file holds two things about the entities:
- *   last_compile_iso  the MARK: every change before it is done. An entity is due when its updated_at is at or after it ...
- *   done              ... unless done[id] is exactly that updated_at: the pages finished since the mark, each with the
- *                     change that was read before the page was written.
- * Due entities are taken oldest change first. After a portion its pages go into `done` and the mark moves up to the oldest
- * entity still due, so a stop at any point (a kill, a dead database, a restart) costs at most the portion that was running.
- *   - an entity that changes again gets a new updated_at: done[id] no longer matches, and it is due again;
- *   - equal timestamps at a portion's edge: the mark stays AT that time and `done` tells the finished ones from the rest,
- *     however many share it (a migration stamps thousands of rows with one time);
- *   - a row stamped before it was committed (the worker stamps by its own clock) can appear behind entities already done,
- *     so the mark never comes closer to the present than OVERLAP_MS. Nothing in that window is done twice: `done` knows it.
- * No mark at all = every entity is due, through the same portions.
- * Pure, apart from the reader handed in.
+ * THE STATE (one file, every change in one save):
+ *   last_compile_iso  the MARK: every change before it is dealt with
+ *   done     { id: stamp }  pages finished since the mark, with the stamp from a list read BEFORE their child started
+ *   failed   { id: { n, next, why } }  THE RECORD of the pages that did not work: tried again when `next` has come
+ *   urgent   [ids]  pages withdrawn for a hidden source, or whose source is shown again: written first
+ * An entity is DUE when its stamp is at or after the mark, is not the one in `done`, and it is not on the record.
+ *
+ * THE RULES
+ *   1. A child gets a list and a time budget, looks at the clock before each page and ends by itself. The parent ends only a
+ *      child that is silent for too long.
+ *   2. A page is finished when the child says so: `end` with ok, once its rows have landed or stand on the retry record, or
+ *      when there is nothing to write (no evidence, the entity is gone).
+ *   3. A child that dies blames the one page it had started and not ended.
+ *   4. A page that did not work, for whatever reason, goes on the record: n + 1, next in 1, 2, 4 ... 24 hours. Nothing is given
+ *      up. A change neither resets n nor shortens the wait, and the mark may pass: the record holds the page. It leaves the
+ *      record when it ends well or becomes urgent. At n = 5 it is named in one notice.
+ *   5. "Away" is asked by the child, not guessed: the database, the model or the disk does not do the simplest thing either.
+ *      The writing ends; the page it was at steps back one hour with n unchanged, so it cannot stand in front for ever.
+ *   6. Three pages in a row that did not work, none finished between: the writing ends for this compile.
+ * Whatever ends the writing, the once-per-compile steps run. Only a failed withdrawal, list or save ends the compile.
  */
 export const EPOCH = "1970-01-01T00:00:00.000Z";
 export const OVERLAP_MS = 10 * 60_000;
+export const LIST_MAX = 1000;  // ids per child: one command argument holds 128 KB
+export const IN_A_ROW = 3;
+export const NOTICE_AT = 5;
+const DAY = 24 * 3600_000;
+const iso = (ms) => new Date(ms).toISOString();
 
 /**
  * One page of the list, keyset-paged on (updated_at, id). With an offset, a row that changes between two pages shifts the
@@ -42,81 +55,200 @@ export async function readChanged(fetchRows, markIso, { pageSize = 5000 } = {}) 
   }
 }
 
-export const stillDue = (rows, done = {}) => rows.filter((r) => done[r.id] !== r.updated_at);
+export const dueRows = (rows, st) => rows.filter((r) => st.done?.[r.id] !== r.updated_at && !(r.id in (st.failed || {})));
 
-/** The next portion: the urgent ids (their pages were withdrawn for a hidden source) first, then the oldest changes. */
-export function nextPortion({ urgent = [], due, size }) {
-  return [...new Set([...urgent, ...due.map((r) => r.id)])].slice(0, size);
-}
-
-/** Mark and done map after a portion. rows = the list read BEFORE it ran, at readAtMs; ids = the pages it finished. */
-export function advance({ mark, done = {}, rows, ids = [], readAtMs }) {
-  const finished = new Set(ids);
-  const all = { ...done };
-  for (const r of rows) if (finished.has(r.id)) all[r.id] = r.updated_at;
-  const oldest = stillDue(rows, all)[0];
+/**
+ * The mark moves up to the oldest due entity, but never closer to the present than OVERLAP_MS: a row stamped before it was
+ * saved can appear behind entities already done. `done` keeps what is at or after the mark, so nothing there is repeated.
+ */
+export function advance(st, rows, readAtMs) {
+  const oldest = dueRows(rows, st)[0];
   const limit = readAtMs - OVERLAP_MS;
-  let next = oldest && Date.parse(oldest.updated_at) < limit ? oldest.updated_at : new Date(limit).toISOString();
-  if (mark && Date.parse(next) < Date.parse(mark)) next = mark; // never backwards
-  const from = Date.parse(next);
-  const kept = {};
-  for (const r of rows) if (all[r.id] === r.updated_at && Date.parse(r.updated_at) >= from) kept[r.id] = r.updated_at;
-  return { mark: next, done: kept };
+  let mark = oldest && Date.parse(oldest.updated_at) < limit ? oldest.updated_at : iso(limit);
+  if (st.last_compile_iso && Date.parse(mark) < Date.parse(st.last_compile_iso)) mark = st.last_compile_iso; // never backwards
+  const from = Date.parse(mark);
+  const done = {};
+  for (const r of rows) if (st.done?.[r.id] === r.updated_at && Date.parse(r.updated_at) >= from) done[r.id] = r.updated_at;
+  return { last_compile_iso: mark, done };
 }
 
-// ── portion size ────────────────────────────────────────────────────────────
-export const DEFAULT_SEC_PER_PAGE = 22.5; // 160 pages an hour (measured 2026-12-24)
-export const MAX_PORTION = 100; // at 22.5 s that is 38 minutes; a model 6 times slower still ends inside 240 minutes
-
-/** As many pages as fit into targetMs (never more than a quarter of the time limit) at the measured speed; `cap` = the smaller size after a failed portion. */
-export function portionSize({ secPerPage = DEFAULT_SEC_PER_PAGE, targetMs, limitMs, cap = null }) {
-  const n = Math.floor(Math.min(targetMs, limitMs / 4) / 1000 / Math.max(0.001, secPerPage || DEFAULT_SEC_PER_PAGE));
-  return Math.max(1, Math.min(n, MAX_PORTION, cap || MAX_PORTION));
+// ── the record ──────────────────────────────────────────────────────────────
+export const waitMs = (n, { waitMs: base, waitMaxMs: max }) => Math.min(max, base * 2 ** Math.max(0, n - 1));
+/** Pages of the record whose time has come, longest due first. A `next` beyond any wait was saved by a clock that ran ahead. */
+export function recordDue(failed, nowMs, { waitMaxMs = DAY } = {}) {
+  return Object.entries(failed || {}).map(([id, f]) => ({ id: Number(id), next: Date.parse(f.next) }))
+    .filter((x) => !(x.next > nowMs) || x.next > nowMs + waitMaxMs).sort((a, b) => a.next - b.next).map((x) => x.id);
 }
-
-/**
- * The time limits of one portion's child: the whole portion gets six times what it needs at the measured speed, between
- * PORTION_FLOOR and the configured limit; and a child that prints nothing for STUCK_MS is stuck (each page prints a line, and
- * so does every failed try of the model call, which has its own limit of 10 minutes).
- */
-export const PORTION_FLOOR_MS = 30 * 60_000;
-export const STUCK_MS = 15 * 60_000;
-export function portionLimit({ pages, secPerPage, limitMs }) {
-  return Math.min(limitMs, Math.max(PORTION_FLOOR_MS, 6000 * pages * (secPerPage || DEFAULT_SEC_PER_PAGE)));
-}
-
-/** The running speed: half old, half new. A portion under 5 pages is mostly start-up time: it can only show that pages are FASTER. */
-export function learnSpeed(prev, pages, elapsedMs) {
-  const now = elapsedMs / 1000 / pages;
-  if (pages < 5 && now >= (prev || DEFAULT_SEC_PER_PAGE)) return prev || DEFAULT_SEC_PER_PAGE;
-  return Math.round((prev ? (prev + now) / 2 : now) * 1000) / 1000;
-}
-
-export const capAfterFailure = (size) => Math.max(1, Math.floor(size / 2));
-export const capAfterSuccess = (cap) => (cap && cap * 2 < MAX_PORTION ? cap * 2 : null);
-
-/** One slice of the failed-page ledger per compile, starting behind the last one, so the same failures never block the others. */
-export function retrySlice(failed, after, size) {
-  const list = [...new Set((Array.isArray(failed) ? failed : []).filter((n) => Number.isInteger(n)))].sort((a, b) => a - b);
-  const i = list.findIndex((id) => id > (after ?? -1));
-  const from = i < 0 ? 0 : i;
-  return [...list.slice(from), ...list.slice(0, from)].slice(0, size);
+const without = (o, ids) => Object.fromEntries(Object.entries(o || {}).filter(([id]) => !ids.includes(Number(id))));
+/** Pages whose INPUT changed though their entity did not: written first, and off the record. */
+export const makeUrgent = (st, ids) => ({ urgent: [...new Set([...(st.urgent || []), ...ids])], failed: without(st.failed, ids) });
+/** away: the page is not to blame, it only steps back for the first wait. */
+export function putOnRecord(st, id, { why, nowMs, cfg, away = false }) {
+  const n = (st.failed?.[id]?.n || 0) + (away ? 0 : 1);
+  return { urgent: (st.urgent || []).filter((x) => x !== id), failed: { ...st.failed, [id]: { n, next: iso(nowMs + waitMs(away ? 1 : n, cfg)), why: String(why).slice(0, 300) } } };
 }
 
 /**
- * May the pages of a finished child count as done? Each one landed, or stands on a record that retries it. Returns the reason
- * when they may not: a record could not be written, or EVERY page of a portion of OUTAGE_PAGES or more failed (the model is
- * down: the whole backlog would move into the failed-page ledger). allowAll: a retry of pages that failed before.
+ * The state of an earlier version: its ledger of failed pages enters the record, its mark loses the overlap once. Pages on the
+ * structural ledger (an earlier version, or a run by hand) enter the record whenever there are any.
  */
-export const OUTAGE_PAGES = 5;
-export function portionProblem({ ids, failedLedger, stdout = "", stderr = "", allowAll = false }) {
-  const led = new Set(Array.isArray(failedLedger) ? failedLedger : []);
-  const failed = ids.filter((id) => led.has(id)).length;
-  const said = Number(/(\d+) transient failure\(s\) \(ledgered\)/.exec(stdout)?.[1] || 0);
-  if (said > failed) return `${said} page(s) failed but the failed-page ledger holds ${failed} of them`;
-  if (/recording the unsynced rows for retry FAILED/.test(stderr)) return "rows did not land and could not be recorded for the retry";
-  if (!allowAll && ids.length >= OUTAGE_PAGES && failed === ids.length) return `every one of the ${ids.length} pages of the portion failed (the model or the database did not answer)`;
-  return null;
+export function takeOver(state, { failedIds = [], structuralIds = [] }, nowMs) {
+  const st = { ...state };
+  const taken = Object.fromEntries([...(state.failed ? [] : failedIds), ...structuralIds].map((id) => [id, { n: 0, next: iso(nowMs), why: "it failed before" }]));
+  st.failed = { ...taken, ...state.failed };
+  if (!st.watch_iso && Date.parse(st.last_compile_iso) > nowMs - OVERLAP_MS && Date.parse(st.last_compile_iso) <= nowMs + 60_000) st.last_compile_iso = iso(nowMs - OVERLAP_MS);
+  return soberState(st, nowMs) || st;
 }
 
-export const hoursLeft = (pages, secPerPage) => Math.round((pages * (secPerPage || DEFAULT_SEC_PER_PAGE)) / 360) / 10;
+/**
+ * A clock that ran ahead and was set back leaves marks closer to the present than they ever are. How far ahead it was is
+ * unknown, so the work goes back one day. null = nothing to correct.
+ */
+export function soberState(st, nowMs) {
+  const back = {};
+  if (Date.parse(st.last_compile_iso) > nowMs - OVERLAP_MS + 60_000) back.last_compile_iso = iso(nowMs - DAY);
+  if (Date.parse(st.watch_iso) > nowMs + 60_000) back.watch_iso = iso(nowMs - DAY);
+  return Object.keys(back).length ? { ...st, ...back } : null;
+}
+
+const SEC_PER_PAGE = 22.5; // 160 pages an hour (2026-12-24); only for the display until this compile has written some
+export const hoursLeft = (pages, sec = SEC_PER_PAGE) => Math.round((pages * sec) / 360) / 10;
+
+/**
+ * io: save(state), withdraw(state) -> { hidden_seen, urgent: [ids] }, list(mark) -> rows: throw when they cannot, and that ends
+ *     the compile; retryRows(), planned() -> ids without a page, notice(id, entry): never throw;
+ *     write(ids, what, onMessage) -> null or the error of a child that did not end by itself. It returns only when the child is
+ *     gone and every message is dealt with; onMessage returning false ends the child; what onMessage throws, it throws.
+ *     log, error, progress, sleep.
+ */
+export async function runCatchUp({ state, io, cfg, now = Date.now }) {
+  let st = { ...state };
+  let savedAt = 0;
+  const set = (patch) => { st = { ...st, ...patch }; };
+  const save = async () => { await io.save(st); savedAt = now(); };
+  const start = now();
+  const over = () => now() - start >= cfg.roundMs;
+  const finished = new Set(); // of this compile; the backfill does not write them again
+  const failures = [];        // what ended a child or the writing
+  let bad = 0;                // pages in a row that did not work
+  let onRecord = 0;
+  let stop = false;
+  const slow = { n: 0, ms: 0 };
+  const speed = () => (slow.n ? slow.ms / slow.n / 1000 : SEC_PER_PAGE);
+
+  // Before EVERY child: withdraw what became hidden, send rows that are due, read the list the child is started with.
+  const before = async () => {
+    const w = await io.withdraw(st);
+    set({ hidden_seen: w.hidden_seen, ...makeUrgent(st, w.urgent), unfinished: true });
+    await save();
+    await io.retryRows();
+    const at = now();
+    const rows = await io.list(st.last_compile_iso);
+    const due = dueRows(rows, st); // before the mark moves: `done` keeps nothing older than the mark
+    set(advance(st, rows, at));
+    return { at, due, stamps: new Map(rows.map((r) => [r.id, r.updated_at])) };
+  };
+  const didNotWork = async (id, page, why) => {
+    set(putOnRecord(st, id, { why: page ? `${page}: ${why}` : why, nowMs: now(), cfg }));
+    const f = st.failed[id];
+    onRecord++;
+    io.error(`entity ${id} did not work (${f.n}): ${f.why}; tried again after ${f.next}`);
+    if (f.n === NOTICE_AT) await io.notice(id, f);
+    if (++bad === IN_A_ROW) {
+      stop = true;
+      failures.push(new Error(`${bad} pages in a row did not work, the last one ${f.why}; no more pages in this compile`));
+    }
+  };
+  const child = async (ids, what, stamps) => {
+    io.log(`${what}: ${ids.length} page(s) at hand`);
+    let at = null; // the page started and not ended
+    let said = false;
+    let n = 0;
+    const err = await io.write(ids, what, async (m) => {
+      if (m.start !== undefined) { at = { id: m.start, ms: now(), page: null }; said = true; return true; }
+      if (m.page) { at.page = m.page; return true; }
+      const { id, page, ms } = at;
+      at = null;
+      if (m.away) {
+        stop = true;
+        set(putOnRecord(st, id, { why: m.away, nowMs: now(), cfg, away: true }));
+        failures.push(new Error(`${what}: ${m.away}`));
+      } else if (m.ok) {
+        bad = 0; n++;
+        finished.add(id);
+        // hidden sources the page was written without: known from now on, so that one shown again a moment later is noticed
+        const leftOut = Object.fromEntries((m.without || []).map((x) => [x, "left out"]));
+        set({ hidden_seen: { ...leftOut, ...st.hidden_seen }, urgent: st.urgent.filter((x) => x !== id), failed: without(st.failed, [id]), ...(stamps.has(id) ? { done: { ...st.done, [id]: stamps.get(id) } } : {}) });
+        if (now() - ms >= 1000) { slow.n++; slow.ms += now() - ms; }
+      } else await didNotWork(id, page, m.why);
+      if (now() - savedAt >= 1000) await save();
+      return !stop;
+    });
+    if (err && !stop) {
+      failures.push(err);
+      io.error(err.message);
+      if (at) await didNotWork(at.id, at.page, err.message);
+    }
+    if (!said) { stop = true; if (!err) failures.push(new Error(`${what}: the child wrote nothing and said nothing`)); }
+    await save();
+    io.log(`${what} ended: ${n} page(s) finished`);
+  };
+
+  // ── the changed entities, urgent first, then oldest change first ──────────
+  const firstRun = !st.last_compile_iso;
+  let pending = 0;
+  let waited = false;
+  for (let n = 1; ; n++) {
+    const { at, due, stamps } = await before();
+    pending = new Set([...st.urgent, ...due.map((r) => r.id)]).size;
+    io.progress({ pages_waiting: pending, pages_done_this_compile: finished.size, pages_on_record: Object.keys(st.failed).length, hours_left: hoursLeft(pending, speed()), mark: st.last_compile_iso, at: iso(at) });
+    if (n === 1) {
+      io.log(firstRun ? `no progress mark: a FULL compile of every entity (${pending}; one without evidence gets no page), oldest change first, about ${hoursLeft(pending)} h`
+        : `incremental compile (${pending} changed entities since ${state.last_compile_iso}), oldest change first, about ${hoursLeft(pending)} h`);
+    }
+    if (!pending || stop || over()) break;
+    // The entity worker stamps an entity FIRST and links the evidence after it: left alone for the first moments.
+    const age = (r) => at - Date.parse(r.updated_at);
+    const settled = due.filter((r) => age(r) < 0 || age(r) >= cfg.settleMs);
+    if (!settled.length && !st.urgent.length) {
+      if (waited) break;
+      waited = true;
+      await io.sleep(due.reduce((ms, r) => Math.max(ms, cfg.settleMs - age(r)), 0) + 50);
+      continue;
+    }
+    await child([...new Set([...st.urgent, ...settled.map((r) => r.id)])].slice(0, LIST_MAX), `portion ${n}`, stamps);
+  }
+
+  // ── the record: each page in a child of its own, longest due first; at least one budget's time, else until the round is over
+  const recordStart = now();
+  while (!stop && (!over() || now() - recordStart < cfg.portionMs) && recordDue(st.failed, now(), cfg).length) {
+    const { stamps } = await before();
+    const id = recordDue(st.failed, now(), cfg)[0];
+    if (id !== undefined) await child([id], `entity ${id} again`, stamps);
+  }
+
+  // ── the backfill: entities that never had a page, in the time that is left ──
+  const open = (ids) => ids.filter((id) => !finished.has(id) && !(id in st.failed));
+  let queue = stop || cfg.backfill <= 0 ? [] : open(await io.planned()).slice(0, cfg.backfill);
+  const asked = queue.length;
+  while (queue.length && !stop && !over()) {
+    const { stamps } = await before();
+    await child(queue.slice(0, LIST_MAX), "backfill", stamps);
+    queue = open(queue);
+  }
+  await save();
+  return { state: st, pending: Math.max(pending, st.urgent.length), pagesDone: finished.size, onRecord, failures, backfillAdded: asked - queue.length, backfillLeft: queue.length > 0, firstRun };
+}
+
+/** What the end of a compile saves: is there work left, and how many compiles in a row had trouble. */
+export const closing = ({ state, pending, failures }) => ({ unfinished: pending > 0, fail_streak: failures.length ? (state.fail_streak || 0) + 1 : 0 });
+
+/** When the next compile follows by itself (ms; 0 = it does not). After trouble it waits longer and longer. */
+export function continueIn({ pending, failures, streak, backfillAdded, backfillLeft, plannedRemaining }, { continueMs, backfillContinueMs, retryBaseMs, retryCapMs }) {
+  if (pending > 0) return failures.length ? Math.min(retryCapMs, retryBaseMs * 2 ** Math.max(0, streak - 1)) : continueMs;
+  return (backfillAdded > 0 || backfillLeft) && plannedRemaining > 0 ? backfillContinueMs : 0;
+}
+
+/** Work the change watch takes up though nothing is new: a stopped catch-up (unless a compile is scheduled), a page whose time has come. */
+export const owedWork = (st, { threw, scheduled, nowMs, waitMaxMs }) =>
+  (!scheduled && (st?.unfinished || threw) ? 1 : 0) + recordDue(st?.failed, nowMs, { waitMaxMs }).length;

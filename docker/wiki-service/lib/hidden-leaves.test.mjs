@@ -138,7 +138,7 @@ test("fail closed: pages of entities citing a newly hidden source are withdrawn 
 test("fail closed order: the prelude (read + withdraw) runs BEFORE the dirty set and the recipe, and is not inside a try/catch", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
   const fn = src.indexOf("function runHiddenPrelude("); const pre = src.indexOf("const citing = d.fresh.length ? await runHiddenPrelude(");
-  const dirty = src.indexOf("withdraw: withdrawHidden,"); // compile-loop.mjs calls it before every child: compile-loop.test.mjs plays that
+  const dirty = src.indexOf("withdraw: withdrawHidden,"); // catch-up.mjs calls it before every child: catch-up.test.mjs plays that
   const run = src.indexOf("write: writePages,");
   const wd = src.indexOf("withdraw: (ids) => withdrawEntityPages(");
   assert.ok(fn > 0 && wd > fn && pre > wd && dirty > pre && run > dirty, "prelude (with its withdrawal) < dirty set < recipe run");
@@ -390,7 +390,9 @@ test("round 6 (review 5): the state file is written atomically and an unreadable
     await assert.rejects(() => readStateFile(f), /unreadable/, `a state file ${JSON.stringify(bad)} must fail closed, not read as "no baseline"`);
   }
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
-  assert.ok(/const readState = \(\) => readStateFile\(STATE_FILE\)/.test(src) && /const writeState = \(s\) => writeStateFile\(STATE_FILE, s\)/.test(src));
+  assert.ok(/const readState = \(\) => readStateFile\(STATE_FILE\)/.test(src));
+  const ws = src.slice(src.indexOf("const writeState = async"), src.indexOf("let _stagedSwept"));
+  assert.ok(ws.indexOf("writeIfChanged(FAILED_LEDGER") > 0 && ws.indexOf("writeIfChanged(FAILED_LEDGER") < ws.indexOf("await writeStateFile(STATE_FILE, s)"), "the copy for the way back is written before the state");
   assert.ok(/state file unreadable, retry/.test(src), "the watch retries an unreadable state file through the backoff instead of going quiet");
 });
 

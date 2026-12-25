@@ -10,6 +10,7 @@ import { join } from "node:path";
 
 const rows = new Map();
 let posts = [];
+let late = null; // { saveMs, answer }: the statement is saved after saveMs (null = never), the answer comes after 3 s
 const server = http.createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => { raw += c; });
@@ -27,6 +28,10 @@ const server = http.createServer((req, res) => {
     }
     const list = JSON.parse(raw || "[]");
     posts.push(...list.map((r) => r.slug));
+    if (late) {
+      if (late.saveMs !== null) setTimeout(() => { for (const r of list) rows.set(r.slug, r); }, late.saveMs);
+      return setTimeout(() => res.end("[]"), 3000).unref();
+    }
     for (const r of list) rows.set(r.slug, r);
     return res.end(JSON.stringify(list.map((r) => ({ slug: r.slug }))));
   });
@@ -159,4 +164,33 @@ test("which drift is a fault: the rule and its numbers", () => {
   assert.deepEqual(judgeDrift(rep({ missing: [note], fileMs: ages([note], 0) }), { now }).fault, [note], "a person's note is not written by the compile");
   assert.ok(compileOwns("index") && compileOwns("content/entities") && compileOwns("content/source/00000000-0000-4000-8000-000000000001") && !compileOwns(note));
   assert.ok([1, 2, 3, 4, 5].reduce((s, n) => s + m.backoffMs(n), 0) < HEAL_MS, "five tries fit into the time");
+});
+
+test("a write that is applied but answered after the time limit has landed; one that is not seen in time is looked up later; neither is a failure", async () => {
+  process.env.WIKI_PAGES_SYNC_TIMEOUT_MS = "1000";
+  const file = put("content/person/person-late", "Before");
+  const slug = "content/person/person-late";
+  late = { saveMs: 1600 };
+  posts = [];
+  m.writeWikiPage(file, md("After"));
+  assert.deepEqual(await m.landWikiPages(outDir, "t"), []);
+  assert.deepEqual([posts, rows.get(slug)?.title], [[slug], "After"], "sent once, and it is there");
+  assert.ok(!(slug in record()), "nothing for the retry to do");
+  assert.equal(await m.finishWikiPages("t", { outDir }), 0);
+  assert.match(readFileSync(file, "utf8"), /After/);
+  assert.ok(statSync(file).mtimeMs <= Date.parse(rows.get(slug).updated_at), "and the page does not read as stale");
+  // not seen in time
+  process.env.WIKI_PAGES_SETTLE_MS = "600";
+  late = { saveMs: 2500 };
+  m.writeWikiPage(file, md("Later"));
+  assert.deepEqual(await m.landWikiPages(outDir, "t"), [], "not the page's failure");
+  assert.ok(slug in record());
+  assert.equal(await m.finishWikiPages("t", { outDir }), 0, "and not the compile's");
+  await new Promise((r) => setTimeout(r, 2000));
+  late = null; posts = [];
+  const j = JSON.parse(readFileSync(FILE, "utf8")); j.rows[slug].nextAt = 0; writeFileSync(FILE, JSON.stringify(j));
+  assert.equal((await m.retryUnsyncedRows({ outDir, vaultDir: vault, log: () => {} })).landed, 1);
+  assert.deepEqual(posts, [], "the retry found it there and sent nothing");
+  assert.ok(m.isUnanswered("The operation was aborted due to timeout"));
+  assert.ok(!m.isUnanswered('POST wiki_pages: 500 {"message":"canceling statement due to statement timeout"}'), "an answer is an answer");
 });

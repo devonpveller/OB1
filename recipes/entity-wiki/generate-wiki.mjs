@@ -52,7 +52,7 @@ import { writeIfChanged, writeIfChangedStable } from "../_shared/write-if-change
 // Compile writes the page's file AND its wiki_pages row; the row is what the
 // viewer presents (research-workbench D13). Rows are flushed PER BATCH during
 // the run and the run exits non-zero when any written page's row did not land.
-import { queueWikiPage, writeWikiPage, readWikiPageFile, wikiPageExists, maybeFlushWikiPages, finishWikiPages, vaultRel, isDatabaseUnavailableError, EXIT_COMPLETED_WITH_FAILURES, EXIT_UNFINISHED } from "../_shared/wiki-pages.mjs";
+import { queueWikiPage, writeWikiPage, readWikiPageFile, wikiPageExists, maybeFlushWikiPages, landWikiPages, finishWikiPages, vaultRel, isDatabaseUnavailableError, EXIT_COMPLETED_WITH_FAILURES } from "../_shared/wiki-pages.mjs";
 // D13 item 6: an open structural failure is not retried until its inputs
 // change, and is notified once per distinct failure (not once per cycle).
 import {
@@ -60,7 +60,7 @@ import {
 } from "../_shared/structural-ledger.mjs";
 // D13 item 6: transient (LLM did not perform: retry N=3, endpoint check,
 // notification, ledger) vs structural (no retry, notification, run fails).
-import { chatComplete, parseEntityReply, CompileError } from "../_shared/llm-call.mjs";
+import { chatComplete, askModel, parseEntityReply, CompileError } from "../_shared/llm-call.mjs";
 import { notify } from "../_shared/compile-notify.mjs";
 import { rewriteCitations, linkSafeLabel } from "../_shared/citations.mjs";
 
@@ -106,8 +106,7 @@ function parseArgs(argv) {
     graphLimit: 5000,
     notebook: null,
     clearStructural: null,
-    setAside: null,
-    reason: "",
+    budgetMs: 0,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -148,8 +147,7 @@ function parseArgs(argv) {
     else if (a.startsWith("--notebook=")) args.notebook = a.slice(11);
     else if (a === "--clear-structural") args.clearStructural = next();
     else if (a.startsWith("--clear-structural=")) args.clearStructural = a.slice(19);
-    else if (a === "--set-aside") args.setAside = Number(next());
-    else if (a === "--reason") args.reason = next();
+    else if (a === "--budget-ms") args.budgetMs = Number(next());
     else if (a === "--help" || a === "-h") {
       args.help = true;
     }
@@ -222,14 +220,19 @@ function createSupabase(env) {
         : `${restBase}/${resource}${query ? (resource.includes("?") ? "&" : "?") + query : ""}`;
     const headers = { ...defaultHeaders };
     if (prefer) headers["prefer"] = prefer;
-    const res = await fetch(url, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`${method} ${url} -> ${res.status}: ${text.slice(0, 500)}`);
+    // Every failure is marked as the database's (awayReason asks it), and none waits for ever: a database that accepts and
+    // never answers would look like a page that hangs.
+    let res;
+    try {
+      res = await fetch(url, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(Math.max(1000, Number(env.WIKI_READ_TIMEOUT_MS || "60000"))),
+      });
+      if (!res.ok) throw new Error(`${method} ${url} -> ${res.status}: ${(await res.text()).slice(0, 500)}`);
+    } catch (e) {
+      throw Object.assign(e instanceof Error ? e : new Error(String(e)), { db: true });
     }
     if (res.status === 204) return null;
     const ct = res.headers.get("content-type") || "";
@@ -776,6 +779,7 @@ async function synthesize(env, model, payload, task, outDir) {
     temperature: 0.3,
     max_tokens: 2048,
     parse: parseEntityReply,
+    quiet: !!process.send, // the wiki-service keeps the record of the pages that did not work
   });
 }
 
@@ -1286,7 +1290,22 @@ function frontmatterScalar(v) {
   return JSON.stringify(v == null ? "" : String(v));
 }
 
+// The rows of the leaves. Under the wiki-service one record that cannot be read costs only its own leaf: `bad` takes it, and
+// the others are read one by one - unless the database does not answer at all.
+async function readLeafRows(sb, ids, table, select, bad) {
+  const get = (list) => sb.get(table, `${select}&id=in.(${list.join(",")})`);
+  const note = (id, err) => bad.push(`${table} ${id}: ${err.message.replace(/^.* -> /, "")}`);
+  try { return (await get(ids)) || []; } catch (err) {
+    if (!process.send || await databaseAway(sb)) throw err;
+    if (ids.length === 1) { note(ids[0], err); return []; }
+  }
+  const out = [];
+  for (const id of ids) try { out.push(...((await get([id])) || [])); } catch (err) { note(id, err); }
+  return out;
+}
+
 async function emitLeafPages(sb, outDir, run) {
+  const bad = [];
   const CHUNK = 100;
   let thoughts = 0;
   let srcs = 0;
@@ -1297,10 +1316,9 @@ async function emitLeafPages(sb, outDir, run) {
     const dir = path.join(outDir, "thought");
     fs.mkdirSync(dir, { recursive: true });
     for (let i = 0; i < tIds.length; i += CHUNK) {
-      const list = tIds.slice(i, i + CHUNK).join(",");
       const rows =
         // rw-inlet-owner (slot 410): a leaf only for a shared thought (a private one's leaf is withheld, and guarded)
-        (await sb.get("thoughts", `select=id,content,metadata,created_at&id=in.(${list})&user_id=is.null`)) || [];
+        await readLeafRows(sb, tIds.slice(i, i + CHUNK), "thoughts", `select=id,content,metadata,created_at&user_id=is.null`, bad);
       for (const r of rows) {
         const date = String(r.created_at || "").slice(0, 10);
         const mtype = r.metadata?.type ?? null;
@@ -1332,16 +1350,14 @@ async function emitLeafPages(sb, outDir, run) {
   const sIds = [...run.citedSourceIds];
   if (sIds.length) {
     for (let i = 0; i < sIds.length; i += CHUNK) {
-      const list = sIds.slice(i, i + CHUNK).join(",");
       const rows =
-        (await sb.get(
-          "sources",
+        await readLeafRows(sb, sIds.slice(i, i + CHUNK), "sources",
           // metadata + research_query feed the research-synthesis leaf (prose
           // body, [Source N] links, Research-questions breadcrumb). MUST match
           // notebook-synth's confirmedSources select, or whichever emitter runs
           // last would overwrite the prose leaf with a metadata-less one.
-          `select=id,url,title,content,content_type,notebook,created_at,metadata,research_query,retraction_committed_at&id=in.(${list})`,
-        )) || [];
+          `select=id,url,title,content,content_type,notebook,created_at,metadata,research_query,retraction_committed_at`, bad);
+      for (const r of rows) if (r.retraction_committed_at) run.without?.add(r.id);
       srcs += writeSourceLeaves(rows, outDir);
       await maybeFlushWikiPages();
     }
@@ -1350,7 +1366,7 @@ async function emitLeafPages(sb, outDir, run) {
   if (thoughts || srcs) {
     console.log(`[wiki] emitted ${thoughts} thought + ${srcs} source leaf page(s) (cited this run)`);
   }
-  return { thoughts, sources: srcs };
+  return { thoughts, sources: srcs, bad };
 }
 
 function writeFile(wiki, entity, sourceCounts, provenance, sourceProvenance, outDir, notebook) {
@@ -1551,9 +1567,11 @@ async function generateForEntity(sb, env, entity, args, run = { citedThoughtIds:
   if (args.includeSources) {
     try {
       sources = await fetchLinkedSources(sb, entity.id, args.maxSources, notebook);
+      // reported with the page: a source hidden now and shown again before the service looks would be missing for good
+      if (process.send) for (const r of (await sb.get("source_entities", `entity_id=eq.${entity.id}&select=source_id,sources!inner(id)&sources.retraction_committed_at=not.is.null&limit=1000`)) || []) run?.without?.add(r.source_id);
     } catch (err) {
-      // the database is away: a page written now would stand without its sources and count as done
-      if (isDatabaseUnavailableError(err.message)) throw err;
+      // under the wiki-service: a page written now would stand without its sources and count as finished
+      if (process.send) throw err;
       console.error(`[wiki] linked-source fetch failed for #${entity.id}: ${err.message}`);
     }
   }
@@ -1672,7 +1690,6 @@ async function main() {
     return 0;
   }
   if (args.clearStructural) return clearStructuralCli(args, process.env);
-  if (args.setAside !== null) return setAsideCli(args, process.env);
   if (!args.batch && !args.id && !args.entity && args.ids === null) {
     printUsage();
     process.exit(2);
@@ -1739,7 +1756,7 @@ async function main() {
     const res = await runEntities(sb, env, args, ids.map((id) => () => resolveEntityById(sb, id)), ids);
     console.log(`[wiki] incremental: ${res.ok} regenerated, ${res.failedIds.length} transient failure(s) (ledgered), ` +
       `${res.structural.length} structural failure(s), ${res.skipped} skipped (open structural failure) (of ${ids.length} dirty)`);
-    return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR, res.unfinished);
+    return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR);
   }
 
   if (args.batch) {
@@ -1748,7 +1765,7 @@ async function main() {
     const res = await runEntities(sb, env, args, candidates.map((c) => () => resolveEntityById(sb, c.id)), candidates.map((c) => c.id));
     console.log(`[wiki] batch done: ${res.ok} ok, ${res.failedIds.length} transient failure(s) (ledgered), ` +
       `${res.structural.length} structural failure(s), ${res.skipped} skipped (open structural failure)`);
-    return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR, res.unfinished);
+    return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR);
   }
 
   let entity = null;
@@ -1764,59 +1781,74 @@ async function main() {
   // has an open structural failure (a manual retry), and the outcome updates
   // the ledgers like any run.
   const res = await runEntities(sb, env, args, [async () => entity], [entity.id], { manual: true });
-  if (res.failedIds.length) return Math.max(EXIT_COMPLETED_WITH_FAILURES, await endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR, res.unfinished));
-  return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR, res.unfinished);
+  if (res.failedIds.length) return Math.max(EXIT_COMPLETED_WITH_FAILURES, await endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR));
+  return endRun(res.structural, args.outDir || env.OB_WIKI_OUT_DIR);
 }
 
 // One run over a list of entities (incremental ids, a batch, or one entity):
 // compile each, classify each failure, keep both ledgers, emit the leaves and
 // the graph. Returns { ok, failedIds, structural, skipped }.
+// Under the wiki-service (process.send) every page is reported when it is started and when it ended, and this process only
+// reports: { start: id }, { page: slug }, then { end: id } with ok, with why (it did not work), or with away. The service
+// keeps the record of what did not work; run by hand, the two ledgers below keep it, as before.
 export async function runEntities(sb, env, args, loaders, requestedIds, { manual = false } = {}) {
   const outDir = args.outDir || env.OB_WIKI_OUT_DIR || "./wikis";
-  const sctx = structuralContext(args, env, outDir);
-  const run = { citedThoughtIds: new Set(), citedSourceIds: new Set() };
+  const report = process.send ? reportToParent : null;
+  const sctx = report ? null : structuralContext(args, env, outDir);
+  const inFiles = args.outputMode === "file" && !args.dryRun;
   const failedIds = [];
   const resolvedIds = [];
   const structural = [];
-  let unfinished = null;
+  const startedAt = Date.now();
   let ok = 0;
   for (let i = 0; i < loaders.length; i++) {
-    const entity = await loaders[i]();
-    if (!entity) {
-      resolvedIds.push(requestedIds[i]); // gone from the brain: nothing left to retry
-      continue;
-    }
-    if (!manual && skipOpenStructural(entity, sctx)) {
-      resolvedIds.push(entity.id);
-      continue;
-    }
+    if (args.budgetMs && Date.now() - startedAt >= args.budgetMs) break; // the clock ends the run, before a page
+    const id = requestedIds[i];
+    await report?.({ start: id });
+    let entity = null;
     try {
+      entity = await loaders[i]();
+      if (!entity || (!manual && skipOpenStructural(entity, sctx))) { // gone from the brain, or skipped: nothing left to retry
+        resolvedIds.push(id);
+        await report?.({ end: id, ok: true });
+        continue;
+      }
+      await report?.({ page: entityPageSlug(entity, outDir) });
+      const run = { citedThoughtIds: new Set(), citedSourceIds: new Set(), without: new Set() }; // without: hidden sources it was written without
       await generateForEntity(sb, env, entity, args, run);
+      if (inFiles) {
+        // the page's own rows first: whatever becomes of its leaves, the page is current
+        await land(outDir);
+        try {
+          const { bad } = await emitLeafPages(sb, outDir, run); // P1.1 - the leaves this page cites
+          await land(outDir);
+          if (bad.length) throw new Error(`the page is written, but not every page it cites: ${bad.join("; ").slice(0, 300)}`);
+        } catch (err) {
+          if (report) throw err;
+          console.error(`[wiki] leaf-page emission failed: ${err.message}`);
+        }
+      }
       ok++;
-      resolvedIds.push(entity.id);
+      resolvedIds.push(id);
       clearStructural(entity, sctx);
+      await report?.({ end: id, ok: true, ...(run.without.size ? { without: [...run.without] } : {}) });
     } catch (err) {
+      if (report) {
+        console.error(`[wiki] #${id} did not work: ${err?.message || err}`);
+        const away = await awayReason(err, sb, env, args);
+        await report(away ? { end: id, away } : { end: id, why: String(err?.message || err).slice(0, 300) });
+        if (away) break;
+        continue;
+      }
+      if (!entity) throw err;
       const before = structural.length;
       await recordEntityFailure(entity, err, outDir, failedIds, structural, sctx);
       if (structural.length > before) resolvedIds.push(entity.id);
     }
   }
-  if (args.outputMode === "file" && !args.dryRun) {
-    recordFailedEntityIds(outDir, failedIds, resolvedIds);
+  if (inFiles) {
+    if (!report) recordFailedEntityIds(outDir, failedIds, resolvedIds);
     finishStructural(sctx);
-    // P1.1 — emit the leaves cited by the pages regenerated this run. rw-wiki-compile-portions: nothing else ever writes a
-    // leaf that failed here, so a database that is away is waited for a little, and then the run ends UNFINISHED.
-    for (let i = 0; ; i++) {
-      try {
-        await emitLeafPages(sb, outDir, run);
-        break;
-      } catch (err) {
-        console.error(`[wiki] leaf-page emission failed: ${err.message}`);
-        if (!isDatabaseUnavailableError(err.message)) break;
-        if (i >= 3) { unfinished = err.message; break; }
-        await new Promise((r) => setTimeout(r, LEAF_RETRY_MS() * 2 ** i));
-      }
-    }
     if (args.graph) {
       try {
         const g = await writeGraphManifest(sb, outDir, args.graphLimit);
@@ -1826,7 +1858,32 @@ export async function runEntities(sb, env, args, loaders, requestedIds, { manual
       }
     }
   }
-  return { ok, failedIds, structural, skipped: sctx ? sctx.skipped.length : 0, unfinished };
+  return { ok, failedIds, structural, skipped: sctx ? sctx.skipped.length : 0 };
+}
+
+// Rows land per page; a page with a row that neither landed nor stands on the retry record did not work.
+async function land(outDir) {
+  const lost = await landWikiPages(outDir, "generate-wiki");
+  if (lost.length && process.send) throw new Error(`the row of ${lost.slice(0, 3).join(", ")} did not land and is on no record`);
+}
+
+// A report counts when the parent's end of the channel has taken it. No parent any more: stop, do not write on.
+const reportToParent = (m) => new Promise((res) => process.send(m, (e) => (e ? process.exit(1) : res())));
+
+const databaseAway = async (sb) => {
+  try { await sb.get("entities", "select=id&limit=1"); return null; } catch (e) { return String(e.message); }
+};
+// Why a page failed that is NOT the page's fault, or null: asked, not guessed. The database and the model get the simplest
+// question there is; a file that cannot be written needs none.
+async function awayReason(err, sb, env, args) {
+  if (/^(ENOSPC|EDQUOT|EROFS|EACCES|EPERM|EIO|EMFILE|ENFILE)$/.test(err?.code || "")) return `files cannot be written (${err.code})`;
+  if (err?.db) { const e = await databaseAway(sb); return e && `the database does not answer (${e.slice(0, 200)})`; }
+  // a reply the page parser rejects IS an answer
+  if (err instanceof CompileError && !/^reply failed the page parser/.test(err.message)) {
+    const e = await askModel({ baseUrl: env.LLM_BASE_URL || "https://openrouter.ai/api/v1", apiKey: env.LLM_API_KEY, model: args.model || env.LLM_MODEL || "anthropic/claude-haiku-4-5" });
+    return e && `the model does not answer (${e.slice(0, 100)}); last: ${err.message.slice(0, 150)}`;
+  }
+  return null;
 }
 
 // --clear-structural <ids|all>: a manual clear of open structural failures,
@@ -1845,35 +1902,14 @@ export function clearStructuralCli(args, env) {
   return 0;
 }
 
-// --set-aside <id> --reason <text>: the wiki-service's record of a page that ends its process again and again (it hangs, or the
-// process dies on it). An OPEN structural failure like any other: loud once, skipped until the entity, the model or the code
-// changes, listed by the reconciliation. It leaves the failed-page ledger, whose pages are retried in every compile.
-export async function setAsideCli(args, env, sb = createSupabase(env)) {
-  const outDir = args.outDir || env.OB_WIKI_OUT_DIR || "./wikis";
-  const entity = await resolveEntityById(sb, args.setAside);
-  if (entity) {
-    await recordEntityFailure(entity, new CompileError("structural", args.reason || "the page ends its process"), outDir, [], [], structuralContext(args, env, outDir));
-  }
-  recordFailedEntityIds(outDir, [], [args.setAside]);
-  console.log(`[wiki] #${args.setAside} set aside${entity ? "" : " (no such entity any more)"}`);
-  return 0;
-}
-
-const LEAF_RETRY_MS = () => Math.max(0, Number(process.env.WIKI_LEAF_RETRY_MS ?? "3000")); // 3, 6, 12 s
-
 // End of a run (D13 item 1): flush what is left, report unsynced rows, and
 // end with EXIT_COMPLETED_WITH_FAILURES on any unsynced row or NEW structural
 // failure (the run completed; the wiki-service keeps the cycle going).
-// EXIT_UNFINISHED: pages this run cites could not be written (the database was away); the same ids must be run again.
-async function endRun(structural, outDir, unfinished = null) {
+async function endRun(structural, outDir) {
   const rowsCode = await finishWikiPages("generate-wiki", { outDir });
   if (structural.length) {
     console.error(`[wiki] run FAILED: ${structural.length} structural failure(s); first: ` +
       structural.slice(0, 5).map((x) => `${x.slug} (${x.error.slice(0, 120)})`).join("; "));
-  }
-  if (unfinished) {
-    console.error(`[wiki] run UNFINISHED: the source pages it cites could not be written (${String(unfinished).slice(0, 200)})`);
-    return EXIT_UNFINISHED;
   }
   return structural.length || rowsCode ? EXIT_COMPLETED_WITH_FAILURES : 0;
 }
@@ -1882,9 +1918,11 @@ async function endRun(structural, outDir, unfinished = null) {
 // silent when imported (e.g. by generate-wiki.test.mjs), so the pure helpers
 // can be unit-tested without main() reading env / calling process.exit.
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+  if (process.send) process.on("disconnect", () => process.exit(1)); // the wiki-service is gone, or wants no more pages
   main()
     .then((code) => {
       process.exitCode = code ?? 0;
+      if (process.send) { process.removeAllListeners("disconnect"); process.disconnect(); }
     })
     .catch(async (err) => {
       console.error("[wiki] FAILED:", err.stack || err.message);

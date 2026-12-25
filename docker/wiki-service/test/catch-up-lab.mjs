@@ -93,7 +93,7 @@ if (role === "llm") {
   const max = Math.max(...bad, 0);
   console.log(JSON.stringify({ entities: ents.length, current, not_current: bad.length, first_not_current: bad.slice(0, 5), last_not_current: max,
     source_pages: sources, model_calls: calls.length, repeated_calls: calls.length - per.size, oldest_change_first: ordered,
-    mark: state.last_compile_iso, pending: state.pending, unfinished: state.unfinished, done: Object.keys(state.done || {}).length }));
+    mark: state.last_compile_iso, on_record: Object.keys(state.failed || {}).length, unfinished: state.unfinished, done: Object.keys(state.done || {}).length }));
 } else if (role === "token") {
   console.log(TOKEN);
 } else if (role === "get") {

@@ -27,15 +27,14 @@ export const OUTAGE_SUBJECT = "compile failed: database unavailable (wiki-servic
 // makes the row show the newest reason of its kind (compile-notify.mjs).
 export const STOPPED = {
   "time-limit": "part of a compile stopped: time limit (wiki-service)",
-  signal: "part of a compile stopped: killed from outside (wiki-service)",
-  output: "part of a compile stopped: too much output (wiki-service)",
+  signal: "part of a compile stopped: killed by a signal (wiki-service)",
 };
 
 export function createOutageNotifier({ isUnavailable, notify, forget, outDir, log = console.error }) {
   let open = false;
   const stopped = new Set(); // kinds notified since the last compile without a failure
   return {
-    // failure: child-failure.mjs's parts, when a compile step's process ended the compile
+    // failure: run-child.mjs's parts, when a compile step's process ended the compile
     async onFailed(message, childStderr = "", failure = null) {
       const msg = String(message ?? "");
       if (failure && STOPPED[failure.kind]) {

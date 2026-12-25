@@ -19,33 +19,36 @@ async function rpc(fn, q) {
 }
 export const sql = (q) => rpc("t_sql", q); export const get = (q) => rpc("t_get", q);
 // ---- REST proxy with faults
-export const net = { down: false, slow: 0, lose: 0, rnd: Math.random, only: null, log: null, gate: null, fail: null };
+export const net = { down: false, slow: 0, lose: 0, rnd: Math.random, only: null, log: null, gate: null, fail: null, failText: null, silent: false, late: 0 };
 http.createServer((req, res) => {
   const chunks = []; req.on("data", (c) => chunks.push(c));
   req.on("end", async () => {
     if (net.down) return req.socket.destroy();
+    if (net.silent) return undefined; // accepts and never answers
     const what = `${req.method} ${decodeURIComponent(req.url)}`;
     const hit = !net.only || net.only.test(what);
     if (net.log && hit) net.log(what);
     if (net.gate && hit) await net.gate(what);
     if (net.slow && hit) await sleep(net.slow);
-    if (net.fail && hit && net.fail(what)) { res.writeHead(503, { "content-type": "application/json" }); return res.end('{"message":"lab 503"}'); }
+    if (net.fail && hit && net.fail(what)) { res.writeHead(net.failText ? 500 : 503, { "content-type": "application/json" }); return res.end(JSON.stringify({ code: net.failText ? "57014" : "x", message: net.failText || "lab 503" })); }
     const lose = hit && net.lose && net.rnd() < net.lose;
     const p = http.request(`${REST}${req.url.replace(/^\/rest\/v1/, "")}`, { method: req.method, headers: { ...req.headers, host: "x" } }, (r) => {
       const o = []; r.on("data", (c) => o.push(c));
-      r.on("end", () => { if (lose || net.down) return req.socket.destroy(); const hh = { ...r.headers }; delete hh["transfer-encoding"]; res.writeHead(r.statusCode, hh); res.end(Buffer.concat(o)); });
+      r.on("end", async () => { if (net.late && /^POST .*wiki_pages/.test(what)) await sleep(net.late); if (lose || net.down) return req.socket.destroy(); const hh = { ...r.headers }; delete hh["transfer-encoding"]; res.writeHead(r.statusCode, hh); res.end(Buffer.concat(o)); });
     });
     p.on("error", () => req.socket.destroy()); p.end(Buffer.concat(chunks));
   });
 }).listen(7001);
 // ---- fake model
-export const llm = { delay: 10, failNames: new Set(), failAll: false, hang: new Set(), calls: [], onCall: null };
+export const llm = { delay: 10, failNames: new Set(), failAll: false, hang: new Set(), calls: [], onCall: null, ask: null, asked: 0, longFail: false };
 http.createServer((req, res) => {
   let raw = ""; req.on("data", (c) => (raw += c));
   req.on("end", () => {
     const send = (c, o) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
     if (!/chat/.test(req.url)) return send(200, { data: [{ id: "stub" }] });
     const u = String(JSON.parse(raw).messages.at(-1).content);
+    if (u === "Answer with OK.") { llm.asked++; const c = llm.ask ?? (llm.failAll ? 503 : 200); return c ? send(c, { choices: [] }) : undefined; }
+    if (llm.longFail) return send(429, { error: { message: "stub: too long" } });
     const vs = [...u.matchAll(/Lab (\d+) is at version=(\d+)\./g)];
     const i = Number(/"?(?:canonical_)?name"?:? ?"?Lab (\d+)/.exec(u)?.[1] || vs[0]?.[1] || 0), v = Math.max(0, ...vs.filter((x) => +x[1] === i).map((x) => +x[2]));
     const titles = [...new Set(u.match(/LABSOURCE\d+ title/g) || [])].join(", ");
@@ -64,7 +67,7 @@ export function start(env = {}, app = APP) {
     PATH: process.env.PATH, HOME: "/root", OPEN_BRAIN_URL: "http://127.0.0.1:7001", OPEN_BRAIN_SERVICE_KEY: TOKEN, OPEN_BRAIN_REST_TOKEN: TOKEN, MCP_ACCESS_KEY: "lab",
     LLM_API_KEY: "SECRETLLMKEY", LLM_BASE_URL: "http://127.0.0.1:7002/v1", LLM_MODEL: "stub", LLM_RETRY_BACKOFF_MS: "20", WIKI_GIT_DIR: "/wiki", WIKI_OUT_DIR: "/wiki/content",
     DRAIN_BEFORE_COMPILE: "false", WORKER_URL: "http://127.0.0.1:9", WORKBENCH_URL: "http://127.0.0.1:9", WIKI_WATCH_INTERVAL_MIN: "1", WIKI_RETRY_BASE_MIN: "1",
-    WIKI_BACKFILL_SUPERVISOR_MIN: "0", WIKI_BACKFILL_CONTINUE_MIN: "0", WIKI_PORTION_MIN: "0.1", WIKI_ROUND_MIN: "0.1", WIKI_COMPILE_TIMEOUT_MIN: "1", WIKI_PAGES_SYNC_TIMEOUT_MS: "1500", WIKI_SETTLE_S: "0.8", WIKI_LEAF_RETRY_MS: "150", TZ: "UTC", PORT: "8000", ...env } });
+    WIKI_BACKFILL_SUPERVISOR_MIN: "0", WIKI_BACKFILL_CONTINUE_MIN: "0", WIKI_PORTION_MIN: "0.1", WIKI_ROUND_MIN: "0.1", WIKI_COMPILE_TIMEOUT_MIN: "1", WIKI_PAGES_SYNC_TIMEOUT_MS: "1500", WIKI_PAGES_SETTLE_MS: "1500", WIKI_SETTLE_S: "0.8", WIKI_STUCK_MIN: "0.07", WIKI_FAILED_WAIT_MIN: "0.04", WIKI_FAILED_WAIT_MAX_MIN: "0.15", WIKI_READ_TIMEOUT_MS: "2500", WIKI_ASK_MODEL_MS: "1500", WIKI_OB_TIMEOUT_MS: "6000", WIKI_GIT_LOCK_MIN: "0.05", TZ: "UTC", PORT: "8000", ...env } });
   svc.p = p; const add = (d) => { svc.all += d; if (process.env.SHOW) process.stdout.write(d); };
   p.stdout.on("data", add); p.stderr.on("data", add); p.exited = new Promise((r) => p.on("exit", r)); return p;
 }
@@ -93,5 +96,20 @@ export const until = async (f, ms = 60000, what = "") => { const t = Date.now();
 
 /** end the transaction later: the statements run, then the transaction stays open for s seconds */
 export const slowly = (q, s) => sql(`${q}; SELECT pg_sleep(${s})`);
-/** compile until nothing is left to do */
-export async function settle(max = 14) { let r; for (let k = 0; k < max; k++) { r = await compile(); if (!r.calls && !state().unfinished && k) return { r, k: k + 1 }; } return { r, k: max }; }
+/** the record of the pages that did not work */
+export const record = () => state().failed || {};
+/** compile until nothing is left to do, waiting for the pages on the record (not: record = false) */
+export async function settle(max = 30, { wait = true } = {}) {
+  let r;
+  for (let k = 0; k < max; k++) {
+    r = await compile();
+    const next = Object.values(record()).map((f) => Date.parse(f.next));
+    if (!r.calls && !state().unfinished && k && !(wait && next.length)) return { r, k: k + 1 };
+    if (wait && next.length && !state().unfinished) await sleep(Math.max(0, Math.min(...next) - Date.now()) + 20);
+  }
+  return { r, k: max };
+}
+/** entities on the structural ledger (the service moves them to its own record) */
+export const openIds = () => { try { return new Set(Object.keys(JSON.parse(fs.readFileSync("/wiki/content/.structural-failures.json", "utf8")).failures || {}).filter((k) => k.startsWith("entity:")).map((k) => Number(k.slice(7)) - 10000)); } catch { return new Set(); } };
+/** compile children alive now */
+export const children = () => { try { return execFileSync("pgrep", ["-f", "generate-wiki.mjs"]).toString().trim().split("\n").filter(Boolean).length; } catch { return 0; } };

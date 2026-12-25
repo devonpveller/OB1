@@ -385,8 +385,6 @@ function recordHeld(slugs) {
 // apart: a completed run still advances the watermark and the rest of the
 // cycle (synthesis, sweeps, planned manifest, reconcile, commit) runs.
 export const EXIT_COMPLETED_WITH_FAILURES = 3;
-// A portion that could not write everything it cites because the database was away (generate-wiki endRun): run it again.
-export const EXIT_UNFINISHED = 4;
 
 // ── the run's write queue and its unsynced ledger ──────────────────────────
 const _queue = new Map();     // slug -> row (last write wins)
@@ -394,7 +392,12 @@ const _unsynced = new Map();  // slug -> error (the page's file exists; its row 
 // Rows an EARLIER run of this process reported and recorded for the retry: the record owns them, the next run does not report
 // them again. In the long-lived service one failed write used to make every later compile say "page rows did not land".
 const _handedOver = new Set();
-function markUnsynced(slug, error) { _unsynced.set(slug, error); _handedOver.delete(slug); }
+const _onRecord = new Set(); // rows of THIS run that stand on the retry record already (landWikiPages)
+const _sent = new Set();     // rows whose request failed: the row and its file are right, so the retry record can own them
+function markUnsynced(slug, error, sent = false) {
+  _unsynced.set(slug, error); _handedOver.delete(slug); _onRecord.delete(slug);
+  if (sent) _sent.add(slug); else _sent.delete(slug);
+}
 const _pathOf = new Map();    // slug -> the absolute path it was queued from (round 2: staged files)
 const _unchanged = new Map(); // slug -> { row, absPath }: file unchanged; queued only if the DB row is missing or differs
 let _skippedRun = 0;   // unchanged pages whose row was already current this run (not sent)
@@ -634,6 +637,22 @@ export function queuedWikiPageCount() {
  * Flush the queue now: chunks of 200, each retried once. Returns
  * { sent, failed }; failed slugs land in the unsynced ledger with the error.
  */
+const SETTLE_MS = () => Number(process.env.WIKI_PAGES_SETTLE_MS || 6 * TIMEOUT_MS());
+/** Rows whose request got no answer in time: which of them the database saved after all. Returns their slugs. */
+async function landedLate(rows) {
+  const landed = new Set();
+  const until = Date.now() + SETTLE_MS();
+  for (let left = rows, wait = 250; left.length && Date.now() < until; wait = Math.min(2 * wait, 10_000)) {
+    await new Promise((r) => setTimeout(r, Math.min(wait, until - Date.now())));
+    try {
+      const need = await wikiRowsNeedingWrite(left);
+      for (const r of left) if (!need.has(r.slug)) landed.add(r.slug);
+      left = left.filter((r) => need.has(r.slug));
+    } catch (e) { if (!isTimeoutError(e)) break; } // the database is away: the retry record keeps them
+  }
+  return landed;
+}
+
 export async function flushWikiPages() {
   await resolveUnchangedWikiPages();
   if (!_queue.size) return { sent: 0, failed: 0 };
@@ -655,6 +674,10 @@ export async function flushWikiPages() {
       // connection; the first statement is still running (up to minutes behind the guards) and a second one on the same rows
       // stacks on it. It stays failed here, is recorded in the ledger by finishWikiPages, and the back-off owns the re-send.
       // Any other failure (a refused connection, a 5xx answer) is retried once, as before.
+      // rw-wiki-compile-portions: and nobody knows whether it landed - so the row is read back for a while before anything is said.
+      const late = await landedLate(part.filter((r) => rep.failed.some((f) => f.slug === r.slug && isUnanswered(f.error))));
+      rep.written.push(...late);
+      rep.failed = rep.failed.filter((f) => !late.has(f.slug));
       const timedOut = rep.failed.filter((f) => isTimeoutError(f.error));
       const again = await upsertWikiPagesIsolated(part.filter((r) => rep.failed.some((f) => f.slug === r.slug && !isTimeoutError(f.error))));
       rep.failed = [...timedOut, ...again.failed];
@@ -663,7 +686,7 @@ export async function flushWikiPages() {
     if (rep.failed.length) {
       const err = rep.failed[0].error;
       failed += rep.failed.length;
-      for (const f of rep.failed) { markUnsynced(f.slug, f.error); commitStaged(_pathOf.get(f.slug), null); _pathOf.delete(f.slug); }
+      for (const f of rep.failed) { markUnsynced(f.slug, f.error, true); commitStaged(_pathOf.get(f.slug), null); _pathOf.delete(f.slug); }
       console.error(`[wiki-pages] row flush FAILED for ${rep.failed.length} page(s) after one retry: ${err}`);
     }
     {
@@ -714,6 +737,23 @@ export function unsyncedWikiPages() {
 }
 
 /**
+ * One page is written: send its rows now, and put each row whose request failed on the retry record - at once, not at the end
+ * of the run, which a killed run never reaches. Returns the slugs that neither landed (or are withheld) nor stand on the
+ * record: that page did not work. Throws when the record cannot be written.
+ */
+export async function landWikiPages(outDir, tag) {
+  await flushWikiPages();
+  _createPending = false;
+  const open = unsyncedWikiPages().filter((x) => !_handedOver.has(x.slug) && !_onRecord.has(x.slug));
+  const send = open.filter((x) => _sent.has(x.slug));
+  if (send.length) {
+    rememberUnsyncedRows(outDir, send, tag);
+    for (const x of send) _onRecord.add(x.slug);
+  }
+  return open.filter((x) => !_sent.has(x.slug)).map((x) => x.slug);
+}
+
+/**
  * End of a compile run: flush what is left, then report. Returns the exit code
  * the run must end with: 0 when every written page's row landed, 1 otherwise
  * (after logging the unsynced count and the first slugs).
@@ -725,7 +765,7 @@ export async function finishWikiPages(tag = "compile", { outDir } = {}) {
   _handedOver.clear();
   _createPending = false;
   commitAllStagedWikiPages(); // anything staged but never queued (none expected): in place now
-  const u = unsyncedWikiPages();
+  let u = unsyncedWikiPages();
   const synced = _synced;
   const heldRun = _heldRun;
   _synced = 0; // per run: the next run (or wiki-service cycle) counts its own
@@ -742,14 +782,28 @@ export async function finishWikiPages(tag = "compile", { outDir } = {}) {
     console.log(`[wiki-pages] ${tag}: all ${synced} written page row(s) landed` + (heldRun ? ` (${heldRun} withheld by the database, files left out)` : ""));
     return 0;
   }
+  // Rows whose request got no answer in time are not reported as failed: the live run of 2026-12-25 named 2,078 of them, and
+  // 1,668 were in the database a minute later. The retry record reads each one before it sends anything; one that stays away
+  // is named by the reconciliation and turns the viewer's health red after two hours.
+  const open = u.filter((x) => isUnanswered(x.error));
+  if (open.length) {
+    try {
+      rememberUnsyncedRows(outDir, open.filter((x) => !_onRecord.has(x.slug)), tag);
+      for (const x of open) { _handedOver.add(x.slug); _onRecord.delete(x.slug); }
+      u = u.filter((x) => !open.includes(x));
+      console.log(`[wiki-pages] ${tag}: ${open.length} row(s) without an answer in time; on the retry record, which looks whether they landed`);
+    } catch (e) {
+      console.error(`[wiki-pages] ${tag}: recording the unanswered rows FAILED: ${e?.message || e}`);
+    }
+    if (!u.length) return 0;
+  }
   const first = u.slice(0, 10).map((x) => x.slug).join(", ");
   console.error(`[wiki-pages] ${tag} FAILED: ${u.length} page(s) UNSYNCED (file written, row did not land); first: ${first}; error: ${u[0].error}`);
   const transient = u.filter((x) => isDatabaseUnavailableError(x.error));
   const rejected = u.filter((x) => !isDatabaseUnavailableError(x.error));
   if (transient.length) {
     try {
-      const n = rememberUnsyncedRows(outDir, transient, tag);
-      for (const x of transient) _handedOver.add(x.slug);
+      const n = rememberUnsyncedRows(outDir, transient.filter((x) => !_onRecord.has(x.slug)), tag);
       console.error(`[wiki-pages] ${tag}: ${transient.length} row(s) failed because the database was unavailable; ` +
         `recorded for the next cycle's retry (${n} pending in ${UNSYNCED_FILE})`);
     } catch (e) {
@@ -778,6 +832,8 @@ export async function finishWikiPages(tag = "compile", { outDir } = {}) {
   } catch (e) {
     console.error(`[wiki-pages] ${tag}: notification for the unsynced rows FAILED: ${e?.message || e}`);
   }
+  for (const x of u) if (_onRecord.has(x.slug) || transient.includes(x)) _handedOver.add(x.slug);
+  _onRecord.clear();
   return hiddenRun ? EXIT_COMPLETED_WITH_FAILURES : 1;
 }
 
@@ -851,6 +907,8 @@ export function isVaultSlug(slug) {
 // assumption is stated here on purpose: a statement that outlives the base is re-sent while it still runs (the pre-send read
 // of the row catches one that has committed by then). Chosen over "confirm the row first" because the row of a statement that
 // has not committed reads as missing, which is exactly the case to protect.
+/** No answer came in time. Not a failure: the database may have saved the row (one that ANSWERS "statement timeout" has not). */
+export const isUnanswered = (e) => isTimeoutError(e) && !/^POST wiki_pages: \d/.test(String(e?.message ?? e));
 export const isTimeoutError = (e) => /timed? ?out|aborted/i.test(String(e?.message ?? e ?? ""));
 export const backoffMs = (attempts) => {
   const base = Number(process.env.WIKI_UNSYNCED_BACKOFF_BASE_MS ?? "360000");
@@ -1029,6 +1087,7 @@ export function _resetWikiPagesForTests() {
   _unchanged.clear();
   _withheld.clear();
   _handedOver.clear();
+  _onRecord.clear();
   _synced = 0; _skippedRun = 0; _repairedRun = 0; _unverifiedRun = 0; _outstandingRun = 0; _ledgerDir = undefined;
   warnedKinds.clear();
 }
