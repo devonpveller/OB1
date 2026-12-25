@@ -84,7 +84,7 @@ test("the mark may pass an entity on the record, and only that one", () => {
 });
 
 // ── a world: entities with stamps, pages, a child that keeps its budget ──────
-// what[id]: "ok" (default) | "die" | "fail" | "away". A page shows the stamp its entity has WHILE it is written.
+// what[id]: "ok" (default) | "die" | "fail" | "away" | "leaf" (written, but a source it cites cannot be read). A page shows the stamp its entity has WHILE it is written.
 function world({ n = 0, ageMin = 300, state = {}, cfg = {} } = {}) {
   const w = {
     now: T0, ents: new Map(), pages: new Map(), events: [], calls: [], tries: [], notices: [], planned: [], what: {}, sec: 20,
@@ -111,8 +111,8 @@ function world({ n = 0, ageMin = 300, state = {}, cfg = {} } = {}) {
         await w.onPage?.(id, "after");
         const k = w.what[id] || "ok";
         if (k === "die") return Object.assign(new Error(`${what} killed by signal SIGKILL`), { failure: { kind: "signal" } });
-        if (k === "ok") w.pages.set(id, shows);
-        const go = await onMessage(k === "ok" ? { end: id, ok: true } : k === "away" ? { end: id, away: "the model does not answer" } : { end: id, why: "it cannot be read" });
+        if (k === "ok" || k === "leaf") w.pages.set(id, shows);
+        const go = await onMessage(k === "ok" ? { end: id, ok: true } : k === "away" ? { end: id, away: "the model does not answer" } : { end: id, why: "it cannot be read", ...(k === "leaf" ? { written: true } : {}) });
         if (k === "away") return null;
         if (go === false) return Object.assign(new Error("ended by the parent"), { failure: { kind: "exit" } });
       }
@@ -295,6 +295,18 @@ test("rule 6: three in a row end the writing for this compile, not the work: eig
   assert.deepEqual(v.old(), [2, 4, 5, 7, 8, 10], "with finished pages between them they end nothing");
 });
 
+test("rule 6: a page that has been written does not count towards three in a row, though it goes on the record", async () => {
+  const w = world({ n: 40 });
+  for (const i of range(1, 20)) w.what[i] = "leaf";
+  const r = await w.compile();
+  assert.deepEqual([w.old(), w.tries.length, r.pending, r.failures.length], [[], 40, 0, 0], "all forty in the first compile");
+  assert.deepEqual(Object.values(w.disk.failed).map((f) => f.n), Array(20).fill(1));
+  const v = world({ n: 9 });
+  Object.assign(v.what, { 1: "die", 2: "leaf", 3: "fail", 4: "leaf", 5: "leaf", 6: "die" });
+  await v.compile();
+  assert.deepEqual(v.tries, [1, 2, 3, 4, 5, 6], "it does not hide three others either");
+});
+
 test("the record: longest due first, each in a child of its own, at least one budget's time when the changes fill the round", async () => {
   const w = world({ n: 400, state: { failed: Object.fromEntries(range(900, 960).map((id, i) => [id, { n: 1, next: iso(T0 - (100 - i) * MIN), why: "x" }])) } });
   await w.compile();
@@ -403,7 +415,7 @@ test("RANDOM: 3,000 short sequences of changes, ties, failures, deaths, outages,
       if (op < 3) touch(1 + rnd(w.ents.size));
       else if (op === 3 && when === "after") throw Object.assign(new Error("KILL"), { kill: true });
       else if (op === 4) { w.now += 1; const t = iso(w.now); for (const x of w.ents.keys()) if (rnd(2)) w.ents.set(x, t); }
-      else if (op === 5) w.what[id] = ["die", "fail", "away", "ok"][rnd(4)];
+      else if (op === 5) w.what[id] = ["die", "fail", "away", "ok", "leaf"][rnd(5)];
       else if (op === 6) w.what = {};
       else if (op === 7) w.now += 15 * MIN; // a slow page: what changed before it is older than the overlap at the next list
     };

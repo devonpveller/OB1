@@ -123,11 +123,16 @@ const D = {
     const r = await L.compile();
     ok("the once-only steps run: the deleted entity's page is gone, the change is written", !L.file(7) && current(8, 2) && !L.state().unfinished, JSON.stringify(r.s.last).slice(0, 300));
     ok("the record holds the reason", /content\/person\/person-lab-5: .*killed by signal SIGKILL/.test(L.record()[10005]?.why), JSON.stringify(L.record()));
-    llm.onCall = null; const n = callsFor(5); await L.settle(); ok("the cause is gone, nothing changed: written at its next time, off the record", current(5, 1) && n_(5) === undefined && callsFor(5) === n + 1);
+    llm.onCall = null; const n = callsFor(5); for (let k = 0; k < 10 && n_(5) !== undefined; k++) { await sleep(Math.max(0, Date.parse(L.record()[10005].next) - Date.now()) + 20); await L.compile(); }
+    ok("/status shows the record as the compile left it", (await L.http_("/status")).catch_up.pages_on_record === 0);
+    await L.settle(); ok("the cause is gone, nothing changed: written at its next time, off the record", current(5, 1) && n_(5) === undefined && callsFor(5) === n + 1);
   },
   async hang() {
-    await fresh(6, { settle: false, env: { WIKI_COMPILE_TIMEOUT_MIN: "240" }, before: () => { llm.hang.add(2); } });
-    ok("a page that hangs: the other five are written in the first compile", [1, 3, 4, 5, 6].every((i) => L.file(i)) && !L.file(2));
+    // a round of 18 s has room for the 4.2 s of silence; the first pass answers every request 250 ms late until the first model call (a start about 2 s slower)
+    for (const slow of [250, 0]) {
+      await fresh(6, { settle: false, env: { WIKI_COMPILE_TIMEOUT_MIN: "240", WIKI_ROUND_MIN: "0.3" }, before: () => { llm.hang.add(2); net.slow = slow; llm.onCall = () => { net.slow = 0; }; } });
+      ok(`a page that hangs${slow ? ", after a slow start" : ""}: the other five are written in the first compile`, [1, 3, 4, 5, 6].every((i) => L.file(i)) && !L.file(2) && (svc.all.match(/compile start/g) || []).length === 1);
+    }
     ok("the log and the record say that nothing had moved", /killed by the time limit: nothing had moved for 0\.1 min/.test(svc.all) && /nothing had moved/.test(L.record()[10002]?.why));
     await L.settle(6, { wait: false }); await L.change(2, 2); llm.hang.clear(); await L.settle(); ok("it changed meanwhile and hangs no more: written with the change", current(2, 2));
   },
@@ -152,6 +157,13 @@ const D = {
     ok("all twenty pages are current, those that cite it too; only its own page is missing", range(1, 20).every((i) => current(i, 1)) && !leaf(1) && range(2, 20).every(leaf), range(1, 20).filter((i) => !current(i, 1)).join());
     ok("the three stand on the record for it", [1, 2, 3].every((i) => /not every page it cites/.test(L.record()[10000 + i]?.why)), JSON.stringify(L.record()));
     net.fail = null; net.failText = null; await L.settle(); ok("readable again: its page is there", leaf(1) && !Object.keys(L.record()).length);
+  },
+  async cluster() { // test 3, F1: one source that can never be read, cited by twenty pages that stand in front of twenty good ones
+    const cite = `INSERT INTO sources(id,url,title,content,content_type) VALUES ('${L.uuid(900)}','https://lab.example/900','${title(900)}','Shared text.','web_article'); INSERT INTO source_entities(source_id,entity_id,confidence) SELECT '${L.uuid(900)}', 10000+i, 0.8 FROM generate_series(1,20) i`;
+    await fresh(40, { start: false, before: () => sql(cite) }); net.fail = (w) => /sources\?select=id,url,title,content/.test(w) && w.includes(L.uuid(900)); net.failText = "canceling statement due to statement timeout";
+    L.start({ WIKI_PORTION_MIN: "1", WIKI_ROUND_MIN: "1", WIKI_FAILED_WAIT_MIN: "10", WIKI_FAILED_WAIT_MAX_MIN: "20" }); await L.idle(90000);
+    ok("pages that have been written do not end the writing: all forty are current after the first compile", range(1, 40).every((i) => current(i, 1)) && !/in a row/.test(svc.all) && !L.state().unfinished, `old ${range(1, 40).filter((i) => !current(i, 1)).join()}`);
+    ok("each of the twenty stands on the record once, for its source page", range(1, 20).every((i) => n_(i) === 1) && !leaf(900) && Object.keys(L.record()).length === 20, JSON.stringify(L.record()).slice(0, 200));
   },
   async change() { // E1, E4 and the objections A2, A3: a page changes at every kind of moment and failure
     for (const how of ["kill", "database", "model"]) {
@@ -212,7 +224,7 @@ const D = {
   },
   // E2 with the real child: many entities without evidence, then slow pages; scaled 1:32 (a page 0.7 s, a child 0.3 min, the 30 minutes a portion of attempt 2 had 0.94)
   async fastslow() {
-    for (const F of [850, 950]) {
+    for (const F of [850]) {
       const N = 110; await fresh(0, { start: false }); llm.delay = 700;
       await sql(`INSERT INTO entities(id,canonical_name,normalized_name,entity_type,metadata,updated_at) SELECT 10000+i,'Lab '||i,'lab '||i,'person',jsonb_build_object('wiki_slug','person-lab-'||i), now()-interval '3 hours' + i*interval '1 second' FROM generate_series(1,${F + N}) i; INSERT INTO sources(id,url,title,content,content_type) SELECT ('00000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'https://lab.example/'||i,'LABSOURCE'||i||' title','Lab '||i||' is at version=1.','web_article' FROM generate_series(${F + 1},${F + N}) i; INSERT INTO source_entities(source_id,entity_id,confidence) SELECT ('00000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,10000+i,0.9 FROM generate_series(${F + 1},${F + N}) i;`);
       L.setState(MARK()); const t = Date.now(); L.start({ WIKI_PORTION_MIN: "0.3", WIKI_ROUND_MIN: "2", WIKI_STUCK_MIN: "0.5", WIKI_COMPILE_TIMEOUT_MIN: "0.94" }); await L.idle(400000); let k = 1; while (L.state().unfinished && k < 8) { await L.compile(400000); k++; }

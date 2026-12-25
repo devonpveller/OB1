@@ -20,7 +20,8 @@
  *      record when it ends well or becomes urgent. At n = 5 it is named in one notice.
  *   5. "Away" is asked by the child, not guessed: the database, the model or the disk does not do the simplest thing either.
  *      The writing ends; the page it was at steps back one hour with n unchanged, so it cannot stand in front for ever.
- *   6. Three pages in a row that did not work, none finished between: the writing ends for this compile.
+ *   6. Three pages in a row that did not work, none finished between: the writing ends for this compile. A page that has been
+ *      written, and only lacks a source page that cannot be read, goes on the record but does not count here.
  * Whatever ends the writing, the once-per-compile steps run. Only a failed withdrawal, list or save ends the compile.
  */
 export const EPOCH = "1970-01-01T00:00:00.000Z";
@@ -148,13 +149,13 @@ export async function runCatchUp({ state, io, cfg, now = Date.now }) {
     set(advance(st, rows, at));
     return { at, due, stamps: new Map(rows.map((r) => [r.id, r.updated_at])) };
   };
-  const didNotWork = async (id, page, why) => {
+  const didNotWork = async (id, page, why, written = false) => {
     set(putOnRecord(st, id, { why: page ? `${page}: ${why}` : why, nowMs: now(), cfg }));
     const f = st.failed[id];
     onRecord++;
     io.error(`entity ${id} did not work (${f.n}): ${f.why}; tried again after ${f.next}`);
     if (f.n === NOTICE_AT) await io.notice(id, f);
-    if (++bad === IN_A_ROW) {
+    if (!written && ++bad === IN_A_ROW) {
       stop = true;
       failures.push(new Error(`${bad} pages in a row did not work, the last one ${f.why}; no more pages in this compile`));
     }
@@ -180,7 +181,7 @@ export async function runCatchUp({ state, io, cfg, now = Date.now }) {
         const leftOut = Object.fromEntries((m.without || []).map((x) => [x, "left out"]));
         set({ hidden_seen: { ...leftOut, ...st.hidden_seen }, urgent: st.urgent.filter((x) => x !== id), failed: without(st.failed, [id]), ...(stamps.has(id) ? { done: { ...st.done, [id]: stamps.get(id) } } : {}) });
         if (now() - ms >= 1000) { slow.n++; slow.ms += now() - ms; }
-      } else await didNotWork(id, page, m.why);
+      } else await didNotWork(id, page, m.why, m.written);
       if (now() - savedAt >= 1000) await save();
       return !stop;
     });

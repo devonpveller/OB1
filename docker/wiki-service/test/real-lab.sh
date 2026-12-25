@@ -17,6 +17,7 @@ case "$SUBNET" in 192.168.*|10.250.97.*|10.251.88.*) echo "subnet $SUBNET is not
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && (pwd -W 2>/dev/null || pwd))"
 OB1="$(cd "$HERE/../../.." && (pwd -W 2>/dev/null || pwd))"; SRC="${LAB_SRC:-$OB1}"; NET="$P-net"
 say() { printf '[real-lab] %s\n' "$*"; }
+has() { local t; t="$(cat)"; grep -q "$@" <<<"$t"; } # not `| grep -q`: see catch-up-lab.sh
 c_down() { local x; x="$(docker ps -aq --filter "name=^$P-")"; [ -n "$x" ] && docker rm -f -v $x >/dev/null 2>&1; docker volume rm "$P-init" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; say "removed $P-*"; }
 c_up() {
   c_down >/dev/null; docker network create --internal --subnet "$SUBNET" "$NET" >/dev/null || return 1
@@ -26,8 +27,8 @@ c_up() {
     | docker run --rm -i -v "$OB1:/src:ro" -v "$P-init:/stage" --entrypoint sh "$IMG" || return 1
   docker run -d --cpus 2 --memory 2g --name "$P-db" --network "$NET" --network-alias db -e POSTGRES_PASSWORD=fixture -e POSTGRES_DB=openbrain -v "$P-init:/docker-entrypoint-initdb.d:ro" \
     pgvector/pgvector:pg16 -c fsync=off -c max_connections=200 >/dev/null
-  local i=0 k; until docker logs "$P-db" 2>&1 | grep -q "init process complete" && docker exec "$P-db" pg_isready -h 127.0.0.1 -q; do
-    i=$((i+1)); if [ $i -gt 300 ] || ! docker ps -q --filter "name=^$P-db" | grep -q .; then docker logs --tail 20 "$P-db"; return 1; fi; sleep 1; done
+  local i=0 k; until docker logs "$P-db" 2>&1 | has "init process complete" && docker exec "$P-db" pg_isready -h 127.0.0.1 -q; do
+    i=$((i+1)); if [ $i -gt 300 ] || ! docker ps -q --filter "name=^$P-db" | has .; then docker logs --tail 20 "$P-db"; return 1; fi; sleep 1; done
   docker exec -i "$P-db" psql -U postgres -d openbrain -v ON_ERROR_STOP=1 -q < "$HERE/real/setup.sql" || return 1
   for k in $(seq 1 "$K"); do
     docker exec "$P-db" psql -U postgres -qc "CREATE DATABASE f$k TEMPLATE openbrain" || return 1
@@ -48,7 +49,7 @@ c_fuzz() { run_ "f$1" "$1" /t/fuzz.mjs "$2" "$3"; }
 c_sql() { docker exec -i "$P-db" psql -U postgres -d "f$1" -c "$2"; }
 c_mutants() {
   local id t w what killed=0 n=0 keep="$SRC"; t="$(mktemp -d)"
-  for id in ${*:-W1 W2 W3 W4 W5 W6 W7 W8 W9 W10 W11 W12 W13 W14 W15 W16}; do
+  for id in ${*:-W1 W2 W3 W4 W5 W6 W7 W8 W9 W10 W11 W12 W13 W14 W15 W16 W17}; do
     n=$((n+1)); mkdir -p "$t/$id"; w="$(cd "$t/$id" && (pwd -W 2>/dev/null || pwd))"; what="$(node "$HERE/catch-up-mutants.mjs" make "$id" "$w")"; SRC="$w"
     if c_directed 1 "${what%% *}" > "$t/$id.log" 2>&1; then echo "SURVIVED $id ${what#* }"
     elif grep -q "^FAIL" "$t/$id.log"; then killed=$((killed+1)); echo "killed   $id ${what#* } <- $(grep -m1 "^FAIL" "$t/$id.log" | cut -c1-110)"

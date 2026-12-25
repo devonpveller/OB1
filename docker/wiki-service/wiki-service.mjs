@@ -1340,7 +1340,7 @@ async function compile(reason) {
       mode: firstRun ? "full" : "incremental",
       ...end,
     });
-    if (progress) progress = { ...progress, pages_waiting: waiting, pages_done_this_compile: pagesDone, at: new Date().toISOString() };
+    if (progress) progress = { ...progress, pages_waiting: waiting, pages_done_this_compile: pagesDone, pages_on_record: Object.keys(st.failed || {}).length, at: new Date().toISOString() };
     for (const e of run.failures) {
       try {
         await outageNotifier().onFailed(e.message, String(e.stderr || ""), e.failure || null);

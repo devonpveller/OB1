@@ -1,20 +1,21 @@
 // node --test docker/wiki-service/lib/state-baseline.test.mjs
 // rw-v8-chores chore 3 (wiki-hidden-source review F1): with NO state file the compile used to skip the hidden-source prelude
 // (a null baseline returned [] at once) and ran a batch-limited full rebuild, so pages built before a hide kept the hidden title.
-// The prelude must run with the epoch baseline whenever there is no watermark. Fail closed.
+// Since rw-wiki-compile-portions a missing file is the loop's matter (diffHidden: no mark and no list = every hidden source,
+// hidden-leaves.test.mjs); an UNREADABLE one is still answered here, with the epoch. Fail closed.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readStateFile, readStateWithdrawingOnFailure, EPOCH_ISO, preludeBaseline } from "./state-file.mjs";
+import { readStateFile, readStateWithdrawingOnFailure, EPOCH_ISO } from "./state-file.mjs";
 import { hiddenPrelude } from "./hidden-leaves.mjs";
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const HIDDEN = [uuid(1), uuid(2)];
 
-// The compile's state -> prelude steps, wired exactly as wiki-service.mjs wires them (readState, withdraw-on-failure, baseline,
+// The compile's state -> prelude step, wired as wiki-service.mjs wires it (readState, withdraw-on-failure,
 // prelude). `db` plays the readers: hidden sources with the time they were hidden; the pages built before the hide.
 function harness({ stateFile, preludeFails = false }) {
   const calls = [];
@@ -35,36 +36,19 @@ function harness({ stateFile, preludeFails = false }) {
   const run = async () => {
     const state = await readStateWithdrawingOnFailure({ read: () => readStateFile(stateFile), prelude });
     const prevIso = state.last_compile_iso || null;
-    const hiddenCiting = await prelude(preludeBaseline(prevIso));
-    return { prevIso, hiddenCiting };
+    return { prevIso };
   };
   return { calls, pages, run };
 }
 const tmpState = () => join(mkdtempSync(join(tmpdir(), "state-base-")), ".wikistate.json");
 
-test("preludeBaseline: no watermark -> epoch; a watermark is kept as it is", () => {
-  assert.equal(preludeBaseline(null), EPOCH_ISO);
-  assert.equal(preludeBaseline(undefined), EPOCH_ISO);
-  assert.equal(preludeBaseline(""), EPOCH_ISO);
-  assert.equal(preludeBaseline("2026-12-02T00:00:00.000Z"), "2026-12-02T00:00:00.000Z");
-});
-
-test("(a) NO state file: the prelude runs once with the epoch baseline and withdraws every hidden leaf and the referencing hub; the full rebuild still follows (prevIso stays null)", async () => {
-  const h = harness({ stateFile: tmpState() });
-  const { prevIso, hiddenCiting } = await h.run();
-  assert.deepEqual(h.calls, [EPOCH_ISO]);
-  assert.equal(prevIso, null, "there is still no mark, so every entity is due");
-  assert.deepEqual(hiddenCiting, ["e1"]);
-  assert.deepEqual([...h.pages.keys()].sort(), ["content/source/visible"], "the planted hidden titles are gone from every page built before the hide");
-});
-
-test("(b) a readable state file with a watermark: the prelude runs with that watermark, not the epoch", async () => {
+test("no state file, or a readable one: the mark as it is, and reading it withdraws nothing (the loop does, by state: hidden-leaves.test.mjs)", async () => {
+  const none = harness({ stateFile: tmpState() });
+  assert.deepEqual([await none.run(), none.calls], [{ prevIso: null }, []]);
   const f = tmpState();
   writeFileSync(f, JSON.stringify({ last_compile_iso: "2026-12-02T00:00:00.000Z", last_commit: "abc" }));
   const h = harness({ stateFile: f });
-  const { prevIso } = await h.run();
-  assert.deepEqual(h.calls, ["2026-12-02T00:00:00.000Z"]);
-  assert.equal(prevIso, "2026-12-02T00:00:00.000Z");
+  assert.deepEqual([await h.run(), h.calls], [{ prevIso: "2026-12-02T00:00:00.000Z" }, []]);
 });
 
 test("(c) an unreadable file: the prelude runs with the epoch, then the original error is thrown (unchanged)", async () => {
@@ -76,8 +60,10 @@ test("(c) an unreadable file: the prelude runs with the epoch, then the original
   assert.deepEqual([...h.pages.keys()].sort(), ["content/source/visible"]);
 });
 
-test("(d) a failing prelude with no file fails the compile at once: nothing after it runs, so no recipe and no watermark write", async () => {
-  const h = harness({ stateFile: tmpState(), preludeFails: true });
+test("(d) an unreadable file and a failing prelude: the compile fails, the pages stay for the next try", async () => {
+  const f = tmpState();
+  writeFileSync(f, "not json");
+  const h = harness({ stateFile: f, preludeFails: true });
   await assert.rejects(() => h.run(), /prelude failed/);
   assert.deepEqual(h.calls, [EPOCH_ISO]);
 });

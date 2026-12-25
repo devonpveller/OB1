@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "generate-wiki.mjs");
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const db = {};
-const reset = () => Object.assign(db, { rows: new Map(), log: [], down: false, silent: false, badSource: null, badRow: null, hideRow: null, model: () => ({ text: null }), ask: () => 200, asked: 0, calls: 0, names: {}, gone: new Set(), bare: new Set(), pageMs: 0, edition: 1, hidden: new Set() });
+const reset = () => Object.assign(db, { rows: new Map(), log: [], down: false, silent: false, badSource: null, badRow: null, hideRow: null, model: () => ({ text: null }), ask: () => 200, asked: 0, calls: 0, names: {}, gone: new Set(), bare: new Set(), pageMs: 0, edition: 1, hidden: new Set(), downAt: null });
 reset();
 const sourcesOf = (id) => (id === 1 ? [101, 102] : [100 + id]);
 const src = (n) => ({ id: uuid(n), url: `https://x.example/${n}`, title: `Source ${n}`, content: `Text of source ${n}, edition ${db.edition}.`, content_type: "web_article", created_at: "2026-12-01T00:00:00Z", metadata: {} });
@@ -35,6 +35,7 @@ const server = http.createServer((req, res) => {
     }
     if (u.startsWith("/health")) return send(200, "ok");
     if (db.silent) return undefined;
+    if (db.downAt?.test(u)) db.down = true;
     if (db.down) return req.socket.destroy();
     const id = Number(/(?:entity_id|[?&]id)=eq\.(\d+)/.exec(u)?.[1]);
     if (/\/entities\?.*select=id&limit=1/.test(u)) return send(200, [{ id: 1 }]);
@@ -124,6 +125,7 @@ test("E3: a source that can never be read costs its source page only: the page i
   reset(); db.badSource = 101;
   const r = await run([1, 2]);
   assert.equal(r.ends[0].end, 1);
+  assert.equal(r.ends[0].written, true, "the service does not count it towards three in a row");
   assert.match(r.ends[0].why, /the page is written, but not every page it cites: sources .*0101: .*statement timeout/);
   assert.ok(!r.ends[0].ok && !r.ends[0].away);
   assert.deepEqual(r.ends[1], { end: 2, ok: true });
@@ -139,6 +141,17 @@ test("the database is away, or accepts and never answers: away, and the run ends
     assert.equal(r.ends.length, 2, how);
     assert.match(r.ends[1].away, /the database does not answer/);
   }
+});
+
+test("the page's own row lands before its source pages are read: a database that goes away exactly between the two", async () => {
+  reset();
+  const { vault, out } = await run([2]); // the page exists: an update waits for its row
+  db.model = () => ({ text: "# Entity 2\n\n## Summary\n\nNew text.\n" });
+  db.downAt = /\/sources\?select=id,url,title,content/;
+  const r = await run([2], { vault });
+  assert.match(r.ends[0].away, /the database does not answer/);
+  assert.match(db.rows.get("content/person/person-e-2").body, /New text/, "the row is there");
+  assert.match(readFileSync(join(out, "person/person-e-2.md"), "utf8"), /New text/);
 });
 
 test("the model: a refused key, a dead model and a full queue are away; a page that fails while the model answers is that page's", async () => {
@@ -157,6 +170,7 @@ test("the model: a refused key, a dead model and a full queue are away; a page t
   reset(); db.model = () => ({ text: "no heading" });
   const r = await run([1]);
   assert.match(r.ends[0].why, /page parser/);
+  assert.ok(!("written" in r.ends[0]));
   assert.equal(db.asked, 0, "a reply IS an answer");
   assert.ok(!existsSync(join(r.out, ".structural-failures.json")) && !existsSync(join(r.out, ".failed-entity-ids.json")), "the service keeps the record, not this process");
 });

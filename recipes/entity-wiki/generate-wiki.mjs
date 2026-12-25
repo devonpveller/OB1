@@ -1824,7 +1824,7 @@ export async function runEntities(sb, env, args, loaders, requestedIds, { manual
           await land(outDir);
           if (bad.length) throw new Error(`the page is written, but not every page it cites: ${bad.join("; ").slice(0, 300)}`);
         } catch (err) {
-          if (report) throw err;
+          if (report) throw Object.assign(err, { written: true });
           console.error(`[wiki] leaf-page emission failed: ${err.message}`);
         }
       }
@@ -1836,7 +1836,7 @@ export async function runEntities(sb, env, args, loaders, requestedIds, { manual
       if (report) {
         console.error(`[wiki] #${id} did not work: ${err?.message || err}`);
         const away = await awayReason(err, sb, env, args);
-        await report(away ? { end: id, away } : { end: id, why: String(err?.message || err).slice(0, 300) });
+        await report(away ? { end: id, away } : { end: id, why: String(err?.message || err).slice(0, 300), ...(err?.written ? { written: true } : {}) });
         if (away) break;
         continue;
       }

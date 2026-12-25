@@ -10,6 +10,7 @@
 #        | psql "<sql>" | killchild [SIG] | log [n] | node <args> | down
 #   LAB_VIEWER  for case G7: a wiki-viewer image, or a folder with its files, node_modules and lib/shared
 #        | all            red on the tree LAB_BASE (when set), then every green case; ends "LAB: n passed, m failed"
+#        | selftest       the helper that searches the logs: SELFTEST: ... has 0
 #        | red | green [g1 ... g7]     only these (g7 needs g6 before it)
 set -uo pipefail
 export MSYS_NO_PATHCONV=1
@@ -21,6 +22,9 @@ OB1="$(cd "$HERE/../../.." && (pwd -W 2>/dev/null || pwd))"
 SRC="${LAB_SRC:-$OB1}"; NET="$P-net"; FX="$OB1/docker/wiki-viewer/test/fixtures/db"
 CAP="--cpus 1 --memory 1g"
 say() { printf '[lab] %s\n' "$*"; }
+# Every search in the output of a command goes through this. `docker logs ... | grep -q` ends at the first match; docker then
+# fails on the closed pipe, and with pipefail the answer is "no" although the line is there (selftest shows it).
+has() { local t; t="$(cat)"; grep -q "$@" <<<"$t"; }
 node_() { docker run --rm -i $CAP --network "$NET" -v "$HERE:/lab:ro" -v "$P-vault:/wiki" --entrypoint node "$IMG" "$@"; }
 psql_() { docker exec -i "$P-db" psql -U postgres -d openbrain -v ON_ERROR_STOP=1 -qtA "$@"; }
 c_down() { docker rm -f -v "$P-viewer" "$P-ws" "$P-llm" "$P-rest" "$P-postgrest" "$P-db" >/dev/null 2>&1; docker volume rm "$P-vault" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; say "removed $P-*"; }
@@ -31,13 +35,13 @@ c_up() {
   docker run -d $CAP --name "$P-db" --network "$NET" --network-alias openbrain-db -e POSTGRES_PASSWORD=fixture -e POSTGRES_DB=openbrain \
     -v "$FX/00-roles.sql:/docker-entrypoint-initdb.d/00-roles.sql:ro" -v "$OB1/docker/init-wiki-pages.sql:/docker-entrypoint-initdb.d/10-wiki-pages.sql:ro" \
     -v "$FX/20-brain.sql:/docker-entrypoint-initdb.d/20-brain.sql:ro" postgres:16-alpine >/dev/null
-  local i=0; until docker logs "$P-db" 2>&1 | grep -q "init process complete" && docker exec "$P-db" pg_isready -h 127.0.0.1 -U postgres -q 2>/dev/null; do i=$((i+1)); [ $i -gt 90 ] && { say "db did not start"; return 1; }; sleep 1; done
+  local i=0; until docker logs "$P-db" 2>&1 | has "init process complete" && docker exec "$P-db" pg_isready -h 127.0.0.1 -U postgres -q 2>/dev/null; do i=$((i+1)); [ $i -gt 90 ] && { say "db did not start"; return 1; }; sleep 1; done
   psql_ -v n="$N" < "$HERE/catch-up-lab.sql" >/dev/null || return 1
   docker run -d $CAP --name "$P-postgrest" --network "$NET" --network-alias openbrain-postgrest -e PGRST_DB_URI=postgres://postgres:fixture@openbrain-db:5432/openbrain \
     -e PGRST_DB_SCHEMAS=public -e PGRST_JWT_SECRET=lab-only-lab-only-lab-only-lab-only -e PGRST_DB_POOL=6 -e PGRST_SERVER_PORT=3000 ${LAB_MAX_ROWS:+-e PGRST_DB_MAX_ROWS=$LAB_MAX_ROWS} postgrest/postgrest:v12.2.3 >/dev/null
   docker run -d $CAP --name "$P-rest" --network "$NET" --network-alias openbrain-rest -v "$OB1/docker/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine >/dev/null
   docker run -d $CAP --name "$P-llm" --network "$NET" --network-alias llm-stub -v "$HERE:/lab:ro" --entrypoint node "$IMG" /lab/catch-up-lab.mjs llm >/dev/null
-  i=0; until node_ /lab/catch-up-lab.mjs get "http://openbrain-rest/rest/v1/entities?select=id&limit=1" 2>/dev/null | grep -q '"id"'; do i=$((i+1)); [ $i -gt 30 ] && { say "rest did not start"; return 1; }; sleep 1; done
+  i=0; until node_ /lab/catch-up-lab.mjs get "http://openbrain-rest/rest/v1/entities?select=id&limit=1" 2>/dev/null | has '"id"'; do i=$((i+1)); [ $i -gt 30 ] && { say "rest did not start"; return 1; }; sleep 1; done
   node_ /lab/catch-up-lab.mjs seed "$N" "${1:-}"
 }
 # the service: watch every minute, no worker, no workbench; WS_ENV adds or overrides (-e X=y ...)
@@ -60,10 +64,10 @@ c_node() { node_ "$@"; }
 c_log() { docker logs "$P-ws" 2>&1 | tail -"${1:-40}" | cut -c1-400; }
 c_killchild() { docker exec "$P-ws" sh -c 'p=$(pgrep -f generate-wiki.mjs | head -1); [ -n "$p" ] && kill -'"${1:-KILL}"' $p && echo "killed child $p"'; }
 state_() { docker run --rm -v "$P-vault:/wiki:ro" --entrypoint cat "$IMG" /wiki/.wikistate.json 2>/dev/null; }
-c_waitidle() { local i=0; until c_status 2>/dev/null | grep -q '"running":false'; do i=$((i+3)); [ $i -gt "${1:-300}" ] && { say "still running"; return 1; }; sleep 3; done; }
-c_waitdone() { local i=0; until c_status 2>/dev/null | grep -q '"pages_waiting":0' && state_ | grep -q '"unfinished": false'; do i=$((i+4)); [ $i -gt "${1:-900}" ] && { say "not done after ${1:-900} s"; return 1; }; sleep 4; done; }
+c_waitidle() { local i=0; until c_status 2>/dev/null | has '"running":false'; do i=$((i+3)); [ $i -gt "${1:-300}" ] && { say "still running"; return 1; }; sleep 3; done; }
+c_waitdone() { local i=0; until c_status 2>/dev/null | has '"pages_waiting":0' && state_ | has '"unfinished": false'; do i=$((i+4)); [ $i -gt "${1:-900}" ] && { say "not done after ${1:-900} s"; return 1; }; sleep 4; done; }
 # the pages on the record are taken up by the change watch when their time comes
-c_waitrecord() { local i=0; until c_verify | grep -q '"on_record":0'; do i=$((i+5)); [ $i -gt "${1:-600}" ] && { say "pages still on the record"; return 1; }; sleep 5; done; }
+c_waitrecord() { local i=0; until c_verify | has '"on_record":0'; do i=$((i+5)); [ $i -gt "${1:-600}" ] && { say "pages still on the record"; return 1; }; sleep 5; done; }
 waiting_() { c_status 2>/dev/null | grep -oE '"pages_waiting":[0-9]+' | head -1; }
 # rows whose request failed wait out their back-off (6 minutes and more); then the change watch writes them, though nothing is to be compiled
 c_waitrows() { local i=0; until ! docker exec "$P-ws" grep -q '"content/' /wiki/content/.unsynced-rows.json 2>/dev/null; do i=$((i+5)); [ $i -gt "${1:-900}" ] && { say "rows still on the retry record"; return 1; }; sleep 5; done; }
@@ -79,7 +83,7 @@ red() { # the base: LAB_BASE = an OB1 tree of the commit before this item
   c_up >/dev/null || return 1; c_mode '{"delayMs":60}' >/dev/null; WS_ENV="-e WIKI_WATCH_ENABLED=false" c_ws; sleep 5; c_waitidle 200; local m1; v; m1="$(f model_calls)"
   ok "R1 the run was killed and the mark did not move" '[ "$(f mark)" = "2026-12-23T08:00:00.000Z" ]'
   ok "R2 no source page was written though pages citing them were due" '[ "$(f source_pages)" = 0 ]'
-  c_log 5; ok "R3 the reported reason is the start of stderr or nothing about the limit" '! c_log 400 | grep -qi "time limit"'
+  c_log 5; ok "R3 the reported reason is the start of stderr or nothing about the limit" '[ -n "$(c_log 1)" ] && ! c_log 400 | has -i "time limit"'
   c_recompile >/dev/null; sleep 5; c_waitidle 200; v; ok "R4 the second run repeats the first one ($m1 calls before; repeated: $(f repeated_calls))" '[ "$(f repeated_calls)" -gt 50 ]'
   echo "== RED 2: with a limit that is long enough, a FULL compile of 1000 passes the mark over the other $((N-1000))"
   c_up >/dev/null || return 1; WS_ENV="-e WIKI_WATCH_ENABLED=false -e WIKI_COMPILE_TIMEOUT_MIN=30" c_ws; sleep 5; c_waitidle 900; c_recompile >/dev/null; sleep 5; c_waitidle 300; v
@@ -108,7 +112,7 @@ g2() {
   c_waitdone 1500; c_waitrecord; v; echo "     rows on the retry record: $(docker exec "$P-ws" grep -c '"content/' /wiki/content/.unsynced-rows.json 2>/dev/null)"; c_waitrows 900; v
   ok "G2a every entity's page shows its last change" '[ "$(f not_current)" = 0 ]'
   ok "G2b pages written twice ($(f repeated_calls)): at most one a stop, and what one second holds for each of the three kills of the service" '[ "$(f repeated_calls)" -le 78 ]'
-  ok "G2c the log names the signal" 'docker logs "$P-ws" 2>&1 | grep -q "killed by signal SIGKILL"'
+  ok "G2c the log names the signal" 'docker logs "$P-ws" 2>&1 | has "killed by signal SIGKILL"'
 
 }
 g3() {
@@ -116,8 +120,8 @@ g3() {
   LAB_KEEP=$N; N=60; c_up >/dev/null || return 1; c_mode '{"hang":"Lab 5"}' >/dev/null; c_ws
   c_waitdone 1200; v; docker logs "$P-ws" 2>&1 | grep -E "compile FAILED" | head -2 | cut -c1-330
   ok "G3a only the hanging page is not current" '[ "$(f not_current)" = 1 ] && [ "$(f last_not_current)" = 5 ]'
-  ok "G3b the log names the time limit, what it was, and the elapsed time" 'docker logs "$P-ws" 2>&1 | grep -qE "killed by the time limit: nothing had moved for 0\.4 min \(after 0\.[0-9] min, signal SIGTERM\)"'
-  ok "G3c so does the notice" 'node_ -e "console.log(require(\"fs\").readFileSync(\"/wiki/content/.compile-notifications.jsonl\",\"utf8\"))" | grep -q "part of a compile stopped: time limit.*killed by the time limit"'
+  ok "G3b the log names the time limit, what it was, and the elapsed time" 'docker logs "$P-ws" 2>&1 | has -E "killed by the time limit: nothing had moved for 0\.4 min \(after 0\.[0-9] min, signal SIGTERM\)"'
+  ok "G3c so does the notice" 'node_ -e "console.log(require(\"fs\").readFileSync(\"/wiki/content/.compile-notifications.jsonl\",\"utf8\"))" | has "part of a compile stopped: time limit.*killed by the time limit"'
   c_mode '{"hang":""}' >/dev/null; c_waitrecord; v; ok "G3d the cause is gone, nothing else changed: the watch has it written" '[ "$(f not_current)" = 0 ]'
 
 }
@@ -147,7 +151,7 @@ g6() {
   psql_ -c "DELETE FROM wiki_pages WHERE slug IN ('content/person/person-lab-11','content/person/person-lab-12','content/person/person-lab-13')" >/dev/null
   c_recompile >/dev/null; sleep 5; c_waitidle 100; c_recompile >/dev/null; sleep 5; c_waitidle 100
   docker logs "$P-ws" 2>&1 | grep -E "retried|recorded to be written" | cut -c1-260
-  ok "G6a the withheld rows were counted and left the record" 'docker logs "$P-ws" 2>&1 | grep -q "3 withheld on purpose" && ! docker exec "$P-ws" grep -q person-lab-1 /wiki/content/.unsynced-rows.json'
+  ok "G6a the withheld rows were counted and left the record" 'docker logs "$P-ws" 2>&1 | has "3 withheld on purpose" && ! docker exec "$P-ws" grep -q person-lab-1 /wiki/content/.unsynced-rows.json'
   ok "G6b the old and the missing row were written again" '[ "$(psql_ -c "SELECT count(*) FROM wiki_pages WHERE slug IN ('"'content/person/person-lab-3','content/person/person-lab-4'"') AND body LIKE '"'%version=2.%'"'")" = 2 ]'
 
 }
@@ -158,7 +162,7 @@ g7() { # after g6
   local TOK; TOK="$(node_ /lab/catch-up-lab.mjs token)"
   docker run -d --cpus 2 --memory 2g --name "$P-viewer" --network "$NET" "${mnt[@]}" -w /viewer -v "$P-vault:/wiki:ro" -e OPEN_BRAIN_URL=http://openbrain-rest -e OPEN_BRAIN_REST_TOKEN="$TOK" -e OPEN_BRAIN_SERVICE_KEY="$TOK" \
     -e WIKI_NAV_MIN_ROWS=0 -e WORKBENCH_KEY=lab-key -e WIKI_DB_PROBE_MS=1000 -e WIKI_RECONCILE_INTERVAL_MS=5000 "$img" node serve.mjs >/dev/null
-  i=0; until health_ 2>/dev/null | grep -q "^200"; do i=$((i+1)); [ $i -gt 40 ] && break; sleep 2; done
+  i=0; until health_ 2>/dev/null | has "^200"; do i=$((i+1)); [ $i -gt 40 ] && break; sleep 2; done
   h="$(health_)"; echo "     $h"; ok "G7a no drift: 200" '[[ "$h" == "200 0 0 "* ]]'
   psql_ -c "UPDATE wiki_pages SET updated_at='2026-12-01' WHERE slug='content/person/person-lab-7'" >/dev/null; docker exec "$P-ws" touch /wiki/content/person/person-lab-7.md; sleep 8
   h="$(health_)"; echo "     $h"; ok "G7b one row older than its file, written a moment ago: 200, listed as healing" '[[ "$h" == "200 1 1 "* ]]'
@@ -167,8 +171,16 @@ g7() { # after g6
 }
 green() { local g; for g in ${*:-g1 g2 g3 g4 g5 g6 g7}; do "$g"; done; }
 health_() { node_ --input-type=module -e "const r=await fetch('http://$P-viewer:8080/__health');const j=await r.json();console.log(r.status,j.reconcile.drift,j.reconcile.healing.length,j.reasons.join(' | '))"; }
+c_selftest() { # a line, and 150 KB behind it: how often does each form of the question miss the line?
+  local i old=0 new=0; docker rm -f "$P-ws" >/dev/null 2>&1
+  docker run -d --network none --name "$P-ws" --entrypoint node "$IMG" -e 'console.log("killed by signal SIGKILL"); for (let i = 0; i < 1500; i++) console.log(String(i).padEnd(100, "x"))' >/dev/null || return 1
+  docker wait "$P-ws" >/dev/null
+  for i in $(seq 1 30); do docker logs "$P-ws" 2>&1 | grep -q "killed by signal SIGKILL" || old=$((old+1)); docker logs "$P-ws" 2>&1 | has "killed by signal SIGKILL" || new=$((new+1)); done
+  docker logs "$P-ws" 2>&1 | has "not in the log" && new=$((new+100))
+  docker rm -f "$P-ws" >/dev/null; echo "SELFTEST: wrong answers in 30: grep -q $old, has $new"; [ "$new" = 0 ]
+}
 c_all() { [ -n "${LAB_BASE:-}" ] && red; green; [ -n "${LAB_LEAVE:-}" ] || c_down; echo "LAB: $pass passed, $fail failed"; [ "$fail" = 0 ]; }
 c_green() { green "$@"; c_down; echo "LAB: $pass passed, $fail failed"; [ "$fail" = 0 ]; }
 c_red() { red; c_down; echo "LAB: $pass passed, $fail failed"; }
 c="${1:-}"; shift || true
-case "$c" in up|ws|mode|verify|status|recompile|waitidle|waitdone|psql|killchild|log|node|down|all|red|green) "c_$c" "$@" ;; *) sed -n '2,18p' "$0"; exit 2 ;; esac
+case "$c" in up|ws|mode|verify|status|recompile|waitidle|waitdone|psql|killchild|log|node|down|all|red|green|selftest) "c_$c" "$@" ;; *) sed -n '2,19p' "$0"; exit 2 ;; esac

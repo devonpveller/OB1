@@ -105,6 +105,9 @@ const UNIT = [
   ["U91 a row whose answer came too late is not read back", `${R}wiki-pages.mjs`, "left.length && Date.now() < until;", "false;", T.rows],
   ["U92 no answer in time is reported as a failure", `${R}wiki-pages.mjs`, "const open = u.filter((x) => isUnanswered(x.error));", "const open = [];", T.rows],
   ["U93 a silent database holds the notebook step", "recipes/wiki-synthesis/scripts/synthesize-notebooks.mjs", "signal: AbortSignal.timeout(", "nosignal: (() => 0)(", T.page],
+  ["U94 F1: a written page counts towards three in a row", C, "if (!written && ++bad", "if (++bad", T.loop],
+  ["U95 F1: the page writer does not say that the page is written", G, "Object.assign(err, { written: true })", "err", T.page],
+  ["U96 R21: the page's own row does not land before its source pages", G, "        await land(outDir);\n        try {", "        try {", T.page],
   // rows, the viewer's health, hidden sources (unchanged since attempt 2)
   ["U73 withheld rows stay on the record", `${R}wiki-pages.mjs`, "...heldSlugs, ...knownHeld]) if (same", "...heldSlugs]) if (same", T.rows],
   ["U74 withheld rows not counted", `${R}wiki-pages.mjs`, "heldSlugs.length + knownHeld.length", "heldSlugs.length", T.rows],
@@ -138,6 +141,7 @@ const LAB = {
   W13: ["the state cannot be saved, the child writes on", P, 'thrown = e; p.kill("SIGKILL");', "thrown = e;", "disk"],
   W15: ["a git lock left behind stays", S, "await sweepGitLocks(WIKI_GIT_DIR,", "await (async () => [])(WIKI_GIT_DIR,", "gitlock"],
   W16: ["a retired type is written", S, "&entity_type=not.in.(${[...RETIRED_TYPES]})", "", "topic"],
+  W17: ["F1: a written page counts towards three in a row", C, "if (!written && ++bad", "if (++bad", "cluster"],
   W14: ["a source hidden and shown again while a child runs is forgotten", G, "...(run.without.size ? { without: [...run.without] } : {})", "", "blink"],
 };
 
