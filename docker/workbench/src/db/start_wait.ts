@@ -15,6 +15,7 @@
 // Never a password or a connection string: reasonOf() strips URLs and password assignments and the configured password itself.
 import { config } from "../config.ts";
 import { query } from "./pool.ts";
+import { reasonText } from "./reason.ts";
 
 // true = the database answered a SELECT 1; a string = why it cannot be used yet
 export type ProbeResult = true | string;
@@ -28,15 +29,9 @@ export interface StartWaitOptions {
   now?: () => number;
 }
 
-// The driver's message and code, nothing else. Secrets are removed before the text is cut to a log-line length.
+// The driver's message and code, nothing else (reason.ts); the configured password is always among the secrets removed.
 export function reasonOf(e: unknown, secrets: string[] = [config.db.password]): string {
-  const err = e as { message?: unknown; code?: unknown; fields?: { code?: unknown } };
-  const code = String(err?.fields?.code ?? err?.code ?? "");
-  let msg = String(err?.message ?? e ?? "unknown error").replace(/\s+/g, " ");
-  for (const s of secrets) if (s) msg = msg.split(s).join("***");
-  msg = msg.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<url removed>").replace(/\b(password|passwd|pwd)\s*[=:]\s*\S+/gi, "$1=***");
-  const text = `${code && code !== "undefined" ? code + ": " : ""}${msg}`;
-  return text.length > 200 ? text.slice(0, 200) + "..." : text;
+  return reasonText(e, secrets);
 }
 
 const defaultProbe = async (): Promise<ProbeResult> => {

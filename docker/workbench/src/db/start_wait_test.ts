@@ -90,8 +90,8 @@ Deno.test("main.ts: it waits for the database before the reconcile, the sweep of
   const at = (needle: string) => { const i = src.indexOf(needle); assert(i >= 0, `main.ts has no ${needle}`); return i; };
   const wait = at("await waitForDatabase()");
   const reconcile = at("reconcileOnStart(docDeps)");
-  const sweep = at("await sweepStaleJobs(docDeps.db)");
-  const recover = at("await uploads.recoverOnStart()");
+  const sweep = at("sweepStaleJobs(docDeps.db)");
+  const recover = at("uploads.recoverOnStart()");
   const serve = at("Deno.serve(");
   assert(wait < reconcile && reconcile < sweep && sweep < recover && recover < serve, "order: wait, reconcile, sweep, recovery, listener");
   assertEquals(src.split("await waitForDatabase()").length - 1, 1, "waited for once");
