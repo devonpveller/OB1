@@ -214,6 +214,17 @@ describe("the person changes while the read-back of a lost answer is out", () =>
   });
 });
 
+describe("a 408 or 499 is a lost answer: the cause text is the server's trouble", () => {
+  for (const code of ["408", "499"]) {
+    it(`theme answered ${code}, the read shows the old choice`, async () => {
+      await loaded();
+      plan = { method: "PUT", key: /ui\.theme$/, how: code as never, apply: false };
+      await chooseLook({ theme: "dark" }, guard);
+      expect(getAppearance().error).toBe("Not saved (Theme): the server could not complete this. It applies on this device only until it is saved.");
+    });
+  }
+});
+
 describe("a key is named in plain words, never by its stored name", () => {
   const CASES: [string, Record<string, string>, RegExp][] = [
     ["ui.theme", { theme: "dark" }, /ui\.theme$/], ["ui.accent", { accent: "rose" }, /ui\.accent$/], ["ui.density", { density: "compact" }, /ui\.density$/], ["ui.text_size", { textSize: "16" }, /ui\.text_size$/],

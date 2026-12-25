@@ -310,6 +310,25 @@ describe("the admin research limits", () => {
   });
 });
 
+describe("a 408 or 499 is a lost answer: the cause text is the server's trouble, not 'did not accept'", () => {
+  for (const code of ["408", "499"]) {
+    it(`a typed number answered ${code}, the read shows the old value: "Not saved: the server could not complete this"`, async () => {
+      const k = KINDS[0];
+      await ready(k);
+      plan = { method: k.method, path: k.path, how: code as never, apply: false };
+      k.act();
+      await waitFor(() => expect(k.err()?.textContent).toBe("Not saved: the server could not complete this"), { timeout: 4000 });
+    });
+    it(`a typed number answered ${code}, it landed: Saved`, async () => {
+      const k = KINDS[0];
+      await ready(k);
+      plan = { method: k.method, path: k.path, how: code as never, apply: true };
+      k.act();
+      await waitFor(() => expect(k.saved().textContent).toBe("Saved"), { timeout: 4000 });
+    });
+  }
+});
+
 describe("late and flaky read-backs", () => {
   const k = KINDS[0];
   it("landed, the read fails once then answers: Saved, not may-or-may-not (untilKnown tries again)", async () => {

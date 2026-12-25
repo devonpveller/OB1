@@ -88,6 +88,7 @@ M += [
  ("RULE-499-is-refused", LA, "e.status !== 499 && ", "", ["test/lost-answer.test.ts"] + VO),
  ("AT-reread-failure-told-as-lost", "src/screens/settings/Attention.tsx", "catch { if (sameWho(w, who())) setMsg(ATTENTION_REREAD_FAILED); }", "catch (e2) { throw e2; }", [ATT_T]),
  ("AT-reread-failure-said-nothing-changed", "src/screens/settings/Attention.tsx", "setMsg(ATTENTION_REREAD_FAILED); }", "setMsg(\"That did not work. Nothing was changed.\"); }", [ATT_T]),
+ ("FT-408-and-499-say-did-not-accept", "src/lib/failure-text.ts", 'e.status < 500 && outcomeOf(e) === "refused" ? NOT_ACCEPTED', 'e.status < 500 ? NOT_ACCEPTED', ["test/lost-answer.test.ts", "test/settings-lost-answers.test.tsx", "test/appearance-lost-answers.test.tsx"]),
 ]
 only = sys.argv[1:]
 res = []

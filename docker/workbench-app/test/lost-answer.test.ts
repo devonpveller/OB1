@@ -5,7 +5,7 @@ import { isLost, outcomeOf, readBack, sameValue, untilKnown, SETTLE_DELAYS, READ
 import { outOfError } from "../src/screens/chat/used-data";
 import { deleteVoice } from "../src/screens/voices/voices-data";
 import { outcomeOf as startOutcome } from "../src/components/textcheck/known";
-import { UnreadableAnswer } from "../src/lib/failure-text";
+import { UnreadableAnswer, failureText } from "../src/lib/failure-text";
 
 const api = (s: number, body: Record<string, unknown> = {}) => new ApiError(s, body);
 
@@ -47,6 +47,19 @@ describe("the callers read the one rule the same way", () => {
     expect(startOutcome(api(400, { code: "start_unknown" })).kind).toBe("unknown");
     expect(startOutcome(api(500, { code: "text_refused" })).kind).toBe("refused");
     expect(startOutcome(api(500, { code: "start_not_noted", once_for_s: 5 }))).toEqual({ kind: "started", again: true });
+  });
+});
+
+describe("failureText gives the lost-answer cause for every lost answer", () => {
+  const msg = (e: unknown) => failureText(e).message;
+  it("408 and 499 say the server could not complete this; other 4xx say it did not accept this; 403 and the registry's words are as before", () => {
+    expect(msg(api(408))).toBe("the server could not complete this");
+    expect(msg(api(499))).toBe("the server could not complete this");
+    expect(msg(api(422))).toBe("the server did not accept this");
+    expect(msg(api(403))).toBe("you are not allowed to do this");
+    expect(msg(api(400, { error: "must be true or false" }))).toBe("must be true or false");
+    expect(msg(api(502))).toBe("the server could not complete this");
+    expect(msg(new TypeError("x"))).toBe("could not reach the server");
   });
 });
 
