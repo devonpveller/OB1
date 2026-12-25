@@ -94,7 +94,9 @@ function deps(o: Opts = {}) {
           const m = block.match(new RegExp(`\\[Source (\\d+)\\][^\\n]*\\(${h.replace(/\./g, "\\.")}\\)`));
           return m ? Number(m[1]) : 0;
         };
-        return Promise.resolve((o.lines ?? defaultLines)(n).filter((l) => !/\[Source 0\]/.test(l)).join("\n"));
+        const lines = (o.lines ?? defaultLines)(n).filter((l) => !/\[Source 0\]/.test(l)).join("\n");
+        // rw-report-never-empty: a model with nothing to cite says so in a [GAP] line; an EMPTY answer is no answer (the run ends `error`)
+        return Promise.resolve(lines || "[GAP] none of the pooled sources grounds a line");
       }
       return Promise.resolve("{}");
     },

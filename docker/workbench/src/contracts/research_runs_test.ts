@@ -201,3 +201,11 @@ Deno.test("review 2 R2: FOREIGN_JOB filters the whole WHERE, and a foreign card 
   await assertRejects(() => setArchived(mk(true), WHO, "r", false), NotFound);
   assertEquals(made.length, 1, "no document was made for a foreign card");
 });
+
+Deno.test("rw-report-never-empty: a run whose report could not be written shows the notice first, then its findings, in the workbench", () => {
+  const notice = "**The readable report could not be written. The findings follow.**";
+  const stored = { prose: `${notice}\n\n[SOURCED] A finding. [Source 1]`, synthesis: "[SOURCED] A finding. [Source 1]" };
+  assertEquals(reportOf(stored).split("\n")[0], notice);
+  // an older run with no prose still reads its findings (the rewrite step puts a report there)
+  assertEquals(reportOf({ prose: "", synthesis: stored.synthesis }), stored.synthesis);
+});

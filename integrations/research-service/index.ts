@@ -29,7 +29,8 @@ import { runResearch, type Deps, type SearchHit, type Page, type Progress, type 
 import { createStagingSession, stageSource } from "./kb.ts";
 import { screenSources } from "./injection.ts";
 import { resolveContract } from "./contract.ts";
-import { createChat, isModelDownError, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
+import { createChat, isModelDownError, mergeAnswerStats, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
+import { failedMessage, NoFindingsError, ReportStats } from "./report-text.ts";
 import { cancelQueued, DeadlineError, Dispatcher, JobCancelled, jobStatus, markCancelled, parseDeadline, pauseForModelDown, SlotGate, type ClaimedJob } from "./jobs.ts";
 import { ONCE_FOR_S, requestRef, startedBefore } from "./start-ref.ts";
 import { type Caller, callerFor, inletRef, MismatchLog, onBehalfOf, parseCallers, parseServiceCallers, promptOwner, requestKindOf, resolveOrigin } from "./origin.ts";
@@ -49,7 +50,7 @@ import { assess } from "./admission.ts";
 import { createScholarlyResolver, proxiedFetch, type ScholarlyResolver } from "./scholarly.ts";
 import { DEFAULT_DOH_URLS, dohResolver, INTAKE_CONTENT_TYPES, LookupUnavailable, parseDohList, type IntakeContentType, IntakeRefused, intakeFetch, mayIntakeFetch } from "./intake-fetch.ts";
 import {
-  appendEvent, buildTreeReport, closeBranch, createSteer, recordCancel, interHubEvent, interHubGaps, interHubRef, LANE_DEFAULT, LANE_KINDS,
+  appendEvent, buildTreeReport, closeBranch, createSteer, recordCancel, interHubEvent, interHubGaps, interHubRef, LANE_DEFAULT, LANE_KINDS, steeredQuery,
   learningRecords, loadClaimGraph, loadTree, openGapBranches, readLaneConcurrency, stageEvent, SteerError, treeEstimate,
 } from "./tree.ts";
 
@@ -433,6 +434,7 @@ const llm = createChat({
   fetchTimeoutMs: CHAT_FETCH_TIMEOUT_MS, probeTimeoutMs: MODEL_PROBE_TIMEOUT_MS,
   health: modelHealth,
 });
+const reportStats = new ReportStats();
 function chat(system: string, user: string, opts: ChatOpts = {}, queueUser = ""): Promise<string> {
   return llm.chat(system, user, opts, queueUser);
 }
@@ -852,7 +854,8 @@ function jobSeams(base: Deps, signal: AbortSignal, state: SeamState, jobId: stri
       } catch (e) {
         // Only a LATCHED outage (the short budget spent, or the flag already set) is
         // recorded; chat() itself rides out a blip, so this never fires on one.
-        if (isModelDownError(e) && (e as ModelDownError).latched) state.modelDown ??= e as ModelDownError;
+        // (a PURE EXTRA call - a retry of an empty answer, report-text.ts - meets an outage in silence: llm.ts tells no latch, and its run is not paused by it)
+        if (isModelDownError(e) && (e as ModelDownError).latched && !o?.extra) state.modelDown ??= e as ModelDownError;
         throw e;
       }
     },
@@ -961,9 +964,7 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
     let runQuery = query;
     if (job.parent_job_id) {
       const { estimate } = await treeEstimate(client, rootId).catch(() => ({ estimate: "", origin: "" }));
-      const ctx = [job.anchor ? `origin question: ${job.anchor}` : "", estimate && estimate !== job.anchor ? `current topic: ${estimate}` : ""]
-        .filter(Boolean).join("; ");
-      if (ctx) runQuery = `${query} (${ctx})`;
+      runQuery = steeredQuery(query, job.anchor, estimate);
     }
     // Contract enforcement (search hits, fetches, final urls, seeds, KB recall,
     // reused claims) lives in runResearch (harness.ts withContract) - one point.
@@ -978,6 +979,8 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
       dryRun: options?.dry_run === true,
       contract: contract ?? undefined,
       jobId, refineryId: refinery_id ?? null, requestKind,
+      // rw-report-never-empty: a caller that set a deadline of its own gets no retries of an empty answer (the digest reads the findings)
+      deadlineAtMs: typeof options?.deadline_at === "string" && Number.isFinite(Date.parse(options.deadline_at)) ? Date.parse(options.deadline_at) : undefined,
       sources: sourcesModeOf(options?.sources), // rwr-research-sources: absent on every inlet but the start door
       onEvent: async (ev) => {
         await appendEvent(client, jobId, rootId, ev)
@@ -1056,7 +1059,10 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
       entailment: res.entailment, verdicts: res.verdicts, admission_trail: res.admissionTrail,
       line_credibility: res.lineCredibility, fold: res.fold,
       rendered, // chat-facing markdown; absent on jobs cached before this field
+      // rw-report-never-empty: the record of a report that was not written on the first call or not at all (absent when the first answer had text)
+      ...(res.reportTrace ? { report_trace: res.reportTrace } : {}),
     });
+    reportStats.note(res.reportTrace);
     const progressJson = JSON.stringify({
       phase: outcome.status === "error" ? "error" : "done",
       message: `outcome=${res.outcome} backstop=${res.backstop} curator=${outcome.state}`,
@@ -1116,6 +1122,8 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
       }
       e = new Error(`model_down: ${md.reason}`);
     }
+    // rw-report-never-empty: a run whose findings step got no text after its tries ends here, counted
+    if (e instanceof NoFindingsError) reportStats.noteFindings(e);
     const failure = String((e as Error).message);
     await client.queryObject(
       `UPDATE research_jobs SET status='error', finished_at=now(), error=$2 WHERE id=$1`,
@@ -1128,15 +1136,7 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
     await settleBeforeAnnounce(claimedAt);
     await notifyChat(
       options?.callback,
-      [
-        "",
-        "",
-        "> \u26a0 Deep research job `" + jobId + "` FAILED: " + failure,
-        ">",
-        "> Nothing was grounded and nothing was stored. Do NOT answer the question from " +
-          "your own knowledge or other web/fetch tools \u2014 say the research failed and " +
-          "offer to re-run it.",
-      ].join("\n"),
+      failedMessage(jobId, failure, e instanceof NoFindingsError),
       jobId,
     ).catch(() => {});
   } finally {
@@ -1427,7 +1427,10 @@ Deno.serve({ port: PORT }, async (req) => {
     try { const c = await pool.connect(); try { await c.queryArray("SELECT 1"); db = true; } finally { c.release(); } } catch { /* */ }
     // `model` is informational (the model-down latch); `ok` stays DB-only so a
     // model outage does not make the container look unhealthy and get restarted.
-    return Response.json({ ok: db, db, service: "openbrain-research", model: modelHealth.snapshot() }, { status: db ? 200 : 503 });
+    // rw-report-never-empty: `reports.without_report` counts the runs since start that ended with the notice instead of a
+    // written report; `answers` is what the model's answers looked like (empty by reason, stop reasons), research and branch lane.
+    return Response.json({ ok: db, db, service: "openbrain-research", model: modelHealth.snapshot(),
+      reports: reportStats.snapshot(), answers: mergeAnswerStats(llm.stats(), branchLlm.stats()) }, { status: db ? 200 : 503 });
   }
 
   // REPO-SOURCES-WIRING RS.1: ingest an onboarded repo's docs + structural manifests as

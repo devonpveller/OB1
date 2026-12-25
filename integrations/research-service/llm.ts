@@ -78,6 +78,74 @@ export function isModelDownError(e: unknown): e is ModelDownError {
   return e instanceof ModelDownError || (e as { code?: string })?.code === "model_down";
 }
 
+/** Why a call that needs text came back with none. A fixed, text-free code: it is what the run's record and
+ *  /health carry (rw-report-never-empty).
+ *    reasoning_only  the model sent reasoning (reasoning_content / a think block) and no answer
+ *    cut_off         the model stopped at its length limit with no answer text
+ *    model_error     the gateway answered 200 but the body is an error, ends in one, or cannot be read
+ *    no_text         content missing, null or blank, and nothing said why */
+export type EmptyReason = "reasoning_only" | "cut_off" | "model_error" | "no_text";
+
+/** Thrown by chat() when the answer carries no text. An empty answer is never a good answer: before this, `content ?? ""`
+ *  handed "" to every caller as if it were one. `finish` is the stop reason the gateway gave (null when it gave none). */
+export class EmptyAnswerError extends Error {
+  readonly code = "empty_answer";
+  constructor(readonly reason: EmptyReason, readonly finish: string | null, readonly reasoningChars: number) {
+    super(`empty_answer: ${reason} (finish ${finish ?? "none"})`);
+    this.name = "EmptyAnswerError";
+  }
+}
+
+export function isEmptyAnswerError(e: unknown): e is EmptyAnswerError {
+  return e instanceof EmptyAnswerError || (e as { code?: string })?.code === "empty_answer";
+}
+
+/** The text of an answer with its reasoning taken out: think / thinking blocks (closed, or cut off inside one). A bare
+ *  closing tag (a model that reasons first and closes without opening) makes what is BEFORE it reasoning only if readable
+ *  text follows it; otherwise the text stays and only the tag goes (a good report followed by a stray tag is a good report). */
+export function textOutsideThinking(content: string): string {
+  const s = content.replace(/<(think|thinking)>[\s\S]*?<\/(?:think|thinking)>/gi, "").replace(/<(think|thinking)>[\s\S]*$/i, "");
+  const closes = [...s.matchAll(/<\/(?:think|thinking)>/gi)];
+  if (!closes.length) return s;
+  const last = closes[closes.length - 1];
+  const after = s.slice((last.index ?? 0) + last[0].length);
+  return /[\p{L}\p{N}]/u.test(after) ? after : s.replace(/<\/(?:think|thinking)>/gi, "");
+}
+
+/** THE ONE LINE between "a report" and "no report": after the reasoning is taken out, does ANYTHING that shows a word
+ *  (a letter or a digit in any script) remain? Invisible characters, spaces, a lone rule, an empty code fence, a lone `#`
+ *  or bullet show no word: not a report. Anything with a word is a report, even a bad one (a refusal, a repeated
+ *  prompt, a cut sentence): judging its quality is not this function's job. */
+export function hasReadableText(content: string): boolean {
+  return /[\p{L}\p{N}]/u.test(textOutsideThinking(content));
+}
+
+/** The line for a call that asks for JSON (`opts.json`): `{}` and `[]` are real structured answers ("no gaps", "no proposals"),
+ *  so only an answer with NOTHING visible left (after the reasoning, whitespace and invisible characters) is empty. */
+export function hasStructuredContent(content: string): boolean {
+  return textOutsideThinking(content).replace(/[\s\p{Cf}\p{Zs}\u00ad]/gu, "").length > 0;
+}
+
+/** What the service has seen of the model's answers since it started - /health reads it. Counts only. */
+export interface AnswerStats {
+  answers: number;
+  empty: number;
+  empty_by_reason: Record<EmptyReason, number>;
+  /** the stop reason the gateway gave, for every answer (key "none" = it gave none) */
+  finish: Record<string, number>;
+}
+
+/** Two lanes' counts as one (the research key and the branch key answer from the same model). */
+export function mergeAnswerStats(...all: AnswerStats[]): AnswerStats {
+  const out: AnswerStats = { answers: 0, empty: 0, empty_by_reason: { reasoning_only: 0, cut_off: 0, model_error: 0, no_text: 0 }, finish: {} };
+  for (const a of all) {
+    out.answers += a.answers; out.empty += a.empty;
+    for (const k of Object.keys(a.empty_by_reason) as EmptyReason[]) out.empty_by_reason[k] += a.empty_by_reason[k];
+    for (const [k, n] of Object.entries(a.finish)) out.finish[k] = (out.finish[k] ?? 0) + n;
+  }
+  return out;
+}
+
 export interface ModelHealthSnapshot {
   state: "up" | "down";
   since: string | null;
@@ -139,6 +207,12 @@ export interface ChatOpts {
   /** rw-boundary-core (plan 09 D9): LiteLLM request tags (`metadata.tags`) - the boundary's proposer calls are
    *  tagged `request-boundary` on the research service's own key (no new consumer). */
   tags?: string[];
+  /** rw-report-never-empty: this call is a PURE EXTRA (a retry of an empty answer): an outage it meets is told to NOBODY (no latch, no
+   *  pause of its run); the next ordinary call finds out by itself, as on the base. A person's stop still goes through. */
+  extra?: boolean;
+  /** rw-report-never-empty: bound this call (its request and its retry budget) to this many ms; absent = the
+   *  configured budgets. A caller with a deadline of its own asks for less, never more. */
+  timeoutMs?: number;
 }
 
 export interface ChatConfig {
@@ -187,8 +261,12 @@ export function createChat(cfg: ChatConfig) {
   const url = `${cfg.base}/chat/completions`;
   const headers = { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" };
 
+  const stats: AnswerStats = {
+    answers: 0, empty: 0, empty_by_reason: { reasoning_only: 0, cut_off: 0, model_error: 0, no_text: 0 }, finish: {},
+  };
+
   type Attempt =
-    | { ok: true; content: string }
+    | { ok: true; content: string; finish: string | null; reasoningChars: number; errored: boolean }
     | { ok: false; cls: FailureClass; detail: string; status: number };
 
   async function attempt(body: string, timeoutMs: number, signal?: AbortSignal): Promise<Attempt> {
@@ -208,8 +286,16 @@ export function createChat(cfg: ChatConfig) {
       return { ok: false, cls: "down", status: 0, detail: `network: ${(e as Error).message}`.slice(0, 300) };
     }
     if (r.ok) {
-      const d = await r.json();
-      return { ok: true, content: d?.choices?.[0]?.message?.content ?? "" };
+      // a body that is cut off or not JSON throws here, exactly as before: that is an ERROR, not an empty answer
+      const d: { choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown }; finish_reason?: unknown }>; error?: unknown } | null = await r.json();
+      const choice = d?.choices?.[0];
+      const m = choice?.message;
+      const content = typeof m?.content === "string" ? m.content : "";
+      const reasoning = [m?.reasoning_content, m?.reasoning].find((x) => typeof x === "string" && x.trim()) as string | undefined;
+      const finish = typeof choice?.finish_reason === "string" ? choice.finish_reason : null;
+      // an error object in a 200 body, or a stop reason of "error": the stream broke after the gateway had said yes
+      const errored = d?.error != null || finish === "error";
+      return { ok: true, content, finish, reasoningChars: reasoning?.length ?? 0, errored };
     }
     const text = (await r.text()).slice(0, 300);
     return { ok: false, cls: classifyChatFailure(r.status, text), status: r.status, detail: text };
@@ -224,7 +310,10 @@ export function createChat(cfg: ChatConfig) {
       ...(opts.tags?.length ? { metadata: { tags: opts.tags } } : {}),
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
     });
-    const deadline = now() + cfg.retryBudgetMs;
+    const budgetMs = opts.timeoutMs && opts.timeoutMs > 0 ? Math.min(cfg.retryBudgetMs, opts.timeoutMs) : cfg.retryBudgetMs;
+    const bounded = Boolean(opts.timeoutMs && opts.timeoutMs > 0);
+    const deadline = now() + budgetMs;
+    let lastFailure = ""; // the last real answer of the gateway, for the bound's own message
     let downStartedAt: number | null = null;
     for (let i = 0; ; i++) {
       if (opts.signal?.aborted) throw abortError(opts.signal);
@@ -232,19 +321,32 @@ export function createChat(cfg: ChatConfig) {
       // Fail-open callers (the injection / relevance screens) get NO shortcut before
       // the latch: a blip is waited out exactly like any other call (round 2).
       if (cfg.health.isDown) throw new ModelDownError(cfg.health.reason, true, cfg.health.code ?? "model_unreachable");
-      const a = await attempt(body, cfg.fetchTimeoutMs, opts.signal);
+      // ONE clock for a bounded call: each request, each wait and the call's own retries all end at `deadline`
+      const left = deadline - now();
+      if (bounded && left <= 0) throw new Error(lastFailure || `chat: no response within ${opts.timeoutMs}ms`);
+      const a = await attempt(body, bounded ? Math.max(1, Math.min(cfg.fetchTimeoutMs, left)) : cfg.fetchTimeoutMs, opts.signal);
       if (a.ok) {
         cfg.health.markUp(now());
-        return a.content;
+        stats.answers++;
+        const fkey = a.finish ?? "none";
+        stats.finish[fkey] = (stats.finish[fkey] ?? 0) + 1;
+        // An answer with text goes back exactly as it came. One without is NOT a good answer.
+        if (opts.json ? hasStructuredContent(a.content) : hasReadableText(a.content)) return a.content;
+        const hadThinking = a.reasoningChars > 0 || /<\/?think(ing)?>/i.test(a.content);
+        const reason: EmptyReason = a.errored ? "model_error" : hadThinking ? "reasoning_only" : a.finish === "length" ? "cut_off" : "no_text";
+        stats.empty++;
+        stats.empty_by_reason[reason]++;
+        throw new EmptyAnswerError(reason, a.finish, a.reasoningChars);
       }
       const label = a.status ? `chat ${a.status}` : "chat";
+      lastFailure = a.status ? `chat ${a.status}: ${a.detail}` : `chat: ${a.detail}`;
       if (a.cls === "fatal") throw new Error(`chat ${a.status}: ${a.detail}`);
       if (a.cls === "down") {
         const reason = `${label}: ${a.detail}`;
         const code = downCode(a.status, a.detail);
         downStartedAt ??= now();
         if (now() - downStartedAt >= cfg.downBudgetMs || now() >= deadline) {
-          cfg.health.markDown(reason, now(), code);
+          if (!opts.extra) cfg.health.markDown(reason, now(), code);
           throw new ModelDownError(reason, true, code);
         }
         log(`${label} (upstream down); retry in ${Math.round(backoff(i) / 1000)}s [attempt ${i + 1}]`);
@@ -253,7 +355,7 @@ export function createChat(cfg: ChatConfig) {
         if (now() >= deadline) throw new Error(a.status ? `chat ${a.status}: ${a.detail}` : `chat: ${a.detail}`);
         log(`${label} (backpressure); retry in ${Math.round(backoff(i) / 1000)}s [attempt ${i + 1}]`);
       }
-      await sleep(backoff(i), opts.signal);
+      await sleep(bounded ? Math.max(0, Math.min(backoff(i), deadline - now())) : backoff(i), opts.signal);
     }
   }
 
@@ -283,5 +385,5 @@ export function createChat(cfg: ChatConfig) {
     return false;
   }
 
-  return { chat, probe };
+  return { chat, probe, stats: (): AnswerStats => structuredClone(stats) };
 }
