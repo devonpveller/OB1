@@ -626,7 +626,7 @@
       "id": "S5-save-lost",
       "why": "a save whose answer was lost is worded as not saved",
       "file": "src/screens/chat/used-data.ts",
-      "find": "if (o.kind === \"failed\") return o.status !== undefined && o.status >= 400 && o.status < 500 ? outOfError(new ApiError(o.status, {})) : { ok: false, why: \"maybe\" };",
+      "find": "if (o.kind === \"failed\") return o.status !== undefined && outcomeOf(new ApiError(o.status, {})) === \"refused\" ? outOfError(new ApiError(o.status, {})) : { ok: false, why: \"maybe\" };",
       "replace": "if (o.kind === \"failed\") return { ok: false, why: \"failed\" };"
     },
     {
@@ -731,7 +731,7 @@
       "id": "S6-status-map",
       "why": "any answer is read as unknown (the status is not looked at)",
       "file": "src/screens/chat/used-data.ts",
-      "find": "if (e instanceof ApiError && e.status >= 400 && e.status < 500) {",
+      "find": "if (e instanceof ApiError && outcomeOf(e) === \"refused\") {",
       "replace": "if (false) {"
     },
     {
