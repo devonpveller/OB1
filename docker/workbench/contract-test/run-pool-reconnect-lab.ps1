@@ -16,6 +16,11 @@
 #       healthcheck command (the compose one) must exit non-zero; after the DB is ready again db:true + both reads 200 within -Bound seconds, and
 #       the container is "healthy" again within 40 s. No request after the first full success may fail (10 further rounds).
 #   [C] restart 2 = docker restart, with a request sent at the same moment (in flight): it must answer (any status) within 12 s, then the same recovery.
+#   [U] -Phases uploads (rw-upload-pool-reconnect): the UPLOAD STORE's own database connection (its worker thread) and the upload sessions, over HTTP and over the
+#       real src/util/upload_store.ts (contract-test/upload-lab-probe.ts runs inside the workbench container): a held outage (docker stop, -OutageSeconds), a silent
+#       database (pause), a save whose statement hangs (pause, -HangSeconds: the worker is replaced), a restart in the middle of a 200 MB save (atomic: no job row
+#       without its bytes, none twice), upload sessions cut at a piece and while the file is joined, /health's `uploads` field (-NoHealthField on the base tree), and
+#       the speed of 10 and 200 MB (-SpeedSizes, -SpeedRuns). The workbench gets --cpus 3 --memory 4g, a tmpfs upload volume and the identity header.
 # The healthcheck timing of the lab container is compressed (interval 3 s, retries 2, timeout 5 s) - the COMMAND is the compose one, parsed from -ComposeFile.
 # A docker shim refuses published ports, other networks, :local images, 192.168.x, ai-stack_/open-brain_ names, and any stop/start/restart/kill/rm/exec on a
 # container that is not this run's. Never touches the live stack. Exit 0 = every check passed.
@@ -34,9 +39,16 @@ param(
   [int]$InflightCycles = 8,
   [int]$SilentSeconds = 60,
   [int]$StartDownSeconds = 30,
-  [int]$InflightBoundMs = 25000,   # rw-db-query-timeout: 11000 = the 10 s statement limit plus a second
+  [int]$InflightBoundMs = 25000,   # rw-db-query-timeout: 12500 = the 10 s statement limit, the 1.5 s the client waits for the server, and a second
   [int]$FrozenCycles = 3,
   [int]$FrozenSeconds = 450,       # the long frozen run: sockets counted over at least 7 minutes
+  [int]$OutageSeconds = 60,
+  [int]$HangSeconds = 130,
+  [int]$SpeedRuns = 3,
+  [string]$SpeedSizes = '10,200',
+  [string]$UploadSteps = 'U0,U1,U2,U3,U4,U5,U6,U7',
+  [string]$AbBaseSrc = '',
+  [switch]$NoHealthField,
   [switch]$Trace,
   [string]$Label = 'run',
   [string]$Out = (Join-Path $env:TEMP 'pool-reconnect-lab-out'),
@@ -174,7 +186,8 @@ try {
   if ($script:rc -ne 0) { throw 'image' }
 
   Say '[3] the lab database and workbench'
-  $o = Dk run -d --name $db --label $labelKv --network $net --network-alias openbrain-db -e "POSTGRES_PASSWORD=$pw" -e POSTGRES_DB=openbrain -v "${stage}:/docker-entrypoint-initdb.d:ro" $PgImage
+  $dbLimits = if ($Phases -contains 'uploads') { @('--cpus', '3', '--memory', '4g') } else { @() }
+  $o = Dk run -d --name $db --label $labelKv @dbLimits --network $net --network-alias openbrain-db -e "POSTGRES_PASSWORD=$pw" -e POSTGRES_DB=openbrain -v "${stage}:/docker-entrypoint-initdb.d:ro" $PgImage
   if ($script:rc -ne 0) { Fail "db did not start: $o"; throw 'db' }
   $script:made.containers += $db
   for ($i = 0; $i -lt 150; $i++) { if ((Dk logs $db) -match 'PostgreSQL init process complete') { break }; Start-Sleep -Seconds 2 }
@@ -187,6 +200,12 @@ try {
     '-e', 'CONTRACT_MOUNTS_ROOT=/mounts', '-e', 'RESEARCH_URL=http://unreachable.invalid', '-e', 'RESEARCH_WORKSPACE_KEY=lab',
     '-v', "${SrcDir}:/app/src:ro", '-v', "${Ct}:/ct:ro", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro", '-v', "${vault}:/wiki")
   if ($Trace) { $wbArgs += @('-e', 'DB_POOL_TRACE=1') }
+  if ($Phases -contains 'uploads') {
+    # rw-upload-pool-reconnect: limits for every container of the run's workbench, the identity header the upload routes read, a tmpfs for the pieces (counts against --memory)
+    $wbArgs = @($wbArgs[0..1] + @('--cpus', '3', '--memory', '4g', '--tmpfs', '/uploads:rw,size=1500m,mode=1777') + $wbArgs[2..($wbArgs.Count - 1)])
+    $wbArgs += @('-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-e', 'UPLOAD_DIR=/uploads')
+    if ($AbBaseSrc) { $wbArgs += @('-v', "${AbBaseSrc}:/base/src:ro") }
+  }
   foreach ($ov in $Overlay) { $kv = $ov -split '=', 2; $wbArgs += @('-v', "$($kv[0]):/app/src/$($kv[1]):ro") }
   $wbArgs += @($wbTag, 'deno', 'run', '--allow-net', '--allow-env', '--allow-read', '--allow-write', '--allow-run', 'src/main.ts')
   $startDown = $Phases -contains 'startdown'
@@ -413,6 +432,15 @@ try {
     $null = Dk unpause $db
     $null = Wait-DbReady
     $null = Measure-Recovery 'silent database woke'
+  }
+  if ($Phases -contains 'uploads') {
+    # a phase file that does not parse would be skipped silently and the run would end ALL PASSED having run nothing: refuse it
+    $pe = $null; $pt = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Ct 'upload-lab-phase.ps1'), [ref]$pt, [ref]$pe)
+    Check (-not $pe -or $pe.Count -eq 0) "upload-lab-phase.ps1 parses ($(@($pe | ForEach-Object { $_.Message }) -join '; '))"
+    $UpSteps = @($UploadSteps -split ",")
+    if (-not $pe -or $pe.Count -eq 0) { . (Join-Path $Ct 'upload-lab-phase.ps1') }
+    Check (@($script:log | Where-Object { $_ -like '`[U*' }).Count -gt 0) 'the uploads phase ran at least one step'
   }
   Say '[D] no workbench restart'
   $wbStart2 = (Dk inspect --format '{{.State.StartedAt}}' $wbc).Trim()

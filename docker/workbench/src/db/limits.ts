@@ -17,6 +17,10 @@ export const LOCK_QUERY_TIMEOUT_MS = 30_000;
 // A statement that carries or returns a large value (an export file) or deletes in bulk (the retention delete): its time is mostly the size of the
 // data, and deno-postgres encodes bytea on the calling thread (about 0.5 s per MiB).
 export const BULK_QUERY_TIMEOUT_MS = 180_000;
+// The upload store's pool (util/upload_store_worker.ts) has its own default: a save carries up to 32 MiB as one bytea parameter that deno-postgres encodes
+// on the calling thread (about 0.5 s per MiB) and a read returns it. The request's own clock (upload_store.ts storeLimits: 60 s + 3 s per MiB, 156 s at the
+// 32 MiB cap; a read 120 s) ends first, so this limit is above 156 s and only ever fires on a database that stopped answering.
+export const UPLOAD_QUERY_TIMEOUT_MS = 180_000;
 // How much later than the server the client gives up.
 export const CLIENT_GRACE_MS = 1_500;
 

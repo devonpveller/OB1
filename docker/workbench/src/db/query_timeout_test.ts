@@ -215,9 +215,33 @@ Deno.test("T10: every limit tag written in src/ names a real limit; the tagged s
   for (const f of found) assert(f.split(":").pop()! in LIMITS, `unknown limit tag in ${f}`);
 });
 
-Deno.test("T11: pool.ts hands the default server limit to every connection as a start-up option", async () => {
-  const t = await Deno.readTextFile(new URL("./pool.ts", import.meta.url));
-  assert(/options:\s*\{\s*statement_timeout:\s*String\(QUERY_TIMEOUT_MS\)\s*\}/.test(t));
+Deno.test("T11: the start-up server limit is set in pool_params.ts from the same number the pool gets, and both pools use pool_params.ts", async () => {
+  const t = await Deno.readTextFile(new URL("./pool_params.ts", import.meta.url));
+  assert(/options:\s*\{\s*statement_timeout:\s*String\(statementTimeoutMs\)\s*\}/.test(t), "the start-up option");
+  assert(/const ms = opts\.queryTimeoutMs \?\? QUERY_TIMEOUT_MS;[\s\S]*poolParams\(conn, ms\)[\s\S]*queryTimeoutMs: ms/.test(t), "the pool and the option take one number");
+  const p = await Deno.readTextFile(new URL("./pool.ts", import.meta.url));
+  assert(/protectedPool\(/.test(p) && !/statement_timeout/.test(p), "the main pool takes the default from pool_params.ts");
+});
+
+Deno.test("T13: the upload pool has its own named limit, above the request's own clock at the body cap; a payload insert slower than the general limit is stored", async () => {
+  const { storeLimits } = await import("../util/upload_store.ts");
+  const { UPLOAD_QUERY_TIMEOUT_MS } = await import("./limits.ts");
+  const cap = 32;
+  assert(storeLimits.baseMs + storeLimits.perMiBMs * cap < UPLOAD_QUERY_TIMEOUT_MS, "the request's own clock (156 s at 32 MiB) ends first");
+  assert(storeLimits.readMs < UPLOAD_QUERY_TIMEOUT_MS && UPLOAD_QUERY_TIMEOUT_MS > QUERY_TIMEOUT_MS);
+  const w = await Deno.readTextFile(new URL("../util/upload_store_worker.ts", import.meta.url));
+  assert(/protectedPool\(conn, 2, \{\s*queryTimeoutMs: UPLOAD_QUERY_TIMEOUT_MS,/.test(w), "the worker's pool is built with the upload limit");
+  // the same shape with short limits: the INSERT of a payload takes 600 ms; general limit 300 ms (cut), upload limit 900 ms (stored)
+  for (const [limit, stored] of [[300, false], [900, true]] as const) {
+    const wd = world();
+    const pool = new ResilientPool(wd.factory, 2, { queryTimeoutMs: limit, clientGraceMs: 100, queryLimits: {} });
+    const c = await pool.connect();
+    (c as unknown as Fake).behave = (sql) => (sql.startsWith("INSERT INTO import_job_payloads") ? { delay: 600 } : Promise.resolve({ rows: [] }));
+    const r = await c.queryObject("INSERT INTO import_job_payloads VALUES (1)").then(() => "stored", (e) => (e instanceof DbTimeoutError ? "cut" : "other"));
+    assertEquals(r, stored ? "stored" : "cut");
+    c.release();
+    await sleep(700);
+  }
 });
 
 Deno.test("T12: textcheck twice() does not send a write again after a DbTimeoutError", async () => {

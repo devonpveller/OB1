@@ -42,6 +42,12 @@ MUTANTS = [
      "the deadline timer is not cleared after an answer", "T7"),
     ("M15", "src/db/limits.ts", ("  scan: SCAN_QUERY_TIMEOUT_MS,\n", ""),
      "a limit that statements are tagged with does not exist", "T10"),
+    ("M16", "src/util/upload_store_worker.ts", ("    queryTimeoutMs: UPLOAD_QUERY_TIMEOUT_MS, // rw-db-query-timeout: a payload insert may take far longer than the general 10 s\n", ""),
+     "the upload pool loses its own limit: a payload insert slower than 10 s is cut", "T13"),
+    ("M17", "src/db/startup_step.ts", ("((e: unknown) => isOutage(e) || isCancelled(e))", "((e: unknown) => isOutage(e))"),
+     "a start-up step the database cancelled is skipped at once instead of tried again", "S6"),
+    ("M18", "src/db/startup_step.ts", ("export const isOutage = isConnectionBroken;", "export const isOutage = (e: unknown) => !(e instanceof PostgresError);"),
+     "a second, different definition of outage in the start-up steps", "S6"),
 ]
 
 
@@ -65,7 +71,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--deno", default="deno")
     ap.add_argument("--only", default="")
-    ap.add_argument("--tests", nargs="*", default=["src/db/query_timeout_test.ts"])
+    ap.add_argument("--tests", nargs="*", default=["src/db/query_timeout_test.ts", "src/db/startup_step_test.ts"])
     a = ap.parse_args()
     files = sorted({m[1] for m in MUTANTS})
     before = {f: sha(os.path.join(WB, f)) for f in files}

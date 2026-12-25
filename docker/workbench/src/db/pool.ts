@@ -3,10 +3,9 @@
 // (import = source + chunks + links) lands in ONE transaction. Reads may use
 // PostgREST (see rest.ts), but anything multi-row + mutating goes through
 // withTransaction here.
-import { Pool, type PoolClient } from "postgres";
+import type { PoolClient } from "postgres";
 import { config } from "../config.ts";
-import { ResilientPool } from "./resilient_pool.ts";
-import { QUERY_TIMEOUT_MS } from "./limits.ts";
+import { protectedPool } from "./pool_params.ts";
 
 // Exported for the retrieval contract (src/contracts/wiring.ts), which shares this pool.
 // rw-wb-db-pool-reconnect: not the library's Pool itself but generations of it (resilient_pool.ts): a database restart used to leave dead
@@ -14,30 +13,16 @@ import { QUERY_TIMEOUT_MS } from "./limits.ts";
 // needs one. A workbench that STARTS while the database is down therefore does not fail at once: main.ts waits for the database
 // (src/db/start_wait.ts) before its start-up clean-up and before it listens, so the clean-up of interrupted jobs still runs once.
 //
-// `connection: { attempts: 0 }` (review 1, B1): the driver's switch for "never reconnect inside a statement". deno-postgres v0.19.3 reads it in
-// Connection.startup(): the FIRST connect of a client (is_reconnection false) still makes one try, which is what the pool's own connects use;
-// a statement on a client whose connection was lost (Connection.query: `if (!this.connected) await this.startup(true)`) now throws "The client
-// has been disconnected" at once. Without it that statement, the ROLLBACK after a failed transaction included, opened a NEW connection inside the
-// statement - past the pool's 10 s bound, its cap and its probe - and kept its permit until that socket settled: with the database accepting and
-// never answering, 8 cut transactions took all 8 permits for good. It also means a statement after a swallowed connection error inside a
-// transaction fails instead of running on a new connection OUTSIDE the transaction with COMMIT reporting success.
-export const pool = new ResilientPool(() =>
-  new Pool(
-    {
-      hostname: config.db.host,
-      port: config.db.port,
-      database: config.db.database,
-      user: config.db.user,
-      password: config.db.password,
-      connection: { attempts: 0 },
-      // rw-db-query-timeout: the SERVER cancels a statement that runs past the default limit (10 s, as the contract's reads have today) and rolls it back for certain;
-      // resilient_pool.ts closes the connection CLIENT_GRACE_MS later when the server does not answer at all. A statement tagged for a longer limit
-      // (limits.ts) gets its own SET before it runs.
-      options: { statement_timeout: String(QUERY_TIMEOUT_MS) },
-    },
-    config.db.poolSize,
-    true,
-  ),
+// The parameters (including `connection: { attempts: 0 }`, review 1 B1) and the ResilientPool wiring are in pool_params.ts, shared with the upload store's
+// worker (rw-upload-pool-reconnect): one copy of the rules.
+export const pool = protectedPool(
+  {
+    hostname: config.db.host,
+    port: config.db.port,
+    database: config.db.database,
+    user: config.db.user,
+    password: config.db.password,
+  },
   config.db.poolSize,
   // DB_POOL_TRACE=1 logs pool events (connect waits, failures, retirements) with a timestamp: how a hung request is told from a slow one
   Deno.env.get("DB_POOL_TRACE") === "1" ? { trace: (m: string) => console.log(`[pool ${new Date().toISOString()}] ${m}`) } : {},
