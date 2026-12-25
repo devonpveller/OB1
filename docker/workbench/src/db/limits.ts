@@ -25,9 +25,6 @@ export const BULK_QUERY_TIMEOUT_MS = 180_000;
 export const UPLOAD_QUERY_TIMEOUT_MS = 180_000;
 // How much later than the server the client gives up.
 export const CLIENT_GRACE_MS = 1_500;
-// A client deadline that fires more than this late was late because the event loop was blocked (the request thread encoding a big value), not because the database
-// was silent: resilient_pool.ts then waits once more for what is already in the socket before it cuts.
-export const LOOP_LAG_MS = 250;
 // A note on the tag (test 1, S3): a tag sets the server limit with a session SET that a ROLLBACK (or ROLLBACK TO a savepoint) undoes. The pool forgets the session value after
 // a ROLLBACK and sends it again, but a SAVEPOINT inside a tagged statement's transaction followed by `ROLLBACK TO` with an UNtagged statement in between is not tracked: no code
 // path does it today (ideas.ts, podcasts.ts and references.ts only use savepoints around untagged writes). Do not tag a statement inside such a transaction.

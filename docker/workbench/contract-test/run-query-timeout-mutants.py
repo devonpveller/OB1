@@ -14,11 +14,11 @@ WB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POOL = "src/db/resilient_pool.ts"
 MUTANTS = [
     # id, file, (old, new), what it breaks, the guard that must notice
-    ("M1", POOL, ("            }, ms);\n          };\n          arm(bound,", "            }, 2_000_000_000);\n          };\n          arm(bound,"),
+    ("M1", POOL, ("          }, bound);\n        });\n        deadline.catch", "          }, 2_000_000_000);\n        });\n        deadline.catch"),
      "the bound is removed: the deadline never fires", "T1 T2 T6 T8"),
-    ("M2", POOL, ("        const deadline = new Promise<never>((_, reject) => {\n          const arm", "        const deadline = new Promise<never>((_, reject) => {\n          if (!/^\\s*(\\/\\*.*?\\*\\/\\s*)?SELECT/is.test(text)) return;\n          const arm"),
+    ("M2", POOL, ("        const deadline = new Promise<never>((_, reject) => {\n          timer = setTimeout", "        const deadline = new Promise<never>((_, reject) => {\n          if (!/^\\s*(\\/\\*.*?\\*\\/\\s*)?SELECT/is.test(text)) return;\n          timer = setTimeout"),
      "the bound applies only to reads (a statement that is not a SELECT is never cut)", "T2 T6"),
-    ("M3", POOL, ("              reject(new DbTimeoutError(bound, tagOf(text)));", "              reject(new DbTimeoutError(bound, tagOf(text)));\n              void orig(...a).catch(() => {}); // the write is sent again"),
+    ("M3", POOL, ("            reject(new DbTimeoutError(bound, tagOf(text)));", "            reject(new DbTimeoutError(bound, tagOf(text)));\n            void orig(...a).catch(() => {}); // the write is sent again"),
      "a timeout sends the statement again", "T2"),
     ("M4", POOL, ("        const limit = limitOf(text, this.#limits, this.#queryMs);", "        const limit = this.#queryMs;"),
      "limit tags are ignored: every long statement gets the default", "T3 T4"),
@@ -50,9 +50,13 @@ MUTANTS = [
      "a start-up step the database cancelled is skipped at once instead of tried again", "S6"),
     ("M18", "src/db/startup_step.ts", ("export const isOutage = isConnectionBroken;", "export const isOutage = (e: unknown) => !(e instanceof PostgresError);"),
      "a second, different definition of outage in the start-up steps", "S6"),
-    ("M20", POOL, ("              if (lag > this.#lagMs && extended < bound) {", "              if (false && lag > this.#lagMs && extended < bound) {"),
-     "a deadline that fires late because the loop was blocked cuts at once (the answer waiting in the socket is lost)", "T14 T17"),
-    ("M21", POOL, ("              origEnd().catch(() => {}); // not awaited: a Terminate written to a dead peer can stall\n", ""),
+    ("M20", POOL, ("        const a = encodeByteArgs(a0);", "        const a = a0;"),
+     "a byte argument reaches the driver as a Uint8Array again (the driver's own 10 s encoding of a 32 MiB export blocks the thread)", "B5"),
+    ("M26", "src/db/bytes_arg.ts", ("lo = \"0123456789abcdef\".charCodeAt(i & 15)", "lo = \"0123456789ABCDEF\".charCodeAt(i & 15)"),
+     "the hex text differs from the driver's (upper case)", "B1"),
+    ("M27", "src/db/bytes_arg.ts", ("for (let i = 0; i < b.length; i++) o16[i] = HEX[b[i]];", "const src = new Uint8Array(b.buffer); for (let i = 0; i < b.length; i++) o16[i] = HEX[src[i]];"),
+     "a view with a byteOffset is encoded from the start of its buffer", "B1"),
+    ("M21", POOL, ("            origEnd().catch(() => {}); // not awaited: a Terminate written to a dead peer can stall\n", ""),
      "the cut connection is not closed at the deadline (only when the caller releases it)", "T15"),
     ("M22", "src/contracts/repo/derived_unlinked.ts", ("(await db.query<{ id: string }>(`/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE(", "(await db.query<{ id: string }>(`WITH ${HIDDEN_RUN_SETS_CTE("),
      "the tag of the hidden-reports read (test 1, D2) is removed", "L1"),
@@ -73,7 +77,7 @@ def sha(path):
 def run(deno, tests):
     # a mutant that makes a test wait for ever (the bound removed) is a mutant that is KILLED by the clock: the run is cut at HANG_SECONDS and counted red
     try:
-        p = subprocess.run([deno, "test", "--no-check", "--allow-env", "--allow-read", "--allow-net", "--allow-write", *tests],
+        p = subprocess.run([deno, "test", "--no-check", "--allow-env", "--allow-read", "--allow-net", "--allow-write", "--allow-run", *tests],
                            cwd=WB, capture_output=True, text=True, timeout=HANG_SECONDS)
     except subprocess.TimeoutExpired as e:
         out = (e.stdout or b"").decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
@@ -85,7 +89,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--deno", default="deno")
     ap.add_argument("--only", default="")
-    ap.add_argument("--tests", nargs="*", default=["src/db/query_timeout_test.ts", "src/db/startup_step_test.ts", "src/db/limit_tags_test.ts"])
+    ap.add_argument("--tests", nargs="*", default=["src/db/query_timeout_test.ts", "src/db/startup_step_test.ts", "src/db/limit_tags_test.ts", "src/db/bytes_arg_test.ts"])
     a = ap.parse_args()
     files = sorted({m[1] for m in MUTANTS})
     before = {f: sha(os.path.join(WB, f)) for f in files}

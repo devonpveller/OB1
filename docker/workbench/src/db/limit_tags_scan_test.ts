@@ -7,6 +7,14 @@
 //   R2  a statement that reads one of the large tables without a condition on a key is either tagged or on the allow-list (limit_tags_allowlist_test.ts), which gives a
 //       reason for every entry
 // A statement is identified by its file and the first 70 characters of its normalised text, never by a line number (lines move).
+// WHAT THIS CHECK DOES NOT SEE (test 2 tried 13 forms; only a plain new SELECT/WITH template over a listed table with no key-looking WHERE is caught):
+//   - SQL that is not a template literal: a string literal or a concatenation;
+//   - a template that does not START with SELECT or WITH (it starts with `${...}`, a parenthesis, INSERT, UPDATE or DELETE): writes, INSERT ... SELECT, UPDATE ... FROM a big table;
+//   - a table that is not in BIG_TABLES (inlet_owner_withheld_chunks, 911,000 rows, is not), a comma join, a quoted or upper-case schema name, a call of a SQL function that reads a table;
+//   - a "key" that is only looked for as text: `WHERE c.id = $1 OR c.text LIKE $2` and a key condition in a subquery elsewhere in the statement count as keyed, so they pass;
+//   - tags in the middle of a statement do not count (correctly) but a tag on a different statement of the same file is not checked against this one.
+// What the code has in those forms was looked at by hand in test 2 (a looser scan: 325 untagged statements name a large table; 69 allow-listed, 132 keyed, 124 not seen: writes bound to an id
+// or a path and fragments inside tagged parent statements). A new form is added here only when it costs a line or two.
 export const BIG_TABLES = [
   "sources", "source_chunks", "source_entities", "edges", "entities", "wiki_pages", "research_job_events", "research_jobs", "claims", "claim_sources", "thoughts",
   "session_sources", "sessions", "thread_sources", "research_admission_trail", "source_trail_events", "attention_events", "source_revisions", "source_dependence",

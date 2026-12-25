@@ -253,32 +253,6 @@ Deno.test("T12: textcheck twice() does not send a write again after a DbTimeoutE
   assertEquals(await twice(() => { m++; return m === 1 ? Promise.reject(new Error("x")) : Promise.resolve(7); }), 7, "another error is still tried once more");
 });
 
-// ---- test 1, S2: our own busy thread is not the database's silence ----
-const busy = (ms: number) => { const end = performance.now() + ms; while (performance.now() < end) { /* the request thread encoding a big value */ } };
-
-Deno.test("T14: a deadline that fires late because the event loop was blocked waits once more for the answer already waiting; a frozen database is still cut at the bound", async () => {
-  // limit 300 + grace 100 = bound 400 ms; the loop is blocked from 250 to 1000 ms; the answer is due at 450 ms (after the bound, before the loop is free again)
-  const w = world();
-  const pool = new ResilientPool(w.factory, 4, { ...OPTS, loopLagMs: 100 });
-  const c = await pool.connect();
-  (c as unknown as Fake).behave = (sql) => (sql.startsWith("SET") ? Promise.resolve({ rows: [] }) : { delay: 450 });
-  setTimeout(() => busy(750), 250);
-  const rows = (await c.queryObject("SELECT big")).rows;
-  assertEquals(rows.length, 1, "the answer that arrived while the loop was blocked is taken, not cut");
-  c.release();
-  assertEquals(pool.generations, 1, "nothing was cut or retired");
-  // the same pool, the database frozen and the loop free: cut at the bound
-  const d = await pool.connect();
-  (d as unknown as Fake).behave = () => "hang";
-  const t0 = performance.now();
-  const e = await assertRejects(() => d.queryObject("SELECT frozen"));
-  assertInstanceOf(e, DbTimeoutError);
-  const took = performance.now() - t0;
-  assert(took >= 350 && took < 3500, `cut at the bound (${took} ms)`);
-  d.release();
-  await sleep(500);
-});
-
 Deno.test("T15: a cut closes the connection AT THE DEADLINE, before the caller releases it (a later statement of the same transaction must not reach the database)", async () => {
   const w = world();
   const pool = new ResilientPool(w.factory, 4, OPTS);
@@ -311,30 +285,3 @@ Deno.test("T16: no deadline timer is left running after an answered statement (c
     globalThis.clearTimeout = clear;
   }
 });
-
-Deno.test({ name: "T17: the same with a REAL socket: a server in another thread answers (2 MiB) while this loop is blocked; the answer is waiting in the socket, and takes several turns of the loop to read, when the late timer fires", sanitizeOps: false, sanitizeResources: false, fn: async () => {
-  const code = `const l = Deno.listen({ hostname: "127.0.0.1", port: 0 }); postMessage(l.addr.port);
-    for await (const c of l) { (async () => { const b = new Uint8Array(1); await c.read(b); await new Promise((r) => setTimeout(r, 450)); const chunk = new Uint8Array(65536); for (let i = 0; i < 32; i++) await c.write(chunk); })(); }`; // a 2 MiB answer
-  const url = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
-  const wk = new Worker(url, { type: "module" });
-  const port = await new Promise<number>((r) => { wk.onmessage = (e) => r(e.data as number); });
-  try {
-    const mk = () => ({
-      // a fake client whose statement goes over a real socket: write one byte, wait for the answer byte
-      connect: async () => {
-        const conn = await Deno.connect({ hostname: "127.0.0.1", port });
-        const self = {
-          queryObject: async (sql: string) => { if (sql.startsWith("SET")) return { rows: [] }; await conn.write(new Uint8Array([1])); const b = new Uint8Array(65536); let n = 0; while (n < 32 * 65536) { const k = await conn.read(b); if (k === null) break; n += k; } return { rows: [{ a: n }] }; },
-          queryArray: () => Promise.resolve({ rows: [] }), end: () => { try { conn.close(); } catch { /* closed */ } return Promise.resolve(); }, release: () => {},
-        };
-        return self as unknown as import("postgres").PoolClient;
-      },
-    });
-    const pool = new ResilientPool(() => mk(), 2, { queryTimeoutMs: 1000, queryLimits: LIM, clientGraceMs: 100, loopLagMs: 100 }); // bound 1100 ms; the server answers at 450 ms; the loop is blocked from 100 ms to 3100 ms (lag 2 s)
-    const c = await pool.connect();
-    setTimeout(() => busy(3000), 100);
-    const r = await c.queryObject("SELECT big");
-    assertEquals((r.rows[0] as { a: number }).a, 32 * 65536, "the 2 MiB answer waiting in the socket was read whole, not cut");
-    c.release();
-  } finally { wk.terminate(); URL.revokeObjectURL(url); }
-} });
