@@ -21,7 +21,7 @@ const M = [
   { id: "E3", what: "readAttention / setAttention drop s.untracked again (R3)", cwd: APP, file: "src/lib/attention.ts", run: VITEST, all: true,
     from: 'setTracking(s.state === "on", s.untracked, true)', to: 'setTracking(s.state === "on")' },
   { id: "E4", what: "the don't-track topic put back in the URL path (R2)", cwd: APP, file: "src/lib/attention.ts", run: VITEST,
-    from: 'await api("PUT", "/workbench/contract/attention/untracked", { topic });', to: 'await api("PUT", "/workbench/contract/attention/untracked/" + encodeURIComponent(topic));' },
+    from: 'readable((await withLimit((signal) => api("PUT", "/workbench/contract/attention/untracked", { topic }, { signal }))).data);', to: 'readable((await withLimit((signal) => api("PUT", "/workbench/contract/attention/untracked/" + encodeURIComponent(topic), undefined, { signal }))).data);' },
   { id: "E5", what: "contract/attention readmitted in userTokenRoute (R4)", cwd: WB, file: "src/middleware/identity.ts", run: DENO("src/identity/attention_user_token_test.ts"),
     from: "  if (NO_USER_TOKEN.test(path)) return false;\n", to: "" , also: { from: 'if (who.kind === "service" && NO_USER_TOKEN.test(path)) {', to: 'if (false) {' } },
   { id: "E6", what: "A11 narrowed back to workbench/src (a reader planted in another OB1 service goes unseen)", cwd: WB, file: "src/contracts/attention_scan.ts", run: DENO("src/contracts/attention_test.ts"),
