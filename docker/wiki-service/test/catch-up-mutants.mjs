@@ -143,6 +143,7 @@ const LAB = {
   W16: ["a retired type is written", S, "&entity_type=not.in.(${[...RETIRED_TYPES]})", "", "topic"],
   W17: ["F1: a written page counts towards three in a row", C, "if (!written && ++bad", "if (++bad", "cluster"],
   W18: ["a half-made repository is not made again", S, 'const freshRepo = !["HEAD", "objects", "refs"].every((f) => existsSync(`${WIKI_GIT_DIR}/.git/${f}`));', "const freshRepo = !existsSync(`${WIKI_GIT_DIR}/.git`);", "halfgit"],
+  W19: ["M5: /status always says that nobody is on the record", S, "pages_on_record: Object.keys(st.failed || {}).length", "pages_on_record: 0", "cluster"],
   W14: ["a source hidden and shown again while a child runs is forgotten", G, "...(run.without.size ? { without: [...run.without] } : {})", "", "blink"],
 };
 

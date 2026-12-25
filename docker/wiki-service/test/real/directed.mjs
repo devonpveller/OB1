@@ -120,6 +120,7 @@ const D = {
   async crash() {
     await fresh(12, { settle: false, before: () => { llm.onCall = (i) => { if (i === 5) L.killChild("SIGKILL"); }; } });
     ok("a new page that kills its process: the other eleven are written in the first compile", range(1, 12).every((i) => i === 5 || L.file(i)) && n_(5) >= 1, JSON.stringify(L.record()));
+    const s = await L.http_("/status"); ok("/status counts the page on the record and says what ended the child", s.catch_up.pages_on_record === 1 && s.last.failure?.kind === "signal" && s.last.failure.signal === "SIGKILL", JSON.stringify(s).slice(0, 600));
     await sql("DELETE FROM source_entities WHERE entity_id=10007; DELETE FROM entities WHERE id=10007"); await L.change(8, 2); await sleep(900);
     const r = await L.compile();
     ok("the once-only steps run: the deleted entity's page is gone, the change is written", !L.file(7) && current(8, 2) && !L.state().unfinished, JSON.stringify(r.s.last).slice(0, 300));
@@ -140,7 +141,9 @@ const D = {
   async crowd() { // test plan 8: eight dying pages in front of thirty good ones
     await fresh(38, { start: false }); let on = true; llm.onCall = (i) => { if (on && i <= 8) L.killChild("SIGKILL"); };
     const good = () => range(9, 38).filter((i) => L.file(i)).length; const seen = [];
-    L.start({ WIKI_FAILED_WAIT_MIN: "10", WIKI_FAILED_WAIT_MAX_MIN: "20" }); await L.idle(); seen.push(good()); await L.compile(); seen.push(good()); await L.compile(); seen.push(good());
+    L.start({ WIKI_FAILED_WAIT_MIN: "10", WIKI_FAILED_WAIT_MAX_MIN: "20" }); await L.idle(); seen.push(good());
+    const s = await L.http_("/status"); ok("/status after the first compile: 35 waiting, 3 on the record, the hours left, the mark", s.catch_up.pages_waiting === 35 && s.last.pages_waiting === 35 && s.catch_up.pages_on_record === 3 && s.catch_up.hours_left === 0.2 && s.catch_up.mark === L.state().last_compile_iso, JSON.stringify(s).slice(0, 700));
+    await L.compile(); seen.push(good()); await L.compile(); seen.push(good());
     ok("three in a row end the writing: 0, 0, and all thirty in the third compile", seen.join() === "0,0,30" && Object.keys(L.record()).length === 8, seen.join());
     ok("the once-only steps ran each time", (svc.all.match(/planned manifest:/g) || []).length === 3); on = false;
   },
@@ -165,6 +168,7 @@ const D = {
     L.start({ WIKI_PORTION_MIN: "1", WIKI_ROUND_MIN: "1", WIKI_FAILED_WAIT_MIN: "10", WIKI_FAILED_WAIT_MAX_MIN: "20" }); await L.idle(90000);
     ok("pages that have been written do not end the writing: all forty are current after the first compile", range(1, 40).every((i) => current(i, 1)) && !/in a row/.test(svc.all) && !L.state().unfinished, `old ${range(1, 40).filter((i) => !current(i, 1)).join()}`);
     ok("each of the twenty stands on the record once, for its source page", range(1, 20).every((i) => n_(i) === 1) && !leaf(900) && Object.keys(L.record()).length === 20, JSON.stringify(L.record()).slice(0, 200));
+    const s = (await L.http_("/status")).catch_up; ok("/status counts them: 20 on the record, 20 finished", s.pages_on_record === 20 && s.pages_done_this_compile === 20, JSON.stringify(s));
   },
   async change() { // E1, E4 and the objections A2, A3: a page changes at every kind of moment and failure
     for (const how of ["kill", "database", "model"]) {
