@@ -35,7 +35,7 @@ const HIDDEN = (ref: string, refinery: string) =>
   `(${refinery}::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM public.refinery_hidden x
        WHERE x.refinery_id = ${refinery}::uuid AND x.node_kind = 'source' AND lower(x.node_ref) = (${ref})::text))`;
 
-export const CONTEXT_SQL = `
+export const CONTEXT_SQL = `/*limit:scan*/ 
   SELECT * FROM (
     (SELECT c.source_id::text AS source_id, c.idx AS chunk, false AS held, s.title,
             left(c.content, ${MAX_PASSAGE}) AS text, (c.embedding <=> $1::vector) AS d

@@ -93,7 +93,7 @@ async function seedsOf(db: Db, links: OutboundLink[], viewer: string | null): Pr
 async function neighboursOf(db: Db, seeds: string[]): Promise<Neighbour[]> {
   if (!seeds.length) return [];
   return await db.query<Neighbour>(
-    `WITH s AS (SELECT unnest($1::text[]) AS seed),
+    `/*limit:scan*/ WITH s AS (SELECT unnest($1::text[]) AS seed),
      e AS (
        SELECT s.seed, t.target AS slug FROM s JOIN public.wiki_pages w ON w.slug = s.seed
          CROSS JOIN LATERAL jsonb_array_elements_text(w.links) AS t(target)
@@ -111,7 +111,7 @@ async function neighboursOf(db: Db, seeds: string[]): Promise<Neighbour[]> {
 
 async function markers(db: Db, centre: string, hubSources: string[], viewer: string | null, seeHidden = false) {
   const around = await db.query<{ n: number }>(
-    `SELECT count(DISTINCT x.slug)::int AS n FROM (
+    `/*limit:scan*/ SELECT count(DISTINCT x.slug)::int AS n FROM (
        SELECT t.target AS slug FROM public.wiki_pages w CROSS JOIN LATERAL jsonb_array_elements_text(w.links) AS t(target) WHERE w.slug = $1
        UNION SELECT b.slug FROM public.wiki_pages b WHERE b.links @> to_jsonb($1::text)
        UNION SELECT $1::text) x

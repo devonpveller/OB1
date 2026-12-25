@@ -102,7 +102,7 @@ export type Rollup = ReturnType<typeof shapeRollup>;
 // read. The job that filed it is found by scanning research_jobs (no index on result->curator->persist - a schema
 // change, recorded in the findings). Exported so the lab can EXPLAIN both (trust_integration_test.ts T7).
 export const REPORT_SOURCE_SQL = `SELECT id::text AS id FROM public.sources WHERE id = $1::uuid AND content_type = 'research_synthesis'`;
-export const REPORT_JOB_SQL = `SELECT j.id::text AS id, j.metrics -> 'credibility' AS credibility,
+export const REPORT_JOB_SQL = `/*limit:scan*/ SELECT j.id::text AS id, j.metrics -> 'credibility' AS credibility,
              -- rw-research-run-steer (option A): the run that persisted the report may be another person's private run - its id is not named
              ${PRIVATE_RUN_OF_OTHER("j", "$2", "$3")} AS private_other
        FROM public.research_jobs j

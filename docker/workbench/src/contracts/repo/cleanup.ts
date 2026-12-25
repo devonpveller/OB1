@@ -59,7 +59,7 @@ export async function listSources(db: Db, reg: RegistryReader, limit: number, wh
   // not grow with the number of sources set aside; the foreign test and the count per kind then run over that one set. `dep` is MATERIALIZED:
   // inlined it would be evaluated again for every listed row.
   const rows = await noJit(db, (d) => d.query<ListedRow>(
-    `WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)},
+    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)},
      page AS (
        SELECT s.id, s.title, s.url,
               public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle,
@@ -260,7 +260,7 @@ interface CandRow {
 export async function candidates(db: Db, reg: RegistryReader, who: Identity, limit: number) {
   const seeHidden = seesHiddenSources(who);
   const seen = `NOT EXISTS (SELECT 1 FROM hidden_sessions hs WHERE hs.id = a.session_id)`;
-  const sql = `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$4", adminSeesOwnerless(who))}
+  const sql = `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$1", "$4", adminSeesOwnerless(who))}
        SELECT t.id, t.source_id, t.url, t.title, t.reason_type, t.note, t.eraser_kind, t.eraser_user,
             (t.eraser_kind = 'user' AND ${OWNS_REF("t.eraser_user", "$1")}) AS erased_by_you,
             t.erased_at, t.lifted_at, t.readmitted_source_id, t.confidence, t.score_version,

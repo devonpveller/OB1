@@ -138,7 +138,7 @@ const CHUNK_STATUS = `CASE WHEN md5(s.content) IS DISTINCT FROM (s.metadata->>'c
 
 export async function chunkRows(db: Db, who: Who, state: string | null, limit: number, id: string | null = null): Promise<IntakeJob[]> {
   const rows = await db.query<Row>(
-    `SELECT * FROM (
+    `/*limit:scan*/ SELECT * FROM (
        SELECT s.id::text AS id, ${CHUNK_STATUS} AS status, s.created_at, s.updated_at,
               jsonb_build_object('source_id', s.id, 'title', COALESCE(s.title, ''), 'error', s.metadata->>'chunk_error') AS detail
          FROM public.sources s

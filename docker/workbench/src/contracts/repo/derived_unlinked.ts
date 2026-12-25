@@ -54,7 +54,7 @@ export async function derivedUnlinked(db: Db, who: Caller, claimOwner: string | 
     // over that set - before, source_blocking_dependence() and source_dependence() ran again for every id. `dep` is MATERIALIZED (inlined it would be
     // evaluated again for every candidate). The two tests keep their own registry join (the blocking count joins INNER, so an unregistered kind is not
     // counted there; the foreign test joins LEFT and counts it, as before).
-    `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)},
+    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)},
      sus AS (SELECT s.id, s.retraction_committed_at AS rc FROM public.sources s
               WHERE s.id = ANY($4::uuid[]) AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'suppressed'),
      dep AS MATERIALIZED (${DEPENDENCE_OF_SET("(SELECT array_agg(x.id) FROM sus x)")}),
@@ -105,7 +105,7 @@ export async function maskSevered<T extends { context: Record<string, unknown> }
   const claimIds = [...new Set(detail.flatMap((d) => strs(d.claims)).filter((c) => UUID_ANY.test(c)))];
   const reportIds = [...new Set(detail.flatMap((d) => strs(d.pages)).map((p) => p.replace(/^content\/source\//, "")).filter((p) => UUID_ANY.test(p)))];
   const rows = await db.query<{ n: number }>(
-    `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)},
+    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)},
      d(n, kind, ref, detail) AS (
        SELECT u.n, u.kind, u.ref, jsonb_build_object('claim_id', u.claim_id, 'holder_ref', u.holder_ref)
          FROM unnest($4::int[], $5::text[], $6::text[], $7::text[], $8::text[]) AS u(n, kind, ref, claim_id, holder_ref))
@@ -117,7 +117,7 @@ export async function maskSevered<T extends { context: Record<string, unknown> }
   );
   const foreign = new Set(rows.map((r) => Number(r.n)));
   const hiddenClaims = new Set(claimIds.length
-    ? (await db.query<{ id: string }>(`SELECT u.c::text AS id FROM unnest($2::uuid[]) AS u(c) WHERE NOT ${claimIdVisibleTo("u.c", "$1")}`, [claimOwner, claimIds])).map((r) => r.id)
+    ? (await db.query<{ id: string }>(`/*limit:scan*/ SELECT u.c::text AS id FROM unnest($2::uuid[]) AS u(c) WHERE NOT ${claimIdVisibleTo("u.c", "$1")}`, [claimOwner, claimIds])).map((r) => r.id)
     : []);
   const hiddenReports = new Set(reportIds.length
     ? (await db.query<{ id: string }>(`WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)} SELECT id FROM hidden_reports WHERE id = ANY($3::text[])`, [who.sub, who.key, reportIds])).map((r) => r.id)

@@ -71,7 +71,7 @@ export async function seedFromIdea(db: Db, reg: RegistryReader, ideaId: string, 
   const made: { path?: string } = {};
   try {
     return await db.tx(async (t) => {
-      await t.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`idea-seed:${ideaId}`]);
+      await t.query(`/*limit:lock*/ SELECT pg_advisory_xact_lock(hashtext($1))`, [`idea-seed:${ideaId}`]);
       return await seedUnderClaim(t, reg, ideaId, who, opts, made);
     });
   } catch (e) {

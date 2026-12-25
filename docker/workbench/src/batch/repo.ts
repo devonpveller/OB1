@@ -29,7 +29,7 @@ export async function existingCopies(db: Db, sub: string, keys: string[]): Promi
   const out = new Map<string, Existing>();
   if (!keys.length) return out;
   const rows = await db.query<{ k: string; kind: "shared" | "own" | "held"; id: string }>(
-    `SELECT DISTINCT ON (k) k, kind, id FROM (
+    `/*limit:scan*/ SELECT DISTINCT ON (k) k, kind, id FROM (
        SELECT p.url_key AS k, 'own' AS kind, p.id::text AS id, 1 AS rank, p.created_at
          FROM public.library_private_items p WHERE p.owner_sub = $1 AND p.url_key = ANY($2::text[])
        UNION ALL
@@ -329,7 +329,7 @@ export async function recordDecision(db: Db, itemId: string, d: DecisionRecord):
 // Does ANOTHER person's private or held text equal this text? The database answers one boolean (a SECURITY DEFINER function that
 // names no owner, id or text); the caller treats a yes exactly like a score under the floor (the uploader's answer does not differ).
 export async function matchesOtherOwner(db: Db, owner: string, content: string): Promise<boolean> {
-  const r = await db.query<{ m: boolean }>(`SELECT public.library_text_matches_other_owner($1, md5($2), public.text_norm_hash($2)) AS m`, [owner, content]);
+  const r = await db.query<{ m: boolean }>(`/*limit:scan*/ SELECT public.library_text_matches_other_owner($1, md5($2), public.text_norm_hash($2)) AS m`, [owner, content]);
   return r[0]?.m === true;
 }
 

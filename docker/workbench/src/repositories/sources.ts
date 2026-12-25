@@ -44,7 +44,7 @@ export async function getPrivateSource(id: string, sub: string): Promise<(Partia
 export async function searchSources(q: string, limit = 20): Promise<Partial<Source>[]> {
   const like = `%${q}%`;
   return await query<Partial<Source>>(
-    `SELECT id, title, url, content_type FROM public.sources
+    `/*limit:scan*/ SELECT id, title, url, content_type FROM public.sources
       WHERE retraction_committed_at IS NULL
         AND ($1 = '' OR title ILIKE $2 OR content ILIKE $2)
       ORDER BY updated_at DESC LIMIT $3`,

@@ -224,7 +224,7 @@ export function uploadSessions(deps: UploadDeps) {
       }
       const row = await db.tx(async (t) => {
         // one start at a time per person, so two starts sent together cannot both pass the quota
-        await t.query(`SELECT pg_advisory_xact_lock(hashtextextended('upload-sessions:' || $1, 0))`, [who.sub]);
+        await t.query(`/*limit:lock*/ SELECT pg_advisory_xact_lock(hashtextextended('upload-sessions:' || $1, 0))`, [who.sub]);
         const used = await unfinished(t, who.sub);
         if (used + size > limits.maxUnfinishedBytes) {
           throw new UploadRefused(409,

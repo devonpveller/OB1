@@ -34,6 +34,9 @@ param(
   [int]$InflightCycles = 8,
   [int]$SilentSeconds = 60,
   [int]$StartDownSeconds = 30,
+  [int]$InflightBoundMs = 25000,   # rw-db-query-timeout: 11000 = the 10 s statement limit plus a second
+  [int]$FrozenCycles = 3,
+  [int]$FrozenSeconds = 450,       # the long frozen run: sockets counted over at least 7 minutes
   [switch]$Trace,
   [string]$Label = 'run',
   [string]$Out = (Join-Path $env:TEMP 'pool-reconnect-lab-out'),
@@ -258,7 +261,7 @@ try {
   $infMs = [Math]::Max([int]$inflight.n.ms, [int]$inflight.s.ms)
   Say "    in flight (+$(Secs $sw)s): $(Probe-Line $inflight)"
   # a query() with no read limit that lands while the database is shutting down can wait until the database's socket closes (seen: up to the end of docker stop, ~16 s); it must not wait for good
-  Check ($infMs -lt 25000 -and $inflight.n.s -ne -1) "the in-flight request answered (success or clean failure) in ${infMs} ms, i.e. when the database's sockets closed, not never (< 25000 ms)"
+  Check ($infMs -lt $InflightBoundMs -and $inflight.n.s -ne -1) "the in-flight request answered (success or clean failure) in ${infMs} ms, i.e. when the database's sockets closed, not never (< $InflightBoundMs ms)"
   $null = $pr.WaitForExit(60000)
   $t0 = Now; $sawFalse = $false
   for ($i = 0; $i -lt 12; $i++) { $p = Probe; if ($p.db -eq $false) { $sawFalse = $true; Say "    [outage +$(Secs $t0)s] $(Probe-Line $p)"; break }; Start-Sleep -Milliseconds 700 }
@@ -319,13 +322,66 @@ try {
       $res = [pscustomobject]@{ hung = @($inflight.h, $inflight.n, $inflight.s | Where-Object { $_.s -eq 0 }).Count; maxMs = [Math]::Max([Math]::Max([int]$inflight.h.ms, [int]$inflight.n.ms), [int]$inflight.s.ms) }
       $ms += [int]$res.maxMs
       Say "    cycle ${cy}: $(Probe-Line $inflight)"
-      Check ($res.hung -eq 0 -and $res.maxMs -lt 25000) "in-flight cycle $cy answered in $($res.maxMs) ms (< 25000, not hung)"
+      Check ($res.hung -eq 0 -and $res.maxMs -lt $InflightBoundMs) "in-flight cycle $cy answered in $($res.maxMs) ms (< $InflightBoundMs, not hung)"
       $null = $pr.WaitForExit(60000)
       $null = Dk start $db
       $null = Wait-DbReady
       $null = Measure-Recovery "inflight cycle $cy"
     }
     Say "    in-flight times (ms): $($ms -join ', ')"
+  }
+
+  if ($Phases -contains 'frozen') {
+    # rw-db-query-timeout. The database PROCESS is frozen (docker pause): sockets stay open, nothing is ever answered. The pool holds warm connections,
+    # so a statement is SENT on an open socket and waits: the case the connect bound cannot reach. Every request must be answered within the statement
+    # limit (-InflightBoundMs), a write must leave 0 or 1 rows (never 2, never a partial one), and the pool must be normal afterwards.
+    function Req([string]$kind, [string]$nm, [int]$cap = 40000) {
+      $o = Lab-Docker (($cap / 1000) + 25) @('exec', $wbc, 'env', "PROBE_CAP_MS=$cap", "KIND=$kind", "NAME=$nm", 'deno', 'run', '--allow-net', '--allow-env', '/ct/query-timeout-probe.js')
+      try { return ($o | ConvertFrom-Json) } catch { return [pscustomobject]@{ s = -1; ms = 0; b = "probe failed: $o" } }
+    }
+    function Rows([string]$nm) { [int](Dk exec $db psql -U postgres -d openbrain -X -A -t -c "select count(*) from public.threads where name = '$nm'").Trim() }
+    function Sockets { $o = Lab-Docker 30 @('exec', $wbc, 'sh', '-c', "awk '(`$4==`"01`" || `$4==`"02`") && `$3 ~ /:1538`$/' /proc/net/tcp | wc -l"); try { [int]($o | Out-String).Trim() } catch { -1 } }
+    Say "[I] the database is frozen (docker pause) with warm connections in the pool: $FrozenCycles cycles of one read and one write"
+    for ($cy = 1; $cy -le $FrozenCycles; $cy++) {
+      $null = Probe   # warm: at least one idle connection exists
+      $nm = "qt-w-$cy-$(Rand 4)"
+      $null = Dk pause $db
+      $rd = Req 'read' $nm
+      $wr = Req 'write' $nm
+      Say "    cycle ${cy}: read $($rd.s)/$($rd.ms) ms  write $($wr.s)/$($wr.ms) ms [$(($wr.b -replace '\s+', ' '))]"
+      Check ($rd.s -gt 0 -and $rd.ms -lt $InflightBoundMs) "frozen cycle $cy : the read was answered (status $($rd.s)) in $($rd.ms) ms (< $InflightBoundMs)"
+      Check ($wr.s -gt 0 -and $wr.ms -lt $InflightBoundMs) "frozen cycle $cy : the write was answered (status $($wr.s)) in $($wr.ms) ms (< $InflightBoundMs)"
+      Check ($wr.s -ne 201) "frozen cycle $cy : the caller was NOT told the write succeeded (status $($wr.s))"
+      $null = Dk unpause $db
+      $null = Wait-DbReady
+      Start-Sleep -Seconds 3   # a frozen server executes what it already received, then notices the closed sockets
+      $n = Rows $nm
+      Say "    cycle ${cy}: rows named $nm after the thaw: $n  (0 = not applied, 1 = applied whole; the caller was told 'may or may not')"
+      Check ($n -le 1) "frozen cycle $cy : the write is applied whole or not at all, never twice or in part ($n rows)"
+      $wr2 = Req 'write' "$nm-again"
+      Check ($wr2.s -eq 201) "frozen cycle $cy : after the thaw a NEW write works at once (status $($wr2.s)): nothing retried the old one, the pool is normal"
+      $null = Measure-Recovery "frozen cycle $cy"
+    }
+    if ($FrozenSeconds -gt 0) {
+      Say "[J] the database is frozen for $FrozenSeconds s with a request every second; sockets from the workbench to the database are counted every 30 s (a login that is never answered costs about one more socket per 20 s: not worse than that)"
+      $null = Probe
+      $null = Dk pause $db
+      $t0 = Now; $samples = @(); $nreq = 0; $worst = 0; $hungN = 0; $nextSample = 0
+      while ((Secs $t0) -lt $FrozenSeconds) {
+        $r = Req ($(if ($nreq % 2) { 'write' } else { 'read' })) "qt-long-$nreq" 30000
+        $nreq++; $worst = [Math]::Max($worst, [int]$r.ms); if ($r.s -le 0) { $hungN++ }
+        if ((Secs $t0) -ge $nextSample) { $samples += (Sockets); $nextSample += 30 }
+        Start-Sleep -Seconds 1
+      }
+      Say "    $nreq requests, hung $hungN, slowest $worst ms; sockets every 30 s: $($samples -join ' ')"
+      Check ($hungN -eq 0 -and $worst -lt $InflightBoundMs) "long freeze: every request answered, none hung, slowest $worst ms (< $InflightBoundMs)"
+      $maxS = ($samples | Measure-Object -Maximum).Maximum
+      $allowed = 8 + 3 + [Math]::Ceiling($FrozenSeconds / 20) + 2
+      Check ($maxS -le $allowed) "long freeze: at most $maxS sockets to the database at once over $FrozenSeconds s (allowed $allowed = the first wave 8 + 3 + one per 20 s + 2)"
+      $null = Dk unpause $db
+      $null = Wait-DbReady
+      $null = Measure-Recovery 'long freeze'
+    }
   }
 
   if ($Phases -contains 'silent') {

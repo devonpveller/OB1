@@ -21,7 +21,7 @@ function recorder(rows: Record<string, unknown[]> = {}) {
   const log: { sql: string; args: unknown[] }[] = [];
   const db: Db = {
     query: <T>(sql: string, args: unknown[] = []) => {
-      const s = sql.replace(/\s+/g, " ").trim();
+      const s = sql.replace(/\s+/g, " ").trim().replace(/^\/\*limit:[a-z]+\*\/ ?/, ""); // rw-db-query-timeout: the leading limit tag is not part of the statement judged here
       log.push({ sql: s, args });
       if (/^INSERT INTO public\.attention_events/.test(s)) return Promise.resolve((rows.events ?? [{ id: 1 }]) as T[]);
       if (/^DELETE FROM public\.attention_events/.test(s)) return Promise.resolve((rows.deleted ?? []) as T[]);

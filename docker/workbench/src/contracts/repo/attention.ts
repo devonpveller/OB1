@@ -73,14 +73,14 @@ export async function unmarkUntracked(db: Db, who: Identity, topic: string): Pro
 
 // Clear history: every event of the caller's, deleted for good. The typed confirmation is the schema's (AttentionClear).
 export async function clearHistory(db: Db, who: Identity): Promise<number> {
-  const r = await db.query<{ id: number }>(`DELETE FROM public.attention_events WHERE owner_sub = $1 RETURNING id`, [who.sub]);
+  const r = await db.query<{ id: number }>(`/*limit:bulk*/ DELETE FROM public.attention_events WHERE owner_sub = $1 RETURNING id`, [who.sub]);
   return r.length;
 }
 
 // The nightly retention job: events older than 12 weeks, of every person, are gone. Not scoped to a caller by design: it
 // runs as the process, never for a request, and reads nothing.
 export async function purgeOlderThan(db: Db, weeks = RETENTION_WEEKS): Promise<number> {
-  const r = await db.query<{ id: number }>(`DELETE FROM public.attention_events WHERE at < now() - make_interval(weeks => $1) RETURNING id`, [weeks]);
+  const r = await db.query<{ id: number }>(`/*limit:bulk*/ DELETE FROM public.attention_events WHERE at < now() - make_interval(weeks => $1) RETURNING id`, [weeks]);
   return r.length;
 }
 
@@ -111,7 +111,7 @@ export async function insightCounts(
 ): Promise<TopicKindCounts[]> {
   const iso = (ms: number) => new Date(ms).toISOString();
   const r = await db.query<{ topic: string; kind: string; rank_n: number | null; trend_n: number | null; prior_n: number | null; last_at: Date | string }>(
-    `SELECT topic, kind,
+    `/*limit:scan*/ SELECT topic, kind,
             COALESCE(sum(count) FILTER (WHERE at >= COALESCE($2::timestamptz, '-infinity') AND at < COALESCE($3::timestamptz, 'infinity')), 0)::int AS rank_n,
             COALESCE(sum(count) FILTER (WHERE at >= $4::timestamptz AND at < $5::timestamptz), 0)::int AS trend_n,
             COALESCE(sum(count) FILTER (WHERE at >= $6::timestamptz AND at < $7::timestamptz), 0)::int AS prior_n,
@@ -130,7 +130,7 @@ export async function insightBuckets(
   db: Db, who: Identity, bucket: "week" | "day", from: number, to: number, topics: string[] | null,
 ): Promise<BucketCounts[]> {
   const r = await db.query<{ topic: string; kind: string; bucket: string; n: number }>(
-    `SELECT topic, kind, to_char(date_trunc($4, at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS bucket, sum(count)::int AS n
+    `/*limit:scan*/ SELECT topic, kind, to_char(date_trunc($4, at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS bucket, sum(count)::int AS n
        FROM public.attention_events
       WHERE owner_sub = $1 AND at >= $2::timestamptz AND at < $3::timestamptz
         AND ($5::text[] IS NULL OR topic = ANY($5::text[]))

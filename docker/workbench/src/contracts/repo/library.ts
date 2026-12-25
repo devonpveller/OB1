@@ -14,7 +14,7 @@ export const notHiddenSynthesis = (alias: string) =>
 // and `sources[]` express, counted by the server over EVERY claim instead of a page.
 export async function waitingClaims(db: Db, limit: number) {
   const rows = await db.query<{ id: string; text: string; created_at: string; total: number | bigint }>(
-    `SELECT c.id, c.text, c.created_at, count(*) OVER () AS total
+    `/*limit:scan*/ SELECT c.id, c.text, c.created_at, count(*) OVER () AS total
        FROM public.claims c
       WHERE c.status = 'active' AND NOT c.contradicted
         AND NOT EXISTS (SELECT 1 FROM public.sources hsy WHERE hsy.id = c.synthesis_id AND hsy.retraction_committed_at IS NOT NULL) -- D1: a hidden source's claims go with it, in the library feed too
@@ -67,8 +67,8 @@ export async function recentSources(db: Db, days: number, limit: number) {
 export async function libraryTotals(db: Db) {
   const n = async (sql: string) => Number((await db.query<{ n: number | bigint }>(sql, []))[0]?.n ?? 0);
   const [sources, claims, waiting] = await Promise.all([
-    n(`SELECT count(*) AS n FROM public.sources s WHERE public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'`),
-    n(`SELECT count(*) AS n FROM public.claims c WHERE c.status = 'active' AND ${claimNotPrivate("c")} AND ${notHiddenSynthesis("c")}`),
+    n(`/*limit:scan*/ SELECT count(*) AS n FROM public.sources s WHERE public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'`),
+    n(`/*limit:scan*/ SELECT count(*) AS n FROM public.claims c WHERE c.status = 'active' AND ${claimNotPrivate("c")} AND ${notHiddenSynthesis("c")}`),
     waitingClaims(db, 1),
   ]);
   return { sources, claims, claims_on_one_source: waiting.total };
@@ -108,7 +108,7 @@ export async function claimShownTo(db: Db, claimId: string, owner: string): Prom
 //   updated_sources  sources of the scope (or grounding its claims) that the library holds a newer version of since (source_revisions)
 export async function newSinceScope(db: Db, owner: string, scope: { sourceIds: string[]; claimIds: string[] }, since: string): Promise<NewSince> {
   const r = await db.query<{ ns: number; nc: number; cc: number; mc: number; us: number }>(
-    `WITH sc AS (
+    `/*limit:scan*/ WITH sc AS (
        SELECT c.id, c.created_at, c.synthesis_id FROM public.claims c
         WHERE (c.id = ANY($2::uuid[]) OR c.synthesis_id = ANY($1::uuid[])
                OR EXISTS (SELECT 1 FROM public.claim_sources g WHERE g.claim_id = c.id AND g.source_id = ANY($1::uuid[]) AND g.edge_type IN ('states', 'corroborates')))
@@ -150,7 +150,7 @@ export interface Scope { sourceIds: string[]; claimIds: string[] }
 export async function newConnectingEdges(db: Db, owner: string, scope: Scope, curFrom: string, to: string, priorFrom: string) {
   const [edges, claims] = await Promise.all([
     db.query<{ source_id: string; claim_id: string; cur: boolean }>(
-      `WITH sc AS (${scopeClaims("$1", "$2", "$6")})
+      `/*limit:scan*/ WITH sc AS (${scopeClaims("$1", "$2", "$6")})
        SELECT e.source_id::text AS source_id, e.claim_id::text AS claim_id, (e.created_at >= $3::timestamptz) AS cur
          FROM public.claim_sources e JOIN sc ON sc.id = e.claim_id JOIN public.sources s ON s.id = e.source_id
         WHERE e.edge_type IN ('states', 'corroborates') AND e.created_at >= $5::timestamptz AND e.created_at < $4::timestamptz
@@ -160,7 +160,7 @@ export async function newConnectingEdges(db: Db, owner: string, scope: Scope, cu
       [scope.sourceIds, scope.claimIds, curFrom, to, priorFrom, owner],
     ),
     // the footprint itself: every claim of the scope the caller may see (a pair is judged on the claims each topic has to itself)
-    db.query<{ id: string }>(`SELECT sc.id::text AS id FROM (${scopeClaims("$1", "$2", "$3")}) sc LIMIT 5000`, [scope.sourceIds, scope.claimIds, owner]),
+    db.query<{ id: string }>(`/*limit:scan*/ SELECT sc.id::text AS id FROM (${scopeClaims("$1", "$2", "$3")}) sc LIMIT 5000`, [scope.sourceIds, scope.claimIds, owner]),
   ]);
   return { edges: edges.map((r) => ({ source_id: r.source_id, claim_id: r.claim_id, cur: r.cur === true })), claims: claims.map((r) => r.id) };
 }
@@ -175,7 +175,7 @@ export interface Shifted { overturned_claims: number; updated_sources: number; r
 // "Behind the scope" = its own sources and the sources on its visible claims' states / corroborates edges.
 export async function shiftedScope(db: Db, owner: string, scope: Scope, since: string): Promise<Shifted> {
   const r = await db.query<{ oc: number; us: number; rm: number; fl: number; bb: number }>(
-    `WITH sc AS (${scopeClaims("$1", "$2", "$4")}),
+    `/*limit:scan*/ WITH sc AS (${scopeClaims("$1", "$2", "$4")}),
      bh AS (
        SELECT unnest($1::uuid[]) AS id
        UNION SELECT e.source_id FROM public.claim_sources e JOIN sc ON sc.id = e.claim_id
@@ -205,7 +205,7 @@ export async function shiftedScope(db: Db, owner: string, scope: Scope, since: s
 // sources NEXT TO one interest, with how many of its claims each also grounds. Shared library only; no event of anyone's is read here.
 export async function adjacentSources(db: Db, owner: string, scope: Scope, exclude: string[], limit: number) {
   const r = await db.query<{ source_id: string; shared: number }>(
-    `WITH sc AS (${scopeClaims("$1", "$2", "$3")})
+    `/*limit:scan*/ WITH sc AS (${scopeClaims("$1", "$2", "$3")})
      SELECT e.source_id::text AS source_id, count(DISTINCT e.claim_id)::int AS shared
        FROM public.claim_sources e JOIN sc ON sc.id = e.claim_id JOIN public.sources s ON s.id = e.source_id
       WHERE e.edge_type IN ('states', 'corroborates') AND ${ACTIVE("s")}
@@ -314,14 +314,14 @@ const SRC_ACTIVE = `public.source_lifecycle_state(s.retraction_committed_at, s.u
 export async function joinedDays(db: Db, from: string, to: string) {
   const [src, cl] = await Promise.all([
     db.query<{ day: string; n: number | bigint }>(
-      `SELECT to_char((s.created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day, count(*) AS n
+      `/*limit:scan*/ SELECT to_char((s.created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day, count(*) AS n
          FROM public.sources s
         WHERE (s.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND ${SRC_ACTIVE}
         GROUP BY 1`,
       [from, to],
     ),
     db.query<{ day: string; n: number | bigint }>(
-      `SELECT to_char((c.created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day, count(*) AS n
+      `/*limit:scan*/ SELECT to_char((c.created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day, count(*) AS n
          FROM public.claims c
         WHERE (c.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND c.status = 'active'
           AND NOT EXISTS (SELECT 1 FROM public.sources hsy WHERE hsy.id = c.synthesis_id AND hsy.retraction_committed_at IS NOT NULL)
@@ -344,9 +344,9 @@ export async function joinedOf(db: Db, ids: string[]) {
   if (!ids.length) return { items: [] as { id: string; kind: "source" | "claim"; joined_at: string }[] };
   const [src, cl] = await Promise.all([
     db.query<{ id: string; created_at: string }>(
-      `SELECT s.id, s.created_at FROM public.sources s WHERE s.id = ANY($1::uuid[]) AND ${SRC_ACTIVE}`, [ids]),
+      `/*limit:scan*/ SELECT s.id, s.created_at FROM public.sources s WHERE s.id = ANY($1::uuid[]) AND ${SRC_ACTIVE}`, [ids]),
     db.query<{ id: string; created_at: string }>(
-      `SELECT c.id, c.created_at FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND c.status = 'active'
+      `/*limit:scan*/ SELECT c.id, c.created_at FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND c.status = 'active'
           AND NOT EXISTS (SELECT 1 FROM public.sources hsy WHERE hsy.id = c.synthesis_id AND hsy.retraction_committed_at IS NOT NULL)
           AND ${claimNotPrivate("c")}`, [ids]),
   ]);

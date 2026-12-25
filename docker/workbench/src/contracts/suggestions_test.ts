@@ -29,7 +29,7 @@ function fake(p: Plant = {}) {
   const log: { sql: string; args: unknown[] }[] = [];
   const db: Db = {
     query: <T>(sql: string, args: unknown[] = []) => {
-      const s = sql.replace(/\s+/g, " ").trim();
+      const s = sql.replace(/\s+/g, " ").trim().replace(/^\/\*limit:[a-z]+\*\/ ?/, ""); // rw-db-query-timeout: the leading limit tag is not part of the statement judged here
       log.push({ sql: s, args });
       const r = (x: unknown[]) => Promise.resolve(x as T[]);
       if (/count\(\*\)::int AS n FROM public\.cleanup_suggestions x/.test(s)) return r([{ n: 0 }]);

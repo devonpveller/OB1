@@ -91,7 +91,7 @@ export async function ingestSource(opts: {
 
   return await withTransaction(async (c) => {
     const fc = await c.queryObject<{ id: string; was_duplicate: boolean }>(
-      `SELECT * FROM public.find_or_create_source($1,$2,NULL,$3,$4,$5,NULL,$6::vector,$7::jsonb)`,
+      `/*limit:scan*/ SELECT * FROM public.find_or_create_source($1,$2,NULL,$3,$4,$5,NULL,$6::vector,$7::jsonb)`,
       [
         opts.url ?? null, opts.markdown, opts.title, opts.contentType,
         opts.notebook ?? null, toVector(srcEmbedding), JSON.stringify(opts.metadata ?? {}),

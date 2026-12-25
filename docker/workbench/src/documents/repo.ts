@@ -411,7 +411,7 @@ export async function reconcile(deps: DocDeps, who: Identity, opts: { legacyRoot
     }
   }
   const rows = await deps.db.query<{ path: string; updated_at: string; owner_sub: string }>(
-    `SELECT path, updated_at, owner_sub FROM public.user_document_listings`,
+    `/*limit:scan*/ SELECT path, updated_at, owner_sub FROM public.user_document_listings`,
   );
   const byPath = new Map(rows.map((r) => [r.path, r]));
   const repaired: string[] = [];

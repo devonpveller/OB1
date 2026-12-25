@@ -86,7 +86,7 @@ export async function addPendingRef(db: Db, who: Identity, b: AddInput): Promise
     // The bound and the insert are ONE step (attempt 1, D2): an advisory lock on (owner, document) serialises the adds of one
     // queue for the length of the transaction, so the count a caller reads is still true when its row goes in.
     const r = await db.tx(async (t) => {
-      await t.query(`SELECT pg_advisory_xact_lock(hashtextextended($1 || '|' || $2, 630))`, [who.sub, rel]);
+      await t.query(`/*limit:lock*/ SELECT pg_advisory_xact_lock(hashtextextended($1 || '|' || $2, 630))`, [who.sub, rel]);
       const n = (await t.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM public.document_pending_refs WHERE owner_sub = $1 AND path = $2`, [who.sub, rel],
       ))[0].n;

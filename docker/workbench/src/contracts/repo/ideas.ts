@@ -303,7 +303,7 @@ async function keptClaimRefs(db: Db, refs: string[], claimOwner: string | null):
   const uniq = [...new Set(refs)];
   if (!uniq.length) return new Set();
   const rows = await db.query<{ id: string }>(
-    `SELECT c.id::text AS id FROM public.claims c WHERE c.id::text = ANY($1::text[]) AND ${claimVisibleTo("c", null)}`,
+    `/*limit:scan*/ SELECT c.id::text AS id FROM public.claims c WHERE c.id::text = ANY($1::text[]) AND ${claimVisibleTo("c", null)}`,
     [uniq],
   );
   return new Set(rows.map((r) => r.id));

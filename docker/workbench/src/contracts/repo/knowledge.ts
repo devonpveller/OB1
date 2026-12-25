@@ -168,7 +168,7 @@ export async function claims(db: Db, q: ClaimsQuery) {
     if ((await hiddenSourceIds(db, [q.source_id ?? "", q.synthesis_id ?? ""])).size) return { count: 0, claims: [] };
   }
   const rows = await db.query<ClaimRow>(
-    `SELECT c.id, c.text, c.epistemic_tag, c.status, c.confidence, c.contradicted,
+    `/*limit:scan*/ SELECT c.id, c.text, c.epistemic_tag, c.status, c.confidence, c.contradicted,
             CASE WHEN $6::jsonb IS NULL THEN public.claim_is_grounded(c.id)
                  ELSE EXISTS (SELECT 1 FROM public.claim_sources g JOIN public.sources gs ON gs.id = g.source_id
                                WHERE g.claim_id = c.id AND g.edge_type <> 'contradicts' AND gs.metadata @> $6::jsonb)
@@ -249,7 +249,7 @@ export async function claims(db: Db, q: ClaimsQuery) {
 // then a hash join of two small sets on (claim id text, dedup key). Round 3 joined claims inside the laterals on
 // the un-indexable c.id::text = f.cid, which the planner turned into a re-scanned inner side (3.5-6.4 s at 200 ids).
 // Exported so the lab can EXPLAIN it (trust_integration_test.ts T7 EXPLAINs what the workbench actually ran).
-export const VERDICTS_SQL = `WITH want AS MATERIALIZED (
+export const VERDICTS_SQL = `/*limit:scan*/ WITH want AS MATERIALIZED (
          SELECT c.id::text AS cid, lower(btrim(c.text)) AS dkey FROM public.claims c WHERE c.id = ANY($1::uuid[])
        ), jobs AS MATERIALIZED (
          SELECT j.id AS job_id, j.finished_at, j.created_at,
@@ -424,7 +424,7 @@ export async function search(db: Db, s: SearchQuery) {
   if (want("page") && !s.filter) hits.push(...await searchPages(db, s.q, s.limit, !!s.seeHidden));
   if (want("claim")) {
     hits.push(...await db.query<Hit>(
-      `SELECT 'claim' AS kind, c.id::text AS id, left(c.text, 120) AS title, left(c.text, 300) AS snippet,
+      `/*limit:scan*/ SELECT 'claim' AS kind, c.id::text AS id, left(c.text, 120) AS title, left(c.text, 300) AS snippet,
               'current' AS state, NULL::text AS lifecycle, NULL::text AS page_class
          FROM public.claims c WHERE c.text ILIKE '%' || $1 || '%' AND ($3::jsonb IS NULL OR c.metadata @> $3::jsonb)
           AND ${claimVisibleTo("c", "$4")}
@@ -435,7 +435,7 @@ export async function search(db: Db, s: SearchQuery) {
   }
   if (want("source")) {
     const rows = await db.query<Hit>(
-      `SELECT 'source' AS kind, x.id::text AS id, x.title, left(x.content, 300) AS snippet,
+      `/*limit:scan*/ SELECT 'source' AS kind, x.id::text AS id, x.title, left(x.content, 300) AS snippet,
               public.source_lifecycle_state(x.retraction_committed_at, x.unlinked_at) AS state,
               public.source_lifecycle_state(x.retraction_committed_at, x.unlinked_at) AS lifecycle, NULL::text AS page_class
          FROM public.sources x
@@ -501,7 +501,7 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
   claimOwner: string | null = null, seeHidden = false) { // rw-private-claim-d2: the D2 subject for claim_created; $5 stays the session subject
   if (f) return { from, to, events: [] };
   const stored = await db.query<{ at: string; kind: string; ref: string; summary: string; sid: string | null; lifecycle: string | null }>(
-    `SELECT e.*, CASE WHEN e.sid IS NOT NULL THEN ${LIFECYCLE_OF("e.sid")} END AS lifecycle FROM (
+    `/*limit:scan*/ SELECT e.*, CASE WHEN e.sid IS NOT NULL THEN ${LIFECYCLE_OF("e.sid")} END AS lifecycle FROM (
        SELECT r.edited_at AS at, 'source_revision' AS kind, r.source_id::text || '@' || r.revision AS ref,
               'revision ' || r.revision || ' by ' || r.edited_by AS summary, r.source_id AS sid
          FROM public.source_revisions r
@@ -564,7 +564,7 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
   if (f) return { entries: [], leads: [] };
   const rows0 = await db.query<{ kind: string; source_id: string; tombstone_id: string | null; state: string;
     reason: string | null; context: Record<string, unknown>; at: string; lifecycle: string | null }>(
-    `SELECT x.*, ${LIFECYCLE_OF("x.source_id")} AS lifecycle FROM (
+    `/*limit:scan*/ SELECT x.*, ${LIFECYCLE_OF("x.source_id")} AS lifecycle FROM (
        SELECT 'suppressed' AS kind, s.id AS source_id, NULL::uuid AS tombstone_id,
               public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS state,
               COALESCE(s.suppression_reason, 'retracted (legacy, no reason recorded)') AS reason,

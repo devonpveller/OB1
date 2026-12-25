@@ -101,7 +101,7 @@ export async function scopedCounts(db: Db, who: Caller, claimOwner: string | nul
   if (!want.length) return out;
   const adminSees = adminSeesOwnerless(who);
   const rows = await db.query<{ id: string; counts: Record<string, number> | null }>(
-    `WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)}
+    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)}
      SELECT s.id::text AS id,
             COALESCE((SELECT jsonb_object_agg(x.kind, x.n)
                         FROM (SELECT d.kind, count(*)::int AS n FROM public.source_dependence(s.id) d
@@ -208,7 +208,7 @@ type Rec = (d: Draft) => Promise<void>;
 async function duplicates(deps: ScanDeps, who: Caller, claimOwner: string | null, lim: ScanLimits, record: Rec, sum: ScanSummary, skip: (s: string) => void) {
   const { db } = deps;
   const shared = await db.query<{ id: string; title: string | null; url: string | null; hash: string | null; at: string }>(
-    `SELECT s.id::text AS id, s.title, s.url, CASE WHEN length(s.content) >= 80 THEN md5(s.content) END AS hash, to_jsonb(s.created_at) #>> '{}' AS at
+    `/*limit:scan*/ SELECT s.id::text AS id, s.title, s.url, CASE WHEN length(s.content) >= 80 THEN md5(s.content) END AS hash, to_jsonb(s.created_at) #>> '{}' AS at
        FROM public.sources s WHERE ${LIVE("s")} AND (s.url IS NOT NULL OR length(s.content) >= 80)
       ORDER BY s.created_at DESC, s.id LIMIT $1`,
     [lim.sources],
@@ -275,7 +275,7 @@ async function nearDuplicateClaims(deps: ScanDeps, _who: Caller, claimOwner: str
     `NOT EXISTS (SELECT 1 FROM public.claim_sources z WHERE z.edge_type = 'contradicts' AND ((z.claim_id = ${a} AND z.parent_claim_id = ${b}) OR (z.claim_id = ${b} AND z.parent_claim_id = ${a})))`;
   // stored vectors: the nearest visible neighbours of the newest visible claims
   const stored = await db.query<PairRow>(
-    `WITH base AS (
+    `/*limit:scan*/ WITH base AS (
        SELECT c.id, c.embedding FROM public.claims c
         WHERE c.embedding IS NOT NULL AND ${CLAIM_LIVE("c")} AND ${claimVisibleTo("c", "$2")} ORDER BY c.created_at DESC, c.id LIMIT $1)
      SELECT a.id::text AS a_id, n.id::text AS b_id, (a.embedding <=> n.embedding)::float8 AS dist, ${SHARED_SOURCES("a.id", "n.id")} AS shared
@@ -305,7 +305,7 @@ async function nearDuplicateClaims(deps: ScanDeps, _who: Caller, claimOwner: str
         }
         if (!Array.isArray(v) || !v.length) continue;
         const ns = await db.query<PairRow>(
-          `SELECT $1::uuid::text AS a_id, n.id::text AS b_id, (n.embedding <=> $2::vector)::float8 AS dist, ${SHARED_SOURCES("$1::uuid", "n.id")} AS shared
+          `/*limit:scan*/ SELECT $1::uuid::text AS a_id, n.id::text AS b_id, (n.embedding <=> $2::vector)::float8 AS dist, ${SHARED_SOURCES("$1::uuid", "n.id")} AS shared
              FROM (SELECT c2.id, c2.embedding FROM public.claims c2
                     WHERE c2.id <> $1::uuid AND c2.embedding IS NOT NULL AND ${CLAIM_LIVE("c2")} AND ${claimVisibleTo("c2", "$3")}
                     ORDER BY c2.embedding <=> $2::vector LIMIT 3) n
@@ -348,7 +348,7 @@ async function nearDuplicateClaims(deps: ScanDeps, _who: Caller, claimOwner: str
 async function orphans(deps: ScanDeps, who: Caller, claimOwner: string | null, lim: ScanLimits, record: Rec, sum: ScanSummary) {
   const { db } = deps;
   const cand = await db.query<{ id: string; title: string | null; url: string | null; content_type: string }>(
-    `SELECT s.id::text AS id, s.title, s.url, s.content_type FROM public.sources s
+    `/*limit:scan*/ SELECT s.id::text AS id, s.title, s.url, s.content_type FROM public.sources s
       WHERE ${LIVE("s")} AND s.created_at < now() - make_interval(days => $3::int)
         AND NOT EXISTS (SELECT 1 FROM public.claim_sources cs WHERE cs.source_id = s.id AND ${claimIdVisibleTo("cs.claim_id", "$2")})
         AND NOT EXISTS (SELECT 1 FROM public.podcast_presenter_grounding g JOIN public.podcast_presenters pp ON pp.id = g.presenter_id
@@ -387,7 +387,7 @@ async function deadLinks(deps: ScanDeps, who: Caller, claimOwner: string | null,
   );
   const day = new Date(nowMs).toISOString().slice(0, 10);
   const slice = await db.query<{ id: string }>(
-    `SELECT s.id::text AS id FROM public.sources s
+    `/*limit:scan*/ SELECT s.id::text AS id FROM public.sources s
       WHERE ${LIVE("s")} AND s.url ~* '^https?://' AND s.content_type NOT IN ('manual', 'podcast_transcript')
       ORDER BY md5(s.id::text || $1) LIMIT $2`,
     [day, Math.max(0, lim.linkChecks - open.length)],
@@ -446,7 +446,7 @@ async function belowTheBar(deps: ScanDeps, who: Caller, claimOwner: string | nul
   );
   const day = new Date(nowMs).toISOString().slice(0, 10);
   const slice = await db.query<{ id: string }>(
-    `SELECT s.id::text AS id FROM public.sources s WHERE ${LIVE("s")} AND s.url ~* '^https?://' AND length(s.content) >= 80
+    `/*limit:scan*/ SELECT s.id::text AS id FROM public.sources s WHERE ${LIVE("s")} AND s.url ~* '^https?://' AND length(s.content) >= 80
       ORDER BY md5(s.id::text || $1) LIMIT $2`,
     [day, Math.max(0, lim.rescores - open.length)],
   );
@@ -482,7 +482,7 @@ async function belowTheBar(deps: ScanDeps, who: Caller, claimOwner: string | nul
 async function emptyTopics(deps: ScanDeps, who: Caller, claimOwner: string | null, lim: ScanLimits, record: Rec, sum: ScanSummary) {
   const { db } = deps;
   const rows = await db.query<{ id: string; name: string; description: string | null }>(
-    `SELECT t.id::text AS id, t.name, t.description FROM public.threads t
+    `/*limit:scan*/ SELECT t.id::text AS id, t.name, t.description FROM public.threads t
       WHERE t.status = 'active' AND t.created_at < now() - make_interval(days => $2::int) AND t.updated_at < now() - make_interval(days => $2::int)
         AND NOT EXISTS (SELECT 1 FROM public.claims c WHERE c.thread_id = t.id AND ${CLAIM_LIVE("c")} AND ${claimVisibleTo("c", "$1")})
         AND NOT EXISTS (SELECT 1 FROM public.thread_sources ts JOIN public.sources s ON s.id = ts.source_id WHERE ts.thread_id = t.id AND ${LIVE("s")})
