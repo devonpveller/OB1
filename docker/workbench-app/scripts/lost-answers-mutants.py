@@ -77,6 +77,11 @@ M += [
  ("AT-html200-taken-as-saved", ATL, 'readable((await withLimit((signal) => api("PUT", "/workbench/contract/attention/untracked", { topic }, { signal }))).data);', '(await withLimit((signal) => api("PUT", "/workbench/contract/attention/untracked", { topic }, { signal }))).data;', [ATT_T]),
  ("AT-write-limit-not-applied", LA, "setTimeout(() => ctl.abort(), WRITE_LIMIT.ms)", "setTimeout(() => {}, WRITE_LIMIT.ms)", [ATT_T]),
  ("AT-person-check-removed", ATT, "        if (sameWho(w, who())) {\n          if (got.ok)", "        if (true as boolean) {\n          if (got.ok)", [ATT_T]),
+ # ---- round 3: a late answer must not take the focus from where the person went
+ ("R-focus-taken-from-elsewhere", RV, "if (mine) (said ?? sayRef.current)?.focus();", "(said ?? sayRef.current)?.focus();", [RT]),
+ ("R-focus-lost-to-body-not-moved", RV, "!at || at === document.body || ", "!at || ", [RT]),
+ ("R-focus-on-button-not-moved", RV, 'at.getAttribute("data-testid") === "rev-recheck" || ', "", [RT]),
+ ("AT-sentence-compared-with-itself", "src/screens/settings/Attention.tsx", 'export const ATTENTION_LOST = "The answer did not come back. The panel now shows what is saved.";', 'export const ATTENTION_LOST = "The answer did not come back. The panel shows what is saved.";', [ATT_T]),
 ]
 only = sys.argv[1:]
 res = []

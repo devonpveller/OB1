@@ -72,7 +72,8 @@ const ACTIONS: { name: string; path: RegExp; method: string; go: () => void; hol
   { name: "Track again", path: /\/untracked$/, method: "DELETE", go: () => fireEvent.click(screen.getByRole("button", { name: "Track again" })), holds: () => !untracked.has("old-topic"), shows: /^(?!.*old-topic)/s },
   { name: "Clear history", path: /history\/clear$/, method: "POST", go: () => { fireEvent.change(screen.getByTestId("attention-clear-typed"), { target: { value: "clear history" } }); fireEvent.click(screen.getByTestId("attention-clear")); }, holds: () => rows === 0, shows: /No events are held for you/ },
 ];
-const SAID = ATTENTION_LOST;
+const SAID = "The answer did not come back. The panel now shows what is saved."; // the words themselves, not the exported constant
+it("the exported constant is these words", () => { expect(ATTENTION_LOST).toBe(SAID); });
 
 for (const a of ACTIONS) {
   describe(a.name, () => {

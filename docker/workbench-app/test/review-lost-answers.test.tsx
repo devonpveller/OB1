@@ -33,6 +33,7 @@ type Plan = { re: RegExp; how: How; apply: boolean; readDown: "no" | "502" | "dr
 let signedIn: "alice" | "bob" = "alice";
 let plan: Plan | null = null;
 let readDown = false;
+let holdRead: Promise<void> | null = null; // a read of the change that waits for this (a slow answer)
 let readDownHow: "502" | "drop" = "502";
 let sent: { method: string; url: string; body: any }[] = [];
 let refuse: { re: RegExp; status: number; body: unknown } | null = null;
@@ -49,6 +50,7 @@ function stub() {
     const me = PEOPLE[signedIn];
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (path === "/workbench/settings") return j({ settings: [] });
+    if (method === "GET" && WHAT.test(path) && holdRead) { await holdRead; }
     if (method === "GET" && WHAT.test(path) && readDown) {
       if (readDownHow === "drop") throw new TypeError("Failed to fetch");
       return j({ error: "bad gateway" }, 502);
@@ -93,7 +95,7 @@ const HOWS: How[] = ["drop", "502", "503", "504", "html200", "hang"];
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset();
-  plan = null; readDown = false; refuse = null; signedIn = "alice"; WRITE_LIMIT.ms = 60;
+  plan = null; readDown = false; holdRead = null; refuse = null; signedIn = "alice"; WRITE_LIMIT.ms = 60;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub(); plantDoc();
@@ -284,6 +286,58 @@ describe("keyboard and focus on Read it again", () => {
     fireEvent.click(btn);
     await waitFor(() => expect(err()).toBe("Not merged. Nothing was changed."));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("rev-err")));
+  });
+  // a late answer must not take the focus away from where the person has gone meanwhile
+  const slowRecheck = async () => {
+    const c = await openFor("merge");
+    plan = { re: /\/merge$/, how: "502", apply: true, readDown: "502" };
+    await act("merge", c);
+    await waitFor(() => expect(screen.getByTestId("rev-recheck")).toBeTruthy(), { timeout: 3000 });
+    const btn = screen.getByTestId("rev-recheck") as HTMLButtonElement;
+    let release!: () => void;
+    holdRead = new Promise<void>((r) => { release = r; });
+    readDown = false;
+    btn.focus();
+    fireEvent.click(btn);
+    return { btn, release: () => { release(); holdRead = null; } };
+  };
+  it("the person moved to another link while it read: the late answer leaves the focus there", async () => {
+    const { release } = await slowRecheck();
+    const link = screen.getByTestId("rev-back-doc") as HTMLAnchorElement;
+    link.focus();
+    expect(document.activeElement).toBe(link);
+    release();
+    await waitFor(() => expect(said()).toMatch(/now merged as v3/));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(document.activeElement).toBe(link);
+  });
+  it("the focus is still on the button when the answer comes: it moves to the sentence", async () => {
+    const { btn, release } = await slowRecheck();
+    expect(document.activeElement).toBe(btn);
+    release();
+    await waitFor(() => expect(said()).toMatch(/now merged as v3/));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("rev-said")));
+  });
+  it("the focus was lost to the page (the person clicked on empty page): it moves to the sentence", async () => {
+    const { release } = await slowRecheck();
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    release();
+    await waitFor(() => expect(said()).toMatch(/now merged as v3/));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("rev-said")));
+  });
+  it("the focus is on another link and the answer is 'not landed': still there", async () => {
+    const c = await openFor("merge");
+    plan = { re: /\/merge$/, how: "502", apply: false, readDown: "502" };
+    await act("merge", c);
+    await waitFor(() => expect(screen.getByTestId("rev-recheck")).toBeTruthy(), { timeout: 3000 });
+    let release!: () => void; holdRead = new Promise<void>((r) => { release = r; }); readDown = false;
+    (screen.getByTestId("rev-recheck") as HTMLElement).focus(); fireEvent.click(screen.getByTestId("rev-recheck"));
+    const link = screen.getByTestId("rev-back-doc") as HTMLAnchorElement; link.focus();
+    release(); holdRead = null;
+    await waitFor(() => expect(err()).toBe("Not merged. Nothing was changed."));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(document.activeElement).toBe(link);
   });
   it("a second press while it reads does nothing (aria-disabled, not disabled: the focus stays)", async () => {
     const c = await openFor("merge");

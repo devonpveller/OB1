@@ -354,7 +354,12 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   useEffect(() => {
     if (!toSentence.current || busy || unsure) return;
     toSentence.current = false;
-    (document.querySelector('[data-testid="rev-said"]') as HTMLElement | null ?? sayRef.current)?.focus();
+    // only when the focus is still where the answer belongs: on the button, on the page (the button was removed in this very render, or the person clicked
+    // on empty page) or inside the sentence's own paragraph. A person who has moved on to another control or link keeps their place.
+    const at = document.activeElement as HTMLElement | null;
+    const said = document.querySelector('[data-testid="rev-said"]') as HTMLElement | null;
+    const mine = !at || at === document.body || at.getAttribute("data-testid") === "rev-recheck" || !!sayRef.current?.contains(at) || !!said?.contains(at);
+    if (mine) (said ?? sayRef.current)?.focus();
   }, [busy, unsure, err, said]);
   const write = async <T,>(f: (signal: AbortSignal) => Promise<T>, onDone: (v: T) => void, fallback: string, lost?: Spec): Promise<boolean> => {
     if (working.current) return false;
