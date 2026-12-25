@@ -83,7 +83,7 @@ red() { # the base: LAB_BASE = an OB1 tree of the commit before this item
   c_up >/dev/null || return 1; c_mode '{"delayMs":60}' >/dev/null; WS_ENV="-e WIKI_WATCH_ENABLED=false" c_ws; sleep 5; c_waitidle 200; local m1; v; m1="$(f model_calls)"
   ok "R1 the run was killed and the mark did not move" '[ "$(f mark)" = "2026-12-23T08:00:00.000Z" ]'
   ok "R2 no source page was written though pages citing them were due" '[ "$(f source_pages)" = 0 ]'
-  c_log 5; ok "R3 the reported reason is the start of stderr or nothing about the limit" '[ -n "$(c_log 1)" ] && ! c_log 400 | has -i "time limit"'
+  c_log 5; ok "R3 the reported reason is the start of stderr or nothing about the limit" 'c_log 400 | has "compile FAILED" && ! c_log 400 | has -i "time limit"'
   c_recompile >/dev/null; sleep 5; c_waitidle 200; v; ok "R4 the second run repeats the first one ($m1 calls before; repeated: $(f repeated_calls))" '[ "$(f repeated_calls)" -gt 50 ]'
   echo "== RED 2: with a limit that is long enough, a FULL compile of 1000 passes the mark over the other $((N-1000))"
   c_up >/dev/null || return 1; WS_ENV="-e WIKI_WATCH_ENABLED=false -e WIKI_COMPILE_TIMEOUT_MIN=30" c_ws; sleep 5; c_waitidle 900; c_recompile >/dev/null; sleep 5; c_waitidle 300; v

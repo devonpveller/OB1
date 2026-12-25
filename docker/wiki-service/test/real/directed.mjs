@@ -2,6 +2,7 @@
 // Times are scaled: a child writes for 6 s, a round is 6 s, a silent child is ended after 4.2 s, a page that did not work waits
 // 2.4, 4.8, 9 s. Each check prints ok or FAIL; the exit code is 1 when one failed. Part of the cases are the testers'.
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import * as L from "./lib.mjs";
 const { sql, get, sleep, llm, net, svc } = L;
 const say = (...a) => console.log(...a);
@@ -278,6 +279,26 @@ const D = {
   async gitlock() { // the service was killed while git held its lock
     await fresh(3); await L.kill(); fs.writeFileSync("/wiki/.git/index.lock", ""); await L.change(1, 2); await sleep(3500); L.start(); await L.idle(); const r = await L.compile();
     ok("a lock left by a killed git: the next compile commits again", r.s.last.ok === true && current(1, 2) && !fs.existsSync("/wiki/.git/index.lock"), JSON.stringify(r.s.last).slice(0, 300));
+  },
+  // the service was killed while it made the repository of an empty vault (seed 991025). Every state a killed `git init` leaves (config, refs, HEAD, objects; git 2.56)
+  async halfgit() {
+    const G = "/wiki/.git", git = (...a) => { try { return execFileSync("git", ["-C", "/wiki", ...a], { stdio: ["ignore", "pipe", "pipe"] }).toString().trim(); } catch (e) { return `ERR ${e.stderr}`; } };
+    const rm = (p) => fs.rmSync(`${G}/${p}`, { recursive: true, force: true }), put = (p) => fs.writeFileSync(`${G}/${p}`, "");
+    const S = {
+      "an empty .git": () => { fs.mkdirSync(G); }, "no HEAD": () => { git("init", "-q"); rm("HEAD"); }, "HEAD without objects": () => { git("init", "-q"); rm("objects"); }, "HEAD without refs": () => { git("init", "-q"); rm("refs"); },
+      "config.lock only": () => { fs.mkdirSync(G); put("config.lock"); }, "HEAD.lock, no HEAD": () => { git("init", "-q"); rm("HEAD"); rm("objects"); put("HEAD.lock"); }, "complete, with config.lock": () => { git("init", "-q"); put("config.lock"); },
+      "complete, half an identity": () => { git("init", "-q"); git("config", "user.email", "wiki@openbrain.local"); },
+      "complete, no identity, no first commit": () => { git("init", "-q"); }, "complete, identity, no first commit": () => { git("init", "-q"); git("config", "user.email", "wiki@openbrain.local"); git("config", "user.name", "openbrain-wiki"); },
+    };
+    for (const [name, make] of Object.entries(S)) {
+      await fresh(3, { start: false }); fs.mkdirSync("/wiki/notes/notebooks/x", { recursive: true }); fs.writeFileSync("/wiki/notes/notebooks/x/mine.md", "a person's note\n"); make(); await sleep(3500); // the lock is older than the lab's limit
+      L.start(); await L.idle(); const s = (await L.http_("/status")).last, files = git("ls-files"), log = git("log", "--format=%an %s").split("\n");
+      ok(`${name}: the first compile writes and commits the pages`, s.ok === true && [1, 2, 3].every((i) => L.file(i) && files.includes(`content/person/person-lab-${i}.md`)) && log.every((l) => l.startsWith("openbrain-wiki ")), JSON.stringify([s.error, log]).slice(0, 300));
+      ok(`${name}: the first commit is made up for, with the ignore file and what was there`, log.at(-1) === "openbrain-wiki wiki: initial repo" && files.includes(".gitignore") && files.includes("notes/notebooks/x/mine.md") && git("fsck", "--no-dangling") === "", JSON.stringify(log));
+    }
+    // a complete repository is left as it is
+    const look = () => JSON.stringify([git("rev-parse", "HEAD"), ...["HEAD", "config"].map((f) => fs.readFileSync(`${G}/${f}`, "utf8")), git("for-each-ref"), git("log", "--format=%H %s"), git("count-objects", "-v")]);
+    const a = look(); svc.all = ""; await L.kill(); L.start(); await L.idle(); ok("a complete repository is unchanged by a start: HEAD, config, refs, commits, objects", look() === a && !/initialized git repo/.test(svc.all), `${a}\n${look()}`);
   },
   async readme() {
     await L.kill(); calm(); await L.reset(); L.wipe(); svc.all = ""; await L.addEntity(1, 1, ago(10)); L.setState(MARK());

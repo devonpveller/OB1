@@ -60,7 +60,7 @@ const UNIT = [
   ["U33 away blames the page", C, "(away ? 0 : 1)", "1", T.loop],
   ["U34 away: the page does not step back", C, "        set(putOnRecord(st, id, { why: m.away, nowMs: now(), cfg, away: true }));\n", "", T.loop],
   ["U35 away does not end the writing", C, "      if (m.away) {\n        stop = true;", "      if (m.away) {", T.loop],
-  ["U36 three in a row do not end the writing", C, "if (++bad === IN_A_ROW) {", "if (++bad < 0) {", T.loop],
+  ["U36 three in a row do not end the writing", C, "if (!written && ++bad === IN_A_ROW) {", "if (!written && ++bad < 0) {", T.loop],
   ["U37 any three end the writing, also with finished pages between", C, "bad = 0; n++;", "n++;", T.loop],
   // time
   ["U38 the round never ends", C, "now() - start >= cfg.roundMs", "false", T.loop],
@@ -142,6 +142,7 @@ const LAB = {
   W15: ["a git lock left behind stays", S, "await sweepGitLocks(WIKI_GIT_DIR,", "await (async () => [])(WIKI_GIT_DIR,", "gitlock"],
   W16: ["a retired type is written", S, "&entity_type=not.in.(${[...RETIRED_TYPES]})", "", "topic"],
   W17: ["F1: a written page counts towards three in a row", C, "if (!written && ++bad", "if (++bad", "cluster"],
+  W18: ["a half-made repository is not made again", S, 'const freshRepo = !["HEAD", "objects", "refs"].every((f) => existsSync(`${WIKI_GIT_DIR}/.git/${f}`));', "const freshRepo = !existsSync(`${WIKI_GIT_DIR}/.git`);", "halfgit"],
   W14: ["a source hidden and shown again while a child runs is forgotten", G, "...(run.without.size ? { without: [...run.without] } : {})", "", "blink"],
 };
 

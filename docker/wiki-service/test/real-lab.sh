@@ -49,7 +49,7 @@ c_fuzz() { run_ "f$1" "$1" /t/fuzz.mjs "$2" "$3"; }
 c_sql() { docker exec -i "$P-db" psql -U postgres -d "f$1" -c "$2"; }
 c_mutants() {
   local id t w what killed=0 n=0 keep="$SRC"; t="$(mktemp -d)"
-  for id in ${*:-W1 W2 W3 W4 W5 W6 W7 W8 W9 W10 W11 W12 W13 W14 W15 W16 W17}; do
+  for id in ${*:-W1 W2 W3 W4 W5 W6 W7 W8 W9 W10 W11 W12 W13 W14 W15 W16 W17 W18}; do
     n=$((n+1)); mkdir -p "$t/$id"; w="$(cd "$t/$id" && (pwd -W 2>/dev/null || pwd))"; what="$(node "$HERE/catch-up-mutants.mjs" make "$id" "$w")"; SRC="$w"
     if c_directed 1 "${what%% *}" > "$t/$id.log" 2>&1; then echo "SURVIVED $id ${what#* }"
     elif grep -q "^FAIL" "$t/$id.log"; then killed=$((killed+1)); echo "killed   $id ${what#* } <- $(grep -m1 "^FAIL" "$t/$id.log" | cut -c1-110)"

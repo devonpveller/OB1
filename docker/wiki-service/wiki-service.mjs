@@ -221,16 +221,13 @@ async function ensureRepo() {
   // notes/ is the human-owned layer — created once, then never touched
   // by the compiler (it only writes under content/).
   await mkdir(NOTES_DIR, { recursive: true });
-  const freshRepo = !existsSync(`${WIKI_GIT_DIR}/.git`);
-  if (freshRepo) {
-    await git(["init", "-q"]);
-    await git(["config", "user.email", "wiki@openbrain.local"]);
-    await git(["config", "user.name", "openbrain-wiki"]);
-  }
   const locks = await sweepGitLocks(WIKI_GIT_DIR, Math.max(0.01, Number(ENV.WIKI_GIT_LOCK_MIN || "10")) * 60_000);
   if (locks.length) console.log(`[wiki-service] removed ${locks.length} git lock(s) a killed process left behind: ${locks.join(" ")}`);
+  // a repository only with all three: a kill during `git init` leaves some of them, and `git init` completes what is there
+  const freshRepo = !["HEAD", "objects", "refs"].every((f) => existsSync(`${WIKI_GIT_DIR}/.git/${f}`));
+  if (freshRepo) await git(["init", "-q"]);
   // a kill between `git init` and `git config` on an empty vault left a repository without an identity: every commit failed
-  if (!(await git(["config", "user.email"]).catch(() => null))) {
+  if (!(await git(["config", "user.name"]).catch(() => null))) {
     await git(["config", "user.email", "wiki@openbrain.local"]);
     await git(["config", "user.name", "openbrain-wiki"]);
   }
@@ -286,7 +283,8 @@ async function ensureRepo() {
     // refused now is ledgered for the next cycle's retry like any unsynced row
     await finishWikiPages("boot", { outDir: WIKI_OUT_DIR });
   }
-  if (freshRepo) {
+  // the first commit; a kill before it left a repository without one
+  if (!(await git(["rev-parse", "-q", "--verify", "HEAD"]).catch(() => null))) {
     await git(["add", "-A"]);
     await git(["commit", "-q", "-m", "wiki: initial repo"]).catch(() => {});
     console.log("[wiki-service] initialized git repo at", WIKI_GIT_DIR);
