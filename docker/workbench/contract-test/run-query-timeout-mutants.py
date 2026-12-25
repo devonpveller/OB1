@@ -64,6 +64,8 @@ MUTANTS = [
      "the tag of the sources search is removed", "L2"),
     ("M24", "src/repositories/notes.ts", ("`/*limit:scan*/ SELECT t.raw, w.slug", "`SELECT t.raw, w.slug"),
      "the tag of the note-save link lookup (test 1, D1) is removed", "L2"),
+    ("M28", "src/contracts/repo/ideas.ts", ("`/*limit:scan*/ SELECT COALESCE(l.source_id, a.found_via)::text AS from_id", "`SELECT COALESCE(l.source_id, a.found_via)::text AS from_id"),
+     "the tag of the found-via read of an idea (test 3 round 6: 7.5 s at 3,000 jobs and 1,500 revisions) is removed", "L2"),
     ("M25", "src/db/startup_step.ts", ("        if (++cancelled > maxCancelled) {", "        if (++cancelled > maxCancelled + 1000000) {"),
      "a cancelled start-up step is tried for ever, never given up", "S6"),
 ]

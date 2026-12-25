@@ -5,6 +5,7 @@
 //   L3  the scanner itself: it finds a missing tag (so that removing a tag turns L1 or L2 red: mutants T1 and T2 of run-query-timeout-mutants.py)
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { scanText, scanTree } from "./limit_tags_scan_test.ts";
+import { limitOf, SCAN_QUERY_TIMEOUT_MS } from "./limits.ts";
 import { ALLOWED } from "./limit_tags_allowlist_test.ts";
 
 const SRC = decodeURIComponent(new URL("..", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
@@ -40,4 +41,12 @@ Deno.test("L3: the scanner sees a missing tag, a tag, a keyed read and a non-sta
   const f = scanText("x.ts", code);
   assertEquals(f.length, 4);
   assertEquals(f.map((x) => [x.tagged, x.keyed, x.usesHiddenCte]), [[false, false, false], [true, false, false], [false, true, false], [false, false, true]]);
+});
+
+Deno.test("L4: the found-via read of an idea (ideas.ts) carries the scan limit: its owner test runs for every research job (7.5 s at 3,000 jobs and 1,500 revisions in the lab)", async () => {
+  const text = await Deno.readTextFile(`${SRC}/contracts/repo/ideas.ts`);
+  const at = text.indexOf("SELECT COALESCE(l.source_id, a.found_via)::text AS from_id");
+  assert(at > 0, "the found-via statement was not found");
+  const sql = text.slice(text.lastIndexOf("`", at), at + 60).slice(1);
+  assertEquals(limitOf(sql), SCAN_QUERY_TIMEOUT_MS);
 });
