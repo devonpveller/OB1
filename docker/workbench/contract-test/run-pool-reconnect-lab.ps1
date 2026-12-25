@@ -415,7 +415,7 @@ try {
       $nm = "fw$cy$(Rand 3)"
       $outf = Join-Path $env:TEMP "$Pfx-fw-$cy.out"; $errf = Join-Path $env:TEMP "$Pfx-fw-$cy.err"
       $null = Lab-Docker 20 @('exec', $wbc, 'rm', '-f', '/tmp/go')
-      $pr2 = Start-Process -FilePath docker -ArgumentList @('exec', '-e', "NAME=$nm", $wbc, 'deno', 'run', '--allow-all', '/ct/query-timeout-frozen-writes.ts') -PassThru -WindowStyle Hidden -RedirectStandardOutput $outf -RedirectStandardError $errf
+      $pr2 = Start-Process -FilePath docker -ArgumentList @('exec', '-e', "NAME=$nm", $wbc, 'deno', 'run', '--config', '/app/deno.json', '--allow-all', '/ct/query-timeout-frozen-writes.ts') -PassThru -WindowStyle Hidden -RedirectStandardOutput $outf -RedirectStandardError $errf
       $t1 = Now; $ready = $false
       while ((Secs $t1) -lt 60) { $o = if (Test-Path $outf) { Get-Content -Raw $outf } else { '' }; if ($o -match 'READY W2' -and $o -match 'READY W1') { $ready = $true; break }; Start-Sleep -Milliseconds 300 }
       Check $ready "cycle ${cy}: warm connections and an open transaction (BEGIN + INSERT answered) are in place before the freeze"

@@ -16,17 +16,19 @@ const INSERT = `INSERT INTO public.threads (name, slug, status) VALUES ($1, $2, 
 // warm connections: four statements at once leave four idle connections in the pool
 await Promise.all([1, 2, 3, 4].map(() => query("SELECT pg_sleep(0.3)")));
 
+let goAt = 0; // the instant W2's COMMIT is sent (right after the go file is seen), so its time is measured from the send, as W1's is
 const w2 = withTransaction(async (c) => {
   await c.queryObject(INSERT, [`${name}-w2`, `${name}-w2`]);
   console.log("READY W2");
   await waitGo();
+  goAt = performance.now();
 });
 await sleep(300);
 console.log("READY W1");
 await waitGo();
 await sleep(500);
 
-async function run(label: string, f: () => Promise<unknown>) {
+async function run(label: string, f: () => Promise<unknown>, since?: () => number) {
   const t0 = performance.now();
   let error = "", outcome = "";
   try { await f(); } catch (e) {
@@ -34,11 +36,11 @@ async function run(label: string, f: () => Promise<unknown>) {
     outcome = (e as { outcome?: string }).outcome ?? "";
     if (!(e instanceof DbTimeoutError)) error += " | " + String((e as Error).message).slice(0, 100);
   }
-  console.log(JSON.stringify({ case: label, error, outcome, ms: Math.round(performance.now() - t0) }));
+  console.log(JSON.stringify({ case: label, error, outcome, ms: Math.round(performance.now() - (since && since() ? since() : t0)) }));
 }
 await Promise.all([
   run("W1 statement", () => query(INSERT, [`${name}-w1`, `${name}-w1`])),
-  run("W2 commit", () => w2),
+  run("W2 commit", () => w2, () => goAt),
 ]);
 await pool.end();
 Deno.exit(0);

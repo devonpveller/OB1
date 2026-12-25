@@ -1,5 +1,5 @@
 // rw-db-query-timeout, lab case 9(b): statements sent through the REAL pool (src/db/pool.ts) inside the lab workbench container.
-//   docker exec <wb> env DB_HOST=... deno run --allow-net --allow-env --allow-read /app/src/../ct/query-timeout-direct.ts   (the runner mounts /ct)
+//   docker exec <wb> env DB_HOST=... deno run --config /app/deno.json --allow-net --allow-env --allow-read /ct/query-timeout-direct.ts   (the runner mounts /ct)
 // Prints one JSON line per case: {case, ok, ms, detail}. Nothing here writes: only SELECT pg_sleep(...) and SHOW.
 import { query } from "/app/src/db/pool.ts";
 import { DbTimeoutError } from "/app/src/db/errors.ts";
