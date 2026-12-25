@@ -5,7 +5,7 @@
 //   U2  a database that accepts and never answers: every call ends at the pool's bound, the permits come back, and the sockets opened stay capped
 //   U3  the save's own statements: one transaction, each statement sent once, the client given back on every path (a permit not given back = the pool shrinks)
 //   U4  a statement that never answers: the request fails at its limit, the worker is REPLACED, the requests behind it fail with the same error, the next works
-//   U5  the health ping: false while the database cannot be reached, true when it can, and not queued behind an upload that hangs
+//   U5  /health's `uploads` follows real use: false after a save that could not reach the database, true after one the database answered or refused
 //   U6  one copy of the rules: the worker builds its pool from db/pool_params.ts (the library's Pool is not built here)
 //   U7  the failure text that goes back to the caller and into the log holds no password
 import { assert, assertEquals } from "jsr:@std/assert@1";
@@ -21,7 +21,6 @@ const within = async <T>(ms: number, p: Promise<T>): Promise<T | "NO ANSWER"> =>
   return r;
 };
 const opts = { sanitizeOps: false, sanitizeResources: false };
-const until = async (ms: number, f: () => boolean) => { const t = performance.now(); while (performance.now() - t < ms) { if (f()) return true; await new Promise((r) => setTimeout(r, 25)); } return false; };
 const conn = (port: number) => ({ hostname: "127.0.0.1", port, database: "x", user: "x", password: "s3cr3t-pw" });
 const req = (over: Partial<StoreRequest> = {}): StoreRequest => ({ id: 1, jobSql: "INSERT INTO j VALUES ($1) RETURNING id", jobArgs: ["a"], filename: "f.bin", bytes: new Uint8Array([1, 2, 3]), ...over });
 
@@ -40,7 +39,9 @@ Deno.test({ name: "U1: after more refused connects than the pool has slots, a da
     }
     assertEquals(worker.uploadPool()!.free, 2, "every permit is back after the refusals");
     db.s.cutNew = false; // the database is back
-    assertEquals(await within(3000, worker.pingOne(conn(db.s.port))), true, "the first call after the database is back is answered");
+    // the first save after the database is back reaches it (the fake answers every statement but returns no row, so the save ends at "no id": it got as far as the job insert)
+    const back = await within(3000, worker.storeOne(conn(db.s.port), req({ jobArgs: [] })).then(() => "stored", (e: Error) => e.message));
+    assertEquals(back, "the job insert returned no id", "the first save after the database is back is served");
     assertEquals(worker.uploadPool()!.free, 2);
   } finally { await db.close(); await worker.resetUploadPool(); }
 } });
@@ -121,7 +122,7 @@ const JOB = `INSERT INTO public.import_jobs (status, filename) VALUES ('queued',
 
 Deno.test({ name: "U4: a statement that never answers: the request fails at its limit, the worker is replaced, the requests behind it fail with it, the next one works", ...opts, fn: async () => {
   store.closeUploadStore();
-  Object.assign(store.storeLimits, { baseMs: 700, perMiBMs: 0, askEveryMs: 50, staleMs: 30_000 });
+  Object.assign(store.storeLimits, { baseMs: 700, perMiBMs: 0 });
   db.s.hang = true; db.s.cutNew = false;
   const replaced0 = store.storeStats.replaced;
   const t0 = performance.now();
@@ -135,32 +136,24 @@ Deno.test({ name: "U4: a statement that never answers: the request fails at its 
   assert(!rs.join().includes("s3cr3t-pw"), "no password in the error");
   // the replacement works: its own connection, its own pool
   db.s.hang = false;
-  store.forgetUploadsHealth();
-  assertEquals(await until(5000, () => store.uploadsHealth() === true), true, "the next request is served by a new worker");
+  assertEquals(store.uploadsHealth(), false, "a request the database did not answer in its limit: out of reach");
   store.closeUploadStore();
 } });
 
-Deno.test({ name: "U5: /health's answer is false while the database cannot be reached, true when it can, and not queued behind a hung upload; every call is immediate", ...opts, fn: async () => {
+Deno.test({ name: "U5: /health's `uploads` follows real use: false after a save that could not reach the database, true after one the database answered (even a refusal), and nothing is asked on its own", ...opts, fn: async () => {
   store.closeUploadStore();
   store.forgetUploadsHealth();
-  Object.assign(store.storeLimits, { baseMs: 20_000, perMiBMs: 0, askEveryMs: 50, staleMs: 30_000 });
-  const slowest = { ms: 0 };
-  const seen = () => { const t = performance.now(); const v = store.uploadsHealth(); slowest.ms = Math.max(slowest.ms, performance.now() - t); return v; };
-  assertEquals(seen(), null, "not asked yet");
-  db.s.cutNew = true; // the database answers the connect and closes it: every question fails
-  assertEquals(await until(6000, () => seen() === false), true, "unreachable: false");
-  db.s.cutNew = false;
-  assertEquals(await until(6000, () => seen() === true), true, "reachable again, no restart of anything: true");
-  // an upload hangs (holds the worker's one queue and one of its two connections); the question still gets its answer
-  db.s.hang = true;
-  const hung = store.insertJobWithPayload(JOB, [], "h.bin", new Uint8Array(10)).catch((e: Error) => e.message);
-  await new Promise((r) => setTimeout(r, 300));
-  store.forgetUploadsHealth(); // nothing known: the answer can only come from a question that is NOT queued behind the hung upload
-  assertEquals(await until(6000, () => seen() === true), true, "a question is answered while an upload hangs: it is not queued behind it");
-  assert(slowest.ms < 50, `a call took ${slowest.ms} ms: /health never waits`);
-  store.closeUploadStore(); // fails the hung upload (the store was closed)
-  await within(2000, hung);
-  db.s.hang = false;
+  Object.assign(store.storeLimits, { baseMs: 20_000, perMiBMs: 0 });
+  assertEquals(store.uploadsHealth(), null, "no use yet");
+  db.s.cutNew = true; // the database accepts the connect and closes it: a save cannot reach it
+  const failed = await within(5000, store.insertJobWithPayload(JOB, [], "a.bin", new Uint8Array(10)).then(() => "stored", (e: Error) => e.message));
+  assert(failed !== "stored" && failed !== "NO ANSWER", String(failed));
+  assertEquals(store.uploadsHealth(), false, "the last use could not reach the database");
+  db.s.cutNew = false; db.s.fail = true; // now the database ANSWERS, with an error (a refused statement)
+  await within(5000, store.insertJobWithPayload(JOB, [], "b.bin", new Uint8Array(10)).then(() => "stored", (e: Error) => e.message));
+  assertEquals(store.uploadsHealth(), true, "a statement the database refused was reached: not `cannot reach`");
+  db.s.fail = false;
+  store.closeUploadStore();
 } });
 
 Deno.test({ name: "U6: one copy of the rules: the worker builds its pool through db/pool_params.ts, never the library's Pool; pool.ts does too", ...opts, fn: async () => {

@@ -5,7 +5,7 @@
 #   -UploadSteps U13   two people uploading in pieces at once while the database is away
 #   -UploadSteps U14   the real start-up: a wrong password, a permanent SQL error in one step, and a database that answers the probe and goes away (stopped in the middle too)
 #   -UploadSteps U15   the owed write with a second instance and a person who starts the upload again
-#   -UploadSteps U16   /health asked for 90 s while the database accepts connections and never answers the login (docker pause): the sockets the proxy sees, the answers, the recovery
+#   -UploadSteps U16   /health asked 200 times against a stopped database with no upload going on: no worker is started (thread count), every answer says uploads:null
 # The proxy is contract-test/lab-proxy.ts, started in the run's own network from the lab image; the workbenches it feeds are further containers of the same run
 # (names $Pfx-*, removed by the runner's teardown, the shim allows only those).
 $script:px = "$Pfx-px"
@@ -60,7 +60,7 @@ if ($UpSteps -contains 'U10') {
   Check ($r.ok -eq $true -and (& $mb $af) -gt 0) 'U10: the save was stored and the peak was read'
 }
 
-if (@($UpSteps | Where-Object { $_ -in @('U11', 'U12', 'U14', 'U16') }).Count) { $havePx = Start-LabProxy } else { $havePx = $false }
+if (@($UpSteps | Where-Object { $_ -in @('U11', 'U12', 'U14') }).Count) { $havePx = Start-LabProxy } else { $havePx = $false }
 
 if ($UpSteps -contains 'U11' -and $havePx) {
   Say '[U11] a save the database makes slow: the proxy lets 300 KB/s through, a 10 MiB save (20 MB of text) takes about 70 s; its limit is 90 s, the base limit alone is 60 s'
@@ -210,27 +210,18 @@ if ($UpSteps -contains 'U15') {
   Check ([int](Sql "select count(*) from public.upload_sessions where owner_sub = 'uplab-u15' and state = 'done'") -le 1) 'U15: at most one session of the person made a job'
 }
 
-if ($UpSteps -contains 'U16' -and $havePx) {
-  Say '[U16] /health asked for 90 s while the database accepts connections and never answers the login (every backend terminated, docker pause); the proxy counts the sockets'
-  $wbh = "$Pfx-wbh"
-  if (Start-LabWb $wbh $script:px $pw) {
-    Check (Wb-Answers $wbh 90) 'U16: the workbench (through the proxy) answers db:true'
-    Start-Sleep -Seconds 12
-    $acc0 = [int](((Px 'x=1') | ConvertFrom-Json).accepted)
-    $null = Dk exec $db psql -U postgres -d openbrain -X -A -t -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname='openbrain' and pid <> pg_backend_pid()"
-    $null = Dk pause $db
-    $t = Now; $calls = 0; $vals = @()
-    while ((Secs $t) -lt 90) {
-      $o = Lab-Docker 60 @('exec', $wbh, 'deno', 'eval', "const t=performance.now();try{const r=await fetch('http://localhost:8000/health',{signal:AbortSignal.timeout(30000)});const b=await r.json();console.log(JSON.stringify({u:b.uploads,db:b.db,ms:Math.round(performance.now()-t)}))}catch(e){console.log(JSON.stringify({err:String(e)}))}")
-      $calls++; try { $vals += ,($o | ConvertFrom-Json) } catch { }
-    }
-    $acc1 = [int](((Px 'x=1') | ConvertFrom-Json).accepted)
-    Say "    $calls /health calls in 90 s; uploads values: $((($vals | ForEach-Object { $_.u }) -join ',')); sockets opened through the proxy meanwhile: $($acc1 - $acc0)"
-    $null = Dk unpause $db
-    Say "    SOCKETS $($acc1 - $acc0) in 90 s through the proxy (the main pool's own health check and the container's healthcheck are in this number: run the step on the base source too, `-SrcDir <base> -NoHealthField`, and subtract: the difference is the upload store's question)"
-    if (-not $NoHealthField) { Check (@($vals | Where-Object { $_.u -eq $false }).Count -ge 1) 'U16: /health said uploads:false while the database was silent' }
-    $back = $false; $t = Now
-    while ((Secs $t) -lt 60 -and -not $back) { $o = Lab-Docker 60 @('exec', $wbh, 'deno', 'eval', "const r=await fetch('http://localhost:8000/health');const b=await r.json();console.log(b.uploads===true&&b.db===true?'yes':'no')"); if (([string]$o).Trim() -eq 'yes') { $back = $true } else { Start-Sleep -Seconds 2 } }
-    if (-not $NoHealthField) { Check $back "U16: after the database woke /health said uploads:true again within 60 s ($(Secs $t) s)" }
-  }
+if ($UpSteps -contains 'U16') {
+  Say '[U16] /health asked 200 times against a STOPPED database (no upload going on): the upload store opens no connection and starts no worker (judged by the thread count of the workbench process, which a worker would raise, and by every answer)'
+  Check (Wb-Answers $wbc 60) 'U16: the workbench answers db:true before the test'
+  Start-Sleep -Seconds 65   # earlier steps used the store (the add pipeline reads a job's payload): `uploads` is a note of the last real use and forgets it after 60 s
+  $th0 = (Lab-Docker 20 @('exec', $wbc, 'sh', '-c', "grep '^Threads' /proc/1/status | tr -dc 0-9")).Trim()
+  $null = Dk stop -t 10 $db
+  $o = Lab-Docker 120 @('exec', $wbc, 'deno', 'eval', "const v={};let slow=0;for(let i=0;i<200;i++){const t=performance.now();try{const r=await fetch('http://localhost:8000/health',{signal:AbortSignal.timeout(30000)});const b=await r.json();v[String(b.uploads)+'/db:'+b.db]=(v[String(b.uploads)+'/db:'+b.db]??0)+1}catch(e){v.err=(v.err??0)+1}}console.log(JSON.stringify(v))")
+  $th1 = (Lab-Docker 20 @('exec', $wbc, 'sh', '-c', "grep '^Threads' /proc/1/status | tr -dc 0-9")).Trim()
+  $null = Dk start $db
+  $null = Wait-DbReady
+  Say "    answers over 200 calls: $(([string]$o).Trim()); threads of the workbench before $th0, after $th1"
+  Check ($th0 -eq $th1 -and $th0 -ne '') "U16: no worker was started by 200 /health calls (threads $th0 -> $th1)"
+  $vals = ([string]$o).Trim() | ConvertFrom-Json
+  Check ($vals.PSObject.Properties.Name.Count -eq 1 -and $null -ne $vals.'null/db:False') "U16: every one of the 200 answers said uploads:null and db:false (nobody uploaded: not known; db is what tells about the database)"
 }

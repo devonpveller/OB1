@@ -16,8 +16,8 @@
       "file": "src/util/upload_store_worker.ts",
       "edits": [
         {
-          "from": "import type { PoolOptions, ResilientPool } from \"../db/resilient_pool.ts\";",
-          "to": "import type { PoolOptions, ResilientPool } from \"../db/resilient_pool.ts\";\nimport { Pool as LibPool } from \"postgres\";"
+          "from": "import { isConnectionBroken, type PoolOptions, type ResilientPool } from \"../db/resilient_pool.ts\";",
+          "to": "import { isConnectionBroken, type PoolOptions, type ResilientPool } from \"../db/resilient_pool.ts\";\nimport { Pool as LibPool } from \"postgres\";"
         },
         {
           "from": "  return pool ??= protectedPool(conn, 2, {",
@@ -78,20 +78,6 @@
         {
           "from": "      }, p.limitMs);",
           "to": "      }, 2_000_000_000);"
-        }
-      ],
-      "tests": [
-        "pool"
-      ]
-    },
-    {
-      "id": "u06-ping-behind-the-queue",
-      "what": "the health ping waits behind the upload queue",
-      "file": "src/util/upload_store_worker.ts",
-      "edits": [
-        {
-          "from": "      pingOne(conn!).then(",
-          "to": "      chain.then(() => pingOne(conn!)).then("
         }
       ],
       "tests": [
@@ -340,161 +326,6 @@
       ]
     },
     {
-      "id": "n3-health-question-takes-an-upload-permit",
-      "what": "the health question goes through the UPLOAD pool again (two hung questions hold both permits)",
-      "file": "src/util/upload_store_worker.ts",
-      "edits": [
-        {
-          "from": "(healthPool ??= protectedPool(conn, 1, { ...uploadPoolOptions })).connect()",
-          "to": "poolFor(conn).connect()"
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
-      "id": "n4-start-limit-ten-minutes",
-      "what": "a worker that never gets up is given ten minutes",
-      "file": "src/util/upload_store.ts",
-      "edits": [
-        {
-          "from": "startMs: 8_000",
-          "to": "startMs: 600_000"
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
-      "id": "n5-start-clock-not-cleared",
-      "what": "the start clock is not cleared when the worker says it is up",
-      "file": "src/util/upload_store.ts",
-      "edits": [
-        {
-          "from": "      storeHooks.clear(startClocks.get(w));\n",
-          "to": ""
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
-      "id": "n6-health-clock-ten-minutes",
-      "what": "the one clock of the health question is ten minutes",
-      "file": "src/util/upload_store_worker.ts",
-      "edits": [
-        {
-          "from": "export const HEALTH_LIMIT_MS = 1200;",
-          "to": "export const HEALTH_LIMIT_MS = 600000;"
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
-      "id": "n8-ready-never-recorded",
-      "what": "the worker's ready message is not recorded",
-      "file": "src/util/upload_store.ts",
-      "edits": [
-        {
-          "from": "      ready.add(w);\n",
-          "to": ""
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
-      "id": "h2-stale-answer-kept",
-      "what": "an answer older than 30 s is still reported",
-      "file": "src/util/upload_store.ts",
-      "edits": [
-        {
-          "from": "return now - health.at <= storeLimits.staleMs ? health.value : false;",
-          "to": "return health.value;"
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
-      "id": "h3-ask-on-every-call",
-      "what": "a question on every /health call (not at most every 10 s)",
-      "file": "src/util/upload_store.ts",
-      "edits": [
-        {
-          "from": "if (!inFlight && now - health.askedAt >= storeLimits.askEveryMs) {",
-          "to": "if (!inFlight) {"
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
-      "id": "h5-no-cap-on-the-health-pool",
-      "what": "the health pool has no cap on unanswered connects (a socket per question)",
-      "file": "src/util/upload_store_worker.ts",
-      "edits": [
-        {
-          "from": "(healthPool ??= protectedPool(conn, 1, { ...uploadPoolOptions }))",
-          "to": "(healthPool ??= protectedPool(conn, 1, { ...uploadPoolOptions, maxUnanswered: 100000 }))"
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
-      "id": "h6-answer-of-another-question-taken",
-      "what": "an answer to another question settles the one in flight",
-      "file": "src/util/upload_store.ts",
-      "edits": [
-        {
-          "from": "if (health.asking && d.id === health.id) settle(d.ok === true);",
-          "to": "if (health.asking) settle(d.ok === true);"
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
-      "id": "h7-uploads-always-true",
-      "what": "the field says true whatever the answer",
-      "file": "src/util/upload_store.ts",
-      "edits": [
-        {
-          "from": "  if (health.value === null) return",
-          "to": "  if (health.value !== null) return true;\n  if (health.value === null) return"
-        }
-      ],
-      "tests": [
-        "pool",
-        "health"
-      ]
-    },
-    {
-      "id": "n9-unanswered-question-never-retried",
-      "what": "a question lost for ever is waited for for ever",
-      "file": "src/util/upload_store.ts",
-      "edits": [
-        {
-          "from": "const inFlight = health.asking && now - health.askedAt < storeLimits.staleMs;",
-          "to": "const inFlight = health.asking;"
-        }
-      ],
-      "tests": [
-        "guards"
-      ]
-    },
-    {
       "id": "t14b-default-pause-zero",
       "what": "the DEFAULT pause of the start-up retry is 0",
       "file": "src/db/startup_step.ts",
@@ -520,6 +351,122 @@
       ],
       "tests": [
         "pool"
+      ]
+    },
+    {
+      "id": "p1-refusal-turns-false",
+      "what": "a statement the database refused is taken as `cannot reach`",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "lastUse(ev.data.unreachable ? false : true);",
+          "to": "lastUse(false);"
+        }
+      ],
+      "tests": [
+        "guards",
+        "pool"
+      ]
+    },
+    {
+      "id": "p2-no-age",
+      "what": "an old use is reported as if it were new",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "if (use.reached === null || storeHooks.now() - use.at > storeLimits.useAgeMs) return null;",
+          "to": "if (use.reached === null) return null;"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "p3-health-starts-a-worker",
+      "what": "asking /health starts the worker",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "export function uploadsHealth(): boolean | null {\n",
+          "to": "export function uploadsHealth(): boolean | null {\n  start();\n"
+        }
+      ],
+      "tests": [
+        "guards",
+        "health"
+      ]
+    },
+    {
+      "id": "p4-success-not-recorded",
+      "what": "a save that worked is not noted",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "      lastUse(true);\n",
+          "to": ""
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "p5-expiry-not-recorded",
+      "what": "a request the database did not answer in its limit is not noted",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "        lastUse(false); // a request that the database did not answer in its limit: out of reach\n",
+          "to": ""
+        }
+      ],
+      "tests": [
+        "guards",
+        "pool"
+      ]
+    },
+    {
+      "id": "p6-local-refusal-is-unreachable",
+      "what": "a refusal made here (no job id) counts as `cannot reach`",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "return !(e instanceof LocalRefusal) && isConnectionBroken(e);",
+          "to": "return isConnectionBroken(e);"
+        }
+      ],
+      "tests": [
+        "guards"
+      ]
+    },
+    {
+      "id": "p7-reply-without-the-flag",
+      "what": "the worker's error reply does not say whether the database was reached",
+      "file": "src/util/upload_store_worker.ts",
+      "edits": [
+        {
+          "from": "unreachable: cannotReach(e), inWorker };\n        console.error(`[upload-store] a save failed",
+          "to": "inWorker };\n        console.error(`[upload-store] a save failed"
+        }
+      ],
+      "tests": [
+        "pool",
+        "health"
+      ]
+    },
+    {
+      "id": "p8-dead-worker-not-noted",
+      "what": "a worker that fails is not noted",
+      "file": "src/util/upload_store.ts",
+      "edits": [
+        {
+          "from": "w.onerror = (ev) => { ev.preventDefault?.(); lastUse(false); dead(",
+          "to": "w.onerror = (ev) => { ev.preventDefault?.(); dead("
+        }
+      ],
+      "tests": [
+        "guards"
       ]
     }
   ]

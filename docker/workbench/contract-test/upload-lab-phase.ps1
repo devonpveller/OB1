@@ -14,6 +14,9 @@ function Health-Uploads {
   $o = Lab-Docker 40 @('exec', $wbc, 'deno', 'eval', "try{const r=await fetch('http://localhost:8000/health',{signal:AbortSignal.timeout(20000)});console.log(JSON.stringify(await r.json()))}catch(e){console.log('{}')}")
   try { return (([string]$o).Trim() | ConvertFrom-Json) } catch { return [pscustomobject]@{} }
 }
+# One REAL use of the WORKBENCH's own upload store (the probes' saves run in the probe's own process and are not what /health reports): a small file posted to /workbench/import, which the
+# workbench saves through its worker. /health's `uploads` follows what this does: false when it could not reach the database, true when it did.
+function Wb-Import { return ([string](Lab-Docker 100 @('exec', $wbc, 'deno', 'eval', "const f=new FormData();f.append('file',new Blob([new Uint8Array(2000).fill(65)]),'uplab-http.txt');try{const r=await fetch('http://localhost:8000/workbench/import',{method:'POST',headers:{'x-brain-key':Deno.env.get('WORKBENCH_KEY')},body:f,signal:AbortSignal.timeout(80000)});console.log(r.status)}catch(e){console.log('err')}")).Trim()) }
 # every saved job has its bytes, and no job has two payload rows: the save is atomic (a job without bytes = a half file taken for a whole one)
 function Check-Atomic([string]$like, [string]$name) {
   $jobs = [int](Sql "select count(*) from public.import_jobs where filename like '$like'")
@@ -36,6 +39,7 @@ if ($UpSteps -contains 'U0') {
   $o = Up-Run 'SCEN=save TAG=u0 MB=1' 120; $r = (Lines-Json $o | Select-Object -Last 1)
   Say "    $o"
   Check ($r.ok -eq $true) "a 1 MB save through the worker is stored ($($r.ms) ms)"
+  $imp = Wb-Import; Say "    the workbench's own import answered $imp"
   $h = Health-Uploads
   if ($NoHealthField) { Say "    (base tree: /health has no uploads field: $($h | ConvertTo-Json -Compress))" } else { Check ($h.uploads -eq $true) "/health says uploads:true while the database is up ($($h | ConvertTo-Json -Compress))" }
 
@@ -49,7 +53,7 @@ if ($UpSteps -contains 'U1') {
   $tl0 = Now
   $null = Dk stop -t 10 $db
   Start-Sleep -Seconds ([Math]::Max(1, $OutageSeconds - [int](Secs $tl0)))
-  if (-not $NoHealthField) { $hOut = Health-Uploads; Check ($hOut.uploads -eq $false -and $hOut.db -eq $false) "/health says uploads:false (and db:false) during the outage ($($hOut | ConvertTo-Json -Compress))" }
+  if (-not $NoHealthField) { $imp = Wb-Import; Say "    an import during the outage answered $imp"; $hOut = Health-Uploads; Check ($hOut.uploads -eq $false -and $hOut.db -eq $false) "/health says uploads:false (and db:false) during the outage ($($hOut | ConvertTo-Json -Compress))" }
   $null = Dk start $db
   $null = Wait-DbReady
   $readyAt = Secs $tl0   # seconds after the outage began
@@ -65,7 +69,7 @@ if ($UpSteps -contains 'U1') {
   Check ($null -ne $firstOk -and $tookAfter -lt $Bound) "U1: the first save after the database was ready again was stored within ${Bound}s of it ($tookAfter s; saves after: $($okAfter.Count))"
   $laterFail = @($rows | Where-Object { $_.t -ge (6 + $readyAt + 12) -and -not $_.ok }).Count
   Check ($laterFail -eq 0) "U1: no save failed from 12 s after the database was ready on (failed: $laterFail)"
-  if (-not $NoHealthField) { $hAfter = Health-Uploads; Check ($hAfter.uploads -eq $true) "/health says uploads:true again, with no restart ($($hAfter | ConvertTo-Json -Compress))" }
+  if (-not $NoHealthField) { $imp = Wb-Import; Say "    an import after the database was back answered $imp"; $hAfter = Health-Uploads; Check ($hAfter.uploads -eq $true) "/health says uploads:true again, with no restart ($($hAfter | ConvertTo-Json -Compress))" }
   $reads = @($rows | Where-Object { $null -ne $_.rok })
   Check ($reads.Count -gt 0 -and @($reads | Where-Object { $_.rerr -eq 'NO ANSWER' -or $_.rms -ge 25000 }).Count -eq 0) "U1: every read of a stored file during the outage ended too, in under 25 s (slowest $((($reads | Measure-Object -Property rms -Maximum).Maximum)) ms)"
   Check (@($reads | Where-Object { $_.t -ge (6 + $readyAt + 12) -and -not $_.rok }).Count -eq 0 -and @($reads | Where-Object { $_.t -ge (6 + $readyAt + 12) }).Count -gt 0) 'U1: and the stored file is read back whole from 12 s after the database was ready on'
@@ -85,7 +89,7 @@ if ($UpSteps -contains 'U2') {
   $null = Dk exec $db psql -U postgres -d openbrain -X -A -t -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname='openbrain' and pid <> pg_backend_pid()"
   $null = Dk pause $db
   Start-Sleep -Seconds $OutageSeconds
-  if (-not $NoHealthField) { $hOut = Health-Uploads; Say "    /health while silent: $($hOut | ConvertTo-Json -Compress)"; Check ($hOut.uploads -eq $false) '/health says uploads:false while the database is silent' }
+  if (-not $NoHealthField) { $imp = Wb-Import; Say "    an import while the database was silent answered $imp"; $hOut = Health-Uploads; Say "    /health while silent: $($hOut | ConvertTo-Json -Compress)"; Check ($hOut.uploads -eq $false) '/health says uploads:false while the database is silent' }
   $null = Dk unpause $db
   $readyAt = Secs $tl0
   $null = Wait-DbReady
