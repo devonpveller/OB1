@@ -66,6 +66,22 @@ MUTANTS = [
      "the tag of the note-save link lookup (test 1, D1) is removed", "L2"),
     ("M28", "src/contracts/repo/ideas.ts", ("`/*limit:scan*/ SELECT COALESCE(l.source_id, a.found_via)::text AS from_id", "`SELECT COALESCE(l.source_id, a.found_via)::text AS from_id"),
      "the tag of the found-via read of an idea (test 3 round 6: 7.5 s at 3,000 jobs and 1,500 revisions) is removed", "L2"),
+    ("M29", "src/util/structured-note-check.ts", ("      if (isOutcomeUnknown(e)) {", "      if (false as boolean) {"),
+     "a row write the database did not answer undoes the note file again (review 1, B1)", "O2"),
+    ("M30", "src/documents/seed.ts", ("  if (isOutcomeUnknown(e)) {", "  if (false as boolean) {"),
+     "a seed whose transaction was not answered deletes its document again (review 1, B2)", "O3"),
+    ("M31", "src/batch/runner.ts", ("isOutcomeUnknown(e) ? OUTCOME_UNKNOWN_TEXT : FAIL.failed", "FAIL.failed"),
+     "an unknown outcome says 'could not be added to the Library' again (follow-up 1)", "runner"),
+    ("M32", "src/batch/runner.ts", ("status NOT IN ('cancelled', 'done')`, [id", "status <> 'cancelled'`, [id"),
+     "the batch runner's failed-state update can turn a done job into failed again", "runner"),
+    ("M33", "src/data_export/jobs.ts", (" AND owner_sub = $2 AND state <> 'ready'`", "`"),
+     "an export that became ready can be set failed again (the sweep then never deletes its file)", "O5"),
+    ("M34", "src/repositories/import.ts", ("status NOT IN ('cancelled', 'done', 'held')", "status <> 'cancelled'"),
+     "the import pipeline's failJob can turn a done job into failed again", "O5"),
+    ("M35", "src/textcheck/start.ts", ("if (isOutcomeUnknown(e)) throw e;", "if (false as boolean) throw e;"),
+     "a write whose outcome is unknown is sent a second time", "O4"),
+    ("M36", "src/routes/sources.ts", ("if (isOutcomeUnknown(e)) return c.json", "if (false as boolean) return c.json"),
+     "an unanswered source revision write is answered 'could not be saved' again", "O5"),
     ("M25", "src/db/startup_step.ts", ("        if (++cancelled > maxCancelled) {", "        if (++cancelled > maxCancelled + 1000000) {"),
      "a cancelled start-up step is tried for ever, never given up", "S6"),
 ]
@@ -91,7 +107,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--deno", default="deno")
     ap.add_argument("--only", default="")
-    ap.add_argument("--tests", nargs="*", default=["src/db/query_timeout_test.ts", "src/db/startup_step_test.ts", "src/db/limit_tags_test.ts", "src/db/bytes_arg_test.ts"])
+    ap.add_argument("--tests", nargs="*", default=["src/db/query_timeout_test.ts", "src/db/startup_step_test.ts", "src/db/limit_tags_test.ts", "src/db/bytes_arg_test.ts", "src/db/outcome_test.ts", "src/batch/batch_test.ts"])
     a = ap.parse_args()
     files = sorted({m[1] for m in MUTANTS})
     before = {f: sha(os.path.join(WB, f)) for f in files}

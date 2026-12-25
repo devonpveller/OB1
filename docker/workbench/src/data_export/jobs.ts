@@ -138,7 +138,9 @@ export async function runJob(deps: ExportDeps, sub: string, id: string): Promise
   } catch (e) {
     const phrase = e instanceof TooLarge ? "the export is too large; ask for a smaller scope" : "the export could not be made; ask for it again";
     deps.log(`data export ${id} failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
-    await deps.db.query(`UPDATE public.data_export_jobs SET state = 'failed', problem = $3 WHERE id = $1 AND owner_sub = $2`, [id, sub, phrase]);
+    // rw-db-query-timeout (review 1, follow-up 1): never over a job that became 'ready' (the transaction's COMMIT may have been applied without its answer, or the
+    // notification failed after it): the expiry sweep looks for 'ready' and deletes the stored file only then
+    await deps.db.query(`UPDATE public.data_export_jobs SET state = 'failed', problem = $3 WHERE id = $1 AND owner_sub = $2 AND state <> 'ready'`, [id, sub, phrase]);
   }
 }
 class TooLarge extends Error {}

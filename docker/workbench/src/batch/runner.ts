@@ -19,6 +19,7 @@
 //                                    admission: a person's say-so never raises a score.
 //          -> failed      with ONE fixed or gate-given reason; a cancel while queued / fetching / extracting stops it.
 // Everything a person is told about a job is a fixed text or the gate's allow-listed one: another service's words go to the log.
+import { isOutcomeUnknown, OUTCOME_UNKNOWN_TEXT } from "../db/outcome.ts";
 import type { Db } from "../contracts/db.ts";
 import type { RegistryReader } from "../contracts/registry.ts";
 import type { AdmissionScorer } from "../contracts/logic/reopen.ts";
@@ -65,7 +66,8 @@ async function advance(db: Db, id: string, to: string, from: string[]): Promise<
   return (await db.query(`UPDATE public.import_jobs SET status = $2 WHERE id = $1::uuid AND status = ANY($3) RETURNING id`, [id, to, from])).length > 0;
 }
 async function fail(db: Db, id: string, why: string): Promise<void> {
-  await db.query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1::uuid AND status <> 'cancelled'`, [id, why.slice(0, 400)]);
+  // rw-db-query-timeout (review 1): never over a job that LANDED ('done'): a COMMIT whose answer was lost may have been applied (markLanded sets 'done')
+  await db.query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1::uuid AND status NOT IN ('cancelled', 'done')`, [id, why.slice(0, 400)]);
 }
 
 // The decision "everyone" makes before it lands anything: PURE over the answers it needs (the contract's admission call, the D15 score,
@@ -171,7 +173,8 @@ export async function runBatchJob(deps: BatchRunDeps, jobId: string): Promise<vo
     if (e instanceof GateUnavailable) return void await fail(db, jobId, e.message);
     if (isGateError(e)) return void await fail(db, jobId, FAIL.fetch);
     log(`[batch] job ${jobId} failed: ${String((e as Error)?.message ?? e).slice(0, 500)}`);
-    await fail(db, jobId, FAIL.failed);
+    // rw-db-query-timeout (review 1, follow-up 1): a database write that was not answered may have been applied (the text may be shared): "could not be added" would be untrue
+    await fail(db, jobId, isOutcomeUnknown(e) ? OUTCOME_UNKNOWN_TEXT : FAIL.failed);
   }
 }
 

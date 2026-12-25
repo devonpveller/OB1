@@ -36,7 +36,7 @@ export async function advanceJob(id: string, to: string, from: string[]): Promis
   return rows.length > 0;
 }
 export async function failJob(id: string, error: string): Promise<void> {
-  await query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1 AND status <> 'cancelled'`, [id, error]);
+  await query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1 AND status NOT IN ('cancelled', 'done', 'held')`, [id, error]);
 }
 export async function getPayload(id: string): Promise<{ filename: string; bytes: Uint8Array } | null> {
   // read in the upload store's worker: deno-postgres decodes a bytea on the reading thread, ~3 s for 32 MiB

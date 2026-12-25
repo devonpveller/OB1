@@ -3,6 +3,7 @@
 // raised Caddy body cap). Async: returns a job_id immediately and runs the
 // extract→chunk→embed→link pipeline in the background, persisting state to
 // import_jobs so a restart never orphans an in-flight import.
+import { isOutcomeUnknown, OUTCOME_UNKNOWN_TEXT } from "../db/outcome.ts";
 import { Hono } from "hono";
 import { config } from "../config.ts";
 import { formOf } from "../util/multipart.ts";
@@ -94,7 +95,7 @@ async function runPipeline(
     // Failure handling (P6.6): record durably; do NOT regenerate.
     // the job row is read back by GET /workbench/jobs/:id: a fixed text, the real one in the log (round 2, D1)
     console.error(`[import] job ${jobId} failed:`, String((e as Error)?.message ?? e).slice(0, 500));
-    await repo.failJob(jobId, "the import failed (see the workbench log)");
+    await repo.failJob(jobId, isOutcomeUnknown(e) ? OUTCOME_UNKNOWN_TEXT : "the import failed (see the workbench log)");
   }
 }
 
@@ -122,7 +123,7 @@ async function runUrlPipeline(
   } catch (e) {
     // the job row is read back by GET /workbench/jobs/:id: a fixed text, the real one in the log (round 2, D1)
     console.error(`[import] job ${jobId} failed:`, String((e as Error)?.message ?? e).slice(0, 500));
-    await repo.failJob(jobId, "the import failed (see the workbench log)");
+    await repo.failJob(jobId, isOutcomeUnknown(e) ? OUTCOME_UNKNOWN_TEXT : "the import failed (see the workbench log)");
   }
 }
 

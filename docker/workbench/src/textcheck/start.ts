@@ -1,7 +1,7 @@
 // What a start's answer means (rw-research-text-check). The research service said yes, said no, or gave no clear answer - and
 // then the run may exist. Asking for the same research again is answered with the run that is there (research-service/start-ref.ts:
 // while it waits or works, or `once_for_s` from its start); its answers say so, and an older service says nothing.
-import { DbTimeoutError } from "../db/errors.ts";
+import { isOutcomeUnknown } from "../db/outcome.ts";
 export class StartUnknown extends Error {
   constructor() { super("no clear answer to the start"); }
   readonly status = 502 as const;
@@ -39,6 +39,6 @@ export const acceptedOf = (j: Record<string, unknown>): Omit<Accepted, "job_id">
 
 /** A write that must follow an accepted start: once more when it fails. */
 export async function twice<T>(work: () => Promise<T>): Promise<T> {
-  // rw-db-query-timeout: a statement the database did not answer is not sent again (its outcome is unknown; the pool never retries a write)
-  try { return await work(); } catch (e) { if (e instanceof DbTimeoutError) throw e; return await work(); }
+  // rw-db-query-timeout: a write whose outcome is unknown (db/outcome.ts: not answered, or the connection lost) is not sent again
+  try { return await work(); } catch (e) { if (isOutcomeUnknown(e)) throw e; return await work(); }
 }

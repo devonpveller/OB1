@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # rw-db-query-timeout round 6: EXPLAIN (ANALYZE, BUFFERS) of every allow-list statement, at the lab's seed sizes, as the role the workbench connects as (ob_workbench).
 #   python3 allow-list-explain.py <allow-resolved.jsonl> <out-dir>     writes <out-dir>/explain.sql (psql script) and <out-dir>/explain-params.json
+# P is keyed by "file:line" of the statement (as allow-list-sql.ts prints it), NOT by position: the allow-list changes, the keys do not. A statement with no entry stops the script.
 # The SQL comes from allow-list-sql.ts (the code's own strings, each ${...} evaluated by the product's helpers). Every statement is PREPAREd with explicit parameter types and
 # run with plan_cache_mode = force_custom_plan (the driver's unnamed statements are planned for their values), jit = off (the pool's start-up option), TWICE: the second
 # run is the one recorded (warm cache; the first shows the cold cost). All parameter values are invented, generic, and chosen to find rows in the seed.
@@ -43,64 +44,64 @@ SLUG1 = "content/source/" + SRC1
 
 T = lambda v: ("text", q(v))
 P = {
-    0: [T(U), ("int", "100")],
-    1: [("uuid", q(B1))],
-    2: [T(U)], 3: [T(U)], 6: [T(U)],
-    4: [T(U), ("text[]", arr(TOPICS))],
-    5: [T(U), ("text[]", arr(TOPICS_OPEN)), ("timestamptz", q("2026-01-01"))],
-    7: [T("pres-1"), T(U)], 8: [T("pres-1"), T(U)],
-    9: [],
-    10: [("uuid[]", arr(SRCS))],
-    11: [("uuid", q(IDEA1))],
-    12: [T(U)],
-    13: [("int", "50"), T(U)],
-    14: [("text[]", arr(LEAD_SRCS)), T(U), T(KEY)],
-    15: [T("https://example.org/held/5"), T(U)],
-    16: [T(SRC1)],
-    17: [("int", "50"), T(U)],
-    18: [("uuid", q(EVROOT))],
-    19: [T(U)], 20: [T(U), ("timestamptz", q("2026-01-01"))], 21: [T(U)],
-    22: [("text[]", arr(SRCS)), T(U)],
-    23: [T("database"), ("int", "20"), ("boolean", "false")],
-    24: [("text[]", arr(SRCS)), ("text[]", arr(URLS))],
-    25: [("int", "3650"), ("int", "50")], 26: [("int", "3650")],
-    27: [("uuid[]", arr(SRCS)), ("uuid[]", arr(CLAIMS)), T("x"), T("x"), T("x"), T(U)],
-    28: [("int", "50")],
-    29: [("uuid", q(SRC1)), ("jsonb", "NULL")],
-    30: [T("user_document"), T(PATH1), ("boolean", "false")],
-    31: [("uuid[]", arr(SRCS[:5])), ("int[]", "'{1,1,1,1,1}'"), ("int[]", "'{0,0,0,0,0}'"), ("jsonb", "NULL"), T(U)],
-    32: [("uuid[]", arr([uid("rr", k) for k in range(1, 6)])), T(U)],
-    33: [("uuid", q(J1))],
-    34: [("text", "NULL"), ("int", "50"), T(U), T(KEY), T(U)],
-    35: [("int", "50")],
-    36: [("int", "50"), T(U)],
-    37: [("text[]", arr(["https://example.org/p/65", "https://example.org/p/130", "https://example.org/gone/1", "https://example.org/p/7"]))],
-    38: [T(U), ("int", "50")],
-    39: [("int", "50"), T(U)],
-    40: [("text", "NULL"), ("timestamptz", "NULL"), ("int", "50"), T(U), T(U)],
-    41: [("uuid", q(SYNTH))],
-    42: [("uuid", q(J1)), T(U), T(KEY), T(U)],
-    43: [T(U)], 44: [T(U)], 45: [T(U), T(U)], 46: [T(U)], 47: [T(U)],
-    48: [T("doc"), ("text", "NULL"), ("int", "50"), T(U)],
-    49: [("text[]", arr(PATHS)), T(U), ("text[]", arr(PATHS))],
-    50: [("text[]", arr(["documents/lab-user-1/"])), T(U)],
-    51: [("uuid", q(SRC1))],
-    52: [("uuid", q(SRC1)), T("lab-user-0")],
-    53: [],
-    54: [T("user_document"), T(PATH1)],
-    55: [T(PATH1), ("text[]", arr(SRCS))],
-    56: [T("import"), T(U), ("boolean", "false"), ("text", "NULL"), ("int", "50"), ("text", "NULL")],
-    57: [T(U), ("boolean", "false"), ("text", "NULL"), ("text", "NULL"), ("int", "50")],
-    58: [T(U), ("int", "300"), ("int", "50")],
-    59: [T(U), ("boolean", "false"), ("int", "50")],
-    60: [],
-    61: [T("user_document"), T(PATH1), T(U), ("boolean", "false")],
-    62: [T(SLUG1), ("int", "2"), ("int", "50"), ("boolean", "false")],
-    63: [("bigint", "5")],
-    64: [T(""), ("int", "50"), T("source"), T("%source%")],
-    65: [T("database"), ("int", "20"), T("source"), T("%source%")],
-    66: [("uuid", q(J1))],
-    67: [T(U)],
+    "batch/repo.ts:181": [T(U), ("int", "100")],
+    "batch/repo.ts:249": [("uuid", q(B1))],
+    "contracts/repo/attention.ts:27": [T(U)], "contracts/repo/attention.ts:99": [T(U)], "contracts/repo/attention.ts:172": [T(U)],
+    "contracts/repo/attention.ts:147": [T(U), ("text[]", arr(TOPICS))],
+    "contracts/repo/attention.ts:160": [T(U), ("text[]", arr(TOPICS_OPEN)), ("timestamptz", q("2026-01-01"))],
+    "contracts/repo/cast.ts:212": [T("pres-1"), T(U)], "contracts/repo/cast.ts:716": [T("pres-1"), T(U)],
+    "contracts/repo/cleanup.ts:82": [],
+    "contracts/repo/dependence_set.ts:19": [("uuid[]", arr(SRCS))],
+    "contracts/repo/episode_sources.ts:39": [("uuid", q(IDEA1))],
+    "contracts/repo/gaps.ts:335": [T(U)],
+    "contracts/repo/ideas.ts:49": [("int", "50"), T(U)],
+    "contracts/repo/ideas.ts:206": [("text[]", arr(LEAD_SRCS)), T(U), T(KEY)],
+    "contracts/repo/ideas.ts:504": [T("https://example.org/held/5"), T(U)],
+    "contracts/repo/ideas.ts:585": [T(SRC1)],
+    "contracts/repo/ideas.ts:611": [("int", "50"), T(U)],
+    "contracts/repo/insights.ts:126": [("uuid", q(EVROOT))],
+    "contracts/repo/insights.ts:199": [T(U)], "contracts/repo/insights_b.ts:112": [T(U), ("timestamptz", q("2026-01-01"))], "contracts/repo/insights_b.ts:132": [T(U)],
+    "contracts/repo/knowledge.ts:373": [("text[]", arr(SRCS)), T(U)],
+    "contracts/repo/knowledge.ts:468": [T("database"), ("int", "20"), ("boolean", "false")],
+    "contracts/repo/knowledge.ts:754": [("text[]", arr(SRCS)), ("text[]", arr(URLS))],
+    "contracts/repo/library.ts:43": [("int", "3650"), ("int", "50")], "contracts/repo/library.ts:52": [("int", "3650")],
+    "contracts/repo/library.ts:141": [("uuid[]", arr(SRCS)), ("uuid[]", arr(CLAIMS)), T("x"), T("x"), T("x"), T(U)],
+    "contracts/repo/library.ts:248": [("int", "50")],
+    "contracts/repo/lifecycle.ts:64": [("uuid", q(SRC1)), ("jsonb", "NULL")],
+    "contracts/repo/references.ts:377": [T("user_document"), T(PATH1), ("boolean", "false")],
+    "contracts/repo/references.ts:659": [("uuid[]", arr(SRCS[:5])), ("int[]", "'{1,1,1,1,1}'"), ("int[]", "'{0,0,0,0,0}'"), ("jsonb", "NULL"), T(U)],
+    "contracts/repo/references.ts:675": [("uuid[]", arr([uid("rr", k) for k in range(1, 6)])), T(U)],
+    "contracts/repo/research_runs.ts:132": [("uuid", q(J1))],
+    "contracts/repo/sessions.ts:158": [("text", "NULL"), ("int", "50"), T(U), T(KEY), T(U)],
+    "contracts/repo/sessions.ts:176": [("int", "50")],
+    "contracts/repo/sessions.ts:188": [("int", "50"), T(U)],
+    "contracts/repo/sources.ts:70": [("text[]", arr(["https://example.org/p/65", "https://example.org/p/130", "https://example.org/gone/1", "https://example.org/p/7"]))],
+    "contracts/repo/suggestions.ts:219": [T(U), ("int", "50")],
+    "contracts/repo/suggestions.ts:292": [("int", "50"), T(U)],
+    "contracts/repo/system.ts:33": [("text", "NULL"), ("timestamptz", "NULL"), ("int", "50"), T(U), T(U)],
+    "contracts/repo/trust.ts:234": [("uuid", q(SYNTH))],
+    "contracts/repo/trust.ts:249": [("uuid", q(J1)), T(U), T(KEY), T(U)],
+    "data_export/catalog.ts:150": [T(U)], "data_export/catalog.ts:164": [T(U)], "data_export/catalog.ts:210": [T(U), T(U)], "data_export/catalog.ts:226": [T(U)], "data_export/documents.ts:27": [T(U)],
+    "documents/candidates.ts:53": [T("doc"), ("text", "NULL"), ("int", "50"), T(U)],
+    "documents/ownership.ts:241": [("text[]", arr(PATHS)), T(U), ("text[]", arr(PATHS))],
+    "documents/ownership.ts:255": [("text[]", arr(["documents/lab-user-1/"])), T(U)],
+    "documents/refinery.ts:192": [("uuid", q(SRC1))],
+    "documents/refinery.ts:362": [("uuid", q(SRC1)), T("lab-user-0")],
+    "documents/repo.ts:299": [],
+    "export/repo.ts:79": [T("user_document"), T(PATH1)],
+    "export/repo.ts:129": [T(PATH1), ("text[]", arr(SRCS))],
+    "intake/repo.ts:113": [T("import"), T(U), ("boolean", "false"), ("text", "NULL"), ("int", "50"), ("text", "NULL")],
+    "intake/repo.ts:155": [T(U), ("boolean", "false"), ("text", "NULL"), ("text", "NULL"), ("int", "50")],
+    "outcome/repo.ts:162": [T(U), ("int", "300"), ("int", "50")],
+    "repositories/import.ts:69": [T(U), ("boolean", "false"), ("int", "50")],
+    "repositories/sources.ts:165": [],
+    "routes/documents.ts:39": [T("user_document"), T(PATH1), T(U), ("boolean", "false")],
+    "routes/graph.ts:96": [T(SLUG1), ("int", "2"), ("int", "50"), ("boolean", "false")],
+    "routes/grounding.ts:38": [("bigint", "5")],
+    "routes/search.ts:104": [T(""), ("int", "50"), T("source"), T("%source%")],
+    "routes/search.ts:109": [T("database"), ("int", "20"), T("source"), T("%source%")],
+    "sessions/repo.ts:90": [("uuid", q(J1))],
+    "uploads/sessions.ts:197": [T(U)],
 }
 
 rows = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.startswith("{")]
@@ -108,8 +109,9 @@ out = ["\\set ON_ERROR_STOP off", "\\pset pager off", "SET plan_cache_mode = for
 meta = {}
 for r in rows:
     n = r["n"]
-    types = ", ".join(t for t, _ in P[n])
-    vals = ", ".join(v for _, v in P[n])
+    key = f"{r['file']}:{r['line']}"
+    types = ", ".join(t for t, _ in P[key])
+    vals = ", ".join(v for _, v in P[key])
     nm = f"e{n}"
     sql = r["sql"].replace(";", "")
     out.append(f"\\echo ==== ENTRY {n} {r['file']}:{r['line']}")
@@ -121,7 +123,7 @@ for r in rows:
     out.append(ex)
     out.append(f"DEALLOCATE {nm};")
     out.append("")
-    meta[n] = {"file": r["file"], "line": r["line"], "params": P[n]}
+    meta[key] = {"file": r["file"], "line": r["line"], "params": P[key]}
 open(sys.argv[2] + "/explain.sql", "w", encoding="utf-8", newline="\n").write("\n".join(out))
 json.dump(meta, open(sys.argv[2] + "/explain-params.json", "w"), indent=1)
 print(len(rows), "entries")

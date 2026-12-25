@@ -22,6 +22,7 @@ import { privateEligible, privateViewConfig } from "../identity/private_view.ts"
 import { getSource as getContractSource, sourceStateDetail } from "../contracts/repo/sources.ts";
 import { isHiddenLifecycle, reducedStateDetail, seesHiddenSources } from "../contracts/logic/hidden.ts";
 import { topicsWrite } from "../contracts/logic/topics_cache.ts";
+import { isOutcomeUnknown, OUTCOME_UNKNOWN_TEXT } from "../db/outcome.ts";
 
 // The contract's lifecycle over this router's pool (the same pool src/contracts/wiring.ts uses).
 const contractDb = poolDb(pool);
@@ -208,6 +209,8 @@ sources.post("/:id/replace-from-upload", async (c) => {
     if (!res) return c.json({ error: "not found" }, 404);
     return c.json({ source: res.source, extracted_title: ex.title ?? null, from: file.name });
   } catch (e) {
+    // rw-db-query-timeout (review 1): a revision write that was not answered may have been saved
+    if (isOutcomeUnknown(e)) return c.json({ error: OUTCOME_UNKNOWN_TEXT }, 503);
     return c.json({ error: publicError(e, "the upload could not be extracted or saved", "sources") }, 500);
   }
 });
