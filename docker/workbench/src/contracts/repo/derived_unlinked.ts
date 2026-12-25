@@ -120,7 +120,7 @@ export async function maskSevered<T extends { context: Record<string, unknown> }
     ? (await db.query<{ id: string }>(`/*limit:scan*/ SELECT u.c::text AS id FROM unnest($2::uuid[]) AS u(c) WHERE NOT ${claimIdVisibleTo("u.c", "$1")}`, [claimOwner, claimIds])).map((r) => r.id)
     : []);
   const hiddenReports = new Set(reportIds.length
-    ? (await db.query<{ id: string }>(`WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)} SELECT id FROM hidden_reports WHERE id = ANY($3::text[])`, [who.sub, who.key, reportIds])).map((r) => r.id)
+    ? (await db.query<{ id: string }>(`/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)} SELECT id FROM hidden_reports WHERE id = ANY($3::text[])`, [who.sub, who.key, reportIds])).map((r) => r.id)
     : []);
   return events.map((e, i) => {
     const d = e.context as SeveredDetail;

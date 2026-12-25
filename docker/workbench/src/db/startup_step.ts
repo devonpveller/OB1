@@ -55,6 +55,7 @@ export async function untilDone<T>(name: string, step: () => Promise<T>, opts: S
   const retryable = opts.retryable ?? ((e: unknown) => isOutage(e) || isCancelled(e));
   const maxCancelled = opts.maxCancelled ?? 5;
   let cancelled = 0;
+  const startedAt = now();
   let tries = 0;
   let t0 = 0;
   let lastLine = 0;
@@ -67,8 +68,12 @@ export async function untilDone<T>(name: string, step: () => Promise<T>, opts: S
     } catch (e) {
       if (!retryable(e)) throw e;
       if (isCancelled(e)) {
-        if (++cancelled > maxCancelled) throw e; // still cancelled after the tries: logged and skipped by the caller, as before
-        log(`[workbench] ${name}: the database cancelled a statement that ran past its time limit (a lock held by another process, or load); waiting, try ${cancelled} of ${maxCancelled}`);
+        if (++cancelled > maxCancelled) {
+          // still cancelled after the tries: logged and skipped by the caller, as before - but SAY it (test 1, S1): the service now starts without this step
+          log(`[workbench] ${name}: the database cancelled it ${maxCancelled} times in ${Math.round((now() - startedAt) / 1000)} s (a lock held by another process, or load); giving up: the service starts WITHOUT it (what that leaves undone is in the line that follows)`);
+          throw e;
+        }
+        log(`[workbench] ${name}: the database cancelled a statement that ran past its time limit (a lock held by another process, or load); waiting, try ${cancelled} of ${maxCancelled}; nothing is served until it has run or been given up`);
       }
       if (tries === 1) {
         t0 = now();

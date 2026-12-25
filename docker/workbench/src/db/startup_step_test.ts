@@ -70,6 +70,18 @@ Deno.test({ name: "S6 (rw-db-query-timeout): a statement the database CANCELLED 
   assertEquals(isOutage, (await import("./resilient_pool.ts")).isConnectionBroken, "isOutage IS isConnectionBroken: one rule");
 } });
 
+Deno.test({ name: "S8 (rw-db-query-timeout, test 1 S1): when a cancelled step is given up the log says so and what it means; main.ts names what stays undone, and the 'nothing is served' line is only on the tries", ...opts, fn: async () => {
+  const c = clock();
+  const lines: string[] = [];
+  await assertRejects(() => untilDone("the start-up sweep of interrupted jobs", () => Promise.reject(answered("57014")), { ...c, log: (m) => lines.push(m) }), PostgresError);
+  const up = lines.filter((l) => /giving up: the service starts WITHOUT it/.test(l));
+  assertEquals(up.length, 1, "one line says the step was given up and that the service starts without it");
+  assert(lines.filter((l) => /try \d of 5; nothing is served until it has run or been given up/.test(l)).length === 5, "the tries say 'until it has run or been given up'");
+  const m = await Deno.readTextFile(new URL("../main.ts", import.meta.url));
+  assert(/stays \\"embedding\\" \(no Retry or Cancel is offered for it\) until the next restart/.test(m), "main.ts says an interrupted import stays 'embedding' until the next restart");
+  assert(/stays \\"finishing\\" until the next restart/.test(m), "main.ts says an interrupted upload stays 'finishing' until the next restart");
+} });
+
 // ---- S3: the real pool.ts and waitForDatabase() against the fake server ----
 const db = fakePg();
 Deno.env.set("DB_HOST", "127.0.0.1");

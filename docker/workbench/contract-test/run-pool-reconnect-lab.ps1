@@ -404,6 +404,43 @@ try {
     }
   }
 
+  if ($Phases -contains 'frozenwrites') {
+    # rw-db-query-timeout (test 1, D3): a WRITE cut at the statement and at COMMIT on a WARM connection of a frozen database, not while connecting. The script
+    # (contract-test/query-timeout-frozen-writes.ts, through the real pool) holds one transaction open after BEGIN and an answered INSERT, the runner pauses the
+    # database, then releases the script: W1 sends an autocommit INSERT, W2 sends COMMIT. Both must fail with DbTimeoutError (outcome unknown) after about
+    # limit + grace (11.5 s), never with the pool's connect error (10 s); after the thaw each row exists 0 or 1 times, never 2.
+    function Rows([string]$nm) { [int](Dk exec $db psql -U postgres -d openbrain -X -A -t -c "select count(*) from public.threads where name = '$nm'").Trim() }
+    Say "[K] writes cut at the statement and at COMMIT on warm connections of a frozen database: $FrozenCycles cycles"
+    for ($cy = 1; $cy -le $FrozenCycles; $cy++) {
+      $nm = "fw$cy$(Rand 3)"
+      $outf = Join-Path $env:TEMP "$Pfx-fw-$cy.out"; $errf = Join-Path $env:TEMP "$Pfx-fw-$cy.err"
+      $null = Lab-Docker 20 @('exec', $wbc, 'rm', '-f', '/tmp/go')
+      $pr2 = Start-Process -FilePath docker -ArgumentList @('exec', '-e', "NAME=$nm", $wbc, 'deno', 'run', '--allow-all', '/ct/query-timeout-frozen-writes.ts') -PassThru -WindowStyle Hidden -RedirectStandardOutput $outf -RedirectStandardError $errf
+      $t1 = Now; $ready = $false
+      while ((Secs $t1) -lt 60) { $o = if (Test-Path $outf) { Get-Content -Raw $outf } else { '' }; if ($o -match 'READY W2' -and $o -match 'READY W1') { $ready = $true; break }; Start-Sleep -Milliseconds 300 }
+      Check $ready "cycle ${cy}: warm connections and an open transaction (BEGIN + INSERT answered) are in place before the freeze"
+      $null = Dk pause $db
+      $null = Lab-Docker 20 @('exec', $wbc, 'touch', '/tmp/go')
+      $null = $pr2.WaitForExit(120000)
+      $lines = @(Get-Content $outf | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json })
+      foreach ($l in $lines) { Say "    cycle ${cy}: $($l.case): $($l.error) outcome=$($l.outcome) after $($l.ms) ms" }
+      foreach ($c in @('W1 statement', 'W2 commit')) {
+        $l = $lines | Where-Object { $_.case -eq $c }
+        Check ($null -ne $l -and $l.error -eq 'DbTimeoutError' -and $l.outcome -eq 'unknown') "cycle ${cy}: $c is cut as a DbTimeoutError, outcome unknown (not a connect error)"
+        Check ($null -ne $l -and $l.ms -ge 11000 -and $l.ms -le $InflightBoundMs) "cycle ${cy}: $c ends at the statement's limit plus the client's wait ($($l.ms) ms, between 11000 and $InflightBoundMs)"
+      }
+      $null = Dk unpause $db
+      $null = Wait-DbReady
+      Start-Sleep -Seconds 3   # a frozen server executes what it already received, then notices the closed sockets
+      foreach ($w in @('w1', 'w2')) {
+        $n = Rows "$nm-$w"
+        Say "    cycle ${cy}: rows named $nm-$w after the thaw: $n  (0 = not applied, 1 = applied whole)"
+        Check ($n -le 1) "cycle ${cy}: $w is applied whole or not at all, never twice ($n rows)"
+      }
+      $null = Measure-Recovery "frozenwrites cycle $cy"
+    }
+  }
+
   if ($Phases -contains 'silent') {
     Say "[H] a database that accepts connections and never answers (docker pause) for $SilentSeconds s, 6 concurrent requests about every 2 s; then unpause"
     # A statement already sent on a connection that stays open is NOT what this phase measures (it waits for the database for ever: rw-db-query-timeout).

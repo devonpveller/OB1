@@ -14,11 +14,11 @@ WB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POOL = "src/db/resilient_pool.ts"
 MUTANTS = [
     # id, file, (old, new), what it breaks, the guard that must notice
-    ("M1", POOL, ("          }, limit + this.#grace);\n        });\n        deadline.catch(() => {});", "          }, 2_000_000_000);\n        });\n        deadline.catch(() => {});"),
+    ("M1", POOL, ("            }, ms);\n          };\n          arm(bound,", "            }, 2_000_000_000);\n          };\n          arm(bound,"),
      "the bound is removed: the deadline never fires", "T1 T2 T6 T8"),
-    ("M2", POOL, ("        const deadline = new Promise<never>((_, reject) => {\n          timer = setTimeout(() => {", "        const deadline = new Promise<never>((_, reject) => {\n          if (!/^\\s*(\\/\\*.*?\\*\\/\\s*)?SELECT/is.test(text)) return;\n          timer = setTimeout(() => {"),
+    ("M2", POOL, ("        const deadline = new Promise<never>((_, reject) => {\n          const arm", "        const deadline = new Promise<never>((_, reject) => {\n          if (!/^\\s*(\\/\\*.*?\\*\\/\\s*)?SELECT/is.test(text)) return;\n          const arm"),
      "the bound applies only to reads (a statement that is not a SELECT is never cut)", "T2 T6"),
-    ("M3", POOL, ("            reject(new DbTimeoutError(limit, tagOf(text)));", "            reject(new DbTimeoutError(limit, tagOf(text)));\n            void orig(...a).catch(() => {}); // the write is sent again"),
+    ("M3", POOL, ("              reject(new DbTimeoutError(bound, tagOf(text)));", "              reject(new DbTimeoutError(bound, tagOf(text)));\n              void orig(...a).catch(() => {}); // the write is sent again"),
      "a timeout sends the statement again", "T2"),
     ("M4", POOL, ("        const limit = limitOf(text, this.#limits, this.#queryMs);", "        const limit = this.#queryMs;"),
      "limit tags are ignored: every long statement gets the default", "T3 T4"),
@@ -34,12 +34,12 @@ MUTANTS = [
      "the client gives up at the same moment as the server cancels (no certain outcome)", "T9"),
     ("M11", "src/db/errors.ts", ("the connection was closed and the statement may or may not have been applied", "the connection was closed and the statement was not applied"),
      "the error says the write was not applied", "T2"),
-    ("M12", "src/db/pool.ts", ("      options: { statement_timeout: String(QUERY_TIMEOUT_MS) },\n", ""),
+    ("M12", "src/db/pool_params.ts", ("options: { statement_timeout: String(statementTimeoutMs), jit: \"off\" },", "options: { jit: \"off\" },"),
      "a new connection does not start with the server limit", "T11"),
     ("M13", "src/textcheck/start.ts", ("if (e instanceof DbTimeoutError) throw e; ", ""),
      "twice() sends a write again after a timeout", "T12"),
     ("M14", POOL, ("        } finally {\n          clearTimeout(timer);\n        }\n      };\n    }", "        } finally {\n        }\n      };\n    }"),
-     "the deadline timer is not cleared after an answer", "T7"),
+     "the deadline timer is not cleared after an answer (T16 counts the timers, so the verdict is the same on Deno 2.8 and 2.3.3)", "T16"),
     ("M15", "src/db/limits.ts", ("  scan: SCAN_QUERY_TIMEOUT_MS,\n", ""),
      "a limit that statements are tagged with does not exist", "T10"),
     ("M19", "src/db/pool_params.ts", (', jit: "off" }', ' }'),
@@ -50,6 +50,18 @@ MUTANTS = [
      "a start-up step the database cancelled is skipped at once instead of tried again", "S6"),
     ("M18", "src/db/startup_step.ts", ("export const isOutage = isConnectionBroken;", "export const isOutage = (e: unknown) => !(e instanceof PostgresError);"),
      "a second, different definition of outage in the start-up steps", "S6"),
+    ("M20", POOL, ("              if (lag > this.#lagMs && extended < bound) {", "              if (false && lag > this.#lagMs && extended < bound) {"),
+     "a deadline that fires late because the loop was blocked cuts at once (the answer waiting in the socket is lost)", "T14 T17"),
+    ("M21", POOL, ("              origEnd().catch(() => {}); // not awaited: a Terminate written to a dead peer can stall\n", ""),
+     "the cut connection is not closed at the deadline (only when the caller releases it)", "T15"),
+    ("M22", "src/contracts/repo/derived_unlinked.ts", ("(await db.query<{ id: string }>(`/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE(", "(await db.query<{ id: string }>(`WITH ${HIDDEN_RUN_SETS_CTE("),
+     "the tag of the hidden-reports read (test 1, D2) is removed", "L1"),
+    ("M23", "src/repositories/sources.ts", ("`/*limit:scan*/ SELECT id, title, url, content_type FROM public.sources", "`SELECT id, title, url, content_type FROM public.sources"),
+     "the tag of the sources search is removed", "L2"),
+    ("M24", "src/repositories/notes.ts", ("`/*limit:scan*/ SELECT t.raw, w.slug", "`SELECT t.raw, w.slug"),
+     "the tag of the note-save link lookup (test 1, D1) is removed", "L2"),
+    ("M25", "src/db/startup_step.ts", ("        if (++cancelled > maxCancelled) {", "        if (++cancelled > maxCancelled + 1000000) {"),
+     "a cancelled start-up step is tried for ever, never given up", "S6"),
 ]
 
 
@@ -73,7 +85,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--deno", default="deno")
     ap.add_argument("--only", default="")
-    ap.add_argument("--tests", nargs="*", default=["src/db/query_timeout_test.ts", "src/db/startup_step_test.ts"])
+    ap.add_argument("--tests", nargs="*", default=["src/db/query_timeout_test.ts", "src/db/startup_step_test.ts", "src/db/limit_tags_test.ts"])
     a = ap.parse_args()
     files = sorted({m[1] for m in MUTANTS})
     before = {f: sha(os.path.join(WB, f)) for f in files}

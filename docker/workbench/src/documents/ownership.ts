@@ -196,7 +196,7 @@ export async function hiddenSessionIds(db: Db, who: { sub: string; key: string; 
   const want = [...new Set(ids.filter((i) => typeof i === "string" && i !== ""))];
   if (!want.length) return new Set();
   const rows = await db.query<{ id: string }>(
-    `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSeesOwnerless(who))} SELECT id FROM hidden_sessions WHERE id = ANY($3::text[])`,
+    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSeesOwnerless(who))} SELECT id FROM hidden_sessions WHERE id = ANY($3::text[])`,
     [who.sub, who.key, want],
   );
   return new Set(rows.map((r) => r.id));

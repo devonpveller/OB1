@@ -164,7 +164,7 @@ export async function card(db: Db, id: string, who: Who, owui: string): Promise<
 // with state=recent also those finished in the last day - newest first, one card each.
 export async function sessions(db: Db, state: string, limit: number, who: Who, owui: string): Promise<{ sessions: Card[] }> {
   const ids = await db.query<{ id: string }>(
-    `SELECT j.id::text FROM public.research_jobs j
+    `/*limit:scan*/ SELECT j.id::text FROM public.research_jobs j
       WHERE j.parent_job_id IS NULL
         AND NOT ${PRIVATE_RUN_OF_OTHER("j", "$3", "$4")}
         AND (j.status IN ('queued', 'running')

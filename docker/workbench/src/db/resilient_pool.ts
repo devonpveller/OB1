@@ -24,7 +24,7 @@
 // the next connect() builds a fresh generation. A statement error the server answered (severity ERROR, whatever its code) keeps its connection.
 import { Pool, PostgresError, type PoolClient } from "postgres";
 import { DbTimeoutError } from "./errors.ts";
-import { LIMITS, limitOf, CLIENT_GRACE_MS, QUERY_TIMEOUT_MS, tagOf } from "./limits.ts";
+import { LIMITS, limitOf, CLIENT_GRACE_MS, LOOP_LAG_MS, QUERY_TIMEOUT_MS, tagOf } from "./limits.ts";
 
 export interface InnerPool {
   connect(): Promise<PoolClient>;
@@ -69,6 +69,7 @@ export interface PoolOptions {
   queryLimits?: Readonly<Record<string, number>>;
   queryTimeoutMs?: number;
   clientGraceMs?: number;
+  loopLagMs?: number;
   trace?: (message: string) => void;
 }
 
@@ -102,6 +103,7 @@ export class ResilientPool {
   #limits: Readonly<Record<string, number>>;
   #queryMs: number;
   #grace: number;
+  #lagMs: number;
 
   constructor(factory: PoolFactory, size = 8, opts: PoolOptions = {}) {
     this.#factory = factory;
@@ -113,6 +115,7 @@ export class ResilientPool {
     this.#limits = opts.queryLimits ?? LIMITS;
     this.#queryMs = opts.queryTimeoutMs ?? QUERY_TIMEOUT_MS;
     this.#grace = opts.clientGraceMs ?? CLIENT_GRACE_MS;
+    this.#lagMs = opts.loopLagMs ?? LOOP_LAG_MS;
     this.#gen = this.#newGen();
   }
 
@@ -292,12 +295,26 @@ export class ResilientPool {
         // The client deadline (rw-db-query-timeout): when the server does not answer in time the connection is CLOSED (never reused: broken, so the
         // generation retires on release) and the caller gets a DbTimeoutError. Nothing here sends the statement again. A statement the server is
         // still running when its socket closes is atomic, whole or not at all, and the pool cannot tell which: outcome "unknown".
+        // Our own busy thread is not the database's silence (test 1, S2): while a 32 MiB export is encoded on the request thread the loop is blocked, this timer
+        // fires late, and the answer of another person's read sits unread in its socket. A timer that fires LATE (more than loopLagMs after it was due) is
+        // therefore given the time the loop was blocked once more (at most one more bound in all) before it cuts, so that the pending socket data is handled
+        // first. A database that is really frozen leaves the loop free: no lag, the cut is at limit + grace, as before.
+        const bound = limit + this.#grace;
         const deadline = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            st.serverMs = dfltServer;
-            origEnd().catch(() => {}); // not awaited: a Terminate written to a dead peer can stall
-            reject(new DbTimeoutError(limit + this.#grace, tagOf(text)));
-          }, limit + this.#grace);
+          const arm = (ms: number, due: number, extended: number) => {
+            timer = setTimeout(() => {
+              const lag = performance.now() - due;
+              if (lag > this.#lagMs && extended < bound) {
+                const add = Math.min(lag, bound - extended);
+                arm(add, performance.now() + add, extended + add);
+                return;
+              }
+              st.serverMs = dfltServer;
+              origEnd().catch(() => {}); // not awaited: a Terminate written to a dead peer can stall
+              reject(new DbTimeoutError(bound, tagOf(text)));
+            }, ms);
+          };
+          arm(bound, performance.now() + bound, 0);
         });
         deadline.catch(() => {});
         const work = (async () => {
