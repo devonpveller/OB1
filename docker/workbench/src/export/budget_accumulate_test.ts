@@ -13,6 +13,8 @@
 //       (kills a deadline taken from the construction time without `used`)
 //   A5  a check that throws still counts its time
 //   A6  roomy: three throwing checks of 1500 ms on Budget(4000), 10 s between them: the next check passes twice, then refuses
+//   A7  reading the finished MD back (Budget.reading, rw-md-fence-linebreaks) has its own limit: its time is not the
+//       budget's, the time beside it in the same check still is, and the readings of all checks add up to the one limit
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { secretForms } from "./credentials.ts";
 import { Budget, OutputRejected, verifyText } from "./verify.ts";
@@ -118,5 +120,33 @@ Deno.test("A6 a throwing check counts its time, and the budget it leaves is exac
     assertEquals(await code(() => verifyText(TEXT, SECRETS, "txt", b)), "ok"); // 1000 left
     assertEquals(await throwing(1500), "output-verification"); // 4500 used of 4000
     offset += 10_000;
+    assertEquals(await code(() => verifyText(TEXT, SECRETS, "txt", b)), "verification-budget");
+  }));
+
+Deno.test("A7 the reading back spends its own limit and the rest of the check the budget; each adds up over the checks", () =>
+  withClock(async () => {
+    const b = new Budget(4000, undefined, 45_000);
+    let left = NaN;
+    const reads = (before: number, read: number, throws = false) =>
+      code(() =>
+        b.check("md", SECRETS, async () => {
+          offset += before;
+          await b.reading(async (msLeft) => {
+            await Promise.resolve();
+            offset += read;
+            left = msLeft();
+            if (throws) throw new OutputRejected("output-verification", "md", "probe");
+          });
+        })
+      );
+    assertEquals(await reads(1500, 20_000), "ok"); // 1500 of 4000, 20 s of 45
+    assert(Math.abs(left - 25_000) < 500, `${left} ms left to read`);
+    offset += 10_000; // between the checks: neither's
+    assertEquals(await code(() => verifyText(TEXT, SECRETS, "txt", b)), "ok"); // 2500 left: the 20 s were not taken from it
+    assertEquals(await reads(1500, 20_000, true), "output-verification"); // 3000 of 4000, 40 s of 45, though it threw
+    assert(Math.abs(left - 5000) < 500, `${left} ms left to read`);
+    assertEquals(await code(() => verifyText(TEXT, SECRETS, "txt", b)), "ok"); // 1000 left
+    assertEquals(await reads(1500, 10_000), "ok"); // (this body asks for no judging) 4500 of 4000, 50 s of 45
+    assert(left < 0, `${left} ms left to read`);
     assertEquals(await code(() => verifyText(TEXT, SECRETS, "txt", b)), "verification-budget");
   }));

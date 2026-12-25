@@ -31,6 +31,9 @@ export const VERIFY_WAIT_MS = 300_000;
 // streams), and a fresh one (about 15 MB, started in tens of milliseconds) takes the next text; the peak
 // memory of a verification follows the texts being judged at once, not everything judged before.
 export const RECYCLE_CHARS = 100_000;
+// A file a worker reads (pandoc's parsed form, about 7 MB for a 1 MB note, four of them) is walked once and leaves
+// little behind: one worker does the four.
+const FILE_BYTES_PER_CHAR = 400;
 
 // ── the slot: one verification at a time ───────────────────────────────────────────────────────
 export class VerifyBusy extends Error {
@@ -82,7 +85,7 @@ export class Slots {
 export const verificationSlot = new Slots();
 
 // ── the pool: at most VERIFY_WORKERS workers in the process ────────────────────────────────────
-interface Job { session: number; op?: "offence"; text: string; secrets: string[]; deadline: number; resolve: (v: Verdict | null) => void; reject: (e: unknown) => void }
+interface Job { session: number; op?: "offence" | "tree"; text: string; file?: { path: string; size: number }; secrets: string[]; deadline: number; resolve: (v: Verdict | null) => void; reject: (e: unknown) => void }
 
 export class JudgePool {
   private all: Worker[] = [];
@@ -109,14 +112,16 @@ export class JudgePool {
       judge: (text, secrets, deadline) => this.judge(id, text, secrets, deadline),
       // the MD output's re-parse (markdown.ts markdownOffence): the offence, or null
       offence: (md) => this.judge(id, md, [], Infinity, "offence") as unknown as Promise<string | null>,
+      // the MD output as pandoc parsed it (pandoc_tree.ts treeOffence): the worker reads the file pandoc wrote
+      tree: (path, size) => this.judge(id, "", [], Infinity, "tree", { path, size }) as unknown as Promise<string | null>,
       close: () => this.closeSession(id),
     };
   }
 
   // the verdict on `text`, judged in a worker; `deadline` as judgeSecret's (performance.now() ms)
-  private judge(session: number, text: string, secrets: string[], deadline: number, op?: "offence"): Promise<Verdict | null> {
+  private judge(session: number, text: string, secrets: string[], deadline: number, op?: Job["op"], file?: Job["file"]): Promise<Verdict | null> {
     const p = new Promise<Verdict | null>((resolve, reject) => {
-      this.queue.push({ session, op, text, secrets, deadline, resolve, reject });
+      this.queue.push({ session, op, text, file, secrets, deadline, resolve, reject });
       this.pump();
     });
     p.catch(() => {}); // read in order by verify.ts; a later one failing first is not unhandled
@@ -139,17 +144,18 @@ export class JudgePool {
 
   private run(w: Worker, job: Job) {
     this.running.set(w, job);
+    const size = job.text.length + Math.ceil((job.file?.size ?? 0) / FILE_BYTES_PER_CHAR);
     w.onmessage = (e: MessageEvent) => {
       this.running.delete(w);
       const d = e.data as { verdict?: Verdict | null; offence?: string | null; error?: string };
-      const n = (this.judged.get(w) ?? 0) + job.text.length;
+      const n = (this.judged.get(w) ?? 0) + size;
       if (n >= RECYCLE_CHARS) this.retire(w);
       else {
         this.judged.set(w, n);
         this.idle.push(w);
       }
       if (d.error !== undefined) job.reject(new Error(d.error));
-      else job.resolve((job.op === "offence" ? d.offence : d.verdict) as Verdict | null ?? null);
+      else job.resolve((job.op ? d.offence : d.verdict) as Verdict | null ?? null);
       this.pump();
     };
     w.onerror = (e: ErrorEvent) => {
@@ -162,7 +168,7 @@ export class JudgePool {
     // rw-budget-worker-deadline: the time LEFT, measured on this thread's monotonic clock at send; the worker
     // starts its own deadline from its own clock. Never an absolute time: each thread's wall-clock origin is
     // its own, and in a long-lived process the two drift (an expired budget read back as still running).
-    w.postMessage({ op: job.op, text: job.text, secrets: job.secrets, left: Number.isFinite(job.deadline) ? job.deadline - performance.now() : null });
+    w.postMessage({ op: job.op, text: job.text, path: job.file?.path, secrets: job.secrets, left: Number.isFinite(job.deadline) ? job.deadline - performance.now() : null });
   }
 
   private retire(w: Worker) {
@@ -192,6 +198,7 @@ export class JudgePool {
 export interface Session {
   judge(text: string, secrets: string[], deadline: number): Promise<Verdict | null>;
   offence(md: string): Promise<string | null>;
+  tree(path: string, size: number): Promise<string | null>;
   close(): void;
 }
 export const sharedPool = new JudgePool();

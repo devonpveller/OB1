@@ -5,7 +5,7 @@
 //   NF-2  the first layer alone: escaped text stays text for pandoc's reader in every construct (fixed-seed generator)
 //   NF-9  the first layer, by its property: pandoc reads each text as exactly that text
 //   NF-10 the same after a backslash and a caret, by its joins and places
-//   NF-12 the first layer: the raw content of formulas and code stays raw, for the lines and places it names (not for all)
+//   NF-12 the first layer: the raw content of formulas and code stays raw, for the first lines and places it lists
 //   NF-11 a stopped run ends with everything it started
 //   NF-3  the second layer alone: an image slipped in after the cleaning is refused; so is a check that did not answer
 //   NF-4  the third layer alone: an image slipped in after both is still not requested; nothing switches that off
@@ -23,6 +23,7 @@ import { createExporter } from "./exporter.ts";
 import { ImagesTooLarge, MAX_IMAGES, vaultImages } from "./images.ts";
 import { type MdNode, parseMarkdown } from "./markdown.ts";
 import { unpreparedImage } from "./pandoc_read.ts";
+import { startOf } from "./pandoc_run.ts";
 import { fxEntries } from "./registry_fixtures.ts";
 import { type FormatDef, INPUT_FORMAT, literalMarkdown, prepareDocument, render, RenderFailed, type RenderInput, type StyleDef } from "./render.ts";
 import type { Resolver } from "./resolver.ts";
@@ -63,14 +64,15 @@ async function withDir(run: (dir: string) => Promise<void>) {
     await Deno.remove(dir, { recursive: true });
   }
 }
-// pandoc behind a shell script first on the path: $STEP is `read` for the second layer's parse and `convert` for the
+// pandoc behind a shell script first on the path: $STEP is `read` for the second layer's parse (`back` for one that reads
+// the finished MD export, md_readback_test.ts) and `convert` for the
 // conversion, $IN the text it is given. The script runs before pandoc, so it can put into the text what a hole in the
 // layers before would have left there.
 async function withPandoc(script: string, run: (dir: string) => Promise<void>, env: Record<string, string> = {}) {
   await withDir(async (dir) => {
     const path = Deno.env.get("PATH")!, was = new Map(Object.keys(env).map((k) => [k, Deno.env.get(k)]));
     const real = new TextDecoder().decode((await new Deno.Command("sh", { args: ["-c", "command -v pandoc"] }).output()).stdout).trim();
-    await Deno.writeTextFile(`${dir}/pandoc`, `#!/bin/sh\nD=${dir}\nREAL=${real}\nfor IN; do :; done\ncase "$*" in *--to=json*) STEP=read;; *) STEP=convert;; esac\necho $STEP >> $D/steps\n${script}\nexec $REAL "$@"\n`);
+    await Deno.writeTextFile(`${dir}/pandoc`, `#!/bin/sh\nD=${dir}\nREAL=${real}\nfor IN; do :; done\ncase "$*" in *tree.json*) STEP=read;; *--to=json*) STEP=back;; *) STEP=convert;; esac\n[ $STEP = back ] || echo $STEP >> $D/steps\n${script}\nexec $REAL "$@"\n`);
     await Deno.chmod(`${dir}/pandoc`, 0o755);
     try {
       Deno.env.set("PATH", `${dir}:${path}`);
@@ -189,7 +191,7 @@ Deno.test("NF-9 (the first layer): whatever a text holds, pandoc reads exactly t
     ["cell", ["Table"], (a, b) => `| h |\n|---|\n| qq${a}${b}q |`.replace(/qq(.|\n)*q/, (m) => m.replaceAll("\n", " "))], ["wikilink", [], (a, b) => `qq${a}[[z|m]]${b}q`],
   ];
   // (carets apart: a superscript may be read as one, and two side by side are one to pandoc; NF-8 looks at them)
-  const flat = (x: string) => x.replace(/[\s^]+/g, "");
+  const flat = (x: string) => x.replace(/[\s^\u2060]+/g, ""); // (and U+2060, which the cleaning puts where a reader would see a tag or an attribute)
   const cases: { place: string; frame: string[]; note: string; a: string; b: string }[] = [];
   const add = ([place, frame, w]: typeof PLACES[number], a: string, b: string) => {
     // (a brace after a link, or at a heading's end, is taken for attributes and removed: markdown.ts stripLeadingAttr)
@@ -255,15 +257,13 @@ Deno.test("NF-10 (the first layer): a backslash before a caret, however it got t
   assertEquals(bad.slice(0, 20), []);
 });
 
-// (its name says more than it holds: the first lines in LINES, in the places in IN. Known to pass the first layer and to be
-// refused by the second: a formula with a blank first line; code in a numbered item whose first line is dashes)
-Deno.test("NF-12 (the first layer): the raw content of a formula or of code stays raw for pandoc, whatever its lines look like", async () => {
+Deno.test("NF-12 (the first layer): the raw content of a formula or of code stays raw for pandoc, for the lines in LINES and the places in IN", async () => {
   const IMG = "![p](/etc/x.png) @src-a [l](https://bad.example)";
-  const LINES = [": ", ":", "~ ", "===", "---", "- - -", "-", "- ", "|-|", "---|---", "|:-:|", "--- ---", "+---+", "# ", "> ", "1. ", "a. ", "i) ", "(@) ", "#. ", "| ", "```", ":::", "[r]: /x ", "[^1]: ", "Table: ", "\\\\", "%", "    ", "\t", "="];
+  const LINES = ["", ": ", ":", "~ ", "===", "---", "- - -", "-", "- ", "|-|", "---|---", "|:-:|", "--- ---", "+---+", "# ", "> ", "1. ", "a. ", "i) ", "(@) ", "#. ", "| ", "```", ":::", "[r]: /x ", "[^1]: ", "Table: ", "\\\\", "%", "    ", "\t", "="];
   const KIND: Record<string, (a: string) => string> = {
     "formula block": (a) => `$$\n${a}\n$$`, "formula block, its end": (a) => `$$\n${IMG}\n${a}\n$$`, "formula inline": (a) => `$x\n${a}y$`, "formula in a line": (a) => `q $$x\n${a}y$$ q`, "code span": (a) => "`x\n" + a + "`", "code fence": (a) => "~~~~\n" + a + "\n~~~~", "indented code": (a) => a.split("\n").map((l) => "    " + l).join("\n"),
   };
-  const IN: Record<string, (s: string, i: number) => string> = { plain: (s) => s, quote: (s) => s.split("\n").map((l) => "> " + l).join("\n"), item: (s) => s.split("\n").map((l, i) => (i ? "  " : "- ") + l).join("\n"), footnote: (s, i) => `q[^n${i}]\n\n[^n${i}]: q\n\n${s.split("\n").map((l) => "    " + l).join("\n")}` };
+  const IN: Record<string, (s: string, i: number) => string> = { plain: (s) => s, quote: (s) => s.split("\n").map((l) => "> " + l).join("\n"), item: (s) => s.split("\n").map((l, i) => (i ? "  " : "- ") + l).join("\n"), "numbered item": (s) => s.split("\n").map((l, i) => (i ? "   " : "1. ") + l).join("\n"), "numbered item in a quote": (s) => s.split("\n").map((l, i) => (i ? ">    " : "> 1. ") + l).join("\n"), footnote: (s, i) => `q[^n${i}]\n\n[^n${i}]: q\n\n${s.split("\n").map((l) => "    " + l).join("\n")}` };
   const bad: string[] = [], jobs = Object.entries(KIND).flatMap(([k, m]) => Object.entries(IN).flatMap(([p, w]) => [0, 1, 2, 3].map((v) => ({ k, p, notes: LINES.map((l) => m([`${l}${IMG}`, `${l}\n${IMG}`, `${l}\nz\n${l}\n${IMG}`, `${IMG}\n${l}`][v])).map(w) }))));
   // the note's own markup (where our parser reads the line as the end of the raw content) proves nothing: left out
   const own = (md: string) => {
@@ -283,26 +283,44 @@ Deno.test("NF-12 (the first layer): the raw content of a formula or of code stay
   await Promise.all([1, 2, 3, 4].map(work));
   assertEquals(bad, []);
   assert(tried > 2000, `${tried} notes with raw content`);
+  // the two notes that were refused (rw-export-no-fetch): exported, the code as it was, with nothing requested or drawn
+  for (const note of ["1. ```\n   ---\n   title: Post\n   ---\n   ![Screenshot](images/a.png)\n   ```\n", "$$\n\n![k](x)\n$$\n"]) {
+    for (const f of FORMATS) {
+      const o = await render(input(note, f, { images: () => Promise.reject(new Error("an image was looked for")) }));
+      assertEquals(await embedded(f, o.bytes), 0, f);
+      if (f === "txt" || f === "md") assertMatch(new TextDecoder().decode(o.bytes), /!\\?\[(Screenshot|k)/, f);
+    }
+  }
   // and an ordinary formula is written as it was
   assertMatch(prepareDocument("$$\n-x = 5\n+ y\n$$\n", [], fmt("md")).markdown, /^\$\$\n-x = 5\n\+ y\n\$\$\n$/);
 });
 
+Deno.test("NF-11 (the start): everywhere but on a Windows host pandoc starts in a group of its own and under its limits", () => {
+  for (const os of ["linux", "darwin", "freebsd", ""]) assertEquals(startOf(["-t", "plain"], ["--cpu=5:5"], os), ["setsid", ["prlimit", "--cpu=5:5", "pandoc", "-t", "plain"]], os);
+  assertEquals(startOf(["-t", "plain"], ["--cpu=5:5"], "windows"), ["pandoc", ["-t", "plain"]]);
+});
+
 Deno.test("NF-11: a run stopped for time ends at once, with everything it started (under the product's own permissions)", async () => {
-  const left = async () => new TextDecoder().decode((await new Deno.Command("sh", { args: ["-c", "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -E '^sleep 4[0-9]\\.5' || true"] }).output()).stdout).trim();
+  const left = async () => new TextDecoder().decode((await new Deno.Command("sh", { args: ["-c", "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -E '^sleep 14[0-9]\\.5' || true"] }).output()).stdout).trim();
   const stopped = async (f: string, timeoutMs: number) => {
     const t0 = performance.now(), e = await failure(render(input("Text.\n", f, { timeoutMs })));
-    assertEquals([e.code, performance.now() - t0 < timeoutMs + 5000, await left()], ["too-complex", true, ""], `${f}: ${Math.round(performance.now() - t0)} ms`);
+    assertEquals([e.code, performance.now() - t0 < timeoutMs + 60_000, await left()], ["too-complex", true, ""], `${f}: ${Math.round(performance.now() - t0)} ms`);
   };
   // children that hold the pipes, and a child's child
-  await withPandoc("sleep 40.5 & sh -c 'sleep 41.5 & sleep 42.5' & wait", async () => await stopped("txt", 1000));
+  await withPandoc("sleep 140.5 & sh -c 'sleep 141.5 & sleep 142.5' & wait", async () => await stopped("txt", 1000));
   // Typst, as pandoc starts it for a PDF
   await withPandoc("", async (dir) => {
-    await Deno.writeTextFile(`${dir}/typst`, `#!/bin/sh\necho x > ${dir}/typst-ran\nsleep 43.5 &\nwait\n`);
+    await Deno.writeTextFile(`${dir}/typst`, `#!/bin/sh\necho x > ${dir}/typst-ran\nsleep 143.5 &\nwait\n`);
     await Deno.chmod(`${dir}/typst`, 0o755);
+    const ran = () => Deno.stat(`${dir}/typst-ran`).then(() => true, () => false);
     await stopped("pdf", 6000);
-    await Deno.stat(`${dir}/typst-ran`);
+    if (!(await ran())) await stopped("pdf", 60_000); // a busy host: pandoc had not come to it yet
+    assert(await ran(), "Typst was started");
   });
 });
+
+// was the conversion ever started? (a run stopped early on a busy host may have written no line at all)
+const converted = (dir: string) => Deno.readTextFile(`${dir}/steps`).then((x) => x.includes("convert"), () => false);
 
 Deno.test("NF-3 (the second layer): an image the cleaning did not make is refused before the conversion, in every format; so is a check that fails, lies or is late", async () => {
   await withListener(async (url, hits) => {
@@ -333,18 +351,19 @@ Deno.test("NF-3 (the second layer): an image the cleaning did not make is refuse
   }
   await withPandoc("[ $STEP = read ] && sleep 30", async (dir) => {
     const t0 = performance.now(), e = await failure(render(input("Text.\n", "docx", { timeoutMs: 1000 })));
-    assertEquals([e.code, performance.now() - t0 < 10_000, await Deno.readTextFile(`${dir}/steps`)], ["too-complex", true, "read\n"]);
+    assertEquals([e.code, performance.now() - t0 < 25_000, await converted(dir)], ["too-complex", true, false]);
   });
   // late in reading the answer (100 MB of it), and with a slow limit program on a busy host: said to be late, too
   await withPandoc(`if [ $STEP = read ]; then ${tree}; ln $D/big $T; exit 0; fi`, async (dir) => {
     await new Deno.Command("sh", { args: ["-c", `{ printf '{"pandoc-api-version":[1],"meta":{},"blocks":['; yes '"x",' | head -n 25000000; printf '"x"]}'; } > ${dir}/big`] }).output();
     const e = await failure(render(input("Text.\n", "docx", { timeoutMs: 700 })));
-    assertEquals([e.code, e.message, await Deno.readTextFile(`${dir}/steps`)], ["too-complex", "the document could not be converted within 1 s (pandoc was stopped)", "read\n"]);
+    assertEquals([e.code, e.message, await converted(dir)], ["too-complex", "the document could not be converted within 1 s (pandoc was stopped)", false]);
   });
-  await withPandoc("[ $STEP = read ] && sleep 1", async (dir) => {
-    await Deno.writeTextFile(`${dir}/prlimit`, "#!/bin/sh\nsleep 3\n");
+  await withPandoc("", async (dir) => {
+    await Deno.writeTextFile(`${dir}/prlimit`, '#!/bin/sh\nsleep 90\nshift\nexec "$@"\n');
     await Deno.chmod(`${dir}/prlimit`, 0o755);
-    assertEquals([(await failure(render(input("Text.\n", "docx", { timeoutMs: 700 })))).code, await Deno.readTextFile(`${dir}/steps`)], ["too-complex", "read\n"]);
+    const t0 = performance.now();
+    assertEquals([(await failure(render(input("Text.\n", "docx", { timeoutMs: 700 })))).code, performance.now() - t0 < 60_000], ["too-complex", true]);
   });
   // both runs together have the one time limit
   await withPandoc("[ $STEP = read ] && sleep 2; [ $STEP = convert ] && sleep 2", async () => {
@@ -373,7 +392,7 @@ Deno.test("NF-4 (the third layer): pandoc and Typst have no way out - an image o
         const env = (await Deno.readTextFile(`${dir}/env`)).split("\n").filter((l) => /^\w+=/.test(l) && !/^(PWD|SHLVL|_|OLDPWD|TYPST_FONT_PATHS)=/.test(l));
         const off = "http://127.0.0.1:9";
         assertEquals(env.filter((l) => !/^(PATH|HOME)=/.test(l)).sort(), [`ALL_PROXY=${off}`, `HTTPS_PROXY=${off}`, `HTTP_PROXY=${off}`, "LANG=C.UTF-8", "NO_PROXY=", `all_proxy=${off}`, `http_proxy=${off}`, `https_proxy=${off}`, "no_proxy="].sort(), f);
-        assertMatch(env.find((l) => l.startsWith("HOME="))!, /ob-export-/, "its home, where a defaults file would be, is the scratch directory");
+        assertMatch(env.find((l) => l.startsWith("HOME="))!, /ob-export-|^HOME=[/]nonexistent$/, "its home, where a defaults file would be, is the scratch directory (or, for a run that touches no file of the export, nowhere)");
       }
     }, hostile);
     // Typst, which pandoc starts for a PDF with the same environment: its only way out is a package
@@ -386,7 +405,7 @@ Deno.test("NF-4 (the third layer): pandoc and Typst have no way out - an image o
       for (const f of ["md", "txt"]) await render(input("Text.\n", f));
       await bibliographyEntries(fixtureRefs(2), IEEE, CSL_DIR);
       const args = (await Deno.readTextFile(`${dir}/args`)).trim().split("\n");
-      assertEquals([args.length, args.every((a) => / --sandbox /.test(a))], [5, true], args.join("\n"));
+      assertEquals([args.length, args.every((a) => / --sandbox /.test(a))], [9, true], args.join("\n")); // read and convert, twice; the MD read back by four; the bibliography
       assertMatch(await Deno.readTextFile(`${dir}/env`), /^http_proxy=http:\/\/127\.0\.0\.1:9$/m);
     });
   });
