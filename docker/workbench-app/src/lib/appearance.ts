@@ -19,7 +19,8 @@ import { useSyncExternalStore } from "react";
 import { api, ApiError, isSubjectChanged } from "./api";
 import { forgetSettingsRead, readSettings } from "./settings-read";
 import { applyTheme, readTheme, type ThemeChoice } from "./theme";
-import { failureText } from "./failure-text";
+import { failureText, readable } from "./failure-text";
+import { isLost, LOST_UNSURE, readBack, sameValue, untilKnown, withLimit } from "./lost-answer";
 
 export const APPEARANCE_KEYS = {
   theme: "ui.theme", accent: "ui.accent", density: "ui.density", textSize: "ui.text_size", saved: "ui.saved_themes",
@@ -310,13 +311,41 @@ async function write(key: string, value: unknown | null): Promise<number> {
   // rwr-settings-subject: every write carries the page's subject; the server refuses it (subject_changed) if the session is someone else's
   const opts = { expectSubject: subject };
   if (value === null) {
-    const { data } = await api<{ version?: number }>("DELETE", `${url}?version=${version}`, undefined, opts);
+    const data = readable((await withLimit((signal) => api<{ version?: number }>("DELETE", `${url}?version=${version}`, undefined, { ...opts, signal }))).data);
     return typeof data.version === "number" ? data.version : version + 1;
   }
-  const { data } = await api<{ version?: number }>("PUT", url, { value, version }, opts);
+  const data = readable((await withLimit((signal) => api<{ version?: number }>("PUT", url, { value, version }, { ...opts, signal }))).data);
   return typeof data.version === "number" ? data.version : version + 1;
 }
 const STALE = "Changed on another browser. Showing the latest values.";
+// the words a person knows a stored key by (never the key itself in a sentence)
+const KEY_WORDS: Record<string, string> = { "ui.theme": "Theme", "ui.accent": "Accent colour", "ui.density": "Density", "ui.text_size": "Text size", "ui.saved_themes": "Saved themes" };
+export const plainKey = (key: string): string => KEY_WORDS[key] ?? "This choice";
+// After a LOST answer (lib/lost-answer.ts): read the account again, bound to this page's person, and say what it holds for the key. landed / not-landed / changed (the version moved and the value
+// is not ours: another browser wrote) / unknown (no read answered). `wanted` is the wire value sent, or null for a reset.
+type Settled = { kind: "landed" | "not-landed" | "changed"; version: number } | { kind: "unknown" };
+const settleKey = (key: string, wanted: unknown | null): Promise<Settled> => untilKnown(async (): Promise<Settled> => {
+  const got = await readBack((signal) => api<{ settings?: Row[] }>("GET", "/workbench/settings", undefined, { expectSubject: subject, signal }));
+  if (!got.ok) return { kind: "unknown" };
+  const rows = Array.isArray(got.value.data?.settings) ? got.value.data.settings! : [];
+  const row = rowOf(rows, key);
+  if (!row) return { kind: "unknown" };
+  const version = typeof row.version === "number" ? row.version : 0;
+  const landed = wanted === null ? row.is_default === true : row.is_default !== true && sameValue(row.value, wanted);
+  return { kind: landed ? "landed" : version === (versions[key] ?? 0) ? "not-landed" : "changed", version };
+});
+// A lost answer for a look key or the saved list: "landed" (versions are updated; the caller records the write), or "failed" (the sentence is said: the refusal's own words after a read shows
+// it did not land, the stale sentence when another browser wrote, "may or may not" when no read answered).
+async function afterLostWrite(my: number, e: unknown, key: string, wanted: unknown | null): Promise<"landed" | "failed"> {
+  const t = await settleKey(key, wanted);
+  if (epoch !== my) return "failed";
+  if (t.kind === "landed") { versions[key] = t.version; return "landed"; }
+  if (t.kind === "changed") { await failed(my, new ApiError(409, {}), key); return "failed"; }
+  if (t.kind === "not-landed") { await failed(my, e, key); return "failed"; }
+  snap.error = `${plainKey(key)}: ${LOST_UNSURE}`;
+  emit();
+  return "failed";
+}
 // a refused write: stale (409) = another browser wrote first: read the account again; any other = say why, keep the page's
 // choice for this device
 async function failed(my: number, e: unknown, key: string) {
@@ -328,7 +357,7 @@ async function failed(my: number, e: unknown, key: string) {
     if (epoch === my) { snap.error = STALE; emit(); }
     return;
   }
-  snap.error = `Not saved (${key}): ${message(e)}. It applies on this device only until it is saved.`;
+  snap.error = `Not saved (${plainKey(key)}): ${message(e)}. It applies on this device only until it is saved.`;
   emit();
 }
 
@@ -361,6 +390,10 @@ export function chooseLook(patch: Partial<Look>, guard: WriteGuard): Promise<boo
       emit();
     } catch (e) {
       if (isSubjectChanged(e)) { denied = true; otherPerson(my, guard); return; }
+      if (isLost(e)) {
+        if ((await afterLostWrite(my, e, KEY_OF[k], WIRE_OF[k](next))) === "landed") { snap.stored = { ...snap.stored, [k]: true }; emit(); return; }
+        throw e;
+      }
       await failed(my, e, KEY_OF[k]); throw e;
     }
   }).then(() => true, () => false))).then((r) => r.every(Boolean) && !denied);
@@ -369,7 +402,19 @@ export function chooseLook(patch: Partial<Look>, guard: WriteGuard): Promise<boo
 // ── saved themes ──
 async function writeSaved(my: number, list: SavedTheme[], guard: WriteGuard): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
-    const v = await write(APPEARANCE_KEYS.saved, toWire(list));
+    let v: number;
+    try { v = await write(APPEARANCE_KEYS.saved, toWire(list)); } catch (e) {
+      if (!isLost(e)) throw e;
+      const t = await settleKey(APPEARANCE_KEYS.saved, toWire(list));
+      if (epoch !== my) return { ok: false, message: "The person changed." };
+      if (t.kind !== "landed") {
+        if (t.kind === "changed") { await failed(my, new ApiError(409, {}), APPEARANCE_KEYS.saved); return { ok: false, message: STALE }; }
+        const m = t.kind === "not-landed" ? `Not saved: ${message(e)}` : LOST_UNSURE;
+        snap.error = m; emit();
+        return { ok: false, message: m };
+      }
+      v = t.version;
+    }
     if (epoch !== my) return { ok: false, message: "The person changed." };
     versions[APPEARANCE_KEYS.saved] = v;
     touched[APPEARANCE_KEYS.saved] = (touched[APPEARANCE_KEYS.saved] ?? 0) + 1;
@@ -486,6 +531,10 @@ export async function resetToWorkbenchDefault(guard: WriteGuard): Promise<boolea
       emit();
     } catch (e) {
       if (isSubjectChanged(e)) { denied = true; otherPerson(my, guard); return; }
+      if (isLost(e)) {
+        if ((await afterLostWrite(my, e, KEY_OF[k], null)) === "landed") { snap.stored = { ...snap.stored, [k]: false }; emit(); return; }
+        throw e;
+      }
       await failed(my, e, KEY_OF[k]); throw e;
     }
   }).then(() => true, () => false)));

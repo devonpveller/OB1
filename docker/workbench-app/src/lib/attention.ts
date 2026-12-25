@@ -13,6 +13,8 @@
 // Nothing leaves before the person has switched tracking on: until setTracking("on") is called (the panel does it from the
 // server's own answer), track() drops the event on the floor and nothing is queued. Nothing is kept in the browser.
 import { api } from "./api";
+import { readable } from "./failure-text";
+import { withLimit } from "./lost-answer";
 
 export const KINDS = ["open", "minutes", "cite", "search", "research", "discuss", "save"] as const;
 export type AttentionKind = (typeof KINDS)[number];
@@ -41,30 +43,30 @@ function shape(d: any): AttentionState {
 
 // The answer is the SERVER's, for whoever was signed in when the request was made: it is applied to the emitter only if that person is
 // still the one the emitter is bound to (a read that returns after a switch of person must not switch the new person's emitter).
-export async function readAttention(): Promise<AttentionState> {
+export async function readAttention(signal?: AbortSignal): Promise<AttentionState> {
   const mine = subject;
-  const s = shape((await api("GET", "/workbench/contract/attention")).data);
+  const s = shape((await api("GET", "/workbench/contract/attention", undefined, signal ? { signal } : {})).data);
   if (mine === subject) setTracking(s.state === "on", s.untracked, true);
   return s;
 }
 export async function setAttention(state: "on" | "paused" | "off"): Promise<AttentionState> {
   const mine = subject;
-  const s = shape((await api("PUT", "/workbench/contract/attention/state", { state })).data);
+  const s = shape((await withLimit((signal) => api("PUT", "/workbench/contract/attention/state", { state }, { signal }))).data);
   if (mine === subject) setTracking(s.state === "on", s.untracked, true);
   return s;
 }
 export async function dontTrack(topic: string): Promise<void> {
   const mine = subject;
-  await api("PUT", "/workbench/contract/attention/untracked", { topic });
+  readable((await withLimit((signal) => api("PUT", "/workbench/contract/attention/untracked", { topic }, { signal }))).data);
   if (mine === subject) untracked.add(topic);
 }
 export async function trackAgain(topic: string): Promise<void> {
   const mine = subject;
-  await api("DELETE", "/workbench/contract/attention/untracked", { topic });
+  readable((await withLimit((signal) => api("DELETE", "/workbench/contract/attention/untracked", { topic }, { signal }))).data);
   if (mine === subject) untracked.delete(topic);
 }
 export async function clearAttention(typed: string): Promise<number> {
-  const { data } = await api("POST", "/workbench/contract/attention/history/clear", { confirm: typed });
+  const data = readable((await withLimit((signal) => api("POST", "/workbench/contract/attention/history/clear", { confirm: typed }, { signal }))).data);
   return typeof data?.deleted === "number" ? data.deleted : 0;
 }
 

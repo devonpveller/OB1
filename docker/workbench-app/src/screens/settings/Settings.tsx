@@ -22,7 +22,7 @@ import { isSubjectChanged } from "../../lib/api";
 import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
 import { replaceUrl } from "../../lib/router";
 import {
-  isOther, divisorOf, fromUnit, inUnit, labelsOf, limitsText, optionsOf, valueWords, HIDDEN_SUGGESTIONS, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, guardedWrite, NOT_CONFIRMED, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show, ATTENTION_ID, blurbOf, LEGEND, paneTags, rankOf, yoursNav,
+  isOther, afterLost, LOST_UNSURE, settleLimit, divisorOf, fromUnit, inUnit, labelsOf, limitsText, optionsOf, valueWords, HIDDEN_SUGGESTIONS, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, guardedWrite, NOT_CONFIRMED, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show, ATTENTION_ID, blurbOf, LEGEND, paneTags, rankOf, yoursNav,
   type Who, type Loaded, type LimitGroup, type LogLine, type Section, type Setting,
 } from "./settings-data";
 import { readSourcesOptions } from "../research-start/start-data";
@@ -67,7 +67,7 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
     setDraft(draftOf(effective));
   }, [row.version, row.is_default]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const apply = useCallback(async (run: () => Promise<Awaited<ReturnType<typeof saveSetting>>>) => {
+  const apply = useCallback(async (run: () => Promise<Awaited<ReturnType<typeof saveSetting>>>, wanted: { reset: true } | { value: unknown }) => {
     setStatus({ kind: "saving" });
     const w = who();
     const c = await checkSignedIn(w, who);
@@ -83,14 +83,22 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
     } else if (r.status === 409) {
       setStatus({ kind: "error", message: "Changed on another browser. Showing the latest value." });
       onStale();
+    } else if (r.lost) {
+      // the answer was lost: read the row again, then say what it shows (settings-data afterLost); the box still says "saving" meanwhile
+      const t = await afterLost(row, wanted, w, who);
+      if (t.kind === "other") { setStatus({ kind: "idle" }); onStale(); return; }
+      if (t.kind === "saved") { onRow(t.row); setStatus({ kind: "saved" }); }
+      else if (t.kind === "stale") { setStatus({ kind: "error", message: "Changed on another browser. Showing the latest value." }); onStale(); }
+      else if (t.kind === "refused") { setStatus({ kind: "error", message: `Not saved: ${r.message}` }); setDraft(draftOf(effective)); }
+      else setStatus({ kind: "error", message: LOST_UNSURE });
     } else {
       setStatus({ kind: "error", message: `Not saved: ${r.message}` });
       setDraft(draftOf(effective));
     }
-  }, [effective, onRow, onStale]);
+  }, [effective, onRow, onStale, row, who]);
 
-  const save = (value: unknown) => void apply(() => saveSetting(row, value, who().subject));
-  const reset = () => void apply(() => resetSetting(row, who().subject));
+  const save = (value: unknown) => void apply(() => saveSetting(row, value, who().subject), { value });
+  const reset = () => void apply(() => resetSetting(row, who().subject), { reset: true });
   const busy = status.kind === "saving";
 
   const commit = () => {
@@ -230,12 +238,21 @@ function HiddenSuggestions({ row, onRow, onStale, who }: { row: Setting; onRow: 
   const showAgain = async () => {
     setStatus({ kind: "saving" });
     // judged for the person who clicked (rwr-settings-guards-r2): whoami before the write, the page again after it
-    const g = await guardedWrite(who(), who, () => resetSetting(row, who().subject));
+    const w0 = who();
+    const g = await guardedWrite(w0, who, () => resetSetting(row, w0.subject));
     if (g.kind === "other") { setStatus({ kind: "idle" }); onStale(); return; }
     if (g.kind === "unknown") { setStatus({ kind: "error", message: NOT_CONFIRMED }); return; }
     const r = g.value;
     if (r.ok) { onRow(r.row); setStatus({ kind: "saved" }); }
     else if (r.status === 409) { setStatus({ kind: "error", message: "Changed on another browser. Showing the latest value." }); onStale(); }
+    else if (r.lost) {
+      const t = await afterLost(row, { reset: true }, w0, who);
+      if (t.kind === "other") { setStatus({ kind: "idle" }); onStale(); }
+      else if (t.kind === "saved") { onRow(t.row); setStatus({ kind: "saved" }); }
+      else if (t.kind === "stale") { setStatus({ kind: "error", message: "Changed on another browser. Showing the latest value." }); onStale(); }
+      else if (t.kind === "refused") setStatus({ kind: "error", message: `Not saved: ${r.message}` });
+      else setStatus({ kind: "error", message: LOST_UNSURE });
+    }
     else setStatus({ kind: "error", message: `Not saved: ${r.message}` });
   };
   return (
@@ -300,6 +317,19 @@ function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => 
       setGroups((all) => (all ?? []).map((x) => (x.group === g.group ? r.group : x)));
       setMsg((m) => ({ ...m, [g.group]: "Saved" }));
       if (log !== null) showLog();
+    } else if (r.lost) {
+      // the answer was lost: read the groups again, then say what they show (settings-data settleLimit); the group keeps its busy state meanwhile
+      setBusy(g.group);
+      const t = await settleLimit(g, preset, click.subject);
+      setBusy(null);
+      if (!sameWho(click, who())) { setMsg((m) => ({ ...m, [g.group]: "" })); onStale(); return; }
+      if (t.kind === "landed") {
+        setGroups((all) => (all ?? []).map((x) => (x.group === g.group ? t.group : x)));
+        setMsg((m) => ({ ...m, [g.group]: "Saved" }));
+        if (log !== null) showLog();
+      } else if (t.kind === "changed") { setGroups((all) => (all ?? []).map((x) => (x.group === g.group ? t.group : x))); setMsg((m) => ({ ...m, [g.group]: "Changed on another browser. Showing the latest value." })); }
+      else if (t.kind === "not-landed") setMsg((m) => ({ ...m, [g.group]: `Not saved: ${r.message}` }));
+      else setMsg((m) => ({ ...m, [g.group]: LOST_UNSURE }));
     } else setMsg((m) => ({ ...m, [g.group]: `Not saved: ${r.message}` }));
   };
   const showLog = () => {

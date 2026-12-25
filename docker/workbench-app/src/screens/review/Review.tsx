@@ -16,10 +16,11 @@ import type { ScreenProps } from "../../routes";
 import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
 import { ago, docHref, NOT_FOUND, problem, resolveRef, splitFront } from "../documents/docs-data";
-import { isSamePerson } from "../document-editor/editor-data";
+import { isSamePerson, signedState } from "../document-editor/editor-data";
+import { isLost, readBack, withLimit } from "../../lib/lost-answer";
 import { diffLines, DIFF_LINES, historyProblem, readCompare, readVersions, whatChanged, type Compare, type VersionRow } from "../document-editor/history-data";
 import {
-  COMMENT_MAX, decideAll, decidePart, discardChange, howText, mergeChange, mergeReason, nextVersion, NO_CHANGE, ORIGIN_WORDS, originLink, originText, plural, readChange, readChanges, reviewProblem,
+  COMMENT_MAX, decideAll, decidePart, discardChange, howText, LOST, verdictAll, verdictComment, verdictDecide, verdictDiscard, verdictMerge, type LostWords, type Verdict, mergeChange, mergeReason, nextVersion, NO_CHANGE, ORIGIN_WORDS, originLink, originText, plural, readChange, readChanges, reviewProblem,
   readDocText, summaryText, type Change, type Decision, type Listing, type Merged, type Part, type Summary,
 } from "./review-data";
 import { baseOf, describeSafe, knownOf, type PartIn } from "./inline-diff";
@@ -273,6 +274,9 @@ function Compare({ path }: { path: string }) {
 // ────────────────────────────────────────────── one change ──────────────────────────────────────────────
 type Read = { s: "loading" } | { s: "gone" } | { s: "failed" } | { s: "ready" };
 type Draft = { part: string; text: string };
+// a write whose answer was lost: how to read its result (verdict of a fresh read, against the change as it was) and what to do when it landed
+type Lost = { words: LostWords; verdict: (c: Change) => Verdict; onLanded: (c: Change) => void };
+type Spec = { words: LostWords; verdict: (before: Change, c: Change) => Verdict; onLanded: (c: Change) => void };
 
 function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subject: string }) {
   const toast = useToast();
@@ -281,6 +285,8 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   const [read, setRead] = useState<Read>({ s: "loading" });
   const [change, setChange] = useState<Change | null>(null);
   const [err, setErr] = useState("");
+  const [said, setSaid] = useState("");              // after a lost answer whose read-back shows the write landed: what is true now (not a failure)
+  const [unsure, setUnsure] = useState<Lost | null>(null); // a lost answer whose read-back failed too: the write may or may not have landed
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [asking, setAsking] = useState(false);     // "Discard this change?" is open (for THIS change)
@@ -319,21 +325,60 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
     return () => { on = false; };
   }, [docRef, subject]);
 
-  // the frame of every write: one at a time, for the same person only; the answer is the server's new truth. A refusal says why and the
-  // change is read again, so what is on screen is what the server holds.
-  const write = async <T,>(f: () => Promise<T>, onDone: (v: T) => void, fallback: string): Promise<boolean> => {
+  // the frame of every write: one at a time, for the same person only; the answer is the server's new truth. A refusal (the server answered 4xx) says why
+  // and the change is read again. A LOST answer (lib/lost-answer.ts: a dropped connection, 502, 503, 504, a time-out, an answer that is not the server's own)
+  // is not a refusal: the change is read again and the sentence says what that read shows (landed, not landed, something else); only when the read fails
+  // too does it say "may or may not", and then Merge and Discard wait.
+  const settle = async (lost: Lost, before: number): Promise<void> => {
+    const got = await readBack((signal) => readChange(id, signal));
+    if (!alive.current || gen.current !== before) return;
+    const who = await signedState(subject);
+    if (!alive.current || gen.current !== before || who === "other") return;
+    if (!got.ok) { setUnsure(lost); setSaid(""); setErr(lost.words.unsure); return; }
+    const c = got.value;
+    gen.current++;
+    adopt(c); setUnsure(null);
+    const v = lost.verdict(c);
+    if (v === "landed") { lost.onLanded(c); setErr(""); setSaid(lost.words.landed(c)); }
+    else { setSaid(""); setErr(v === "other" ? lost.words.other(c) : lost.words.notLanded); }
+  };
+  // "Read it again" keeps its paragraph (and so the focus) while it reads: the sentence is not cleared until the answer is known. When the answer is there and the
+  // button goes, the focus moves to the new sentence (one live region: the alert paragraph keeps its element, the quiet line is focusable as well).
+  const sayRef = useRef<HTMLParagraphElement | null>(null);
+  const saidRef = useRef<HTMLParagraphElement | null>(null);
+  const toSentence = useRef(false);
+  const recheck = () => {
+    if (!unsure || working.current) return;
+    working.current = true; setBusy(true); toSentence.current = true;
+    void settle(unsure, gen.current).finally(() => { working.current = false; if (alive.current) setBusy(false); });
+  };
+  useEffect(() => {
+    if (!toSentence.current || busy || unsure) return;
+    toSentence.current = false;
+    // only when the focus is on the page: the button was removed in this very render (it held the focus), or the person clicked on empty page. A person who has
+    // moved on to another control or link keeps their place. (When this runs `unsure` is null, so the button is gone: no other place can be "ours".)
+    const at = document.activeElement;
+    if (!at || at === document.body) (saidRef.current ?? sayRef.current)?.focus();
+  }, [busy, unsure, err, said]);
+  const write = async <T,>(f: (signal: AbortSignal) => Promise<T>, onDone: (v: T) => void, fallback: string, lost?: Spec): Promise<boolean> => {
     if (working.current) return false;
-    working.current = true; setBusy(true); setErr("");
+    working.current = true; setBusy(true); setErr(""); setSaid("");
     let ok = false;
     try {
       if (!(await isSamePerson(subject))) { if (alive.current) setErr(NOT_SAME); return false; }
-      const v = await f();
-      if (!(await isSamePerson(subject))) return false; // the person changed while it ran: this screen says and shows nothing of it
+      const v = await withLimit(f);
+      // the write ANSWERED: a failing whoami now is not a different person (only "other" is); the answer is used, never judged by a second call that can fail
+      if ((await signedState(subject)) === "other") return false; // the person changed while it ran: this screen says and shows nothing of it
       gen.current++;
-      if (alive.current) onDone(v);
+      if (alive.current) { onDone(v); setUnsure(null); }
       ok = true;
     } catch (e) {
-      if (alive.current) { setErr(reviewProblem(e, fallback)); void load(); }
+      if (alive.current) {
+        if (lost && isLost(e) && change) {
+          const before = change;
+          await settle({ words: lost.words, verdict: (c) => lost.verdict(before, c), onLanded: lost.onLanded }, gen.current);
+        } else { setUnsure(null); setErr(reviewProblem(e, fallback)); void load(); }
+      }
     } finally {
       working.current = false;
       if (alive.current) setBusy(false);
@@ -344,30 +389,35 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
 
   const decide = (p: Part, decision: Decision) => {
     if (!change || change.state !== "open") return;
-    void write(() => decidePart(id, p.id, { decision }), (c) => { adopt(c); setDraft((d) => (d?.part === p.id ? null : d)); }, "The decision was not saved. Nothing was changed.");
+    const gone = () => setDraft((d) => (d?.part === p.id ? null : d));
+    void write((sg) => decidePart(id, p.id, { decision }, sg), (c) => { adopt(c); gone(); }, "The decision was not saved. Nothing was changed.",
+      { words: LOST.decide, verdict: (b, c) => verdictDecide(b, c, p.id, decision), onLanded: gone });
   };
   const all = (how: "accepted" | "rejected") => {
     if (!change || change.state !== "open") return;
-    void write(() => decideAll(id, how), adopt, "The decisions were not saved. Nothing was changed.");
+    void write((sg) => decideAll(id, how, sg), adopt, "The decisions were not saved. Nothing was changed.",
+      { words: LOST.all, verdict: (b, c) => verdictAll(b, c, how), onLanded: () => {} });
   };
   const saveComment = () => {
     if (!draft || !change) return;
     const text = draft.text.trim();
     if (!text || Array.from(text).length > COMMENT_MAX) return;
     const part = draft.part;
-    void write(() => decidePart(id, part, { decision: "sent_back", comment: text }), (c) => { adopt(c); setDraft(null); },
-      "The comment was not saved. Nothing was changed.");
+    void write((sg) => decidePart(id, part, { decision: "sent_back", comment: text }, sg), (c) => { adopt(c); setDraft(null); },
+      "The comment was not saved. Nothing was changed.",
+      { words: LOST.comment, verdict: (b, c) => verdictComment(b, c, part, text), onLanded: () => setDraft(null) });
   };
   const merge = () => {
     if (!change || asking || change.parts.undecided > 0) return; // the button is disabled unless every part is decided and the server says it can merge; the server refuses anyway
-    void write(() => mergeChange(id), (m) => {
+    void write((sg) => mergeChange(id, sg), (m) => {
       adopt(m.change); setMerged(m); setDraft(null);
       toastRef.current({ message: `Merged as v${m.version}.` });
-    }, "Not merged. Nothing was changed.");
+    }, "Not merged. Nothing was changed.", { words: LOST.merge, verdict: (_b, c) => verdictMerge(c), onLanded: () => setDraft(null) });
   };
   const discard = () => {
     if (!change || change.state !== "open") return;
-    void write(() => discardChange(id), (c) => { adopt(c); setAsking(false); toastRef.current({ message: "Change discarded. It stays readable in History." }); }, "Not discarded. Nothing was changed.");
+    void write((sg) => discardChange(id, sg), (c) => { adopt(c); setAsking(false); toastRef.current({ message: "Change discarded. It stays readable in History." }); }, "Not discarded. Nothing was changed.",
+      { words: LOST.discard, verdict: (_b, c) => verdictDiscard(c), onLanded: () => setAsking(false) });
   };
 
   // each part as prose. The rows (what changed, word by word) are cheap and come first, with the plain place; the labels (where and what, from a parse of
@@ -468,8 +518,8 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
         <div className="rev-bar-row">
           <span className={"pill " + (open ? "wait" : "done")} data-testid="rev-count">{open ? plural(k.total, "part", "parts") : change.state === "merged" ? `merged as v${change.mergedVersion ?? "?"}` : change.state}</span>
           <div className="rev-acts rev-bar-acts">
-            {open && <button type="button" className="btn pri" data-testid="rev-merge" disabled={busy || asking || !mergeReady} onClick={merge}>{next ? `Merge ${k.accepted} accepted as v${next}` : `Merge ${k.accepted} accepted`}</button>}
-            {open && !asking && <button type="button" className="btn danger-line" data-testid="rev-discard" disabled={busy} onClick={() => setAsking(true)}>Discard this change</button>}
+            {open && <button type="button" className="btn pri" data-testid="rev-merge" disabled={busy || asking || !!unsure || !mergeReady} onClick={merge}>{next ? `Merge ${k.accepted} accepted as v${next}` : `Merge ${k.accepted} accepted`}</button>}
+            {open && !asking && <button type="button" className="btn danger-line" data-testid="rev-discard" disabled={busy || !!unsure} onClick={() => setAsking(true)}>Discard this change</button>}
             <Link to={docHref(docRef)} className="btn" data-testid="rev-back-doc">Back to the document</Link>
           </div>
         </div>
@@ -478,13 +528,14 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
           <div className="rev-confirm" role="group" aria-label="Discard this change?" data-testid="rev-discard-ask" data-target={change.id}>
             <p><strong>Discard this change?</strong> It closes and nothing is merged. It stays readable in History.</p>
             <div className="rev-acts">
-              <button type="button" className="btn sm danger-line" data-testid="rev-discard-ok" disabled={busy} onClick={discard}>Discard it</button>
+              <button type="button" className="btn sm danger-line" data-testid="rev-discard-ok" disabled={busy || !!unsure} onClick={discard}>Discard it</button>
               <button type="button" className="btn sm" data-testid="rev-discard-cancel" disabled={busy} onClick={() => setAsking(false)}>Keep reviewing</button>
             </div>
           </div>
         )}
       </div>
-      {err && <p className="docs-err" role="alert" data-testid="rev-err">{err}</p>}
+      {err && <p className="docs-err" role="alert" data-testid="rev-err" ref={sayRef} tabIndex={-1}>{err}{unsure && <> <button type="button" data-testid="rev-recheck" aria-disabled={busy} onClick={recheck}>Read it again</button></>}</p>}
+      {said && <p className="meta" role="status" data-testid="rev-said" ref={saidRef} tabIndex={-1}>{said}</p>}
 
       <div className="rev-cols">
         <section aria-labelledby="rev-h-sum" className="card rev-sec rev-side" data-testid="rev-decisions">

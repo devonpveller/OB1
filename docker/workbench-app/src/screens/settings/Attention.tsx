@@ -4,12 +4,17 @@
 // description is the server's (the `notice` of GET contract/attention), shown as it is. Nothing is kept in the browser.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../lib/api";
+import { isLost, LOST_UNSURE, readBack } from "../../lib/lost-answer";
 import { guardedWrite, sameWho, type Who } from "./settings-data";
 import { CLEAR_PHRASE, clearAttention, dontTrack, readAttention, setAttention, toSlug, trackAgain, type AttentionState } from "../../lib/attention";
 
 type Mode = { s: "loading" } | { s: "failed" } | { s: "ok"; a: AttentionState };
 
 const NOT_CONFIRMED_ATTENTION = "Could not confirm who is signed in. Nothing was changed.";
+// after a LOST answer the panel is read again; whether the write landed or not, the panel then shows what is stored, so this is true in both
+export const ATTENTION_LOST = "The answer did not come back. The panel now shows what is saved.";
+// the write answered and was applied; only the re-read of the panel failed (the panel on screen is the one from before)
+export const ATTENTION_REREAD_FAILED = "That was saved, but the panel could not be read again. Reload the page to see it.";
 const plain = (e: unknown) => e instanceof ApiError && e.status === 400 ? "That was not accepted. Nothing was changed." : "That did not work. Nothing was changed.";
 
 export function Attention({ epoch, who, onStale }: { epoch: () => number; who: () => Who; onStale: () => void }) {
@@ -36,10 +41,18 @@ export function Attention({ epoch, who, onStale }: { epoch: () => number; who: (
       if (g.kind === "unknown") { setMsg(NOT_CONFIRMED_ATTENTION); return; }
       const said = g.value;
       if (said) setMsg(said);
-      const a = await readAttention();
-      if (sameWho(w, who())) setMode({ s: "ok", a });
+      try {
+        const a = await readAttention();
+        if (sameWho(w, who())) setMode({ s: "ok", a });
+      } catch { if (sameWho(w, who())) setMsg(ATTENTION_REREAD_FAILED); }
     } catch (e) {
-      if (sameWho(w, who())) setMsg(plain(e));
+      if (isLost(e)) {
+        // the answer was lost: read the panel again and say what that shows (the page's own words, never the server's)
+        const got = await readBack((signal) => readAttention(signal));
+        if (sameWho(w, who())) {
+          if (got.ok) { setMode({ s: "ok", a: got.value }); setMsg(ATTENTION_LOST); } else setMsg(LOST_UNSURE);
+        }
+      } else if (sameWho(w, who())) setMsg(plain(e));
     } finally {
       busyRef.current = false; setBusy(false);
     }

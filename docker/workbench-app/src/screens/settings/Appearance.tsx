@@ -6,7 +6,7 @@
 import { useId, useRef, useState } from "react";
 import { useSaveState } from "./save-state";
 import { TagChip } from "./TagChip";
-import { checkSignedIn, guardedWrite, NOT_CONFIRMED, resetSetting, type Setting, type Who } from "./settings-data";
+import { afterLost, checkSignedIn, guardedWrite, LOST_UNSURE, NOT_CONFIRMED, resetSetting, type Setting, type Who } from "./settings-data";
 import {
   ACCENTS, DENSITIES, appearanceEpoch, refreshAppearance, SAVED_CAP, TEXT_SIZES, THEMES, DEFAULT_LOOK, NAME_MAX,
   applySavedTheme, chooseLook, deleteSavedTheme, resetToWorkbenchDefault, saveTheme, useAppearance, type WriteGuard,
@@ -96,7 +96,17 @@ export function Appearance({ rows, onRow, who, onStale, children }: { rows: Sett
       const second = await guardedWrite(w, who, () => resetSetting(startRow, w.subject));
       if (second.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
       if (second.kind === "other" || mine !== appearanceEpoch()) { stale(); return; } // answered for the earlier person: nothing of it is merged into the next one's list
-      if (second.value.ok) onRow(second.value.row);
+      const sv = second.value;
+      if (sv.ok) onRow(sv.row);
+      else if (sv.lost) {
+        // the answer was lost: read the row again and say what it shows (settings-data afterLost)
+        const t = await afterLost(startRow, { reset: true }, w, who);
+        if (t.kind === "other" || mine !== appearanceEpoch()) { stale(); return; }
+        if (t.kind === "saved") onRow(t.row);
+        else if (t.kind === "stale") { setGuardMsg("Changed on another browser. Showing the latest value."); onStale(); }
+        else if (t.kind === "refused") setGuardMsg(`Not saved: ${sv.message}`);
+        else setGuardMsg(LOST_UNSURE);
+      }
     }
   });
   const save = () => void run(async () => { const r = await saveTheme(name, click(who()).guard); if (r.ok) setName(""); });
