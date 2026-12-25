@@ -14,7 +14,7 @@ WB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POOL = "src/db/resilient_pool.ts"
 MUTANTS = [
     # id, file, (old, new), what it breaks, the guard that must notice
-    ("M1", POOL, ("          }, limit);\n        });\n        deadline.catch(() => {});", "          }, 2_000_000_000);\n        });\n        deadline.catch(() => {});"),
+    ("M1", POOL, ("          }, limit + this.#grace);\n        });\n        deadline.catch(() => {});", "          }, 2_000_000_000);\n        });\n        deadline.catch(() => {});"),
      "the bound is removed: the deadline never fires", "T1 T2 T6 T8"),
     ("M2", POOL, ("        const deadline = new Promise<never>((_, reject) => {\n          timer = setTimeout(() => {", "        const deadline = new Promise<never>((_, reject) => {\n          if (!/^\\s*(\\/\\*.*?\\*\\/\\s*)?SELECT/is.test(text)) return;\n          timer = setTimeout(() => {"),
      "the bound applies only to reads (a statement that is not a SELECT is never cut)", "T2 T6"),
@@ -30,11 +30,11 @@ MUTANTS = [
      "a failed statement (a cut one included) is not marked broken: the generation is not retired", "T1"),
     ("M8", POOL, ("const NO_SET = /^\\s*(\\/\\*.*?\\*\\/\\s*)?(SET|RESET|COMMIT|ROLLBACK|ABORT|END|SAVEPOINT|RELEASE)\\b/is;", "const NO_SET = /^\\s*(\\/\\*.*?\\*\\/\\s*)?(SET|RESET)\\b/is;"),
      "a SET is sent in front of COMMIT / ROLLBACK", "T4"),
-    ("M10", "src/db/limits.ts", ("export const SERVER_MARGIN_MS = 1_500;", "export const SERVER_MARGIN_MS = 0;"),
-     "the server cancels at the same moment as the client gives up (no certain outcome)", "T9"),
+    ("M10", "src/db/limits.ts", ("export const CLIENT_GRACE_MS = 1_500;", "export const CLIENT_GRACE_MS = 0;"),
+     "the client gives up at the same moment as the server cancels (no certain outcome)", "T9"),
     ("M11", "src/db/errors.ts", ("the connection was closed and the statement may or may not have been applied", "the connection was closed and the statement was not applied"),
      "the error says the write was not applied", "T2"),
-    ("M12", "src/db/pool.ts", ("      options: { statement_timeout: String(serverLimitOf(QUERY_TIMEOUT_MS)) },\n", ""),
+    ("M12", "src/db/pool.ts", ("      options: { statement_timeout: String(QUERY_TIMEOUT_MS) },\n", ""),
      "a new connection does not start with the server limit", "T11"),
     ("M13", "src/textcheck/start.ts", ("if (e instanceof DbTimeoutError) throw e; ", ""),
      "twice() sends a write again after a timeout", "T12"),

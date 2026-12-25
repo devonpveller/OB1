@@ -24,7 +24,7 @@
 // the next connect() builds a fresh generation. A statement error the server answered (severity ERROR, whatever its code) keeps its connection.
 import { Pool, PostgresError, type PoolClient } from "postgres";
 import { DbTimeoutError } from "./errors.ts";
-import { LIMITS, limitOf, QUERY_TIMEOUT_MS, SERVER_MARGIN_MS, serverLimitOf, tagOf } from "./limits.ts";
+import { LIMITS, limitOf, CLIENT_GRACE_MS, QUERY_TIMEOUT_MS, tagOf } from "./limits.ts";
 
 export interface InnerPool {
   connect(): Promise<PoolClient>;
@@ -68,7 +68,7 @@ export interface PoolOptions {
   // rw-db-query-timeout: the statement limits (limits.ts); tests pass short ones
   queryLimits?: Readonly<Record<string, number>>;
   queryTimeoutMs?: number;
-  serverMarginMs?: number;
+  clientGraceMs?: number;
   trace?: (message: string) => void;
 }
 
@@ -101,7 +101,7 @@ export class ResilientPool {
   #trace?: (m: string) => void;
   #limits: Readonly<Record<string, number>>;
   #queryMs: number;
-  #margin: number;
+  #grace: number;
 
   constructor(factory: PoolFactory, size = 8, opts: PoolOptions = {}) {
     this.#factory = factory;
@@ -112,7 +112,7 @@ export class ResilientPool {
     this.#trace = opts.trace;
     this.#limits = opts.queryLimits ?? LIMITS;
     this.#queryMs = opts.queryTimeoutMs ?? QUERY_TIMEOUT_MS;
-    this.#margin = opts.serverMarginMs ?? SERVER_MARGIN_MS;
+    this.#grace = opts.clientGraceMs ?? CLIENT_GRACE_MS;
     this.#gen = this.#newGen();
   }
 
@@ -272,7 +272,7 @@ export class ResilientPool {
   #instrument(c: PoolClient): ClientState {
     // serverMs: the statement_timeout the server session has now. A new connection starts at the default (pool.ts passes it as a start-up option);
     // undefined = not known, sent again before the next statement.
-    const dfltServer = serverLimitOf(this.#queryMs, this.#margin);
+    const dfltServer = this.#queryMs;
     const st: ClientState = { gen: this.#gen, broken: false, held: false, serverMs: dfltServer };
     this.#state.set(c, st);
     // deno-lint-ignore no-explicit-any
@@ -296,12 +296,12 @@ export class ResilientPool {
           timer = setTimeout(() => {
             st.serverMs = dfltServer;
             origEnd().catch(() => {}); // not awaited: a Terminate written to a dead peer can stall
-            reject(new DbTimeoutError(limit, tagOf(text)));
-          }, limit);
+            reject(new DbTimeoutError(limit + this.#grace, tagOf(text)));
+          }, limit + this.#grace);
         });
         deadline.catch(() => {});
         const work = (async () => {
-          await this.#ensureServerLimit(orig, st, text, serverLimitOf(limit, this.#margin));
+          await this.#ensureServerLimit(orig, st, text, limit);
           const r = await orig(...a);
           // a rollback undoes a session SET made inside the transaction it ends
           if (ENDS_TX.test(text) && st.serverMs !== dfltServer) st.serverMs = undefined;

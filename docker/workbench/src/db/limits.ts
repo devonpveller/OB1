@@ -6,9 +6,9 @@
 // through every layer (Db seam, withTransaction, a PoolClient used directly) with no plumbing, `grep "limit:"` lists every long statement, and a
 // tag cannot be forgotten by a later caller of the same function.
 //
-// Every limit is the CLIENT's deadline (the pool closes the connection and rejects). The server's own statement_timeout is set to the limit minus
-// SERVER_MARGIN_MS, so while the server is alive IT cancels first (a cancelled statement is rolled back for certain) and the client deadline only
-// ever fires when the server did not answer (outcome unknown). See resilient_pool.ts.
+// Every limit is the SERVER's statement_timeout (a cancelled statement is rolled back for certain: the same figure a read has today). The CLIENT gives up
+// CLIENT_GRACE_MS later (the pool closes the connection and rejects), so the client deadline only ever fires when the server did not answer (outcome
+// unknown). A limit is never tighter than the 10 s the contract's reads have today. See resilient_pool.ts.
 export const QUERY_TIMEOUT_MS = 10_000;
 // A read that scans a lot (the clean-up scans and lists, library and insight reads, free-text search, the intake job list, vector searches).
 export const SCAN_QUERY_TIMEOUT_MS = 60_000;
@@ -17,8 +17,8 @@ export const LOCK_QUERY_TIMEOUT_MS = 30_000;
 // A statement that carries or returns a large value (an export file) or deletes in bulk (the retention delete): its time is mostly the size of the
 // data, and deno-postgres encodes bytea on the calling thread (about 0.5 s per MiB).
 export const BULK_QUERY_TIMEOUT_MS = 180_000;
-// How much sooner the server cancels than the client gives up.
-export const SERVER_MARGIN_MS = 1_500;
+// How much later than the server the client gives up.
+export const CLIENT_GRACE_MS = 1_500;
 
 export const LIMITS: Readonly<Record<string, number>> = {
   scan: SCAN_QUERY_TIMEOUT_MS,
@@ -34,7 +34,4 @@ export function tagOf(sql: string): string | null {
 export function limitOf(sql: string, limits: Readonly<Record<string, number>> = LIMITS, dflt = QUERY_TIMEOUT_MS): number {
   const t = tagOf(sql);
   return t !== null && t in limits ? limits[t] : dflt;
-}
-export function serverLimitOf(clientMs: number, margin = SERVER_MARGIN_MS): number {
-  return Math.max(1, clientMs - margin);
 }

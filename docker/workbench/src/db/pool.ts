@@ -6,7 +6,7 @@
 import { Pool, type PoolClient } from "postgres";
 import { config } from "../config.ts";
 import { ResilientPool } from "./resilient_pool.ts";
-import { QUERY_TIMEOUT_MS, serverLimitOf } from "./limits.ts";
+import { QUERY_TIMEOUT_MS } from "./limits.ts";
 
 // Exported for the retrieval contract (src/contracts/wiring.ts), which shares this pool.
 // rw-wb-db-pool-reconnect: not the library's Pool itself but generations of it (resilient_pool.ts): a database restart used to leave dead
@@ -30,10 +30,10 @@ export const pool = new ResilientPool(() =>
       user: config.db.user,
       password: config.db.password,
       connection: { attempts: 0 },
-      // rw-db-query-timeout: the SERVER cancels a statement that runs past the default limit minus its margin (8.5 s) and rolls it back for certain;
-      // resilient_pool.ts closes the connection at QUERY_TIMEOUT_MS when the server does not answer at all. A statement tagged for a longer limit
+      // rw-db-query-timeout: the SERVER cancels a statement that runs past the default limit (10 s, as the contract's reads have today) and rolls it back for certain;
+      // resilient_pool.ts closes the connection CLIENT_GRACE_MS later when the server does not answer at all. A statement tagged for a longer limit
       // (limits.ts) gets its own SET before it runs.
-      options: { statement_timeout: String(serverLimitOf(QUERY_TIMEOUT_MS)) },
+      options: { statement_timeout: String(QUERY_TIMEOUT_MS) },
     },
     config.db.poolSize,
     true,

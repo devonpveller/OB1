@@ -4,10 +4,10 @@ import { assert, assertEquals, assertInstanceOf, assertRejects } from "jsr:@std/
 import { PostgresError } from "postgres";
 import { CONNECT_BOUND_MS, ResilientPool } from "./resilient_pool.ts";
 import { DbTimeoutError } from "./errors.ts";
-import { BULK_QUERY_TIMEOUT_MS, LIMITS, limitOf, LOCK_QUERY_TIMEOUT_MS, QUERY_TIMEOUT_MS, SCAN_QUERY_TIMEOUT_MS, SERVER_MARGIN_MS, serverLimitOf, tagOf } from "./limits.ts";
+import { BULK_QUERY_TIMEOUT_MS, LIMITS, limitOf, LOCK_QUERY_TIMEOUT_MS, QUERY_TIMEOUT_MS, SCAN_QUERY_TIMEOUT_MS, CLIENT_GRACE_MS, tagOf } from "./limits.ts";
 
 const LIM = { scan: 900 };
-const OPTS = { queryTimeoutMs: 300, queryLimits: LIM, serverMarginMs: 100 };
+const OPTS = { queryTimeoutMs: 300, queryLimits: LIM, clientGraceMs: 100 };
 type Behaviour = (sql: string) => Promise<unknown> | "hang" | { delay: number } | Error;
 type Fake = { sent: string[]; ended: number; released: number; behave: Behaviour; applied: string[] };
 function world() {
@@ -56,7 +56,7 @@ Deno.test("T1: a statement the database never answers is rejected at the default
   const e = await assertRejects(() => c.queryObject("SELECT 1"));
   const took = performance.now() - t0;
   assertInstanceOf(e, DbTimeoutError);
-  assert(took >= 250 && took < 3000, `rejected at the limit, not before and not for good (${took} ms)`);
+  assert(took >= 350 && took < 3500, `rejected at the limit, not before and not for good (${took} ms)`);
   c.release();
   assertEquals(pool.free, 4, "every permit is back");
   assert(w.clients[0].ended >= 1, "the connection was closed");
@@ -87,7 +87,7 @@ Deno.test("T3: a tagged statement has its named limit: slower than the default, 
   const c = await pool.connect();
   (c as unknown as Fake).behave = (sql) => (sql.startsWith("SET") ? Promise.resolve({ rows: [] }) : { delay: 600 });
   const rows = (await c.queryObject("/*limit:scan*/ SELECT 1")).rows;
-  assertEquals(rows.length, 1, "answered after 600 ms under limit:scan (900)");
+  assertEquals(rows.length, 1, "answered after 600 ms under limit:scan (900 + 100)");
   const e = await assertRejects(() => c.queryObject("SELECT 1"));
   assertInstanceOf(e, DbTimeoutError, "the same 600 ms without the tag is over the 300 ms default");
   c.release();
@@ -103,11 +103,11 @@ Deno.test("T4: the server limit follows the statement: SET only on a change, nev
   await c.queryObject("SELECT 1");
   assertEquals(sets().length, 0, "the default is the start-up value: nothing to send");
   await c.queryObject("/*limit:scan*/ SELECT 2");
-  assertEquals(sets(), ["SET statement_timeout = 800"], "limit 900 minus the 100 ms margin");
+  assertEquals(sets(), ["SET statement_timeout = 900"], "the limit itself: the server cancels at the figure a read has today");
   await c.queryObject("/*limit:scan*/ SELECT 3");
   assertEquals(sets().length, 1, "same value: not sent again");
   await c.queryObject("SELECT 4");
-  assertEquals(sets()[1], "SET statement_timeout = 200", "back to the default");
+  assertEquals(sets()[1], "SET statement_timeout = 300", "back to the default");
   await c.queryObject("BEGIN");
   await c.queryObject("/*limit:scan*/ SELECT 5");
   const n = sets().length;
@@ -187,8 +187,9 @@ Deno.test("T8: repeated cuts open no extra connection: one connect per retired g
 Deno.test("T9: limits are named, ordered and the production default is the connect bound; the error says may-or-may-not", () => {
   assertEquals(QUERY_TIMEOUT_MS, CONNECT_BOUND_MS);
   assert(QUERY_TIMEOUT_MS < 25_000, "inside the anchor's 25 s");
-  assert(SERVER_MARGIN_MS > 0 && SERVER_MARGIN_MS < QUERY_TIMEOUT_MS);
-  assertEquals(serverLimitOf(QUERY_TIMEOUT_MS), QUERY_TIMEOUT_MS - SERVER_MARGIN_MS);
+  assert(CLIENT_GRACE_MS > 0 && CLIENT_GRACE_MS < QUERY_TIMEOUT_MS);
+  assert(QUERY_TIMEOUT_MS >= 10_000, "never tighter than the 10 s a contract read has today");
+  assert(QUERY_TIMEOUT_MS + CLIENT_GRACE_MS < 25_000, "the client answer is inside the anchor's 25 s");
   assert(QUERY_TIMEOUT_MS < LOCK_QUERY_TIMEOUT_MS && LOCK_QUERY_TIMEOUT_MS < SCAN_QUERY_TIMEOUT_MS && SCAN_QUERY_TIMEOUT_MS < BULK_QUERY_TIMEOUT_MS);
   assertEquals(limitOf("SELECT 1"), QUERY_TIMEOUT_MS);
   assertEquals(limitOf("/*limit:scan*/ SELECT 1"), SCAN_QUERY_TIMEOUT_MS);
@@ -216,7 +217,7 @@ Deno.test("T10: every limit tag written in src/ names a real limit; the tagged s
 
 Deno.test("T11: pool.ts hands the default server limit to every connection as a start-up option", async () => {
   const t = await Deno.readTextFile(new URL("./pool.ts", import.meta.url));
-  assert(/options:\s*\{\s*statement_timeout:\s*String\(serverLimitOf\(QUERY_TIMEOUT_MS\)\)\s*\}/.test(t));
+  assert(/options:\s*\{\s*statement_timeout:\s*String\(QUERY_TIMEOUT_MS\)\s*\}/.test(t));
 });
 
 Deno.test("T12: textcheck twice() does not send a write again after a DbTimeoutError", async () => {
