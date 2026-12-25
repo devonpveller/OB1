@@ -18,6 +18,7 @@ let untracked: Set<string>;
 let rows: number;
 let plan: { path: RegExp; method: string; how: How; apply: boolean; readDown?: boolean } | null = null;
 let readDown = false;
+let readStatus = 502; let downAfterWrite: number | null = null; // the write answers, then the re-read of the panel fails (0 = a dropped connection)
 const WHO = "u-alice";
 const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
 const view = () => ({ state: state ?? "off", asked: state !== null, rows, untracked: [...untracked].sort(), notice: NOTICE });
@@ -29,7 +30,7 @@ function connect() {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: WHO, actor_sub: WHO, name: WHO });
     if (path === "/workbench/settings" && method === "GET") return j({ admin: false, settings: [] });
-    if (path === "/workbench/contract/attention" && method === "GET") return readDown ? j({ error: "bad gateway" }, 502) : j(view());
+    if (path === "/workbench/contract/attention" && method === "GET") { if (readDown && readStatus === 0) throw new TypeError("Failed to fetch"); return readDown ? j({ error: "bad gateway" }, readStatus) : j(view()); }
     const apply = () => {
       if (path.endsWith("/state")) state = body.state;
       else if (path.endsWith("/untracked")) { if (method === "PUT") untracked.add(body.topic); else untracked.delete(body.topic); }
@@ -46,6 +47,7 @@ function connect() {
         return j({ error: "gateway" }, Number(p.how));
       }
       apply();
+      if (downAfterWrite !== null) { readDown = true; readStatus = downAfterWrite; }
       return path.endsWith("/state") ? j(view()) : path.endsWith("/history/clear") ? j({ deleted: 3 }) : j({ topic: body?.topic });
     }
     return j({}, 404);
@@ -60,7 +62,7 @@ const open = async () => {
 const msg = () => screen.getByTestId("attention-msg").textContent ?? "";
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState();
-  state = "on"; untracked = new Set(["old-topic"]); rows = 3; plan = null; readDown = false; WRITE_LIMIT.ms = 60;
+  state = "on"; untracked = new Set(["old-topic"]); rows = 3; plan = null; readDown = false; readStatus = 502; downAfterWrite = null; WRITE_LIMIT.ms = 60;
   window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/");
 });
 afterEach(() => { cleanup(); WRITE_LIMIT.ms = 30000; });
@@ -98,6 +100,21 @@ for (const a of ACTIONS) {
     });
   });
 }
+describe("the write answered and only the re-read of the panel failed", () => {
+  for (const st of [502, 503, 403, 404, 0]) {
+    for (const a of ACTIONS) {
+      it(`${a.name}, the re-read answers ${st || "a dropped connection"}: it was saved, the panel could not be read again; never "lost" and never "Nothing was changed"`, async () => {
+        await open();
+        downAfterWrite = st;
+        a.go();
+        await waitFor(() => expect(msg()).toBe("That was saved, but the panel could not be read again. Reload the page to see it."), { timeout: 4000 });
+        expect(a.holds()).toBe(true);
+        expect(document.body.textContent).not.toMatch(/Nothing was changed|did not come back|may or may not/);
+      });
+    }
+  }
+});
+
 describe("a real refusal", () => {
   it("a 400 says what it said before", async () => {
     await open();

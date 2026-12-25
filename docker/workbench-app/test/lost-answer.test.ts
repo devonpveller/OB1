@@ -10,15 +10,15 @@ import { UnreadableAnswer } from "../src/lib/failure-text";
 const api = (s: number, body: Record<string, unknown> = {}) => new ApiError(s, body);
 
 describe("outcomeOf: refused only when the workbench itself answered 4xx (or the app's own door refused the address)", () => {
-  for (const s of [0, 400, 401, 403, 404, 408, 409, 413, 422, 429, 499]) it(`status ${s}: refused`, () => expect(outcomeOf(api(s))).toBe("refused"));
-  for (const s of [500, 501, 502, 503, 504, 599]) it(`status ${s}: unknown`, () => expect(outcomeOf(api(s))).toBe("unknown"));
+  for (const s of [0, 400, 401, 403, 404, 409, 413, 422, 429]) it(`status ${s}: refused`, () => expect(outcomeOf(api(s))).toBe("refused"));
+  for (const s of [408, 499, 500, 501, 502, 503, 504, 599]) it(`status ${s}: unknown`, () => expect(outcomeOf(api(s))).toBe("unknown"));
   it("a thrown error that is not an ApiError is unknown (a dropped connection, an abort, an unreadable answer)", () => {
     for (const e of [new TypeError("Failed to fetch"), new DOMException("aborted", "AbortError"), new UnreadableAnswer("not JSON"), new Error("unexpected answer"), "x", null, undefined]) expect(isLost(e)).toBe(true);
   });
-  it("alsoLost names the 4xx a caller reads as lost", () => {
-    expect(outcomeOf(api(408), [408, 499])).toBe("unknown");
-    expect(outcomeOf(api(499), [408, 499])).toBe("unknown");
-    expect(outcomeOf(api(400), [408, 499])).toBe("refused");
+  it("408 and 499 are lost answers (a proxy's time-out does not prove the request was not processed); their neighbours are refusals", () => {
+    expect(outcomeOf(api(408))).toBe("unknown");
+    expect(outcomeOf(api(499))).toBe("unknown");
+    for (const s of [407, 409, 498, 400]) expect(outcomeOf(api(s))).toBe("refused");
   });
 });
 
@@ -28,13 +28,13 @@ describe("the callers read the one rule the same way", () => {
     expect(outOfError(api(403))).toEqual({ ok: false, why: "forbidden" });
     expect(outOfError(api(422))).toEqual({ ok: false, why: "refused" });
     expect(outOfError(api(404))).toEqual({ ok: false, why: "failed" });
-    for (const e of [api(500), api(502), api(503), api(504), new TypeError("x")]) expect(outOfError(e)).toEqual({ ok: false, why: "maybe" });
+    for (const e of [api(408), api(499), api(500), api(502), api(503), api(504), new TypeError("x")]) expect(outOfError(e)).toEqual({ ok: false, why: "maybe" });
   });
   it("Voices: status 0 is a refusal (the plain fallback), 409 keeps the server's words, 5xx and a thrown error are the lost-answer words", async () => {
     const run = async (e: unknown) => { setFetcher(async () => { throw e; }); return deleteVoice("v1"); };
     expect(await run(api(0))).toEqual({ ok: false, message: "Could not remove the voice." });
     expect(await run(api(409, { error: "a presenter uses it" }))).toMatchObject({ ok: false, message: "A presenter uses it." });
-    for (const e of [api(502), api(500), new TypeError("Failed to fetch")]) expect(await run(e)).toMatchObject({ ok: false, unknown: true });
+    for (const e of [api(408), api(499), api(502), api(500), new TypeError("Failed to fetch")]) expect(await run(e)).toMatchObject({ ok: false, unknown: true });
   });
   it("Start text (components/textcheck/known.ts): the same rule, with 0, 408 and 499 read as unknown, as before", () => {
     expect(startOutcome(api(400)).kind).toBe("refused");

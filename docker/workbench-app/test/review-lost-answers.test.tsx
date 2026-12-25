@@ -33,6 +33,7 @@ type Plan = { re: RegExp; how: How; apply: boolean; readDown: "no" | "502" | "dr
 let signedIn: "alice" | "bob" = "alice";
 let plan: Plan | null = null;
 let readDown = false;
+let whoamiDown = false; let failWhoamiAfterWrite = false; // whoami fails after a write that answered
 let holdRead: Promise<void> | null = null; // a read of the change that waits for this (a slow answer)
 let readDownHow: "502" | "drop" = "502";
 let sent: { method: string; url: string; body: any }[] = [];
@@ -48,6 +49,7 @@ function stub() {
     const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
     const path = u.split("?")[0];
     const me = PEOPLE[signedIn];
+    if (path === "/workbench/workspace/whoami" && whoamiDown) return j({ error: "bad gateway" }, 502);
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (path === "/workbench/settings") return j({ settings: [] });
     if (method === "GET" && WHAT.test(path) && holdRead) { await holdRead; }
@@ -67,6 +69,7 @@ function stub() {
       return j({ error: "gateway" }, Number(p.how));
     }
     const c = chg.handle("alice", method, u, body ?? {});
+    if (failWhoamiAfterWrite && method === "POST" && /\/(merge|decide|discard)$/.test(path)) whoamiDown = true;
     if (c) return j(c.body, c.status);
     const v = vers.handle("alice", method, u, body ?? {});
     if (v) return j(v.body, v.status);
@@ -95,7 +98,7 @@ const HOWS: How[] = ["drop", "502", "503", "504", "html200", "hang"];
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset();
-  plan = null; readDown = false; holdRead = null; refuse = null; signedIn = "alice"; WRITE_LIMIT.ms = 60;
+  plan = null; readDown = false; whoamiDown = false; failWhoamiAfterWrite = false; holdRead = null; refuse = null; signedIn = "alice"; WRITE_LIMIT.ms = 60;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub(); plantDoc();
@@ -368,12 +371,12 @@ describe("the words that decide a verdict", () => {
     await act("comment", c);
     await waitFor(() => expect(said()).toBe("The answer did not come back. The part now shows your comment."), { timeout: 3000 });
   });
-  it("decide all: someone else had already decided one part: says exactly that", async () => {
+  it("decide all: someone else had already decided one part: not every part has the decision I chose", async () => {
     const c = await openFor("decide all");
     plan = { re: /\/decide$/, bodyRe: /"all"/, how: "502", apply: true, readDown: "no" };
     chg.handle("alice", "POST", `/workbench/documents/changes/${c.id}/decide`, { part_id: chg.all()[0].parts[0].id, decision: "rejected" });
     await act("decide all", c);
-    await waitFor(() => expect(err()).toBe("Some parts had already been decided. The parts now show the decisions the server holds."), { timeout: 3000 });
+    await waitFor(() => expect(err()).toBe("Not every part has the decision you chose. The parts now show what is saved."), { timeout: 3000 });
     expect(part(0).getAttribute("data-decision")).toBe("rejected");
     expect(part(2).getAttribute("data-decision")).toBe("accepted");
   });
@@ -386,6 +389,38 @@ describe("the words that decide a verdict", () => {
       await waitFor(() => expect(err()).toMatch(text), { timeout: 3000 });
       expect(err().replace(/ Read it again$/, "")).toBe(`The answer did not come back, so this change ${text}. Merge and Discard stay off until the change can be read.`);
     }
+  });
+});
+
+describe("a write that answered is used, even when whoami fails afterwards", () => {
+  for (const a of ACTIONS) {
+    it(`${a.name}: answered 200, then whoami 502: the answer is shown (not silence, not a second write offered)`, async () => {
+      const c = await openFor(a.name);
+      failWhoamiAfterWrite = true;
+      await act(a.name, c);
+      await waitFor(() => expect(posts(a.re).length).toBe(1));
+      if (a.name === "merge") await waitFor(() => expect(screen.getByTestId("rev-merged")).toBeTruthy(), { timeout: 3000 });
+      if (a.name === "discard") await waitFor(() => expect(screen.getByTestId("rev-discarded")).toBeTruthy(), { timeout: 3000 });
+      if (a.name === "decide") await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"), { timeout: 3000 });
+      if (a.name === "decide all") await waitFor(() => expect(part(2).getAttribute("data-decision")).toBe("accepted"), { timeout: 3000 });
+      if (a.name === "comment") await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("sent_back"), { timeout: 3000 });
+      expect(err()).toBe("");
+      expect(posts(a.re).length).toBe(1);
+    });
+  }
+});
+
+describe("a refusal ends the unknown state", () => {
+  it("merge lost with the read down (unknown), then a decide the server refuses: Read it again is gone, the refusal is said", async () => {
+    const c = await openFor("merge");
+    plan = { re: /\/merge$/, how: "502", apply: true, readDown: "502" };
+    await act("merge", c);
+    await waitFor(() => expect(screen.getByTestId("rev-recheck")).toBeTruthy(), { timeout: 3000 });
+    refuse = { re: /\/decide$/, status: 409, body: { error: "this change is already merged" } };
+    fireEvent.click(screen.getByTestId("rev-reject-1"));
+    await waitFor(() => expect(err()).toMatch(/already merged/), { timeout: 3000 });
+    expect(screen.queryByTestId("rev-recheck")).toBeNull();
+    expect(err()).not.toMatch(/may or may not/);
   });
 });
 

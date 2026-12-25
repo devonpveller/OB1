@@ -345,6 +345,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   // "Read it again" keeps its paragraph (and so the focus) while it reads: the sentence is not cleared until the answer is known. When the answer is there and the
   // button goes, the focus moves to the new sentence (one live region: the alert paragraph keeps its element, the quiet line is focusable as well).
   const sayRef = useRef<HTMLParagraphElement | null>(null);
+  const saidRef = useRef<HTMLParagraphElement | null>(null);
   const toSentence = useRef(false);
   const recheck = () => {
     if (!unsure || working.current) return;
@@ -354,12 +355,10 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   useEffect(() => {
     if (!toSentence.current || busy || unsure) return;
     toSentence.current = false;
-    // only when the focus is still where the answer belongs: on the button, on the page (the button was removed in this very render, or the person clicked
-    // on empty page) or inside the sentence's own paragraph. A person who has moved on to another control or link keeps their place.
-    const at = document.activeElement as HTMLElement | null;
-    const said = document.querySelector('[data-testid="rev-said"]') as HTMLElement | null;
-    const mine = !at || at === document.body || at.getAttribute("data-testid") === "rev-recheck" || !!sayRef.current?.contains(at) || !!said?.contains(at);
-    if (mine) (said ?? sayRef.current)?.focus();
+    // only when the focus is on the page: the button was removed in this very render (it held the focus), or the person clicked on empty page. A person who has
+    // moved on to another control or link keeps their place. (When this runs `unsure` is null, so the button is gone: no other place can be "ours".)
+    const at = document.activeElement;
+    if (!at || at === document.body) (saidRef.current ?? sayRef.current)?.focus();
   }, [busy, unsure, err, said]);
   const write = async <T,>(f: (signal: AbortSignal) => Promise<T>, onDone: (v: T) => void, fallback: string, lost?: Spec): Promise<boolean> => {
     if (working.current) return false;
@@ -368,7 +367,8 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
     try {
       if (!(await isSamePerson(subject))) { if (alive.current) setErr(NOT_SAME); return false; }
       const v = await withLimit(f);
-      if (!(await isSamePerson(subject))) return false; // the person changed while it ran: this screen says and shows nothing of it
+      // the write ANSWERED: a failing whoami now is not a different person (only "other" is); the answer is used, never judged by a second call that can fail
+      if ((await signedState(subject)) === "other") return false; // the person changed while it ran: this screen says and shows nothing of it
       gen.current++;
       if (alive.current) { onDone(v); setUnsure(null); }
       ok = true;
@@ -377,7 +377,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
         if (lost && isLost(e) && change) {
           const before = change;
           await settle({ words: lost.words, verdict: (c) => lost.verdict(before, c), onLanded: lost.onLanded }, gen.current);
-        } else { setErr(reviewProblem(e, fallback)); void load(); }
+        } else { setUnsure(null); setErr(reviewProblem(e, fallback)); void load(); }
       }
     } finally {
       working.current = false;
@@ -535,7 +535,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
         )}
       </div>
       {err && <p className="docs-err" role="alert" data-testid="rev-err" ref={sayRef} tabIndex={-1}>{err}{unsure && <> <button type="button" data-testid="rev-recheck" aria-disabled={busy} onClick={recheck}>Read it again</button></>}</p>}
-      {said && <p className="meta" role="status" data-testid="rev-said" tabIndex={-1}>{said}</p>}
+      {said && <p className="meta" role="status" data-testid="rev-said" ref={saidRef} tabIndex={-1}>{said}</p>}
 
       <div className="rev-cols">
         <section aria-labelledby="rev-h-sum" className="card rev-sec rev-side" data-testid="rev-decisions">

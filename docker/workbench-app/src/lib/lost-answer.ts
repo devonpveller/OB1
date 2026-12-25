@@ -7,9 +7,9 @@
 import { ApiError } from "./api";
 
 export type Outcome = "refused" | "unknown";
-// `alsoLost`: statuses a caller reads as a lost answer although they are 4xx (components/textcheck/known.ts: 0, 408 and 499: the app's own door, a time-out and a closed request). Chat and Voices pass none.
-export function outcomeOf(e: unknown, alsoLost: readonly number[] = []): Outcome {
-  return e instanceof ApiError && !alsoLost.includes(e.status) && (e.status === 0 || (e.status >= 400 && e.status < 500)) ? "refused" : "unknown";
+// 408 (a request time-out) and 499 (a closed request) are 4xx, but a proxy's time-out does not prove the request was not processed: they are lost answers.
+export function outcomeOf(e: unknown): Outcome {
+  return e instanceof ApiError && e.status !== 408 && e.status !== 499 && (e.status === 0 || (e.status >= 400 && e.status < 500)) ? "refused" : "unknown";
 }
 export const isLost = (e: unknown): boolean => outcomeOf(e) === "unknown";
 
@@ -49,9 +49,6 @@ export async function untilKnown<T extends { kind: string }>(once: () => Promise
   return last;
 }
 
-// What a write's read-back shows: it landed, it did not, or the thing now holds something else (another person or device wrote), or it could not be read.
-export type Verdict = "landed" | "not-landed" | "other" | "unknown";
-
 // Two stored values are the same value: objects by content, whatever the order of their keys (a database keeps JSON in its own key order).
 export function sameValue(a: unknown, b: unknown): boolean {
   const canon = (v: unknown): unknown => Array.isArray(v) ? v.map(canon)
@@ -60,5 +57,4 @@ export function sameValue(a: unknown, b: unknown): boolean {
 }
 
 // The words every screen shares. "may or may not" is the wording Chat ("may or may not have been flagged") and Voices ("may still have been saved") already use.
-export const ANSWER_LOST = "The answer did not come back";
-export const LOST_UNSURE = `${ANSWER_LOST}, so this may or may not have been saved. Reload the page to see what is saved.`;
+export const LOST_UNSURE = "The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved.";

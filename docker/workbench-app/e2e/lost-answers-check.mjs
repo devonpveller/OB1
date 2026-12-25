@@ -109,7 +109,7 @@ for (const w of [1440, 400]) {
     const parts = (await get("review", `/workbench/documents/changes/${cid}`)).parts_list;
     await lose("review", { method: "POST", re: "/decide$", how: "502", apply: true, other: { mode: "alice", requests: [{ method: "POST", url: `/workbench/documents/changes/${cid}/decide`, body: { part_id: parts[0].id, decision: "rejected" } }] } });
     await click("rev-accept-all");
-    ok(await until(`${T("rev-err")}?.textContent === 'Some parts had already been decided. The parts now show the decisions the server holds.'`), tag("review: decide all, some parts already decided"));
+    ok(await until(`${T("rev-err")}?.textContent === 'Not every part has the decision you chose. The parts now show what is saved.'`), tag("review: decide all, some parts already decided"));
     await shot(`review-decideall-${w}`, "rev-err");
   }
 

@@ -18,7 +18,7 @@ const code = (e: unknown) => (e instanceof ApiError ? String(e.body?.code ?? "")
 const NO = ["not_started", "start_refused", "text_not_reviewed", "text_needs_look", "text_not_checked", "text_refused"];
 export function outcomeOf(e: unknown): Refused | Unknown | Started {
   if (code(e) === "start_not_noted") return { kind: "started", again: e instanceof ApiError && Number(e.body?.once_for_s) > 0 };
-  if (e instanceof ApiError && code(e) !== "start_unknown" && (NO.includes(code(e)) || ruleOf(e, [0, 408, 499]) === "refused")) return { kind: "refused", error: e };
+  if (e instanceof ApiError && code(e) !== "start_unknown" && (NO.includes(code(e)) || (e.status !== 0 && ruleOf(e) === "refused"))) return { kind: "refused", error: e };
   return { kind: "unknown" };
 }
 /** For what failed before a start was sent. */

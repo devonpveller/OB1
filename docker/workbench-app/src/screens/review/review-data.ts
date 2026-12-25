@@ -118,7 +118,7 @@ export const LOST: Record<"decide" | "all" | "comment" | "merge" | "discard", Lo
   decide: { landed: () => `${BACK}. The part now shows your decision.`, notLanded: "The decision was not saved. Nothing was changed.",
     other: (c) => nowShows(c) || "Not saved as you chose: the part now shows the decision the server holds.", unsure: `${BACK}, so this decision may or may not have been saved.` },
   all: { landed: () => `${BACK}. The parts now show your decisions.`, notLanded: "The decisions were not saved. Nothing was changed.",
-    other: (c) => nowShows(c) || "Some parts had already been decided. The parts now show the decisions the server holds.", unsure: `${BACK}, so these decisions may or may not have been saved.` },
+    other: (c) => nowShows(c) || "Not every part has the decision you chose. The parts now show what is saved.", unsure: `${BACK}, so these decisions may or may not have been saved.` },
   comment: { landed: () => `${BACK}. The part now shows your comment.`, notLanded: "The comment was not saved. Nothing was changed.",
     other: (c) => nowShows(c) || "Not saved as you wrote it: the part now shows what the server holds.", unsure: `${BACK}, so this comment may or may not have been saved.` },
   merge: { landed: (c) => `${BACK}. The change is now ${mergedAs(c)}.`, notLanded: "Not merged. Nothing was changed.",

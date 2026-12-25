@@ -57,7 +57,7 @@ M = [
  ("A-another-browser-taken-as-not-landed", AP, 'if (t.kind === "changed") { await failed(my, new ApiError(409, {}), key); return "failed"; }\n  if (t.kind === "not-landed")', 'if (t.kind === "not-landed" || t.kind === "changed")', [AT]),
  # ---- round 2 (the tester's findings): focus, the words of a verdict, the person guard of the saved themes, the tries and the cut, status 0, the second copy in known.ts
  ("R-recheck-clears-the-sentence", RV, "working.current = true; setBusy(true); toSentence.current = true;", "working.current = true; setBusy(true); setErr(\"\"); toSentence.current = true;", [RT]),
- ("R-focus-not-moved-to-the-sentence", RV, "?? sayRef.current)?.focus();", "?? sayRef.current);", [RT]),
+ ("R-focus-not-moved-to-the-sentence", RV, "(saidRef.current ?? sayRef.current)?.focus();", "(saidRef.current ?? sayRef.current);", [RT]),
  ("R-recheck-button-really-disabled", RV, 'aria-disabled={busy} onClick={recheck}', 'disabled={busy} onClick={recheck}', [RT]),
  ("R-comment-words-not-compared", "src/screens/review/review-data.ts", 'if (p && p.decision === "sent_back" && p.comment === text) return "landed";', 'if (p && p.decision === "sent_back") return "landed";', [RT]),
  ("U-untilKnown-tries-once", LA, "for (const d of SETTLE_DELAYS.ms) {", "for (const d of SETTLE_DELAYS.ms.slice(0, 1)) {", [SE, "test/lost-answer.test.ts"]),
@@ -65,7 +65,7 @@ M = [
  ("A-saved-themes-person-guard-removed", AP, 'const t = await settleKey(APPEARANCE_KEYS.saved, toWire(list));\n      if (epoch !== my) return { ok: false, message: "The person changed." };', 'const t = await settleKey(APPEARANCE_KEYS.saved, toWire(list));', [AT]),
  ("A-key-named-by-its-stored-name", AP, '"ui.theme": "Theme"', '"ui.theme": "ui.theme"', [AT]),
  ("RULE-status-0-is-unknown", LA, "(e.status === 0 || (e.status >= 400", "((e.status >= 400", ["test/lost-answer.test.ts"] + VO),
- ("KNOWN-408-and-499-as-refused", "src/components/textcheck/known.ts", 'ruleOf(e, [0, 408, 499]) === "refused"', 'ruleOf(e) === "refused"', ["test/lost-answer.test.ts", "test/text-check-words.test.ts"]),
+ ("KNOWN-status-0-as-refused", "src/components/textcheck/known.ts", "(e.status !== 0 && ruleOf(e) === \"refused\")", "ruleOf(e) === \"refused\"", ["test/text-check-words.test.ts", "test/lost-answer.test.ts"]),
 ]
 ATT = "src/screens/settings/Attention.tsx"
 ATL = "src/lib/attention.ts"
@@ -78,10 +78,16 @@ M += [
  ("AT-write-limit-not-applied", LA, "setTimeout(() => ctl.abort(), WRITE_LIMIT.ms)", "setTimeout(() => {}, WRITE_LIMIT.ms)", [ATT_T]),
  ("AT-person-check-removed", ATT, "        if (sameWho(w, who())) {\n          if (got.ok)", "        if (true as boolean) {\n          if (got.ok)", [ATT_T]),
  # ---- round 3: a late answer must not take the focus from where the person went
- ("R-focus-taken-from-elsewhere", RV, "if (mine) (said ?? sayRef.current)?.focus();", "(said ?? sayRef.current)?.focus();", [RT]),
- ("R-focus-lost-to-body-not-moved", RV, "!at || at === document.body || ", "!at || ", [RT]),
- ("R-focus-on-button-not-moved", RV, 'at.getAttribute("data-testid") === "rev-recheck" || ', "", [RT]),
+ ("R-focus-taken-from-elsewhere", RV, "if (!at || at === document.body) (saidRef", "if (true as boolean) (saidRef", [RT]),
+ ("R-focus-lost-to-body-not-moved", RV, "if (!at || at === document.body) (saidRef", "if (false as boolean) (saidRef", [RT]),
  ("AT-sentence-compared-with-itself", "src/screens/settings/Attention.tsx", 'export const ATTENTION_LOST = "The answer did not come back. The panel now shows what is saved.";', 'export const ATTENTION_LOST = "The answer did not come back. The panel shows what is saved.";', [ATT_T]),
+ # ---- round 4 (the reviewer's small points)
+ ("R-whoami-after-answer-judged-again", RV, '(await signedState(subject)) === "other") return false; // the person changed while it ran', '!(await isSamePerson(subject))) return false; // the person changed while it ran', [RT]),
+ ("R-refusal-keeps-unsure", RV, "} else { setUnsure(null); setErr(reviewProblem(e, fallback)); void load(); }", "} else { setErr(reviewProblem(e, fallback)); void load(); }", [RT]),
+ ("RULE-408-is-refused", LA, "e.status !== 408 && ", "", ["test/lost-answer.test.ts"] + VO),
+ ("RULE-499-is-refused", LA, "e.status !== 499 && ", "", ["test/lost-answer.test.ts"] + VO),
+ ("AT-reread-failure-told-as-lost", "src/screens/settings/Attention.tsx", "catch { if (sameWho(w, who())) setMsg(ATTENTION_REREAD_FAILED); }", "catch (e2) { throw e2; }", [ATT_T]),
+ ("AT-reread-failure-said-nothing-changed", "src/screens/settings/Attention.tsx", "setMsg(ATTENTION_REREAD_FAILED); }", "setMsg(\"That did not work. Nothing was changed.\"); }", [ATT_T]),
 ]
 only = sys.argv[1:]
 res = []
