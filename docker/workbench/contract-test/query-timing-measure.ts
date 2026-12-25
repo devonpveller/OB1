@@ -70,6 +70,10 @@ add("knowledge.search(rare term, all kinds)", () => K.search(db, { q: "zxqvjk", 
 add("knowledge.timeline(100)", () => K.timeline(db, null, null, null, 100, null, { sub, key: who.key } as never));
 add("knowledge.trail(100)", () => K.trail(db, null, 100, null, { sub, key: who.key } as never));
 add("knowledge.verdictsOf(200 ids)", async () => K.verdictsOf(db, (await ids("SELECT id::text FROM public.claims LIMIT 200")).map((id) => ({ id }))));
+add("knowledge.leads(50) [knowledge.ts:687 WITH scope]", () => K.leads(db, null, 50, { sub, key: who.key } as never, null, true));
+add("knowledge.leads(one source)", async () => K.leads(db, (await ids("SELECT source_id::text AS id FROM public.research_admission_trail WHERE kind = 'lead' LIMIT 1"))[0], 50, { sub, key: who.key } as never, null, true));
+add("library.topics(200) [TOPICS_SQL]", () => L.topics(db, 200));
+add("knowledge.sourceStates", () => K.sourceStates(db, sourceIds, sourceIds.map((_, i) => `https://example.org/p/${i + 1}`), viewer as never, null, true));
 add("sources.searchSources(database)", () => SR.searchSources("database"));
 add("sources.searchSources(rare term)", () => SR.searchSources("zxqvjk"));
 add("intake.chunkRows(50)", () => IR.chunkRows(db, { sub, key: who.key } as never, null, 50));

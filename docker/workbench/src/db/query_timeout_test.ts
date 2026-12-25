@@ -190,7 +190,7 @@ Deno.test("T9: limits are named, ordered and the production default is the conne
   assert(CLIENT_GRACE_MS > 0 && CLIENT_GRACE_MS < QUERY_TIMEOUT_MS);
   assert(QUERY_TIMEOUT_MS >= 10_000, "never tighter than the 10 s a contract read has today");
   assert(QUERY_TIMEOUT_MS + CLIENT_GRACE_MS < 25_000, "the client answer is inside the anchor's 25 s");
-  assert(QUERY_TIMEOUT_MS < LOCK_QUERY_TIMEOUT_MS && LOCK_QUERY_TIMEOUT_MS < SCAN_QUERY_TIMEOUT_MS && SCAN_QUERY_TIMEOUT_MS < BULK_QUERY_TIMEOUT_MS);
+  assert(QUERY_TIMEOUT_MS < SCAN_QUERY_TIMEOUT_MS && SCAN_QUERY_TIMEOUT_MS < LOCK_QUERY_TIMEOUT_MS && LOCK_QUERY_TIMEOUT_MS < BULK_QUERY_TIMEOUT_MS);
   assertEquals(limitOf("SELECT 1"), QUERY_TIMEOUT_MS);
   assertEquals(limitOf("/*limit:scan*/ SELECT 1"), SCAN_QUERY_TIMEOUT_MS);
   assertEquals(limitOf("  /* limit:bulk */ INSERT"), BULK_QUERY_TIMEOUT_MS);

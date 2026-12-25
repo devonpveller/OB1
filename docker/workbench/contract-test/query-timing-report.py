@@ -58,8 +58,8 @@ def source_index(src):
                     j = i
                     while len(re.sub(r"\s+", " ", txt).strip()) < 60 and j < len(lines):
                         txt += " " + lines[j]; j += 1
-                    key = re.sub(r"\s+", " ", txt).strip()[:40]
-                    idx.setdefault(key, f"{os.path.relpath(p, src).replace(os.sep, '/')}:{i}")
+                    key = re.sub(r"\s+", " ", txt).strip()[:28]
+                    idx.setdefault(key, []).append(f"{os.path.relpath(p, src).replace(os.sep, '/')}:{i}")
     return idx
 
 
@@ -79,16 +79,16 @@ def main():
             t0 = dt.datetime.strptime(c["start"], "%Y-%m-%dT%H:%M:%S.%fZ"); t1 = dt.datetime.strptime(c["end"], "%Y-%m-%dT%H:%M:%S.%fZ")
             for e in log:
                 # the log stamps the END of a statement; the window is the case's wall time (+- 1 s)
-                if t0 - dt.timedelta(seconds=1) <= e["ts"] <= t1 + dt.timedelta(seconds=1) and e["ms"] >= 1:
+                if t0 - dt.timedelta(seconds=0.3) <= e["ts"] <= t1 + dt.timedelta(seconds=0.3) and e["ms"] >= 1:
                     s = norm(e["sql"])
                     if s.startswith(("SET ", "BEGIN", "COMMIT", "ROLLBACK", "SHOW")): continue
-                    k = s[:40]
-                    r = rows.setdefault(k, {"sql": s[:70], "tag": tag_of(e["sql"]), "alone": 0.0, "load": 0.0, "cases": set(), "loc": idx.get(k, "")})
+                    k = s[:100]
+                    r = rows.setdefault(k, {"sql": s[:110], "tag": tag_of(e["sql"]), "alone": 0.0, "load": 0.0, "cases": set(), "loc": "|".join(idx.get(s[:28], []))})
                     r[mode] = max(r[mode], e["ms"]); r["cases"].add(c["case"])
     out = []
     for k, r in rows.items():
         slow = max(r["alone"], r["load"])
-        if slow < 100 and not r["tag"]: continue
+        if slow < float(os.environ.get("REPORT_FLOOR_MS", "100")) and not r["tag"]: continue
         need = 5 * slow
         out.append((slow, r, need))
     out.sort(key=lambda x: -x[0])

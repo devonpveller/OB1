@@ -13,7 +13,9 @@ export const QUERY_TIMEOUT_MS = 10_000;
 // A read that scans a lot (the clean-up scans and lists, library and insight reads, free-text search, the intake job list, vector searches).
 export const SCAN_QUERY_TIMEOUT_MS = 60_000;
 // A statement waiting for a lock whose holder is a whole transaction that also writes the vault (an advisory lock per document, per idea, per upload owner).
-export const LOCK_QUERY_TIMEOUT_MS = 30_000;
+// By reading, not measuring: the holder runs a few git steps (util/vault.ts gitLocked, each retried up to its 8 s bound, VAULT_GIT_LOCK_BOUND_MS), so a holder can
+// hold for about 3 x 8 s = 24 s in the worst case and well under a second normally; 120 s is five times the worst case.
+export const LOCK_QUERY_TIMEOUT_MS = 120_000;
 // A statement that carries or returns a large value (an export file) or deletes in bulk (the retention delete): its time is mostly the size of the
 // data, and deno-postgres encodes bytea on the calling thread (about 0.5 s per MiB).
 export const BULK_QUERY_TIMEOUT_MS = 180_000;
