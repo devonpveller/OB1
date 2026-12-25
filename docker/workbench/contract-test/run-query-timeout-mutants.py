@@ -42,6 +42,8 @@ MUTANTS = [
      "the deadline timer is not cleared after an answer", "T7"),
     ("M15", "src/db/limits.ts", ("  scan: SCAN_QUERY_TIMEOUT_MS,\n", ""),
      "a limit that statements are tagged with does not exist", "T10"),
+    ("M19", "src/db/pool_params.ts", (', jit: "off" }', ' }'),
+     "jit is left on: a compile that cannot be interrupted overruns the server limit", "T11"),
     ("M16", "src/util/upload_store_worker.ts", ("    queryTimeoutMs: UPLOAD_QUERY_TIMEOUT_MS, // rw-db-query-timeout: a payload insert may take far longer than the general 10 s\n", ""),
      "the upload pool loses its own limit: a payload insert slower than 10 s is cut", "T13"),
     ("M17", "src/db/startup_step.ts", ("((e: unknown) => isOutage(e) || isCancelled(e))", "((e: unknown) => isOutage(e))"),

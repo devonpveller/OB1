@@ -217,7 +217,7 @@ Deno.test("T10: every limit tag written in src/ names a real limit; the tagged s
 
 Deno.test("T11: the start-up server limit is set in pool_params.ts from the same number the pool gets, and both pools use pool_params.ts", async () => {
   const t = await Deno.readTextFile(new URL("./pool_params.ts", import.meta.url));
-  assert(/options:\s*\{\s*statement_timeout:\s*String\(statementTimeoutMs\)\s*\}/.test(t), "the start-up option");
+  assert(/options:\s*\{\s*statement_timeout:\s*String\(statementTimeoutMs\),\s*jit:\s*"off"\s*\}/.test(t), "the start-up options: the server limit and jit off");
   assert(/const ms = opts\.queryTimeoutMs \?\? QUERY_TIMEOUT_MS;[\s\S]*poolParams\(conn, ms\)[\s\S]*queryTimeoutMs: ms/.test(t), "the pool and the option take one number");
   const p = await Deno.readTextFile(new URL("./pool.ts", import.meta.url));
   assert(/protectedPool\(/.test(p) && !/statement_timeout/.test(p), "the main pool takes the default from pool_params.ts");

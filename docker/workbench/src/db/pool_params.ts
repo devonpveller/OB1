@@ -25,7 +25,10 @@ export function poolParams(conn: Conn, statementTimeoutMs: number = QUERY_TIMEOU
     user: conn.user,
     password: conn.password,
     connection: { attempts: 0 },
-    options: { statement_timeout: String(statementTimeoutMs) },
+    // jit = off: PostgreSQL cannot be interrupted while LLVM compiles a statement whose estimated cost passes jit_above_cost (100000), so a statement_timeout of
+    // 3 s was overrun by 5 to 10 s on a busy processor (measured, rw-db-query-timeout round 3: knowledge.ts leads 8 to 12 s with jit on, 0.6 to 2.4 s with it off). A server
+    // limit that can be overrun makes the client's later limit cut the connection where the server would have cancelled: the outcome of a write turns from certain to unknown.
+    options: { statement_timeout: String(statementTimeoutMs), jit: "off" },
   };
 }
 

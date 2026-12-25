@@ -95,6 +95,17 @@ add("rooms CONTEXT_SQL (two vector orderings)", async () => {
   return q1(CONTEXT_SQL, [v, true, [], null, 8]);
 });
 
+const PV = await import("/app/src/contracts/repo/private.ts");
+const owner = "lab-user-0";
+const vec = Array.from({ length: 1024 }, () => Math.random() - 0.5);
+add("private.jobs(50) [owner_private_jobs]", () => PV.jobs(db, owner, null, 50));
+add("private.sourcesList(50)", () => PV.sourcesList(db, owner, "all", null, 50));
+add("private.hasSources", () => PV.hasSources(db, owner));
+add("private.claims(50)", () => PV.claims(db, owner, { limit: 50 }));
+add("private.claims(q=database)", () => PV.claims(db, owner, { q: "database", limit: 50 }));
+add("private.textHits(database)", () => PV.textHits(db, owner, "database", "all", 20));
+add("private.knnHits", () => PV.knnHits(db, owner, vec, "all", 20));
+
 const mode = Deno.env.get("MODE") ?? "alone";
 const only = Deno.env.get("ONLY");
 const list = only ? cases.filter((c) => c.name.includes(only)) : cases;
