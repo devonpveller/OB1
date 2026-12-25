@@ -17,7 +17,7 @@ export const storeStats = { workerSaves: 0, lastInWorker: false, replaced: 0 };
 // later upload and read behind it for ever, and nothing ever replaced the worker. When the limit passes, that request fails with a clean error and the
 // worker is TERMINATED and replaced (the open connection is closed with it, so the database rolls the transaction back: no job row without its bytes);
 // the requests queued behind it fail with the same error and the next one starts a fresh worker. A save is allowed `baseMs` plus `perMiBMs` for each MiB
-// (the body cap is 32 MiB; a 32 MiB save takes about 3 s when the database answers); a read `readMs`; Long on purpose: a pause
+// (the body cap is 32 MiB; a 32 MiB save takes about 3 s when the database answers); a read `readMs`. Long on purpose: a pause
 // of the database of a minute is waited out, and only a database that has gone silent for good costs a restart of the worker.
 export const storeLimits = { baseMs: 60_000, perMiBMs: 3_000, readMs: 120_000, useAgeMs: 60_000 };
 const MiB = 1024 * 1024;

@@ -188,10 +188,10 @@ Deno.test({ name: "G2: the three values, by the last real use and its age on an 
   assertEquals(made.length, 0, "asking started no worker");
   await use({ row: { id: "1" }, inWorker: true });
   assertEquals(store.uploadsHealth(), true, "the last use worked"); // p4
-  advance(59_000);
-  assertEquals(store.uploadsHealth(), true, "59 s old: still the last use");
-  advance(2_000);
-  assertEquals(store.uploadsHealth(), null, "61 s old: not known, not a stale `true`"); // p2
+  advance(60_000);
+  assertEquals(store.uploadsHealth(), true, "exactly 60 s old (not older than 60 s): still the last use");
+  advance(1);
+  assertEquals(store.uploadsHealth(), null, "older than 60 s: not known, not a stale `true`"); // p2
   await use({ error: "connect did not answer", unreachable: true });
   assertEquals(store.uploadsHealth(), false, "the last use could not reach the database");
   advance(61_000);

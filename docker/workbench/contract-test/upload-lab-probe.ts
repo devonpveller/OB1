@@ -7,7 +7,6 @@
 //   loop     a small save every EVERY_MS for SECONDS; prints one line per save {t, ok, ms, err}; then {done}
 //   speed    SIZES (default "10,200") x RUNS (default 3) saves, timed; prints {size_mb, run, ms}
 //   ab       the speed of the base's store against this tree's, alternating in one process (SIZES, RUNS; the base src is mounted at /base/src)
-//   ping     uploadStoreHealthy(); prints {ok}
 //   session  upload sessions over HTTP (localhost:8000): SIZE_MB in PIECE_MB pieces and a finish; with CUT=1 the database is made unreachable (ALLOW_CONNECTIONS
 //            false + every backend terminated) in the middle of the pieces for CUT_S seconds; the probe resends what failed and finishes; prints the timeline and counts
 const scen = Deno.env.get("SCEN") ?? "save";
@@ -65,11 +64,6 @@ async function save(name: string, mb: number, seed = 7) {
 
 if (scen === "save") {
   out(await save(`uplab-${tag}`, Number(Deno.env.get("MB") ?? "1")));
-  Deno.exit(0);
-}
-if (scen === "ping") {
-  const t0 = performance.now();
-  out({ ok: await store.uploadStoreHealthy(), ms: Math.round(performance.now() - t0) });
   Deno.exit(0);
 }
 if (scen === "loop") {

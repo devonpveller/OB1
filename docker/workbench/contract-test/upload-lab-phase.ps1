@@ -35,7 +35,7 @@ function Wait-TxOpen([int]$seconds) {
 function Slowest($rows) { $m = ($rows | Measure-Object -Property ms -Maximum).Maximum; if ($null -eq $m) { 0 } else { $m } }
 
 if ($UpSteps -contains 'U0') {
-  Say '[U0] baseline: the upload store saves and answers its health ping'
+  Say '[U0] baseline: the upload store saves, and /health says so after a real use'
   $o = Up-Run 'SCEN=save TAG=u0 MB=1' 120; $r = (Lines-Json $o | Select-Object -Last 1)
   Say "    $o"
   Check ($r.ok -eq $true) "a 1 MB save through the worker is stored ($($r.ms) ms)"
