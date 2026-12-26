@@ -78,7 +78,7 @@ export function createSweepGuard({ dir, notify, forget, share, log = console.err
       const fingerprint = fingerprintOf(candidates);
       const rel = (await readJson(releaseFile))[step];
       if (rel && rel.fingerprint === fingerprint) return { allow: true, released: true };
-      const why = v.why === "empty" ? reason : `${count} of ${total} is more than ${Math.round(shareOf(share) * 100)}% of them`;
+      const why = v.why === "empty" ? reason : `that is more than ${Math.round(shareOf(share) * 100)}% of them`;
       const h = await readJson(heldFile);
       const was = h[step];
       const entry = { label, count, total, reason: why, fingerprint, at: new Date().toISOString(), notified: !!was?.notified };
