@@ -56,8 +56,10 @@ test("an empty entity list while entity pages exist deletes nothing, is held, an
   assert.deepEqual(w.rowsDeleted, []);
   assert.equal(r.held?.step, "entity");
   assert.equal(r.held.count, 40);
+  await s.guard.deliver();
   assert.equal(w.notices.length, 1);
   await s.sweepOrphanEntityPages(NONE()); // the next compile
+  await s.guard.deliver();
   assert.equal(w.notices.length, 1, "one notice, not one per compile");
   assert.equal(w.count("person"), 40);
   w.done();
@@ -172,7 +174,7 @@ test("a release carries the pages: one more page dropped since does not make it 
 });
 
 test("the leaves' release is used up too", async () => {
-  const w = world(); leaves(w, { thoughts: 10, sources: 10 });
+  const w = world(); leaves(w, { sources: 20 });
   await w.build().sweepOrphanLeafPages();
   copyFileSync(held(w), release(w));
   const r = await w.build().sweepOrphanLeafPages();
@@ -183,9 +185,9 @@ test("the leaves' release is used up too", async () => {
 
 test("a restart between holding back and letting through: no second notice, the release still works", async () => {
   const w = world(); w.pages("person", 40);
-  await w.build().sweepOrphanEntityPages(NONE());
+  const s1 = w.build(); await s1.sweepOrphanEntityPages(NONE()); await s1.guard.deliver();
   assert.equal(w.notices.length, 1);
-  await w.build().sweepOrphanEntityPages(NONE()); // a new process: nothing in memory
+  const s2 = w.build(); await s2.sweepOrphanEntityPages(NONE()); await s2.guard.deliver(); // a new process: nothing in memory
   assert.equal(w.notices.length, 1, "the held file remembers that it was told");
   copyFileSync(held(w), release(w));
   assert.equal((await w.build().sweepOrphanEntityPages(NONE())).deleted, 40);
@@ -199,15 +201,16 @@ test("when the answer is right again the hold ends: the record goes and the next
   assert.ok(heldEntry(w, "entity"));
   await s.sweepOrphanEntityPages(link(40));
   assert.equal(heldEntry(w, "entity"), undefined);
-  assert.equal(w.forgotten.length, 1);
-  await s.sweepOrphanEntityPages(NONE());
-  assert.equal(w.notices.length, 2);
+  await s.guard.deliver();
+  assert.equal(w.notices.length, 1, "the notice of the first hold still goes out: the event happened");
+  await s.sweepOrphanEntityPages(NONE()); await s.guard.deliver();
+  assert.equal(w.notices.length, 2, "a new hold after the end of the first is noticed again");
   w.done();
 });
 
 test("the notice says what was held back, how many, and what to do", async () => {
   const w = world(); w.pages("person", 40);
-  await w.build().sweepOrphanEntityPages(NONE());
+  const s = w.build(); await s.sweepOrphanEntityPages(NONE()); await s.guard.deliver();
   const n = w.notices[0];
   assert.equal(n.cls, "structural");
   const text = `${n.subject} ${n.error}`;
@@ -262,8 +265,9 @@ const cites = (w, ids) => { w.page("person", "citing", ids.map((i) => `[[content
 test("leaves: no page cites any leaf (pages unreadable or gone) while leaves exist: none is deleted", async () => {
   const w = world(); leaves(w, { thoughts: 10, sources: 10 });
   const r = await w.build().sweepOrphanLeafPages();
-  assert.equal(r.deleted, 0); assert.equal(w.count("thought"), 10); assert.equal(w.count("source"), 10); assert.ok(r.held); assert.equal(r.held.step, "leaves");
-  assert.deepEqual(w.rowsDeleted, []);
+  assert.equal(w.count("source"), 10); assert.ok(r.held); assert.equal(r.held.step, "leaves");
+  assert.equal(w.count("thought"), 0, "thought leaves have no proof and go as on the base, outside the guard");
+  assert.equal(w.rowsDeleted.length, 10);
   w.done();
 });
 
@@ -275,9 +279,9 @@ test("leaves: an uncited leaf goes with its row, a cited one stays (ordinary cle
 });
 
 test("leaves: more than the limit is held even when pages cite some", async () => {
-  const w = world(); leaves(w, { thoughts: 600 }); cites(w, Array.from({ length: 300 }, (_, i) => i + 1));
+  const w = world(); leaves(w, { sources: 600 }); w.page("person", "citing", Array.from({ length: 300 }, (_, i) => `[[content/source/${uuid(i + 1)}]]`).join(" "));
   const r = await w.build().sweepOrphanLeafPages();
-  assert.equal(r.deleted, 0); assert.equal(r.held.count, 300); assert.equal(w.count("thought"), 600);
+  assert.equal(r.deleted, 0); assert.equal(r.held.count, 300); assert.equal(w.count("source"), 600);
   w.done();
 });
 

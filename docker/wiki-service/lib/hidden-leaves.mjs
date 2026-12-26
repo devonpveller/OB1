@@ -240,7 +240,8 @@ export function diffHidden(seen, rows, markIso = null) {
   return { fresh: rows.filter((r) => seen[r.id] !== r.retraction_committed_at).map((r) => r.id), restored: Object.keys(seen).filter((id) => !(id in now)), seen: now };
 }
 
-const CITED = /(?:^|\[\[)(?:content\/)?source\/([0-9a-fA-F-]{36})/g;
+// a malformed id names nothing: it is not a source, so it neither blocks, holds nor proves
+const CITED = /(?:^|\[\[)(?:content\/)?source\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/g;
 export const citedIn = (text) => new Set([...String(text || "").matchAll(CITED)].map((m) => m[1].toLowerCase()));
 
 /**
@@ -254,7 +255,7 @@ export function standingSources({ files, rows, sources, isRegenerable }) {
   const out = new Map();
   for (const m of [files, rows]) {
     for (const [slug, ids] of m) {
-      const own = /^content\/source\/([0-9a-fA-F-]{36})$/.exec(slug)?.[1]?.toLowerCase();
+      const own = /^content\/source\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/.exec(slug)?.[1]?.toLowerCase();
       if (!own && (ownedBySourceLeafSweep(slug) || !isRegenerable(`${slug}.md`))) continue;
       for (const id of own ? [own] : ids) {
         const hidden = sources.get(id);

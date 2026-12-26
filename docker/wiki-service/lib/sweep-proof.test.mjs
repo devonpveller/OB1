@@ -75,6 +75,21 @@ test("proveGone: controls in every request; a short, malformed or failed answer 
   assert.deepEqual([[...p.gone], [...p.present]], [[uuid(1)], [KNOWN[0]]], "an asked id that comes back is present");
 });
 
+test("proveGone: one control being enough is not enough; a failed request never affects another; failures are counted; malformed ids are never asked", async () => {
+  const asked = Array.from({ length: 100 }, (_, i) => uuid(i + 1));
+  const some = async (l) => l.filter((i) => KNOWN.includes(i)).slice(0, 2).map((id) => ({ id }));
+  const a = await proveGone({ ids: asked, known: KNOWN, lookup: some });
+  assert.equal(a.gone.size, 0); assert.equal(a.failed, 2);
+  let n = 0;
+  const b = await proveGone({ ids: asked, known: KNOWN, lookup: async (l) => { if (++n === 1) throw new Error("400"); return l.filter((i) => KNOWN.includes(i)).map((id) => ({ id })); } });
+  assert.equal(b.failed, 1); assert.equal(b.gone.size, 23, "the first batch is lost, the second is proven");
+  const seen = [];
+  await proveGone({ ids: ["zzz", "a".repeat(36), uuid(1), `${uuid(2)}x`], known: KNOWN, lookup: async (l) => { seen.push(...l); return KNOWN.map((id) => ({ id })); } });
+  assert.deepEqual(seen.filter((i) => !KNOWN.includes(i)), [uuid(1)]);
+  const stale = await proveGone({ ids: [uuid(1)], known: [uuid(9999)], lookup: async () => [] }); // the only control row is gone since the list was read
+  assert.deepEqual([stale.gone.size, stale.failed], [0, 1]);
+});
+
 for (const n of [300, 600, 1000]) {
   test(`${n} erased sources at once: every page that names one is gone after ONE compile, entities gone, no limit, nothing held`, async () => {
     const w = world(); naming(w, n);
@@ -115,8 +130,9 @@ test("controls missing in the second of three batches: only the other two are pr
 
 test("a source the list lacked but the lookup returns is present: its pages stay, and the person is told", async () => {
   const w = world(); naming(w, 10, () => uuid(500));
-  const r = await w.build(prover({ have: [...KNOWN, uuid(500)] })).sweepOrphanEntityPages(NONE());
-  assert.equal(r.deleted, 0); assert.ok(r.held); assert.equal(w.notices.length, 1); assert.equal(w.count("person"), 10);
+  const sw = w.build(prover({ have: [...KNOWN, uuid(500)] })); const r = await sw.sweepOrphanEntityPages(NONE()); await sw.guard.deliver();
+  assert.equal(w.notices.length, 1);
+  assert.equal(r.deleted, 0); assert.ok(r.held); assert.equal(w.count("person"), 10);
   w.done();
 });
 
@@ -138,11 +154,31 @@ test("a held leaf step hands on what the pages cite even with no proof at all", 
   w.done();
 });
 
-test("thoughts: pages of thoughts that are no longer shared are removed on proof, as for sources", async () => {
-  const w = world(); leaves(w, { thoughts: 200 }); w.page("person", "citing", "[[content/thought/9999]]");
-  const shared = Array.from({ length: 140 }, (_, i) => String(i + 61));
-  const r = await w.build(prover({ thoughts: { have: [...shared, "9999"], known: ["9999", "100"] } })).sweepOrphanLeafPages();
-  assert.equal(r.deleted, 60); assert.equal(w.count("thought"), 140); assert.ok(r.held);
+test("thoughts have no proof: thought leaves go as on the base (outside the guard, not counted)", async () => {
+  const w = world(); leaves(w, { thoughts: 200 });
+  const r = await w.build(prover()).sweepOrphanLeafPages();
+  assert.equal(r.deleted, 200); assert.equal(r.held, undefined); assert.equal(existsSync(join(w.out, ".sweep-spent.json")), false);
+  w.done();
+});
+
+test("a page that names only thoughts goes as on the base even while a hold is on; one that names a thought AND a source in good standing is the guard's", async () => {
+  const w = world();
+  for (let i = 0; i < 100; i++) w.page("person", `t${i}`, "# t\n\n[[content/thought/12]]\n");
+  for (let i = 0; i < 100; i++) w.page("person", `m${i}`, `# m\n\n[[content/thought/12]] [[content/source/${KNOWN[0]}]]\n`);
+  const r = await w.build(prover()).sweepOrphanEntityPages(NONE());
+  assert.equal(r.deleted, 100); assert.equal(r.held.count, 100); assert.equal(w.count("person"), 100);
+  assert.equal(r.proven, 100); assert.equal(existsSync(join(w.out, ".sweep-spent.json")), false);
+  w.done();
+});
+
+test("a malformed id in a page text names nothing: it neither blocks, holds nor proves; it is never asked", async () => {
+  const w = world(); naming(w, 60);
+  w.page("person", "odd", `# odd\n\n[[content/source/${"a".repeat(36)}]]\n`);
+  const asked = [];
+  const p = async ({ sources }) => { asked.push(...sources); return prover()({ sources }); };
+  const r = await w.build(p).sweepOrphanEntityPages(NONE());
+  assert.equal(r.deleted, 60); assert.equal(r.proven, 60); assert.ok(!asked.some((i) => /^a+$/.test(i)));
+  assert.equal(w.count("person"), 1, "the page that names no source has no proof: the guard holds it");
   w.done();
 });
 
@@ -192,40 +228,5 @@ test("released and proven deletions are not counted", async () => {
   naming(w, 300);
   assert.equal((await w.build(prover()).sweepOrphanEntityPages(NONE())).proven, 300);
   assert.equal(existsSync(join(w.out, ".sweep-spent.json")), false, "nor by proof");
-  w.done();
-});
-
-test("the notice counts only when the database took it: a refusal is tried again, a restart in between changes nothing", async () => {
-  let answer = "ledger"; const w = world({ notifyFn: () => answer });
-  w.pages("person", 40);
-  await w.build().sweepOrphanEntityPages(NONE());
-  assert.equal(heldEntry(w, "entity").notified, false); assert.equal(w.forgotten.length, 1, "the key is released so that the next try is not swallowed");
-  answer = false;
-  await w.build().sweepOrphanEntityPages(NONE());
-  assert.equal(heldEntry(w, "entity").notified, false); assert.equal(w.notices.length, 2);
-  answer = true;
-  await w.build().sweepOrphanEntityPages(NONE());
-  assert.equal(heldEntry(w, "entity").notified, true); assert.equal(w.notices.length, 3);
-  await w.build().sweepOrphanEntityPages(NONE()); // a restart: told, once
-  assert.equal(w.notices.length, 3);
-  assert.equal(w.notices[0].outDir, w.out, "the ledger file goes to the wiki folder");
-  assert.equal(w.notices[0].latest, true, "the notice shows the newest incident");
-  w.done();
-});
-
-test("a notification that throws counts as not told", async () => {
-  const w = world({ notifyFn: () => { throw new Error("down"); } }); w.pages("person", 40);
-  await w.build().sweepOrphanEntityPages(NONE());
-  assert.equal(heldEntry(w, "entity").notified, false);
-  w.done();
-});
-
-test("more pages removed on proof than the limit: ONE notice per such compile, none for fewer", async () => {
-  const w = world(); const { guard } = w.build();
-  assert.equal(await guard.noteProven(250), false); assert.equal(w.notices.length, 0);
-  assert.equal(await guard.noteProven(300), true); assert.equal(await guard.noteProven(300), true);
-  assert.equal(w.notices.length, 2, "once per compile: the key is released before each");
-  assert.equal(w.notices[0].subject, "wiki pages removed: sources gone");
-  assert.equal(w.notices[0].error, "The wiki removed 300 pages because their sources are no longer in the database. If you did not erase that many sources, check the database before the next backup is overwritten.");
   w.done();
 });

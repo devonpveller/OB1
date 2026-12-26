@@ -52,7 +52,9 @@ export async function notify({ cls, subject, slug = null, entity = null, error =
         return true;
       }
       const t = await r.text().catch(() => "");
-      if (r.status === 404 || /PGRST202|could not find the function/i.test(t)) _rpcMissing = true;
+      // only the database's own answer that the function does not exist ends the asking (its error code, not a bare 404:
+      // a proxy or a restarting door answers 404 too)
+      if (/PGRST202|could not find the function/i.test(t)) _rpcMissing = true;
       else { console.error(`[notify] contract sink refused (${r.status} ${t.slice(0, 160)}); using the ledger file`); viaLedger = "ledger"; }
     } catch (e) {
       console.error(`[notify] contract sink unreachable (${e?.message || e}); using the ledger file`);

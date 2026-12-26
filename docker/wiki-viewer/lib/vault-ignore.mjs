@@ -54,6 +54,8 @@ export const REQUIRED_IGNORES = [
   ".sweep-release.json.tmp-*",
   ".sweep-spent.json",
   ".sweep-spent.json.tmp-*",
+  ".sweep-outbox.json",
+  ".sweep-outbox.json.tmp-*",
 ];
 
 function globToRegex(glob) {

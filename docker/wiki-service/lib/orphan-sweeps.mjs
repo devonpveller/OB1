@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { keptEntityPages } from "./entity-links.mjs";
 import { citedIn } from "./hidden-leaves.mjs";
 import { createSweepGuard } from "./sweep-guard.mjs";
+import { UUID } from "./sweep-proof.mjs";
 
 export function createOrphanSweeps({
   outDir: WIKI_OUT_DIR, notesDir: NOTES_DIR, minLinked: BATCH_MIN_LINKED, slugifyEntity,
@@ -16,24 +17,24 @@ export function createOrphanSweeps({
 }) {
   // the one gate of every bulk clean-up below (sweep-guard.mjs); the privacy withdrawals never use it
   const guard = createSweepGuard({ dir: WIKI_OUT_DIR, notify, forget: forgetNotice, maxPages, now, log: error });
-  // PROOF (sweep-proof.mjs): proveIds({ sources: [ids], thoughts: [ids] }) -> { sources: Set, thoughts: Set } of those PROVEN gone.
-  // A page that names one is dead whatever any limit says (its text must not stay readable); none handed in = nothing is proven.
-  const THOUGHT = /\[\[(?:content\/)?thought\/(\d+)/g;
-  const proven = (named, g) => new Set([...named].filter(([, n]) => n.s.some((i) => g.sources.has(i)) || n.t.some((i) => g.thoughts.has(i))).map(([k]) => k));
-  async function proveFiles(items) { // [{ key, abs }]: the pages that NAME a source or thought proven gone
-    if (!proveIds) return new Set();
-    const named = new Map(); const S = new Set(); const T = new Set();
+  // PROOF (sweep-proof.mjs): proveIds({ sources: [ids] }) -> { sources: Set } of the sources PROVEN gone. A page that names one is
+  // dead whatever any limit says (its text must not stay readable); none handed in = nothing is proven. Only strict uuids are asked.
+  // THOUGHTS have no proof (a shared thought is never linked on the live schema): a page that names only thoughts, and a thought
+  // leaf, go as on the base, outside the guard and not counted.
+  const proven = (named, g) => new Set([...named].filter(([, n]) => n.s.some((i) => g.sources.has(i)) || n.thoughtOnly).map(([k]) => k));
+  const proveSources = async (S) => (proveIds && S.size ? await proveIds({ sources: [...S] }) : { sources: new Set() });
+  async function proveFiles(items) { // [{ key, abs }]: the pages that NAME a source proven gone, or only thoughts
+    const named = new Map(); const S = new Set();
     for (const { key, abs } of items) {
       let text; try { text = await readFile(abs, "utf8"); } catch { continue; }
-      const n = { s: [...citedIn(text)], t: [...text.matchAll(THOUGHT)].map((m) => m[1]) };
-      named.set(key, n); n.s.forEach((i) => S.add(i)); n.t.forEach((i) => T.add(i));
+      const sources = [...citedIn(text)];
+      named.set(key, { s: sources, thoughtOnly: !sources.length && /\[\[(?:content\/)?thought\/\d+/.test(text) });
+      sources.forEach((i) => S.add(i));
     }
-    return proven(named, await proveIds({ sources: [...S], thoughts: [...T] }));
+    return proven(named, await proveSources(S));
   }
-  async function proveOwn(items) { // [{ key, source?: id, thought?: id }]: the leaves whose OWN source or thought is proven gone
-    if (!proveIds) return new Set();
-    const named = new Map(items.map((i) => [i.key, { s: i.source ? [i.source] : [], t: i.thought ? [i.thought] : [] }]));
-    return proven(named, await proveIds({ sources: items.filter((i) => i.source).map((i) => i.source), thoughts: items.filter((i) => i.thought).map((i) => i.thought) }));
+  async function proveOwn(items) { // [{ key, source }]: the leaves whose OWN source is proven gone
+    return proven(new Map(items.map((i) => [i.key, { s: [i.source] }])), await proveSources(new Set(items.map((i) => i.source))));
   }
 // ── Orphan sweep ────────────────────────────────────────────────────────────
 // slugifyEntity / slugifyNotebook are imported from the shared canonical
@@ -274,13 +275,15 @@ async function sweepOrphanLeafPages() {
       if (!kept.has(key)) drop.push(leaf);
     }
   }
+  // thought leaves go as on the base (no proof exists for thoughts); only source leaves are the guard's
+  const dropSources = drop.filter((l) => l.isSource);
   const gate = await guard.check({
-    step: "leaves", label: "source and thought pages", candidates: drop.map((l) => `${l.isSource ? "source" : "thought"}/${l.id}`), total: all.length,
+    step: "leaves", label: "source and thought pages", candidates: dropSources.map((l) => `source/${l.id}`), total: all.filter((l) => l.isSource).length,
     basisEmpty: keptThoughts.size === 0 && keptSources.size === 0, reason: "no page names any source or thought page",
-    prove: (names) => proveOwn(names.map((n) => ({ key: n, ...(n.startsWith("source/") ? { source: n.slice(7).toLowerCase() } : { thought: n.slice(8) }) }))),
+    prove: (names) => proveOwn(names.map((n) => ({ key: n, source: n.slice(7).toLowerCase() })).filter((i) => UUID.test(i.source))),
   });
   const removeSet = new Set(gate.remove);
-  for (const { dir, name, id, isSource } of drop.filter((l) => removeSet.has(`${l.isSource ? "source" : "thought"}/${l.id}`))) {
+  for (const { dir, name, id, isSource } of drop.filter((l) => !l.isSource || removeSet.has(`source/${l.id}`))) {
     try {
       await rm(`${dir}/${name}`, { force: true });
       deleted++;

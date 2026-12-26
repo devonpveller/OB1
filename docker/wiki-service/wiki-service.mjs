@@ -645,20 +645,18 @@ async function fetchEntityLinkData() {
   const sRows = await obFetchAll(
     "source_entities?select=entity_id,sources!inner(id)&sources.retraction_committed_at=is.null&order=entity_id.asc,source_id.asc",
   );
-  // control rows for the proof that a thought is gone (sweep-proof.mjs): shared thoughts this very list holds
-  const shared = tRows.map((r) => (Array.isArray(r.thoughts) ? r.thoughts[0]?.id : r.thoughts?.id)).filter((x) => x !== undefined && x !== null);
-  return { entities, counts: mergeLinkCounts(tRows, sRows), sharedThoughts: shared.filter((_, i) => i % Math.max(1, Math.floor(shared.length / 20)) === 0).slice(0, 20) };
+  return { entities, counts: mergeLinkCounts(tRows, sRows) };
 }
 
-// PROOF that sources and thoughts are gone (lib/sweep-proof.mjs): one request asks for them with control ids of this compile's
-// own lists; no control answer = no proof. A page naming a proven-gone one is withdrawn at once, with no limit.
-let proofKnown = { sources: [], thoughts: [] };
-async function proveIds({ sources = [], thoughts = [] }) {
-  const src = sources.filter((i) => /^[0-9a-f-]{36}$/i.test(i));
-  const tho = thoughts.filter((i) => /^[0-9]+$/.test(i));
-  const s = src.length ? await proveGone({ ids: src, known: proofKnown.sources, lookup: (l) => obFetch("GET", `sources?select=id&id=in.(${l.join(",")})`) }) : { gone: new Set() };
-  const t = tho.length ? await proveGone({ ids: tho, known: proofKnown.thoughts, lookup: (l) => obFetch("GET", `thoughts?select=id&id=in.(${l.join(",")})&user_id=is.null`) }) : { gone: new Set() };
-  return { sources: s.gone, thoughts: t.gone };
+// PROOF that sources are gone (lib/sweep-proof.mjs): one request asks for them with control ids of this compile's own list of
+// sources; no control answer = no proof. A page naming a proven-gone source is withdrawn at once, with no limit. Only strict uuids
+// are asked; a failed request counts (the compile is then unfinished and the watch asks again). Thoughts have no proof.
+let proofKnown = [];
+let proofFailures = 0;
+async function proveIds({ sources = [] }) {
+  const r = await proveGone({ ids: sources, known: proofKnown, lookup: (l) => obFetch("GET", `sources?select=id&id=in.(${l.join(",")})`) });
+  proofFailures += r.failed;
+  return { sources: r.gone };
 }
 
 const { sweepOrphanEntityPages, sweepOrphanNotebookPages, sweepOrphanLeafPages, guard: sweepGuard } = createOrphanSweeps({
@@ -797,6 +795,9 @@ async function compile(reason) {
   lastCompileThrew = false;
   lastStatus = { state: "running", at: new Date().toISOString(), ok: null, summary: null, error: null };
   console.log(`[wiki-service] compile start (${reason})`);
+  sweepGuard.beginCompile();
+  proofFailures = 0;
+  await sweepGuard.deliver().catch((e) => console.error(`[wiki-service] waiting notices: ${e?.message || e}`)); // what a refusal kept
   try {
     await ensureRepo();
     // P4.7 — commit dirty source working-heads + pending note edits as revisions
@@ -977,7 +978,7 @@ async function compile(reason) {
     // every source there is (the control rows of the proof, and the standing check below); a failure fails that check, as before
     let srcList = null; let srcErr = null;
     try { srcList = await readById((q) => obFetch("GET", q), allSourcesQuery); } catch (e) { srcErr = e; }
-    proofKnown = { sources: (srcList || []).map((r) => String(r.id).toLowerCase()), thoughts: (linkData?.sharedThoughts || []).map(String) };
+    proofKnown = (srcList || []).map((r) => String(r.id).toLowerCase()); // fresh in every compile
     try {
       sweepEntities = await sweepOrphanEntityPages(linkData);
       sweepNotebooks = await sweepOrphanNotebookPages();
@@ -1073,8 +1074,9 @@ async function compile(reason) {
       const { list, unproven } = applyProof(raw, gone);
       const sg = await sweepGuard.check({ step: "standing", label: "pages that name a source the list lacks", candidates: unproven, total: unproven.length, reason: "the lookup could not show that the source is gone", alwaysHold: true });
       standingHeld = sg.held || null;
-      provenPages += list.filter((e) => !e.hidden.length).length;
       const j = judgeStanding(list, st.standing);
+      const out = new Set(j.withdraw);
+      provenPages += list.filter((e) => !e.hidden.length && out.has(e.slug)).length; // what was really withdrawn
       if (j.withdraw.length) {
         const idOf = new Map();
         for (const e of linkData?.entities || []) idOf.set(`content/${e.entity_type}/${entitySlug(e, slugifyEntity)}`, e.id);
@@ -1094,6 +1096,8 @@ async function compile(reason) {
       }
       await save({ standing: j.next });
       await sweepGuard.noteProven(provenPages); // one notice when more pages went on proof than the limit: a restored database looks like this
+      await sweepGuard.deliver().catch((e) => console.error(`[wiki-service] waiting notices: ${e?.message || e}`));
+      if (proofFailures) { waiting = Math.max(waiting, 1); tail += ` | ${proofFailures} lookup(s) that prove a source gone failed`; } // unfinished: the watch asks again
     }
     // Keep the drain converging: this compile consumed a slice and more
     // remains → schedule the next attempt (single timer; any compile that runs
@@ -1170,6 +1174,7 @@ async function compile(reason) {
       synthFailed && `notebook synthesis failed: ${synthFailed}`,
       // rw-wiki-sweep-guard: a clean-up that was held back is not an ok compile
       ...heldMessages([sweepEntities.held, sweepNotebooks.held, sweepLeaves.held, standingHeld]),
+      proofFailures && `${proofFailures} lookup(s) that prove a source gone failed; the watch asks again`,
       rowsFailed && "wiki-service page rows did not land (see [wiki-pages] above)",
     ].filter(Boolean);
     lastStatus = {
@@ -1269,6 +1274,7 @@ const httpServer = createServer((req, res) => {
 });
 
 httpServer.listen(PORT, () => {
+  sweepGuard.deliver().catch(() => {}); // notices a refusal kept before the last stop
   console.log(
     `[wiki-service] listening on :${PORT} ` +
       `(demand-driven: boot ${COMPILE_ON_BOOT ? "on" : "off"}, ` +

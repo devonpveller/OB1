@@ -7,13 +7,16 @@
  * every control and does not hold the asked id. Controls missing, an error, a malformed answer, or no controls at all (an empty
  * list) prove nothing: the caller leaves the page to the clean-up guard. An id that comes back is present: the list was short.
  *
- * No database grant is involved: the lookup is the wiki's own read of `sources` (and `thoughts`, with the condition of the
- * wiki's normal query, user_id is null = shared).
+ * Known limits: a row cap below the request size (none is set today) is not detected; a database role that cannot see part of the
+ * sources looks like erasure (the notice is the sign); the last source of all has no control row.
+ * No database grant is involved: the lookup is the wiki's own read of `sources`.
  */
 export const BATCH = 80; // ids per request, controls included (the URL stays short)
 export const CONTROLS = 3;
 
 const norm = (id) => String(id).toLowerCase();
+// only a strictly valid uuid is ever asked: a malformed id in a page text names nothing (it neither proves, blocks nor holds)
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // n ids spread over the list, none of them in `not`
 function pickControls(known, not, n) {
@@ -26,24 +29,27 @@ function pickControls(known, not, n) {
 
 /**
  * ids: the ids to judge. known: ids of this compile's own list (the controls come from it).
- * lookup(list) -> the rows ({ id }) of those of `list` that exist (and are shared, for thoughts); may throw.
- * -> { gone: Set, present: Set } (ids as given, lower case); an id in neither was not proven either way.
+ * lookup(list) -> the rows ({ id }) of those of `list` that exist; may throw.
+ * -> { gone: Set, present: Set, failed: n } (ids lower case); an id in neither was not proven either way; failed = the requests
+ * that failed or whose answer lacked a control (the compile is then unfinished, so that the watch asks again). One refused request
+ * never affects another.
  */
 export async function proveGone({ ids, known, lookup }) {
   const gone = new Set();
   const present = new Set();
-  const asked = [...new Set([...ids].map(norm))];
+  let failed = 0;
+  const asked = [...new Set([...ids].map(norm))].filter((i) => UUID.test(i));
   const size = Math.max(1, BATCH - CONTROLS);
   for (let i = 0; i < asked.length; i += size) {
     const chunk = asked.slice(i, i + size);
     const controls = pickControls(known || [], new Set(chunk), CONTROLS).map(norm);
     if (!controls.length) continue; // nothing to check the answer against
     let rows;
-    try { rows = await lookup([...chunk, ...controls]); } catch { continue; }
-    if (!Array.isArray(rows) || rows.some((r) => !r || r.id === undefined || r.id === null)) continue;
+    try { rows = await lookup([...chunk, ...controls]); } catch { failed++; continue; }
+    if (!Array.isArray(rows) || rows.some((r) => !r || r.id === undefined || r.id === null)) { failed++; continue; }
     const got = new Set(rows.map((r) => norm(r.id)));
-    if (!controls.every((c) => got.has(c))) continue; // the answer lacks a row that must be there: it proves nothing
+    if (!controls.every((c) => got.has(c))) { failed++; continue; } // the answer lacks a row that must be there: it proves nothing
     for (const id of chunk) (got.has(id) ? present : gone).add(id);
   }
-  return { gone, present };
+  return { gone, present, failed };
 }

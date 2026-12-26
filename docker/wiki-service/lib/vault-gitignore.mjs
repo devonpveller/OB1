@@ -52,6 +52,8 @@ export const REQUIRED_IGNORES = [
   ".sweep-release.json.tmp-*",
   ".sweep-spent.json",
   ".sweep-spent.json.tmp-*",
+  ".sweep-outbox.json",
+  ".sweep-outbox.json.tmp-*",
 ];
 
 const HEADER = "# openbrain-wiki: state files the wiki-service and its recipes write (never committed)";
