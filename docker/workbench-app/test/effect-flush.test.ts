@@ -35,6 +35,17 @@ describe("the wait that lets the effects run (setup-load-tolerance.ts) under lat
     expect(run("timers.case.tsx", { LATE_EFFECTS: "8" }).code).toBe(0);
     expect(run("timers.case.tsx", {}).code).toBe(0);
   });
+  it("a chain of effects has settled after the wait, with the effects late and without", () => {
+    expect(run("chain.case.tsx", { LATE_EFFECTS: "20" }).code).toBe(0);
+    expect(run("chain.case.tsx", {}).code).toBe(0);
+  });
+  it("a runaway effect never hangs the run: the wait returns and fails, naming it", () => {
+    for (const env of [{}, { LATE_EFFECTS: "8" }] as Record<string, string>[]) {
+      const r = run("runaway.case.tsx", env);
+      expect(r.code, "the run ended by itself (null = killed after 120 s: it hung)").toBe(1);
+      expect(r.out).toMatch(/runaway effect/);
+    }
+  });
   it("a late focus move that must not happen: hidden without the wrapper (the check ran before the move), caught with it", () => {
     expect(run("badfocus.case.tsx", { LATE_EFFECTS: "100", NO_EFFECT_FLUSH: "1" }).code).toBe(0);
     const r = run("badfocus.case.tsx", { LATE_EFFECTS: "100" });

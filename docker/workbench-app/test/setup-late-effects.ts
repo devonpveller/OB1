@@ -10,3 +10,12 @@ if (process.env.LATE_EFFECTS) {
   globalThis.setImmediate = ((fn: (...a: any[]) => void, ...a: any[]) => later(fn, ms, ...a)) as any;
   globalThis.clearImmediate = ((t: any) => drop(t)) as any;
 }
+
+// rw-app-gate-under-load: how many commits React has made (test/setup-load-tolerance.ts looks at it after a wait, to know whether the screen is still changing). React reports each
+// commit to this hook when it finds it at load time, so it is installed here, before anything imports React.
+const g = globalThis as any;
+g.__commits = 0;
+g.__REACT_DEVTOOLS_GLOBAL_HOOK__ ??= {
+  isDisabled: false, supportsFiber: true, renderers: new Map(), inject: () => 1, checkDCE: () => {}, onScheduleFiberRoot: () => {},
+  onCommitFiberRoot: () => { g.__commits++; }, onCommitFiberUnmount: () => {}, onPostCommitFiberRoot: () => {},
+};
