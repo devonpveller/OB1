@@ -48,6 +48,7 @@ import {
 import { shouldSupervisorCompile } from "./lib/drain-supervisor.mjs";
 import { createOrphanSweeps } from "./lib/orphan-sweeps.mjs";
 import { heldMessages } from "./lib/sweep-guard.mjs";
+import { proveGone } from "./lib/sweep-proof.mjs";
 // rw-wiki-compile-portions: the changed entities are worked through in portions, and a stopped step says why it stopped.
 // The decisions are in lib/catch-up.mjs (unit-tested); this file supplies their effects.
 import { runCatchUp, readChanged, closing, continueIn, owedWork, makeUrgent, putOnRecord, takeOver, soberState } from "./lib/catch-up.mjs";
@@ -77,7 +78,7 @@ import { rebaseKeepingDrafts } from "./lib/pull-rebase.mjs";
 // rw-wiki-git-maint-cause: no auto-maintenance on the vault; one foreground run per compile.
 import { applyVaultMaintenanceConfig, runVaultMaintenance } from "./lib/vault-maintenance.mjs";
 // rw-wiki-hidden-source: a suppressed / cut-loose source's leaf page is removed, linked or not.
-import { sweepHiddenSourceLeaves, hiddenIdsQuery, hiddenPrelude, hiddenSinceQuery, hiddenListQuery, allSourcesQuery, readById, diffHidden, citedIn, standingSources, judgeStanding, entitiesOfSourcesQuery, withdrawEntityPages, withdrawSlugPages, mergeWithdrawn, pendingWithdrawn, WITHDRAWN_FILE } from "./lib/hidden-leaves.mjs";
+import { applyProof, sweepHiddenSourceLeaves, hiddenIdsQuery, hiddenPrelude, hiddenSinceQuery, hiddenListQuery, allSourcesQuery, readById, diffHidden, citedIn, standingSources, judgeStanding, entitiesOfSourcesQuery, withdrawEntityPages, withdrawSlugPages, mergeWithdrawn, pendingWithdrawn, WITHDRAWN_FILE } from "./lib/hidden-leaves.mjs";
 // rw-p1a-render attempt 4 (tester NA3-3): a compile the database outage
 // stopped sends one transient notification per outage (lib/outage-notify.mjs).
 import { notify, forgetNotification } from "file:///recipes/_shared/compile-notify.mjs";
@@ -644,16 +645,29 @@ async function fetchEntityLinkData() {
   const sRows = await obFetchAll(
     "source_entities?select=entity_id,sources!inner(id)&sources.retraction_committed_at=is.null&order=entity_id.asc,source_id.asc",
   );
-  return { entities, counts: mergeLinkCounts(tRows, sRows) };
+  // control rows for the proof that a thought is gone (sweep-proof.mjs): shared thoughts this very list holds
+  const shared = tRows.map((r) => (Array.isArray(r.thoughts) ? r.thoughts[0]?.id : r.thoughts?.id)).filter((x) => x !== undefined && x !== null);
+  return { entities, counts: mergeLinkCounts(tRows, sRows), sharedThoughts: shared.filter((_, i) => i % Math.max(1, Math.floor(shared.length / 20)) === 0).slice(0, 20) };
 }
 
-const { sweepOrphanEntityPages, sweepOrphanNotebookPages, sweepOrphanLeafPages } = createOrphanSweeps({
+// PROOF that sources and thoughts are gone (lib/sweep-proof.mjs): one request asks for them with control ids of this compile's
+// own lists; no control answer = no proof. A page naming a proven-gone one is withdrawn at once, with no limit.
+let proofKnown = { sources: [], thoughts: [] };
+async function proveIds({ sources = [], thoughts = [] }) {
+  const src = sources.filter((i) => /^[0-9a-f-]{36}$/i.test(i));
+  const tho = thoughts.filter((i) => /^[0-9]+$/.test(i));
+  const s = src.length ? await proveGone({ ids: src, known: proofKnown.sources, lookup: (l) => obFetch("GET", `sources?select=id&id=in.(${l.join(",")})`) }) : { gone: new Set() };
+  const t = tho.length ? await proveGone({ ids: tho, known: proofKnown.thoughts, lookup: (l) => obFetch("GET", `thoughts?select=id&id=in.(${l.join(",")})&user_id=is.null`) }) : { gone: new Set() };
+  return { sources: s.gone, thoughts: t.gone };
+}
+
+const { sweepOrphanEntityPages, sweepOrphanNotebookPages, sweepOrphanLeafPages, guard: sweepGuard } = createOrphanSweeps({
   outDir: WIKI_OUT_DIR, notesDir: NOTES_DIR, minLinked: BATCH_MIN_LINKED, slugifyEntity,
   // the active notebooks' slugs: read in pages (a flat limit= clipped silently); the sweep reads them only as a whole
   fetchActiveThreadSlugs: async () => (await obFetchAll("threads?select=slug&status=eq.active&slug=not.is.null&order=slug.asc")).map((r) => r.slug),
   deleteWikiPages, deleteWikiPagesUnder, pendingWithdrawnPages,
   // rw-wiki-sweep-guard: a clean-up that looks wrong is held back and noticed once (lib/sweep-guard.mjs; WIKI_SWEEP_MAX_PAGES)
-  notify, forgetNotice: forgetNotification, maxPages: ENV.WIKI_SWEEP_MAX_PAGES,
+  notify, forgetNotice: forgetNotification, maxPages: ENV.WIKI_SWEEP_MAX_PAGES, proveIds,
   log: (...a) => console.log(...a), error: (...a) => console.error(...a),
 });
 
@@ -946,6 +960,8 @@ async function compile(reason) {
     let sweepEntities = { kept: 0, deleted: 0 };
     let sweepNotebooks = { kept: 0, deleted: 0 };
     let sweepLeaves = { kept: 0, deleted: 0 };
+    let standingHeld = null; // pages that name a source nobody could prove gone (see the standing check)
+    let provenPages = 0; // pages removed on PROOF this compile, by any step: one notice when it is more than the limit
     // ONE Open-Brain link snapshot, shared by the entity sweep and the
     // planned manifest below: both verdicts ("delete this page" / "queue
     // this page for backfill") come from the same data, so they cannot
@@ -958,6 +974,10 @@ async function compile(reason) {
       console.error("[wiki-service] entity link-data fetch failed (sweep + manifest degrade):",
         e?.message || e);
     }
+    // every source there is (the control rows of the proof, and the standing check below); a failure fails that check, as before
+    let srcList = null; let srcErr = null;
+    try { srcList = await readById((q) => obFetch("GET", q), allSourcesQuery); } catch (e) { srcErr = e; }
+    proofKnown = { sources: (srcList || []).map((r) => String(r.id).toLowerCase()), thoughts: (linkData?.sharedThoughts || []).map(String) };
     try {
       sweepEntities = await sweepOrphanEntityPages(linkData);
       sweepNotebooks = await sweepOrphanNotebookPages();
@@ -965,6 +985,7 @@ async function compile(reason) {
       // the final on-disk page set (deleted entity pages no longer count as
       // citing their leaves).
       sweepLeaves = await sweepOrphanLeafPages();
+      provenPages += (sweepEntities.proven || 0) + (sweepNotebooks.proven || 0) + (sweepLeaves.proven || 0);
       if (sweepEntities.deleted || sweepNotebooks.deleted || sweepLeaves.deleted) {
         tail += ` | swept ${sweepEntities.deleted}+${sweepNotebooks.deleted}+${sweepLeaves.deleted} orphan(s)`;
       }
@@ -1041,9 +1062,18 @@ async function compile(reason) {
     // abandoned request saved late, a hide an earlier version missed. Both lists were read above anyway. Fails closed.
     if (!rowCites) throw new Error("the page rows could not be read, so nobody has checked them for hidden sources (the compile fails closed)");
     {
-      const sources = new Map((await readById((q) => obFetch("GET", q), allSourcesQuery)).map((r) => [String(r.id).toLowerCase(), !!r.retraction_committed_at]));
+      if (srcErr) throw srcErr;
+      const sources = new Map(srcList.map((r) => [String(r.id).toLowerCase(), !!r.retraction_committed_at]));
       if (!sources.size && rowCites.size) throw new Error("the database names no source at all, but pages do (the compile fails closed: nothing is withdrawn on that answer)");
-      const list = standingSources({ files: sweepLeaves.cites || new Map(), rows: rowCites, sources, isRegenerable });
+      // a page names a source the list lacks: withdrawn only when a lookup with control rows PROVES it gone; otherwise it stays
+      // and the guard says so (absence from a list is not proof)
+      const raw = standingSources({ files: sweepLeaves.cites || new Map(), rows: rowCites, sources, isRegenerable });
+      const missing = [...new Set(raw.flatMap((e) => e.erased))];
+      const gone = missing.length ? (await proveIds({ sources: missing })).sources : new Set();
+      const { list, unproven } = applyProof(raw, gone);
+      const sg = await sweepGuard.check({ step: "standing", label: "pages that name a source the list lacks", candidates: unproven, total: unproven.length, reason: "the lookup could not show that the source is gone", alwaysHold: true });
+      standingHeld = sg.held || null;
+      provenPages += list.filter((e) => !e.hidden.length).length;
       const j = judgeStanding(list, st.standing);
       if (j.withdraw.length) {
         const idOf = new Map();
@@ -1063,6 +1093,7 @@ async function compile(reason) {
         console.log(`[wiki-service] withdrew ${j.withdraw.length} page(s) that still named a hidden or erased source (${ids.length} entity page(s) to be written again; e.g. ${j.withdraw.slice(0, 3).join(", ")})`);
       }
       await save({ standing: j.next });
+      await sweepGuard.noteProven(provenPages); // one notice when more pages went on proof than the limit: a restored database looks like this
     }
     // Keep the drain converging: this compile consumed a slice and more
     // remains → schedule the next attempt (single timer; any compile that runs
@@ -1138,7 +1169,7 @@ async function compile(reason) {
       recipeFailed && `generate-wiki: ${recipeFailed}`,
       synthFailed && `notebook synthesis failed: ${synthFailed}`,
       // rw-wiki-sweep-guard: a clean-up that was held back is not an ok compile
-      ...heldMessages([sweepEntities.held, sweepNotebooks.held, sweepLeaves.held]),
+      ...heldMessages([sweepEntities.held, sweepNotebooks.held, sweepLeaves.held, standingHeld]),
       rowsFailed && "wiki-service page rows did not land (see [wiki-pages] above)",
     ].filter(Boolean);
     lastStatus = {

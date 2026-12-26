@@ -14,7 +14,7 @@ const slugify = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-")
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const NONE = () => ({ entities: [], counts: new Map() });
 
-function world({ maxPages, threads = [], pending = [] } = {}) {
+function world({ maxPages, threads = [], pending = [], proveIds, now, notifyFn } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "sweep-guard-"));
   const out = join(dir, "content");
   mkdirSync(out, { recursive: true });
@@ -25,7 +25,8 @@ function world({ maxPages, threads = [], pending = [] } = {}) {
     deleteWikiPages: async (s) => { w.rowsDeleted.push(...s); return true; },
     deleteWikiPagesUnder: async (p) => { w.rowsUnder.push(...p); return 0; },
     pendingWithdrawnPages: async () => w.pending,
-    notify: async (n) => { w.notices.push(n); return true; },
+    notify: async (n) => { w.notices.push(n); return notifyFn ? notifyFn(n) : true; },
+    proveIds, now,
     forgetNotice: (k) => { w.forgotten.push(k); },
     maxPages, log: (m) => w.logs.push(String(m)), error: (m) => w.logs.push(String(m)),
   });
@@ -111,7 +112,7 @@ test("the one setting is the cap; an invalid, zero or negative one is the defaul
   const run = async (opts) => { const w = world(opts); w.pages("person", 5000); const r = await w.build().sweepOrphanEntityPages(link(5000, { linked: 4600 })); w.done(); return r.deleted; }; // 400 candidates
   assert.equal(await run({ maxPages: 400 }), 400);
   assert.equal(await run({ maxPages: "399" }), 0);
-  for (const bad of ["nonsense", 0, "0", -5, "1.5", ""]) assert.equal(await run({ maxPages: bad }), 0, String(bad));
+  assert.equal(await run({ maxPages: "nonsense" }), 0, "an unreadable setting is the default"); // the other bad values: sweep-guard.test.mjs
 });
 
 test("first compile on an empty vault, and a compile with nothing to remove: no hold, no notice, no state file", async () => {
@@ -139,20 +140,44 @@ test("letting a held clean-up through: the person's one step, once, bound to tha
   w.done();
 });
 
-test("a release for another clean-up, another step or a changed set lets nothing through", async () => {
+test("a release lets through only the pages it names: another step, other names, garbage, or an old one lets nothing through", async () => {
   const w = world(); w.pages("person", 40);
   await w.build().sweepOrphanEntityPages(NONE());
   const h = heldEntry(w, "entity");
-  writeFileSync(release(w), JSON.stringify({ entity: { ...h, fingerprint: "0".repeat(16) } }));
-  assert.equal((await w.build().sweepOrphanEntityPages(NONE())).deleted, 0);
+  const tryIt = async () => (await w.build().sweepOrphanEntityPages(NONE())).deleted;
+  writeFileSync(release(w), JSON.stringify({ entity: { ...h, slugs: ["person/not-a-page.md"] } }));
+  assert.equal(await tryIt(), 0);
   writeFileSync(release(w), JSON.stringify({ leaves: h }));
-  assert.equal((await w.build().sweepOrphanEntityPages(NONE())).deleted, 0);
-  writeFileSync(release(w), "not json");
-  assert.equal((await w.build().sweepOrphanEntityPages(NONE())).deleted, 0);
-  copyFileSync(held(w), release(w)); // the person looked at this set ...
-  w.page("person", "another-one"); // ... and it has changed since
-  assert.equal((await w.build().sweepOrphanEntityPages(NONE())).deleted, 0);
-  assert.equal(w.count("person"), 41);
+  assert.equal(await tryIt(), 0);
+  for (const bad of ["not json", "[]", "null", '{"entity":{"slugs":"person/e0.md"}}', '{"entity":null}']) { writeFileSync(release(w), bad); assert.equal(await tryIt(), 0, bad); }
+  writeFileSync(release(w), JSON.stringify({ entity: { ...h, at: new Date(Date.now() - 8 * 24 * 3600_000).toISOString() } }));
+  assert.equal(await tryIt(), 0, "a release older than 7 days");
+  assert.equal(w.count("person"), 40);
+  w.done();
+});
+
+test("a release carries the pages: one more page dropped since does not make it miss; the new one is held, the release used once", async () => {
+  const w = world(); w.pages("person", 40);
+  await w.build().sweepOrphanEntityPages(NONE());
+  copyFileSync(held(w), release(w)); // the person looked at these 40 ...
+  w.page("person", "dropped-since"); // ... and one more has gone since
+  const r = await w.build().sweepOrphanEntityPages(NONE());
+  assert.equal(r.deleted, 40); assert.equal(w.count("person"), 1); assert.ok(w.exists("person", "dropped-since"));
+  assert.equal(r.held?.count, 1, "the other one goes through the guard as usual");
+  assert.equal(existsSync(release(w)) ? JSON.parse(readFileSync(release(w), "utf8")).entity : undefined, undefined, "used once, whatever remains");
+  w.page("person", "e3"); // a name the release held earlier, back as a candidate later
+  const r2 = await w.build().sweepOrphanEntityPages(NONE());
+  assert.equal(r2.deleted, 0); assert.equal(w.count("person"), 2);
+  w.done();
+});
+
+test("the leaves' release is used up too", async () => {
+  const w = world(); leaves(w, { thoughts: 10, sources: 10 });
+  await w.build().sweepOrphanLeafPages();
+  copyFileSync(held(w), release(w));
+  const r = await w.build().sweepOrphanLeafPages();
+  assert.equal(r.deleted, 20);
+  assert.equal(existsSync(release(w)) ? JSON.parse(readFileSync(release(w), "utf8")).leaves : undefined, undefined);
   w.done();
 });
 

@@ -12,10 +12,29 @@ import { createSweepGuard } from "./sweep-guard.mjs";
 export function createOrphanSweeps({
   outDir: WIKI_OUT_DIR, notesDir: NOTES_DIR, minLinked: BATCH_MIN_LINKED, slugifyEntity,
   fetchActiveThreadSlugs, deleteWikiPages, deleteWikiPagesUnder, pendingWithdrawnPages,
-  notify, forgetNotice, maxPages, log = console.log, error = console.error,
+  notify, forgetNotice, maxPages, proveIds = null, now = Date.now, log = console.log, error = console.error,
 }) {
   // the one gate of every bulk clean-up below (sweep-guard.mjs); the privacy withdrawals never use it
-  const guard = createSweepGuard({ dir: WIKI_OUT_DIR, notify, forget: forgetNotice, maxPages, log: error });
+  const guard = createSweepGuard({ dir: WIKI_OUT_DIR, notify, forget: forgetNotice, maxPages, now, log: error });
+  // PROOF (sweep-proof.mjs): proveIds({ sources: [ids], thoughts: [ids] }) -> { sources: Set, thoughts: Set } of those PROVEN gone.
+  // A page that names one is dead whatever any limit says (its text must not stay readable); none handed in = nothing is proven.
+  const THOUGHT = /\[\[(?:content\/)?thought\/(\d+)/g;
+  const proven = (named, g) => new Set([...named].filter(([, n]) => n.s.some((i) => g.sources.has(i)) || n.t.some((i) => g.thoughts.has(i))).map(([k]) => k));
+  async function proveFiles(items) { // [{ key, abs }]: the pages that NAME a source or thought proven gone
+    if (!proveIds) return new Set();
+    const named = new Map(); const S = new Set(); const T = new Set();
+    for (const { key, abs } of items) {
+      let text; try { text = await readFile(abs, "utf8"); } catch { continue; }
+      const n = { s: [...citedIn(text)], t: [...text.matchAll(THOUGHT)].map((m) => m[1]) };
+      named.set(key, n); n.s.forEach((i) => S.add(i)); n.t.forEach((i) => T.add(i));
+    }
+    return proven(named, await proveIds({ sources: [...S], thoughts: [...T] }));
+  }
+  async function proveOwn(items) { // [{ key, source?: id, thought?: id }]: the leaves whose OWN source or thought is proven gone
+    if (!proveIds) return new Set();
+    const named = new Map(items.map((i) => [i.key, { s: i.source ? [i.source] : [], t: i.thought ? [i.thought] : [] }]));
+    return proven(named, await proveIds({ sources: items.filter((i) => i.source).map((i) => i.source), thoughts: items.filter((i) => i.thought).map((i) => i.thought) }));
+  }
 // ── Orphan sweep ────────────────────────────────────────────────────────────
 // slugifyEntity / slugifyNotebook are imported from the shared canonical
 // module (top of file). Only used when an entity has no pinned wiki_slug yet.
@@ -84,9 +103,10 @@ async function sweepOrphanEntityPages(linkData) {
   const gate = await guard.check({
     step: "entity", label: "entity pages", candidates: drop.map(relOf), total: files.length, basisEmpty: kept.size === 0,
     reason: "the database listed no entity with links",
+    prove: (names) => proveFiles(names.map((n) => ({ key: n, abs: `${WIKI_OUT_DIR}/${n}` }))),
   });
-  if (!gate.allow) return { kept: kept.size, deleted: 0, held: gate.held };
-  for (const abs of drop) {
+  const removeSet = new Set(gate.remove);
+  for (const abs of drop.filter((a) => removeSet.has(relOf(a)))) {
     const rel = relOf(abs);
     try {
       await rm(abs, { force: true });
@@ -100,8 +120,8 @@ async function sweepOrphanEntityPages(linkData) {
     log(`[wiki-service] orphan-sweep: deleted ${deleted} stale entity page(s)`);
     await deleteWikiPages(droppedSlugs);
   }
-  if (gate.released) await guard.finish("entity", "entity pages");
-  return { kept: kept.size, deleted };
+  if (gate.released) await guard.finish("entity");
+  return { kept: kept.size, deleted, proven: gate.proven, ...(gate.held ? { held: gate.held } : {}) };
 }
 
 // P2.3 — notebook hubs replace topic pages. Keep only `content/notebook/<slug>.md`
@@ -154,9 +174,9 @@ async function sweepOrphanNotebookPages() {
   const gate = await guard.check({
     step: "hubs", label: "notebook hubs", candidates: drop, total: withHub.length, basisEmpty: active.size === 0,
     reason: "the database listed no active notebook",
+    prove: (names) => proveFiles(names.map((n) => ({ key: n, abs: hubOf(n) }))),
   });
-  if (!gate.allow) return { kept: active.size, deleted: retired, held: gate.held };
-  for (const slug of drop) {
+  for (const slug of gate.remove) {
     try {
       await rm(hubOf(slug), { force: true });
       deleted++;
@@ -170,8 +190,8 @@ async function sweepOrphanNotebookPages() {
   if (deleted > 0 || retired > 0) {
     log(`[wiki-service] orphan-sweep: deleted ${deleted} stale notebook hub(s)${retired ? " + retired topic/+notebook/ layers" : ""}`);
   }
-  if (gate.released) await guard.finish("hubs", "notebook hubs");
-  return { kept: active.size, deleted: deleted + retired };
+  if (gate.released) await guard.finish("hubs");
+  return { kept: active.size, deleted: deleted + retired, proven: gate.proven, ...(gate.held ? { held: gate.held } : {}) };
 }
 
 // Recursively collect absolute paths of .md files under `dir`, skipping any
@@ -257,9 +277,10 @@ async function sweepOrphanLeafPages() {
   const gate = await guard.check({
     step: "leaves", label: "source and thought pages", candidates: drop.map((l) => `${l.isSource ? "source" : "thought"}/${l.id}`), total: all.length,
     basisEmpty: keptThoughts.size === 0 && keptSources.size === 0, reason: "no page names any source or thought page",
+    prove: (names) => proveOwn(names.map((n) => ({ key: n, ...(n.startsWith("source/") ? { source: n.slice(7).toLowerCase() } : { thought: n.slice(8) }) }))),
   });
-  if (!gate.allow) return { kept: keptThoughts.size + keptSources.size, deleted: 0, cites, held: gate.held };
-  for (const { dir, name, id, isSource } of drop) {
+  const removeSet = new Set(gate.remove);
+  for (const { dir, name, id, isSource } of drop.filter((l) => removeSet.has(`${l.isSource ? "source" : "thought"}/${l.id}`))) {
     try {
       await rm(`${dir}/${name}`, { force: true });
       deleted++;
@@ -272,9 +293,9 @@ async function sweepOrphanLeafPages() {
     log(`[wiki-service] orphan-sweep: deleted ${deleted} stale leaf page(s)`);
     await deleteWikiPages(droppedLeafSlugs);
   }
-  if (gate.released) await guard.finish("leaves", "source and thought pages");
-  return { kept: keptThoughts.size + keptSources.size, deleted, cites };
+  if (gate.released) await guard.finish("leaves");
+  return { kept: keptThoughts.size + keptSources.size, deleted, cites, proven: gate.proven, ...(gate.held ? { held: gate.held } : {}) };
 }
 
-  return { sweepOrphanEntityPages, sweepOrphanNotebookPages, sweepOrphanLeafPages, listEntityFiles, collectMarkdown };
+  return { sweepOrphanEntityPages, sweepOrphanNotebookPages, sweepOrphanLeafPages, listEntityFiles, collectMarkdown, guard };
 }

@@ -272,24 +272,37 @@ export function standingSources({ files, rows, sources, isRegenerable }) {
  * What to do with them. before = { slug: key } of the last compile's withdrawals. A page that is back with the SAME ids names
  * them for another reason than its sources (a thought that quotes the link): with a hidden one it is withdrawn and set aside,
  * with erased ones only it stays (the link leads nowhere, and there is nothing to protect any more).
- * Pages that name erased sources only: at most ERASED_MAX per compile. If the database ever answers with too few sources,
- * that is what limits the damage; the rest follows in the next compiles.
+ * Pages that name erased sources: only those PROVEN gone reach this function (applyProof); there is no count limit, since a page
+ * whose source is gone must not stay readable (absence from a list is not proof; proof is not limited).
  */
-export const ERASED_MAX = 200;
 export function judgeStanding(list, before = {}) {
-  let erased = 0;
   const withdraw = [];
   const aside = [];
   const next = {};
   for (const e of list) {
     const key = [...e.hidden, "|", ...e.erased].join(",");
     const again = before[e.slug] === key;
-    if (!e.hidden.length && !again && ++erased > ERASED_MAX) continue;
     next[e.slug] = key;
     if (e.hidden.length || !again) withdraw.push(e.slug);
     if (e.hidden.length && again) aside.push(e.slug);
   }
   return { withdraw, aside, next };
+}
+
+/**
+ * standingSources names pages whose sources are not in the list of sources (`erased`). Absence from a list proves nothing: only
+ * the ids in `gone` (sweep-proof.mjs proveGone) count. A page left with no hidden and no proven id is returned in `unproven`
+ * (its slug): nothing is withdrawn for it, the guard says so.
+ */
+export function applyProof(list, gone) {
+  const out = [];
+  const unproven = [];
+  for (const e of list) {
+    const erased = e.erased.filter((id) => gone.has(id));
+    if (!e.hidden.length && !erased.length) { unproven.push(e.slug); continue; }
+    out.push({ ...e, erased });
+  }
+  return { list: out, unproven };
 }
 
 /** remove pages by slug: the file under the vault root and the wiki_pages row */

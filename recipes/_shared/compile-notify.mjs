@@ -37,6 +37,7 @@ export async function notify({ cls, subject, slug = null, entity = null, error =
   if (_posted.has(key)) return false;
   _posted.add(key);
   const err = error == null ? null : String(error).slice(0, 1000);
+  let viaLedger = true; // the return value: true = the database took it (or the ledger is the designated sink); "ledger" = it did not, the file has it
   console.error(`[notify] ${cls}: ${subject}${slug ? ` (slug ${slug})` : ""}${err ? ` - ${err.slice(0, 300)}` : ""}`);
   if (!_rpcMissing) {
     try {
@@ -52,9 +53,10 @@ export async function notify({ cls, subject, slug = null, entity = null, error =
       }
       const t = await r.text().catch(() => "");
       if (r.status === 404 || /PGRST202|could not find the function/i.test(t)) _rpcMissing = true;
-      else console.error(`[notify] contract sink refused (${r.status} ${t.slice(0, 160)}); using the ledger file`);
+      else { console.error(`[notify] contract sink refused (${r.status} ${t.slice(0, 160)}); using the ledger file`); viaLedger = "ledger"; }
     } catch (e) {
       console.error(`[notify] contract sink unreachable (${e?.message || e}); using the ledger file`);
+      viaLedger = "ledger";
     }
   }
   try {
@@ -64,7 +66,7 @@ export async function notify({ cls, subject, slug = null, entity = null, error =
       class: cls, subject, slug, entity: entity == null ? null : String(entity), error: err,
       origin: "compile", at: new Date().toISOString(),
     }) + "\n");
-    return true;
+    return viaLedger;
   } catch (e) {
     console.error(`[notify] ledger write FAILED: ${e?.message || e}`);
     return false;

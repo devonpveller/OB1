@@ -170,7 +170,7 @@ test("FAIL CLOSED: a failing citing / hidden read fails the compile before anyth
 });
 
 // ── rw-wiki-compile-portions: by state, not by time ──
-import { diffHidden, hiddenListQuery, allSourcesQuery, readById, citedIn, standingSources, judgeStanding, ERASED_MAX } from "./hidden-leaves.mjs";
+import { diffHidden, hiddenListQuery, allSourcesQuery, readById, citedIn, standingSources, judgeStanding, applyProof } from "./hidden-leaves.mjs";
 const at = (id, t) => ({ id, retraction_committed_at: t });
 
 test("a hide is found whatever its time stamp says: a transaction that began before the last look and ended after it", () => {
@@ -231,10 +231,18 @@ test("a page that is back with the same ids: hidden = withdrawn and set aside, e
   const b = judgeStanding([e("h", ["1"], []), e("g", [], ["2"])], a.next);
   assert.deepEqual([b.withdraw, b.aside], [["h"], ["h"]]);
   assert.deepEqual(judgeStanding([e("h", ["1"], [])], {}).aside, [], "not back in between: a new case");
-  const many = Array.from({ length: ERASED_MAX + 5 }, (_, i) => e(`p${i}`, [], ["9"]));
+  const many = Array.from({ length: 700 }, (_, i) => e(`p${i}`, [], ["9"]));
   const c = judgeStanding([...many, e("z", ["1"], [])]);
-  assert.equal(c.withdraw.length, ERASED_MAX + 1, "hidden ones are never held back");
-  assert.equal(judgeStanding(many, c.next).withdraw.length, 5, "the rest in the next compile");
+  assert.equal(c.withdraw.length, 701, "no count limit: only proven ones reach this function");
+  assert.equal(judgeStanding(many, c.next).withdraw.length, 0, "back with the same erased ids: left");
+});
+
+test("applyProof: absence from the list is not proof; only the ids shown gone count", () => {
+  const e = (slug, hidden, erased) => ({ slug, hidden, erased });
+  const r = applyProof([e("a", [], ["1"]), e("b", [], ["2"]), e("c", ["h"], ["2"]), e("d", [], ["1", "2"])], new Set(["1"]));
+  assert.deepEqual(r.list.map((x) => [x.slug, x.erased]), [["a", ["1"]], ["c", []], ["d", ["1"]]]);
+  assert.deepEqual(r.unproven, ["b"]);
+  assert.deepEqual(applyProof([e("a", [], ["1"])], new Set()).list, []);
 });
 
 const regen = (rel) => /^content\/(tool|person)\/[^/]+\.md$/.test(rel) || /^content\/notebooks\/([^/]+)\/\1\.md$/.test(rel) || rel === "content/notebooks/index.md";

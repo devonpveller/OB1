@@ -34,6 +34,8 @@ export const REQUIRED_IGNORES = [
   ".wikistate.json",
   "assets/",
   ".failed-entity-ids.json",
+  ".withdrawn-pages.json",
+  ".wikistate.json.tmp-*",
   "planned.json",
   ".compile-notifications.jsonl",
   ".structural-failures.json",
@@ -46,6 +48,12 @@ export const REQUIRED_IGNORES = [
   ".withheld-pages.json",
   ".withheld-pages.json.tmp-*",
   ".withheld-backup-*/",
+  ".sweep-held.json",
+  ".sweep-release.json",
+  ".sweep-held.json.tmp-*",
+  ".sweep-release.json.tmp-*",
+  ".sweep-spent.json",
+  ".sweep-spent.json.tmp-*",
 ];
 
 function globToRegex(glob) {
