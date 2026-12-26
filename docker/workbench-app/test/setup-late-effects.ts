@@ -1,0 +1,8 @@
+// rw-app-gate-under-load: LATE_EFFECTS=<ms> (unset = off) is a test mode that makes React's passive effects (useEffect) late for certain. React's scheduler flushes them in a
+// macrotask it starts with setImmediate (captured when the scheduler is first loaded, which is why this is a setup file of its own and runs BEFORE test/setup-load-tolerance.ts,
+// which loads Testing Library and React). Here every setImmediate call runs that many ms late, so a commit that waitFor has seen is followed by its effects only after that time.
+// An act() is not affected (it flushes the effects itself). Use: LATE_EFFECTS=150 npx vitest run [files].
+if (process.env.LATE_EFFECTS) {
+  const ms = Number(process.env.LATE_EFFECTS);
+  globalThis.setImmediate = ((fn: (...a: any[]) => void, ...a: any[]) => setTimeout(fn, ms, ...a)) as any;
+}

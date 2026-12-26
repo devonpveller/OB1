@@ -389,7 +389,8 @@ describe("a person switch without a reload", () => {
     await waitFor(() => expect(rows().length).toBe(6));
     await openRoom(ids.rSession);
     await ask("hello");
-    await waitFor(() => expect(screen.getAllByTestId("used-row").length).toBe(2));
+    // rw-app-gate-under-load: the panel shows the 2 sources first and the 2 claims placed in them when their read is in; the old "2" was that first moment, which a wait could catch only by luck of timing. The settled panel has 4 rows (sources first, so row 0 is still a source).
+    await waitFor(() => expect(screen.getAllByTestId("used-row").length).toBe(4));
     fireEvent.click(screen.getAllByTestId("used-tick")[0]);
     fireEvent.click(screen.getByTestId("act-refs"));
     await screen.findByTestId("used-ask");

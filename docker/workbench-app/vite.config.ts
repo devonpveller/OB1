@@ -41,7 +41,7 @@ export default defineConfig({
     hookTimeout: 600000,
     teardownTimeout: 600000,
     // awaited conditions (waitFor/findBy*) get a generous bound instead of Testing Library's 1 s; see the file
-    setupFiles: ["test/setup-load-tolerance.ts"],
+    setupFiles: ["test/setup-late-effects.ts", "test/setup-load-tolerance.ts"],
     ...(maxWorkers ? { maxWorkers } : {}),
   },
 });
