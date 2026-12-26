@@ -39,8 +39,9 @@ const link = (n, linked = n) => ({
   entities: Array.from({ length: n }, (_, i) => ({ id: i + 1, canonical_name: `e${i}`, entity_type: "person", metadata: null })),
   counts: new Map(Array.from({ length: linked }, (_, i) => [i + 1, 1])),
 });
-const held = (w) => join(w.out, ".sweep-held.json");
-const heldEntry = (w, step) => { try { return JSON.parse(readFileSync(held(w), "utf8"))[step]; } catch { return undefined; } };
+const held = (w) => join(w.out, ".sweep-state.json");
+const spentOf = (w) => { try { return Object.keys(JSON.parse(readFileSync(join(w.out, ".sweep-state.json"), "utf8")).spent).length; } catch { return 0; } };
+const heldEntry = (w, step) => { try { return JSON.parse(readFileSync(held(w), "utf8")).held?.[step]; } catch { return undefined; } };
 
 // The lookup the service makes (sources?id=in.(...)): the rows of the asked ids that exist. skewAt: in that request (1-based) the
 // answer lacks the control rows.
@@ -95,7 +96,7 @@ for (const n of [300, 600, 1000]) {
     const w = world(); naming(w, n);
     const r = await w.build(prover()).sweepOrphanEntityPages(NONE());
     assert.equal(r.deleted, n); assert.equal(w.count("person"), 0); assert.equal(w.rowsDeleted.length, n);
-    assert.equal(r.proven, n); assert.equal(r.held, undefined); assert.equal(w.notices.length, 0); assert.equal(existsSync(held(w)), false);
+    assert.equal(r.proven, n); assert.equal(r.held, undefined); assert.equal(w.notices.length, 0); assert.equal(heldEntry(w, "entity"), undefined);
     w.done();
   });
 }
@@ -157,7 +158,7 @@ test("a held leaf step hands on what the pages cite even with no proof at all", 
 test("thoughts have no proof: thought leaves go as on the base (outside the guard, not counted)", async () => {
   const w = world(); leaves(w, { thoughts: 200 });
   const r = await w.build(prover()).sweepOrphanLeafPages();
-  assert.equal(r.deleted, 200); assert.equal(r.held, undefined); assert.equal(existsSync(join(w.out, ".sweep-spent.json")), false);
+  assert.equal(r.deleted, 200); assert.equal(r.held, undefined); assert.equal(spentOf(w), 0);
   w.done();
 });
 
@@ -167,7 +168,7 @@ test("a page that names only thoughts goes as on the base even while a hold is o
   for (let i = 0; i < 100; i++) w.page("person", `m${i}`, `# m\n\n[[content/thought/12]] [[content/source/${KNOWN[0]}]]\n`);
   const r = await w.build(prover()).sweepOrphanEntityPages(NONE());
   assert.equal(r.deleted, 100); assert.equal(r.held.count, 100); assert.equal(w.count("person"), 100);
-  assert.equal(r.proven, 100); assert.equal(existsSync(join(w.out, ".sweep-spent.json")), false);
+  assert.equal(r.proven, 100); assert.equal(spentOf(w), 0);
   w.done();
 });
 
@@ -213,7 +214,7 @@ test("the 24-hour count survives a restart; a corrupt or missing count is no mor
   const w = world(); w.pages("person", 4000);
   await w.build().sweepOrphanEntityPages(link(4000, 3751));
   assert.equal((await w.build().sweepOrphanEntityPages(link(4000, 3502))).deleted, 0, "a new process: the file remembers");
-  writeFileSync(join(w.out, ".sweep-spent.json"), "{not json");
+  writeFileSync(join(w.out, ".sweep-state.json"), "{not json");
   assert.equal((await w.build().sweepOrphanEntityPages(link(4000, 3502))).deleted, 249, "corrupt: nothing counted, one compile's limit");
   assert.equal((await w.build().sweepOrphanEntityPages(link(4000, 3253))).deleted, 0, "and it counts again from there");
   w.done();
@@ -224,9 +225,9 @@ test("released and proven deletions are not counted", async () => {
   await w.build().sweepOrphanEntityPages(NONE());
   copyFileSync(held(w), join(w.out, ".sweep-release.json"));
   assert.equal((await w.build().sweepOrphanEntityPages(NONE())).deleted, 400);
-  assert.equal(existsSync(join(w.out, ".sweep-spent.json")), false, "nothing was spent by a release");
+  assert.equal(spentOf(w), 0, "nothing was spent by a release");
   naming(w, 300);
   assert.equal((await w.build(prover()).sweepOrphanEntityPages(NONE())).proven, 300);
-  assert.equal(existsSync(join(w.out, ".sweep-spent.json")), false, "nor by proof");
+  assert.equal(spentOf(w), 0, "nor by proof");
   w.done();
 });

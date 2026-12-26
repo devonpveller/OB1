@@ -43,9 +43,9 @@ const link = (n, { linked = n, type = "person", prefix = "e" } = {}) => ({
   entities: Array.from({ length: n }, (_, i) => ({ id: i + 1, canonical_name: `${prefix}${i}`, entity_type: type, metadata: null })),
   counts: new Map(Array.from({ length: linked }, (_, i) => [i + 1, 1])),
 });
-const held = (w) => join(w.out, ".sweep-held.json");
+const held = (w) => join(w.out, ".sweep-state.json");
 const release = (w) => join(w.out, ".sweep-release.json");
-const heldEntry = (w, step) => { try { return JSON.parse(readFileSync(held(w), "utf8"))[step]; } catch { return undefined; } };
+const heldEntry = (w, step) => { try { return JSON.parse(readFileSync(held(w), "utf8")).held?.[step]; } catch { return undefined; } };
 
 test("an empty entity list while entity pages exist deletes nothing, is held, and is noticed once", async () => {
   const w = world(); w.pages("person", 40);
@@ -123,7 +123,7 @@ test("first compile on an empty vault, and a compile with nothing to remove: no 
   assert.deepEqual([r.deleted, r.held], [0, undefined]);
   w.pages("person", 5);
   const r2 = await w.build().sweepOrphanEntityPages(link(5));
-  assert.equal(r2.held, undefined); assert.equal(w.notices.length, 0); assert.equal(existsSync(held(w)), false);
+  assert.equal(r2.held, undefined); assert.equal(w.notices.length, 0); assert.equal(heldEntry(w, "entity"), undefined);
   w.done();
 });
 
@@ -135,7 +135,7 @@ test("letting a held clean-up through: the person's one step, once, bound to tha
   const r = await w.build().sweepOrphanEntityPages(NONE());
   assert.equal(r.deleted, 40); assert.equal(w.count("person"), 0); assert.equal(w.rowsDeleted.length, 40);
   assert.equal(r.held, undefined);
-  assert.equal(existsSync(release(w)) ? JSON.parse(readFileSync(release(w), "utf8")).entity : undefined, undefined, "used up");
+  assert.equal(existsSync(release(w)) ? JSON.parse(readFileSync(release(w), "utf8")).held?.entity : undefined, undefined, "used up");
   w.pages("person", 40, "x"); // a later, different clean-up is not let through by it
   const r2 = await w.build().sweepOrphanEntityPages(NONE());
   assert.equal(r2.deleted, 0); assert.ok(r2.held); assert.equal(w.count("person"), 40);
@@ -147,12 +147,12 @@ test("a release lets through only the pages it names: another step, other names,
   await w.build().sweepOrphanEntityPages(NONE());
   const h = heldEntry(w, "entity");
   const tryIt = async () => (await w.build().sweepOrphanEntityPages(NONE())).deleted;
-  writeFileSync(release(w), JSON.stringify({ entity: { ...h, slugs: ["person/not-a-page.md"] } }));
+  writeFileSync(release(w), JSON.stringify({ held: { entity: { ...h, slugs: ["person/not-a-page.md"] } } }));
   assert.equal(await tryIt(), 0);
-  writeFileSync(release(w), JSON.stringify({ leaves: h }));
+  writeFileSync(release(w), JSON.stringify({ held: { leaves: h } }));
   assert.equal(await tryIt(), 0);
-  for (const bad of ["not json", "[]", "null", '{"entity":{"slugs":"person/e0.md"}}', '{"entity":null}']) { writeFileSync(release(w), bad); assert.equal(await tryIt(), 0, bad); }
-  writeFileSync(release(w), JSON.stringify({ entity: { ...h, at: new Date(Date.now() - 8 * 24 * 3600_000).toISOString() } }));
+  for (const bad of ["not json", "[]", "null", '{"held":{"entity":{"slugs":"person/e0.md"}}}', '{"held":{"entity":null}}']) { writeFileSync(release(w), bad); assert.equal(await tryIt(), 0, bad); }
+  writeFileSync(release(w), JSON.stringify({ held: { entity: { ...h, at: new Date(Date.now() - 8 * 24 * 3600_000).toISOString() } } }));
   assert.equal(await tryIt(), 0, "a release older than 7 days");
   assert.equal(w.count("person"), 40);
   w.done();
@@ -166,7 +166,7 @@ test("a release carries the pages: one more page dropped since does not make it 
   const r = await w.build().sweepOrphanEntityPages(NONE());
   assert.equal(r.deleted, 40); assert.equal(w.count("person"), 1); assert.ok(w.exists("person", "dropped-since"));
   assert.equal(r.held?.count, 1, "the other one goes through the guard as usual");
-  assert.equal(existsSync(release(w)) ? JSON.parse(readFileSync(release(w), "utf8")).entity : undefined, undefined, "used once, whatever remains");
+  assert.equal(existsSync(release(w)) ? JSON.parse(readFileSync(release(w), "utf8")).held?.entity : undefined, undefined, "used once, whatever remains");
   w.page("person", "e3"); // a name the release held earlier, back as a candidate later
   const r2 = await w.build().sweepOrphanEntityPages(NONE());
   assert.equal(r2.deleted, 0); assert.equal(w.count("person"), 2);
@@ -179,7 +179,7 @@ test("the leaves' release is used up too", async () => {
   copyFileSync(held(w), release(w));
   const r = await w.build().sweepOrphanLeafPages();
   assert.equal(r.deleted, 20);
-  assert.equal(existsSync(release(w)) ? JSON.parse(readFileSync(release(w), "utf8")).leaves : undefined, undefined);
+  assert.equal(existsSync(release(w)) ? JSON.parse(readFileSync(release(w), "utf8")).held?.leaves : undefined, undefined);
   w.done();
 });
 
@@ -214,7 +214,7 @@ test("the notice says what was held back, how many, and what to do", async () =>
   const n = w.notices[0];
   assert.equal(n.cls, "structural");
   const text = `${n.subject} ${n.error}`;
-  assert.match(text, /40/); assert.match(text, /entity pages/); assert.match(text, /\.sweep-release\.json/); assert.match(text, /Nothing was deleted/);
+  assert.match(text, /40/); assert.match(text, /entity pages/); assert.match(text, /\.sweep-release\.json/); assert.match(text, /Nothing was deleted/); assert.match(text, /do the same again/);
   assert.ok(text.length < 450);
   w.done();
 });

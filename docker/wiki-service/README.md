@@ -33,31 +33,35 @@ An answer that was empty, or short, used to read as "keep nothing" and every pag
 * **Ordinary**: the rest. It is **held back, whole**, when the list it keeps by is empty while pages exist, or when it, with what the
   step already removed in the last 24 hours, is more than max(50, min(10% of the pages of that kind, `WIKI_SWEEP_MAX_PAGES`)).
   Slow drains (249 pages in every compile) are caught by the 24 hours (entries dated in the future are ignored).
-* **Released** (below) pages go through, not counted; so do the steps that run after a used release in the same compile.
-  Proven and released deletions are not part of the 24 hours.
+* **Released** (below) pages go through, not counted. A release covers exactly the pages it names, of its own step: a large removal can leave
+  more held in another step, and then the same step is done again. Proven and released deletions are not part of the 24 hours.
 * Pages that name a source that is missing from the list of sources, without proof (the standing check, `step standing`), stay; the
   guard names them in the notice.
 
 Held back means: nothing of the held part is deleted (file or row), the compile result is **not ok** and names the step and the count
 (`/status`, `error`), and **one** notice goes out through the research notification sink (`wiki clean-up held back: entity pages`,
-class structural). **Notices go through one outbox** (`.sweep-outbox.json`): a notice is written there first and stays until the
-database took it (its yes; a refusal, an unreachable door or a bare 404 keep it); every compile and the start of the service
-deliver what waits. A notice that waited says when its event was. It is sent again only after the clean-up ran clean once in between.
+class structural). **One state file, one atomic write** (`.sweep-state.json`): the holds, the notices that wait, the removals still to be
+told, the 24-hour counts. **No record, no delete**: what a decision must leave behind is written first; if that write fails nothing is
+deleted in that step (the hold is told directly instead), the compile ends unfinished and tries again. A notice leaves the file only when the
+database said yes (a refusal, an unreachable door or a bare 404 keep it); a hold that is not confirmed told has a notice waiting in every
+compile. Every compile (start and end) and the start of the service deliver what waits; a notice that waited says when its event was.
+A damaged file: bad entries are skipped, one that cannot be parsed counts as empty and is logged (the hold comes back, and its notice).
 An empty answer also keeps the last planned-pages manifest.
 
-If more pages are really removed on proof in one compile than the limit, nothing is held back, but one notice goes out
+If more pages are removed on proof in one compile than the limit, nothing is held back, but one notice goes out
 (`wiki pages removed: sources gone`: "The wiki removed N pages because their sources are no longer in the database. If you did not
-erase that many sources, check the database before the next backup is overwritten."): a wrong restore of the database looks exactly
-like this.
+erase that many sources, check the database before the next backup is overwritten."). It comes from a record written BEFORE the pages
+are deleted, at the start and end of every compile and at the start of the service, so a compile that fails or is killed afterwards
+still tells it (the number may then be too high, never missing). A wrong restore of the database looks exactly like this.
 
 Not guarded: withdrawing pages that name a HIDDEN source (`hidden-leaves.mjs`; it never imports the guard), the retired `topic/` and
 `notebook/` layers (a fixed list, not an answer), the reconciliation's rows without a file (own limit, `HEAL_MAX`), and the deletes of
 notes a person removed in git.
 
-**Known limits.** When the last source of all is erased there is no control row, so its pages stay until a release and the compile result
-says so ("the database names no source at all, but pages do"); a database role that cannot see part of the sources looks like erasure to the lookup, and the notice "wiki pages removed:
-sources gone" is the sign. A row cap on the REST door below the size of a request (80 ids; none is set today) would make an answer
-cut short look like erasure; that is not detected.
+**Known limits.** When the last source of all is erased there is no control row: the entity pages need one release and the source pages a
+second one (the compile result says "the database names no source at all, but pages do"). A database role that cannot see part of the
+sources looks like erasure to the lookup, and the notice "wiki pages removed: sources gone" is the sign. A row cap on the REST door below
+the size of a request (80 ids; none is set today) would make an answer cut short look like erasure; that is not detected.
 
 ### The setting
 
@@ -77,19 +81,17 @@ event, and a wrong answer costs at most 250 pages written again (about three com
 
 ### Letting a held clean-up through (the one step)
 
-The held clean-ups are in `<content folder>/.sweep-held.json` (`/wiki/content/` in the container), one entry per step with the count,
+The held clean-ups are in `<content folder>/.sweep-state.json` (`/wiki/content/` in the container), one entry per step with the count,
 the reason and the NAMES of the held pages. When the removal is right, copy that file to `.sweep-release.json` in the same folder:
 
 ```
-cp /wiki/content/.sweep-held.json /wiki/content/.sweep-release.json
+cp /wiki/content/.sweep-state.json /wiki/content/.sweep-release.json
 ```
 
-The next compile removes those of the named pages that are still held candidates (any other page goes through the guard as usual, so
-one more dropped page does not make the release miss) and deletes the release, whatever remains. One release covers every step that is
-held at that moment, and the steps that run after it in the same compile (what a large removal takes with it, such as the source
-pages nobody names any more). A release is ignored after 7 days. The state files (`.sweep-held.json`, `.sweep-release.json`,
-`.sweep-spent.json` with the 24-hour counts, `.sweep-outbox.json`) are gitignored; a missing or corrupt `.sweep-spent.json` counts as
-nothing spent, which is one compile's limit at most.
+The next compile removes exactly those of the named pages that are still held candidates (any other page goes through the guard as
+usual, so one more dropped page does not make the release miss) and deletes the release, whatever remains. An empty list is still held
+after a release. A release is ignored after 7 days. The state file and the release are gitignored; a missing or unparsable state file
+counts as empty, which is one compile's limit at most.
 
 ### What deletes rows of `sources` (the proof does not depend on it)
 

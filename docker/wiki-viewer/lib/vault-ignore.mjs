@@ -48,14 +48,9 @@ export const REQUIRED_IGNORES = [
   ".withheld-pages.json",
   ".withheld-pages.json.tmp-*",
   ".withheld-backup-*/",
-  ".sweep-held.json",
+  ".sweep-state.json",
+  ".sweep-state.json.tmp-*",
   ".sweep-release.json",
-  ".sweep-held.json.tmp-*",
-  ".sweep-release.json.tmp-*",
-  ".sweep-spent.json",
-  ".sweep-spent.json.tmp-*",
-  ".sweep-outbox.json",
-  ".sweep-outbox.json.tmp-*",
 ];
 
 function globToRegex(glob) {
