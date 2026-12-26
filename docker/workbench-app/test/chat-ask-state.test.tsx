@@ -339,6 +339,9 @@ describe("RANDOM SEQUENCES on the screen (fixed seeds): send, lose, land late, f
       const world: Ov = (u, init) => {
         const method = init?.method ?? "GET";
         const asBob = (kind: "who" | "post" | "read") => { if (flip !== kind) return false; flip = null; return true; };
+        // only the GUARD's who-am-I (signedState sends an abort signal) is played with: the shell's own 30 s poll is left alone, or a slow machine would switch the whole screen to
+        // another person in the middle of a sequence (it did, in the image build)
+        if (u === "/workbench/workspace/whoami" && !init?.signal) return null;
         if (u === "/workbench/workspace/whoami" && asBob("who")) return WHO("u-bob");
         if (u === "/workbench/workspace/whoami" && whoMode === "hang") return new Promise<Response>(() => {});
         if (method === "POST" && isChat(u) && asBob("post")) { const a = fake.handle("POST", u, JSON.parse(String(init!.body)), "bob"); return J(a.body, a.status); }
