@@ -159,7 +159,7 @@ workbench verifies it **on every request** (`src/identity/forward_auth.ts`, with
   `/workbench/health` and `/workbench/auth/me` and nothing else - no prefix: `/workbench/health/<x>`
   and `/workbench/auth/me/<x>` get the full identity decision (401), so a route added under either
   later is not open by accident.
-- **Errors and refusals.** An error no route answers itself is 500 `{"error":"internal"}` - never the
+- **Errors and refusals.** An error no route answers itself is 500 `{"error":"internal"}`, except a write whose outcome is unknown (a database time-out, a lost connection: it may or may not have been saved), which is 503 with a sentence that says so - never the
   request URL, an exception message or a stack (those go to the log). A refusal a client can repeat
   at will (a refused token, `X-authentik-*` while sign-in is off) is logged the first time per reason;
   the rest of that minute is one counted line (`... N more in the last 60 s`), so a probe cannot

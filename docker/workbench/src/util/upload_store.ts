@@ -13,7 +13,7 @@ import type { ReadRequest, StoreReply, StoreRequest } from "./upload_store_worke
 export const storeStats = { workerSaves: 0, lastInWorker: false, replaced: 0 };
 
 // rw-upload-pool-reconnect: how long a request may take from the moment the worker STARTS on it. The worker handles one request at a time, so a statement
-// that never answers (a database that stays silent on an open connection: the driver has no statement time-out, rw-db-query-timeout) would hold every
+// that never answers (a database that stays silent on an open connection: the driver has no statement time-out of its own; since rw-db-query-timeout the pool sets one: UPLOAD_QUERY_TIMEOUT_MS, 180 s, for this pool) would hold every
 // later upload and read behind it for ever, and nothing ever replaced the worker. When the limit passes, that request fails with a clean error and the
 // worker is TERMINATED and replaced (the open connection is closed with it, so the database rolls the transaction back: no job row without its bytes);
 // the requests queued behind it fail with the same error and the next one starts a fresh worker. A save is allowed `baseMs` plus `perMiBMs` for each MiB
