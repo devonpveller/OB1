@@ -25,6 +25,13 @@ export const BULK_QUERY_TIMEOUT_MS = 180_000;
 export const UPLOAD_QUERY_TIMEOUT_MS = 180_000;
 // How much later than the server the client gives up.
 export const CLIENT_GRACE_MS = 1_500;
+// How long the client waits for the ANSWER of something that may already be committing (amended anchor, v16 landing test B1): a COMMIT / END, and a write
+// outside an explicit transaction (its implicit commit). The SERVER's limit stays what it is (10 s: a slow or lock-waiting statement is cancelled there, a certain
+// outcome); this is only the CLIENT deadline, for the case the server does NOT answer: a COMMIT held behind a stuck disk or a standby wait is applied when the hold
+// ends, and a client that cut at 11.5 s answered "unknown" while the write landed a few seconds later, so the app read the old value back and said "Not saved". The
+// app's own write limit is 30 s (workbench-app/src/lib/lost-answer.ts WRITE_LIMIT): this is below it, so the app hears the server's answer, not its own timer. A
+// longer tag (scan, lock, bulk) stays longer; a read keeps limit + grace; a statement INSIDE an explicit transaction keeps limit + grace (only its COMMIT waits).
+export const WRITE_ANSWER_MS = 25_000;
 // A note on the tag (test 1, S3): a tag sets the server limit with a session SET that a ROLLBACK (or ROLLBACK TO a savepoint) undoes. The pool forgets the session value after
 // a ROLLBACK and sends it again, but a SAVEPOINT inside a tagged statement's transaction followed by `ROLLBACK TO` with an UNtagged statement in between is not tracked: no code
 // path does it today (ideas.ts, podcasts.ts and references.ts only use savepoints around untagged writes). Do not tag a statement inside such a transaction.
@@ -38,6 +45,21 @@ export const LIMITS: Readonly<Record<string, number>> = {
 const TAG = /^\s*\/\*\s*limit:([a-z]+)\s*\*\//;
 export function tagOf(sql: string): string | null {
   return TAG.exec(sql)?.[1] ?? null;
+}
+const LEAD = String.raw`^\s*(?:\/\*.*?\*\/\s*)?`;
+const COMMITS = new RegExp(LEAD + String.raw`(?:COMMIT|END)\b`, "is");
+const WRITES = new RegExp(LEAD + String.raw`(?:(?:INSERT|UPDATE|DELETE|MERGE)\b|WITH\b[^]*?\b(?:INSERT|UPDATE|DELETE|MERGE)\b)`, "is");
+// A SELECT that calls a function which WRITES commits by itself like an INSERT: the ones src/ calls on a person's save (read from the init SQL; settings, ideas, rooms, run views,
+// thread links, claims recompute). A read function (setting_get, owner_private_has_sources, library_text_matches_other_owner, source_blocking_dependence) is not in it.
+export const WRITING_FUNCTIONS = [
+  "user_setting_set", "user_setting_clear", "settings_limits_apply", "settings_limits_reset", "admin_setting_write", "admin_setting_clear", "idea_capture", "idea_edit", "idea_research", "idea_promote", "idea_room",
+  "idea_schedule_set", "idea_handback_run_private", "refinery_engage", "run_view_archive", "run_view_unarchive", "link_source_to_thread", "recompute_claims_for_source",
+] as const;
+const WRITING_CALL = new RegExp(LEAD + String.raw`SELECT\s+(?:public\.)?(?:` + WRITING_FUNCTIONS.join("|") + String.raw`)\s*\(`, "is");
+// true when this statement's own implicit or explicit commit may be what the database holds: a COMMIT / END, or a write (by its first keyword, a WITH that contains one, or a
+// SELECT of a writing function) sent outside an explicit transaction. `inTx` is what the pool saw go by (BEGIN answered, no COMMIT / ROLLBACK since).
+export function mayBeCommitting(sql: string, inTx: boolean): boolean {
+  return COMMITS.test(sql) || (!inTx && (WRITES.test(sql) || WRITING_CALL.test(sql)));
 }
 // The client deadline for a statement's text. An unknown tag gets the default (a test lists every tag in src/ against LIMITS, so a typo does not ship).
 export function limitOf(sql: string, limits: Readonly<Record<string, number>> = LIMITS, dflt = QUERY_TIMEOUT_MS): number {
