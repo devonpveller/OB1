@@ -1,17 +1,13 @@
 // docker exec openbrain-wiki node lib/release.mjs <id>
-// A person lets one held clean-up go through (sweep-guard.mjs, README.md): the id in the notice is noted; the next compile reads it.
-import { appendFile, readFile } from "node:fs/promises";
-import { STATE_FILE, RELEASE_FILE } from "./sweep-guard.mjs";
-
-const dir = process.env.WIKI_OUT_DIR || "/wiki/content";
-const id = process.argv[2] || "";
-const end = (code, text) => { console.log(text); process.exitCode = code; };
+// A person lets one held clean-up go through (README.md): the running service is asked over its own door, and its answer is printed.
+const { PORT = "8000", MCP_ACCESS_KEY = "" } = process.env;
+let text;
 try {
-  const { holds } = JSON.parse(await readFile(`${dir}/${STATE_FILE}`, "utf8").catch((e) => { if (e.code === "ENOENT") return '{"holds":{}}'; throw e; }));
-  const waiting = Object.entries(holds).some(([step, h]) => h.id === id && !step.endsWith("?"));
-  if (!waiting) end(1, `Nothing was changed: no clean-up "${id}" is waiting for this command. It is over, or a newer notice took its place, or the id is not complete.`);
-  else {
-    await appendFile(`${dir}/${RELEASE_FILE}`, `\n${id}\n`);
-    end(0, `Noted. At its next run the wiki removes, once, those pages of clean-up ${id} that it has not needed since. If the database lists nothing at that moment, the wiki waits for a run in which it does.`);
-  }
-} catch (e) { end(1, `Nothing was changed: the wiki's file could not be read or written (${e.message}).`); }
+  const r = await fetch(`http://127.0.0.1:${PORT}/sweep-release?id=${encodeURIComponent(process.argv[2] || "")}`, { method: "POST", headers: { "x-brain-key": MCP_ACCESS_KEY }, signal: AbortSignal.timeout(60_000) });
+  text = r.ok ? (await r.json()).text : `Nothing was changed: the wiki did not take the command (${r.status}).`;
+} catch (e) {
+  text = e.cause?.code === "ECONNREFUSED" ? "Nothing was changed: the wiki is not running."
+    : "The wiki did not answer, so it is not known whether it noted this. Run the command again: the answer says how things stand.";
+}
+console.log(text);
+process.exitCode = /^Noted/.test(text) ? 0 : 1;

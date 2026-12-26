@@ -4,7 +4,7 @@
 // are fakes. A wrong answer must not delete pages; an ordinary clean-up must; privacy withdrawals never wait for any limit.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOrphanSweeps } from "./orphan-sweeps.mjs";
@@ -45,7 +45,7 @@ const link = (n, { linked = n, type = "person", prefix = "e" } = {}) => ({
 });
 const state = (w) => { try { return JSON.parse(readFileSync(join(w.out, ".sweep-state.json"), "utf8")); } catch { return {}; } };
 // the person's command (release.mjs), for every hold for a number that stands
-const release = (w) => { for (const [k, h] of Object.entries(state(w).holds || {})) if (!k.endsWith("?")) appendFileSync(join(w.out, ".sweep-release"), `${h.id}\n`); };
+const release = async (w) => { for (const [k, h] of Object.entries(state(w).holds || {})) if (!k.endsWith("?")) assert.match(await w.build().guard.release(h.id), /^Noted/); }; // a new process: the note is in the file
 
 test("an empty entity list while entity pages exist deletes nothing, is held, and is noticed once", async () => {
   const w = world(); w.pages("person", 40);
@@ -143,15 +143,15 @@ test("when the answer is right again the hold ends: the record goes and the next
 test("the person's command lets a held clean-up of each kind through, once: file and row; a later one is held again; a restart changes nothing", async () => {
   const w = world(); w.pages("person", 200);
   assert.equal((await w.build().sweepOrphanEntityPages(link(200, { linked: 100 }))).deleted, 0);
-  release(w); w.page("person", "dropped-since");
+  await release(w); w.page("person", "dropped-since");
   const r = await w.build().sweepOrphanEntityPages(link(200, { linked: 100 }));
   assert.equal(r.deleted, 101, "the 100 named and one more, within the limit"); assert.equal(w.rowsDeleted.length, 101); assert.equal(r.held, undefined);
   for (let i = 100; i < 200; i++) w.page("person", `e${i}`);
   assert.equal((await w.build().sweepOrphanEntityPages(link(200, { linked: 100 }))).deleted, 0);
   leaves(w, { sources: 100 }); w.page("person", "citing", `[[content/source/${uuid(1)}]]`);
-  await w.build().sweepOrphanLeafPages(); release(w); assert.equal((await w.build().sweepOrphanLeafPages()).deleted, 99);
+  await w.build().sweepOrphanLeafPages(); await release(w); assert.equal((await w.build().sweepOrphanLeafPages()).deleted, 99);
   w.threads = ["nb0"]; hubs(w, Array.from({ length: 80 }, (_, i) => `nb${i}`));
-  await w.build().sweepOrphanNotebookPages(); release(w); assert.equal((await w.build().sweepOrphanNotebookPages()).deleted, 79);
+  await w.build().sweepOrphanNotebookPages(); await release(w); assert.equal((await w.build().sweepOrphanNotebookPages()).deleted, 79);
   w.done();
 });
 

@@ -33,6 +33,7 @@ export function notifyFile(outDir) {
 // (post_research_notification), which tells the reader about an earlier incident.
 // -> true only when the row the database answers with carries THIS text; a caller that must be heard sends it again until then.
 // No refusal is final, whatever it says (the ledger file has the notice too).
+export const TRUE_MEANS_SHOWN = true; // the wiki-service asks for this before it relies on a yes
 export async function notify({ cls, subject, slug = null, entity = null, error = null, outDir, latest = false }) {
   const key = [cls, subject, slug ?? "", entity ?? ""].join("\u001f");
   if (_posted.has(key)) return false;

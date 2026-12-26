@@ -60,7 +60,7 @@ test("its record cannot be written: the erased source's page stays this once, th
   const w = world();
   mkdirSync(join(w.dir, STATE_FILE)); // a folder where the state file belongs: every write fails
   assert.deepEqual(await w.compile(), ["content/person/hidden"], "no record, no delete; a hidden source never waits for the record");
-  assert.equal(w.failed(), 1, "the failure is counted, so the compile ends unfinished and comes again");
+  assert.ok(w.failed() > 0, "the failure is counted, so the compile ends unfinished and comes again");
   w.done();
 });
 

@@ -11,7 +11,7 @@ the computer that runs the wiki; `<id>` is the id in the notice:
 docker exec openbrain-wiki node lib/release.mjs <id>
 ```
 
-It works as written in PowerShell, cmd and Git Bash, and answers whether it was noted. The wiki then removes, once, the pages of that
+It works as written in PowerShell, cmd and Git Bash; the running wiki answers whether it noted it. The wiki then removes, once, the pages of that
 notice that it has not needed since. It does so at a later run; a run comes when something changes in the wiki. If the database is still
 wrong at that moment, good pages go too; the wiki writes missing pages again later, which can take long. Only the newest notice of each
 kind of page has a working command.
@@ -37,13 +37,18 @@ empty or short answer of the database used to delete them all. Now, per kind of 
 
 A hold has an id, the names of its pages, and one notice, written once and never changed. It ends when nothing of it is held any more,
 when it was released, or when it grew by more than the limit (then a new hold with a new notice takes its place); its id is then dead.
-A page that a later list names again leaves the hold. Many pages removed on proof in one compile are told too.
+A page that a later list names again leaves the hold. More than `WIKI_SWEEP_MAX_PAGES` pages removed on proof within 24 hours are told too.
 
-`.sweep-state.json` holds the holds, the notices that wait, and the counts; every decision is one atomic write **before** anything is
-deleted. If the file cannot be read or written, nothing is deleted, a notice says so (at most one a day), and the wiki tries again. A notice
-waits there until the database shows it. A file that cannot be parsed counts as empty: holds and their notices are made anew. `.sweep-release` is
-the list of released ids.
+The running service keeps all this in memory; `.sweep-state.json` is its backup for the next start, saved after every change and before
+anything is deleted. A save that fails is tried again at every step, and until it works no page goes, the compile is not ok, and a
+notice says so (at most one a day). A notice waits until the database shows it. A file that cannot be parsed counts as empty: holds and
+their notices are made anew.
 
-**Known limits.** When the last source is erased, no proof is possible: its text stays until there is a source again. A role that cannot
-see part of the sources looks like erasure; the notice "wiki pages removed" is the sign. A row cap on the REST door below 80 (none is
-set) would too. While the state file cannot be written, text of erased (not hidden) sources stays.
+**Known limits.** If a save fails AND the service is restarted before the next good save, what it learned in between is lost: a page
+that was listed again can then be in an old hold once more. If a person releases a clean-up while the database is still wrong, good
+pages go; the notice warns. When the last source is erased, no proof is possible: its text stays until there is a source again. A role
+that cannot see part of the sources looks like erasure; the notice "wiki pages removed" is the sign. A row cap on the REST door below 80
+(none is set) would too. While the file cannot be written, text of erased (not hidden) sources stays.
+
+**Deploy:** the image and the mounted `recipes/` belong together (or the recipes first). With older recipes the service sends each notice
+again at every run, because their notifier says yes also when nobody took it.

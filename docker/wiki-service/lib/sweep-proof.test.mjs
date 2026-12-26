@@ -40,7 +40,7 @@ const link = (n, linked = n) => ({
   counts: new Map(Array.from({ length: linked }, (_, i) => [i + 1, 1])),
 });
 const state = (w) => { try { return JSON.parse(readFileSync(join(w.out, ".sweep-state.json"), "utf8")); } catch { return { spent: {}, holds: {} }; } };
-const spentOf = (w) => Object.keys(state(w).spent).length;
+const spentOf = (w) => Object.keys(state(w).spent).filter((k) => k !== "proven").length; // removals on proof have a count of their own
 const n = (r) => Number(/^\d+/.exec(r.held || ""));
 
 // The lookup the service makes (sources?id=in.(...)): the rows of the asked ids that exist. skewAt: in that request (1-based) the
