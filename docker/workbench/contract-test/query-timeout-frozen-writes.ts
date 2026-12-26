@@ -3,7 +3,7 @@
 // The lab runner pauses the database (docker pause) between the READY lines and the file /tmp/go. Two writers, through the REAL pool (src/db/pool.ts):
 //   W1  one autocommit INSERT (query()) sent on a warm connection after the freeze: the statement is cut
 //   W2  withTransaction: BEGIN and an INSERT are answered BEFORE the freeze, then the script waits for /tmp/go, then withTransaction sends COMMIT: the COMMIT is cut
-// Each prints one JSON line {case, error, outcome, ms}. `ms` is about limit + grace (11.5 s) for a statement sent on an open connection; a CONNECT that hangs would say
+// Each prints one JSON line {case, error, outcome, ms}. `ms` is about WRITE_ANSWER_MS (25 s; it was limit + grace, 11.5 s, before the write wait of the v16 landing test B1) for a write or COMMIT sent on an open connection; a CONNECT that hangs would say
 // "database pool: connect did not answer" (10 s) instead, and the lab refuses it. After the thaw the runner counts the rows named <prefix>-w1 and <prefix>-w2: 0 or 1 each, never 2.
 import { pool, query, withTransaction } from "/app/src/db/pool.ts";
 import { DbTimeoutError } from "/app/src/db/errors.ts";

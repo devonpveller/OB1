@@ -4,10 +4,11 @@ import { assert, assertEquals, assertInstanceOf, assertRejects } from "jsr:@std/
 import { PostgresError } from "postgres";
 import { CONNECT_BOUND_MS, ResilientPool } from "./resilient_pool.ts";
 import { DbTimeoutError } from "./errors.ts";
-import { BULK_QUERY_TIMEOUT_MS, LIMITS, limitOf, LOCK_QUERY_TIMEOUT_MS, QUERY_TIMEOUT_MS, SCAN_QUERY_TIMEOUT_MS, CLIENT_GRACE_MS, tagOf } from "./limits.ts";
+import { BULK_QUERY_TIMEOUT_MS, LIMITS, limitOf, LOCK_QUERY_TIMEOUT_MS, mayBeCommitting, QUERY_TIMEOUT_MS, SCAN_QUERY_TIMEOUT_MS, CLIENT_GRACE_MS, tagOf, WRITE_ANSWER_MS } from "./limits.ts";
 
 const LIM = { scan: 900 };
-const OPTS = { queryTimeoutMs: 300, queryLimits: LIM, clientGraceMs: 100 };
+// writeAnswerMs: 0 = a write is cut at limit + grace like a read (T1-T16 are about the cut itself); W1-W6 below set the longer client wait of COMMIT and autocommit writes
+const OPTS = { queryTimeoutMs: 300, queryLimits: LIM, clientGraceMs: 100, writeAnswerMs: 0 };
 type Behaviour = (sql: string) => Promise<unknown> | "hang" | { delay: number } | Error;
 type Fake = { sent: string[]; ended: number; released: number; behave: Behaviour; applied: string[] };
 function world() {
@@ -234,7 +235,7 @@ Deno.test("T13: the upload pool has its own named limit, above the request's own
   // the same shape with short limits: the INSERT of a payload takes 600 ms; general limit 300 ms (cut), upload limit 900 ms (stored)
   for (const [limit, stored] of [[300, false], [900, true]] as const) {
     const wd = world();
-    const pool = new ResilientPool(wd.factory, 2, { queryTimeoutMs: limit, clientGraceMs: 100, queryLimits: {} });
+    const pool = new ResilientPool(wd.factory, 2, { queryTimeoutMs: limit, clientGraceMs: 100, queryLimits: {}, writeAnswerMs: 0 });
     const c = await pool.connect();
     (c as unknown as Fake).behave = (sql) => (sql.startsWith("INSERT INTO import_job_payloads") ? { delay: 600 } : Promise.resolve({ rows: [] }));
     const r = await c.queryObject("INSERT INTO import_job_payloads VALUES (1)").then(() => "stored", (e) => (e instanceof DbTimeoutError ? "cut" : "other"));
@@ -284,4 +285,161 @@ Deno.test("T16: no deadline timer is left running after an answered statement (c
     globalThis.setTimeout = set;
     globalThis.clearTimeout = clear;
   }
+});
+
+// ---- the client's wait for the ANSWER of something that may already be committing (amended anchor; v16 landing test B1). Scaled: server limit 300 ms, grace 100 ms (reads are
+// cut at 400 ms), write wait 1200 ms. A held COMMIT is applied when the hold ends; a client that cut at 400 ms answered "unknown" for a write that landed a moment later.
+const WOPTS = { queryTimeoutMs: 300, queryLimits: LIM, clientGraceMs: 100, writeAnswerMs: 1200 };
+const late = (re: RegExp, ms: number): Behaviour => (sql) => (re.test(sql) ? { delay: ms } : Promise.resolve({ rows: [] }));
+const took = async (f: () => Promise<unknown>) => {
+  const t0 = performance.now();
+  const r = await f().then(() => "ok", (e) => (e instanceof DbTimeoutError ? "cut" : "other"));
+  return [r, performance.now() - t0] as const;
+};
+
+Deno.test("W1: an autocommit write and a COMMIT held past the read bound are WAITED for and answered; a read of the same delay is cut", async () => {
+  const w = world();
+  const pool = new ResilientPool(w.factory, 4, WOPTS);
+  const c = await pool.connect();
+  const f = c as unknown as Fake;
+  f.behave = late(/^(INSERT|COMMIT|SELECT)/, 800);
+  const [r1, t1] = await took(() => c.queryObject("INSERT INTO t VALUES (1)"));
+  assertEquals(r1, "ok", `an autocommit INSERT held 800 ms answers (${t1} ms)`);
+  await c.queryObject("BEGIN");
+  const [r2] = await took(() => c.queryObject("COMMIT"));
+  assertEquals(r2, "ok", "a COMMIT held 800 ms answers");
+  const [r3] = await took(() => c.queryObject("SELECT 1"));
+  assertEquals(r3, "cut", "a read held 800 ms is cut at limit + grace (400 ms)");
+  c.release();
+  await sleep(900);
+});
+
+Deno.test("W2: inside an explicit transaction a write keeps the read bound; after COMMIT or ROLLBACK an autocommit write waits again", async () => {
+  const w = world();
+  const pool = new ResilientPool(w.factory, 4, WOPTS);
+  const c = await pool.connect();
+  const f = c as unknown as Fake;
+  await c.queryObject("BEGIN");
+  f.behave = late(/^INSERT/, 800);
+  const [inTx] = await took(() => c.queryObject("INSERT INTO t VALUES (1)"));
+  assertEquals(inTx, "cut", "an INSERT inside BEGIN ... is cut at 400 ms (only its COMMIT may be committing)");
+  c.release();
+  await sleep(900);
+  const d = await pool.connect(); // a new connection (the cut one was retired): outside a transaction
+  (d as unknown as Fake).behave = late(/^INSERT/, 800);
+  const [outTx] = await took(() => d.queryObject("INSERT INTO t VALUES (2)"));
+  assertEquals(outTx, "ok", "outside a transaction the same INSERT waits");
+  await d.queryObject("BEGIN");
+  await d.queryObject("COMMIT");
+  const [after] = await took(() => d.queryObject("INSERT INTO t VALUES (3)"));
+  assertEquals(after, "ok", "after COMMIT the pool knows the transaction is over");
+  await d.queryObject("BEGIN");
+  await d.queryObject("ROLLBACK");
+  const [afterRb] = await took(() => d.queryObject("INSERT INTO t VALUES (4)"));
+  assertEquals(afterRb, "ok", "after ROLLBACK too");
+  d.release();
+  await sleep(900);
+});
+
+Deno.test("W2b: a COMMIT or ROLLBACK that FAILS also ends the transaction for the pool (the next autocommit write waits)", async () => {
+  const w = world();
+  const pool = new ResilientPool(w.factory, 4, WOPTS);
+  const c = await pool.connect();
+  const f = c as unknown as Fake;
+  await c.queryObject("BEGIN");
+  f.behave = (sql) => (sql.startsWith("COMMIT") ? pgErr("ERROR", "40001") : sql.startsWith("INSERT") ? { delay: 800 } : Promise.resolve({ rows: [] }));
+  await assertRejects(() => c.queryObject("COMMIT"), PostgresError); // answered with an error: the transaction is over
+  const [r] = await took(() => c.queryObject("INSERT INTO t VALUES (1)"));
+  assertEquals(r, "ok", "after a failed COMMIT the pool is outside a transaction: the INSERT waits");
+  c.release();
+  await sleep(900);
+});
+
+Deno.test("W2c: ROLLBACK TO a savepoint does NOT end the transaction for the pool (a write inside it keeps the read bound); a plain ROLLBACK does", async () => {
+  const w = world();
+  const pool = new ResilientPool(w.factory, 4, WOPTS);
+  const c = await pool.connect();
+  const f = c as unknown as Fake;
+  await c.queryObject("BEGIN");
+  await c.queryObject("SAVEPOINT a");
+  await c.queryObject("ROLLBACK TO SAVEPOINT a");
+  await c.queryObject("ROLLBACK TO a");
+  await c.queryObject("rollback work to savepoint a");
+  f.behave = late(/^INSERT/, 800);
+  const [inTx] = await took(() => c.queryObject("INSERT INTO t VALUES (1)"));
+  assertEquals(inTx, "cut", "still inside the transaction after ROLLBACK TO: the INSERT keeps the read bound");
+  c.release();
+  await sleep(900);
+  const d = await pool.connect();
+  const g = d as unknown as Fake;
+  await d.queryObject("BEGIN");
+  await d.queryObject("ROLLBACK");
+  g.behave = late(/^INSERT/, 800);
+  const [after] = await took(() => d.queryObject("INSERT INTO t VALUES (2)"));
+  assertEquals(after, "ok", "a plain ROLLBACK ends it");
+  d.release();
+  await sleep(900);
+});
+
+Deno.test("W3: past the write bound a write is still cut, outcome unknown, sent once; the cut comes at the write bound, not at the read bound", async () => {
+  const w = world();
+  const pool = new ResilientPool(w.factory, 4, WOPTS);
+  const c = await pool.connect();
+  const f = c as unknown as Fake;
+  f.behave = late(/^(INSERT|COMMIT)/, 1800); // the hold outlasts the 1200 ms
+  const [r, ms] = await took(() => c.queryObject("INSERT INTO t VALUES (1)"));
+  assertEquals(r, "cut");
+  assert(ms >= 1100 && ms < 3500, `cut at the write bound (${ms} ms), not at 400 ms`);
+  assertEquals(f.sent.filter((s) => s.startsWith("INSERT")).length, 1, "sent once");
+  c.release();
+  await sleep(1000);
+  const d = await pool.connect();
+  (d as unknown as Fake).behave = late(/^COMMIT/, 1800);
+  const [r2, ms2] = await took(() => d.queryObject("COMMIT"));
+  assert(r2 === "cut" && ms2 >= 1100, `a COMMIT held past the write bound is cut at it too (${ms2} ms)`);
+  d.release();
+  await sleep(1000);
+});
+
+Deno.test("W4: the SERVER limit is not raised: a write is sent with the session's default statement_timeout (no SET); a tagged write keeps its own server limit", async () => {
+  const w = world();
+  const pool = new ResilientPool(w.factory, 4, WOPTS);
+  const c = await pool.connect();
+  const f = c as unknown as Fake;
+  await c.queryObject("INSERT INTO t VALUES (1)");
+  await c.queryObject("COMMIT");
+  assertEquals(f.sent.filter((s) => /^SET statement_timeout/i.test(s)), [], "the server limit stays the session's default (no SET for a write)");
+  f.behave = late(/INSERT INTO t SELECT/, 1500); // a scan-tagged write: server limit 900 ms, client max(900 + 100, 1200) = 1200 ms: 1500 is cut
+  const [r] = await took(() => c.queryObject("/*limit:scan*/ INSERT INTO t SELECT 1"));
+  assertEquals(r, "cut");
+  assert(f.sent.includes("SET statement_timeout = 900"), "the tag's own server limit is sent, and no other");
+  c.release();
+  await sleep(1700);
+});
+
+Deno.test("W5: mayBeCommitting: what waits long and what does not", () => {
+  for (
+    const s of [
+      "INSERT INTO t VALUES (1)", "  update t set a = 1", "DELETE FROM t", "MERGE INTO t USING s ON true WHEN MATCHED THEN DELETE", "/*limit:bulk*/ DELETE FROM t",
+      "WITH x AS (INSERT INTO t VALUES (1) RETURNING id) SELECT * FROM x", "WITH y AS (SELECT 1) UPDATE t SET a = 1", "COMMIT", "commit", "END", "/*limit:lock*/ COMMIT",
+      "-- why\nINSERT INTO t VALUES (1)", "/* a */ -- b\n  /* c */ DELETE FROM t", "-- why\nCOMMIT", "TRUNCATE t", "CALL p()", "DO $$ BEGIN END $$", "COPY t FROM STDIN", "REFRESH MATERIALIZED VIEW v", "NOTIFY c", "CREATE TEMP TABLE x (a int)", "DROP TABLE x",
+      "SELECT * FROM public.set_thread_source_status($1, $2, 'hidden')", "SELECT * FROM public.link_source_to_thread($1, $2)",
+      "SELECT public.user_setting_set($1, $2, $3)", "  select public.idea_promote($1)", "/*limit:lock*/ SELECT idea_edit($1)",
+    ]
+  ) assert(mayBeCommitting(s, false), `outside a transaction: ${s}`);
+  for (
+    const s of [
+      "SELECT 1", "SELECT public.f(1)", "SELECT public.setting_get($1)", "SELECT public.owner_private_has_sources($1)", "SELECT public.library_text_matches_other_owner($1)", "WITH x AS (SELECT 1) SELECT * FROM x", "BEGIN", "ROLLBACK", "ABORT", "SET statement_timeout = 1", "SAVEPOINT a", "EXPLAIN SELECT 1", "ENDING",
+    ]
+  ) assert(!mayBeCommitting(s, false), `not a write: ${s}`);
+  assert(!mayBeCommitting("INSERT INTO t VALUES (1)", true) && !mayBeCommitting("WITH x AS (INSERT INTO t VALUES (1) RETURNING id) SELECT 1", true), "inside a transaction a write is not the commit");
+  assert(mayBeCommitting("COMMIT", true) && mayBeCommitting("END", true), "the COMMIT of a transaction is");
+});
+
+Deno.test("W6: the constants: the write wait is above the read bound and below the app's own 30 s write limit; the server limit is still 10 s", () => {
+  assertEquals(QUERY_TIMEOUT_MS, 10_000);
+  assertEquals(WRITE_ANSWER_MS, 25_000);
+  assert(WRITE_ANSWER_MS > QUERY_TIMEOUT_MS + CLIENT_GRACE_MS && WRITE_ANSWER_MS < 30_000);
+  assertEquals(limitOf("INSERT INTO t VALUES (1)"), QUERY_TIMEOUT_MS, "the server's limit for a write has not changed");
+  assertEquals(limitOf("COMMIT"), QUERY_TIMEOUT_MS);
 });

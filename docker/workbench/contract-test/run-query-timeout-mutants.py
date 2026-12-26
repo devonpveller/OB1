@@ -94,6 +94,36 @@ MUTANTS = [
      "the handler words a GET's unknown outcome as 'may or may not have been saved'", "O6"),
     ("M42", "src/middleware/errors.ts", ("isOutcomeUnknown(err) && !READ_METHODS", "false as boolean && !READ_METHODS"),
      "the handler answers 500 'internal' for a write whose outcome is unknown", "O6"),
+    ("M43", "src/db/limits.ts", ("export const WRITE_ANSWER_MS = 25_000;", "export const WRITE_ANSWER_MS = 0;"),
+     "the write wait constant is removed: a COMMIT and an autocommit write are cut at 11.5 s again (v16 landing B1)", "W1"),
+    ("M44", "src/db/limits.ts", ("(!inTx && (WRITES.test(sql) || WRITING_CALL.test(sql)))", "false"),
+     "the longer wait applies to COMMIT only: an autocommit write is cut at 11.5 s", "W1"),
+    ("M45", "src/db/resilient_pool.ts", ("const bound = mayBeCommitting(text, st.inTx) ? Math.max(limit + this.#grace, this.#writeMs) : limit + this.#grace;", "const bound = Math.max(limit + this.#grace, this.#writeMs);"),
+     "the longer wait applies to reads too", "W1"),
+    ("M46", "src/db/resilient_pool.ts", ("const limit = limitOf(text, this.#limits, this.#queryMs);", "const limit = Math.max(limitOf(text, this.#limits, this.#queryMs), mayBeCommitting(textOf(a[0]), st.inTx) ? this.#writeMs : 0);"),
+     "the SERVER limit is raised to the write wait by mistake: a slow or lock-waiting write is no longer cancelled at 10 s", "W4"),
+    ("M47", "src/db/resilient_pool.ts", ("          if (BEGINS_TX.test(text)) st.inTx = true;\n", ""),
+     "the pool does not see BEGIN: a statement inside a transaction waits the long time too", "W2"),
+    ("M48", "src/db/resilient_pool.ts", ("          if (leavesTx(text)) st.inTx = false;\n          if (ENDS_TX.test(text) && st.serverMs", "          if (ENDS_TX.test(text) && st.serverMs"),
+     "a COMMIT that FAILS (an answered error) does not end the transaction for the pool", "W2b"),
+    ("M49", "src/db/limits.ts", ("(WRITES.test(sql) || WRITING_CALL.test(sql))", "WRITES.test(sql)"),
+     "a SELECT of a writing function (the Settings save) is cut at 11.5 s again", "W5"),
+    ("M50", "src/db/resilient_pool.ts", ("          if (leavesTx(text)) st.inTx = false;\n          // a rollback undoes a session SET", "          // a rollback undoes a session SET"),
+     "a COMMIT that succeeds does not end the transaction for the pool (the next autocommit write keeps the short bound)", "W2"),
+    ("M51", "src/db/resilient_pool.ts", ("const leavesTx = (text: string) => ENDS_TX.test(text) && !ROLLS_BACK_TO.test(text);", "const leavesTx = (text: string) => ENDS_TX.test(text);"),
+     "ROLLBACK TO a savepoint is taken for the end of the transaction (writes inside it then wait 25 s)", "W2c"),
+    ("M52", "src/db/limits.ts", ("\"settings_limits_apply\", \"settings_limits_reset\", ", ""),
+     "a writing function that src/ calls in a SELECT is missing from WRITING_FUNCTIONS (the Settings limits save)", "WF1"),
+    ("M53", "src/db/limits.ts", ("const WRITING_CALL = new RegExp(String.raw`(?<![A-Za-z0-9_$])(?:`", "const WRITING_CALL = new RegExp(LEAD + String.raw`SELECT[ ]+(?:public[.])?\"?(?:`"),
+     "a writing function is only found directly after SELECT: the four notebook link / unlink routes are cut at 11.5 s (test 7)", "WF2"),
+    ("M54", "src/db/limits.ts", ("\"set_thread_source_status\",", ""),
+     "set_thread_source_status is missing from WRITING_FUNCTIONS (the unlink routes, test 7)", "WF1,W5"),
+    ("M55", "src/db/limits.ts", ("|--[^\\n]*(?:\\n|$))*`", ")*`"),
+     "a -- comment before the first word hides a write or a COMMIT", "W5"),
+    ("M56", "src/db/limits.ts", ("|TRUNCATE|COPY|CALL|DO|REFRESH|NOTIFY|CREATE|ALTER|DROP", ""),
+     "TRUNCATE, CALL, DO, COPY and the like are cut at 11.5 s", "W5"),
+    ("M57", "src/db/limits.ts", (")\"?\\s*\\(`, \"i\");", ")\\s*\\(`, \"i\");"),
+     "a quoted function name (public.\"f\"(...)) is not found", "WF2"),
     ("M25", "src/db/startup_step.ts", ("        if (++cancelled > maxCancelled) {", "        if (++cancelled > maxCancelled + 1000000) {"),
      "a cancelled start-up step is tried for ever, never given up", "S6"),
 ]
@@ -119,7 +149,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--deno", default="deno")
     ap.add_argument("--only", default="")
-    ap.add_argument("--tests", nargs="*", default=["src/db/query_timeout_test.ts", "src/db/startup_step_test.ts", "src/db/limit_tags_test.ts", "src/db/bytes_arg_test.ts", "src/db/outcome_test.ts", "src/batch/batch_test.ts"])
+    ap.add_argument("--tests", nargs="*", default=["src/db/query_timeout_test.ts", "src/db/startup_step_test.ts", "src/db/limit_tags_test.ts", "src/db/bytes_arg_test.ts", "src/db/outcome_test.ts", "src/batch/batch_test.ts", "src/db/writing_functions_test.ts"])
     a = ap.parse_args()
     files = sorted({m[1] for m in MUTANTS})
     before = {f: sha(os.path.join(WB, f)) for f in files}
