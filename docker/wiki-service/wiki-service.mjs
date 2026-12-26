@@ -47,7 +47,7 @@ import {
 } from "./lib/entity-links.mjs";
 import { shouldSupervisorCompile } from "./lib/drain-supervisor.mjs";
 import { createOrphanSweeps } from "./lib/orphan-sweeps.mjs";
-import { heldMessages } from "./lib/sweep-guard.mjs";
+import { heldMessages, STATE_FILE as SWEEP_STATE } from "./lib/sweep-guard.mjs";
 import { proveGone } from "./lib/sweep-proof.mjs";
 // rw-wiki-compile-portions: the changed entities are worked through in portions, and a stopped step says why it stopped.
 // The decisions are in lib/catch-up.mjs (unit-tested); this file supplies their effects.
@@ -795,9 +795,8 @@ async function compile(reason) {
   lastCompileThrew = false;
   lastStatus = { state: "running", at: new Date().toISOString(), ok: null, summary: null, error: null };
   console.log(`[wiki-service] compile start (${reason})`);
-  sweepGuard.beginCompile();
   proofFailures = 0;
-  await sweepGuard.tell().catch((e) => console.error(`[wiki-service] waiting notices: ${e?.message || e}`)); // what a refusal kept, and the removals of a compile that never ended
+  await sweepGuard.begin().catch((e) => console.error(`[wiki-service] waiting notices: ${e?.message || e}`)); // what a refusal kept, and the removals of a compile that never ended
   try {
     await ensureRepo();
     // P4.7 — commit dirty source working-heads + pending note edits as revisions
@@ -1021,7 +1020,7 @@ async function compile(reason) {
     } catch { /* the ledger is best effort here; the watch reads it itself */ }
     // AFTER pages + sweeps, so the on-disk diff is accurate.
     // an empty answer that kept the entity sweep back is no list to plan from: the last manifest stays
-    const plannedRemaining = await writePlannedManifest(sweepEntities.held?.empty ? null : linkData);
+    const plannedRemaining = await writePlannedManifest(sweepEntities.held && !sweepEntities.kept ? null : linkData);
 
     // This service's own page rows land before the reconciliation measures.
     const rowsFailed = (await finishWikiPages("wiki-service", { outDir: WIKI_OUT_DIR })) !== 0;
@@ -1070,7 +1069,8 @@ async function compile(reason) {
       const missing = [...new Set(raw.flatMap((e) => e.erased))];
       const gone = missing.length ? (await proveIds({ sources: missing })).sources : new Set();
       const { list, unproven } = applyProof(raw, gone);
-      const sg = await sweepGuard.check({ step: "standing", label: "pages that name sources it cannot find", candidates: unproven, total: unproven.length, reason: "the lookup could not show that those sources are gone", alwaysHold: true });
+      const sg = await sweepGuard.check({ step: "standing", label: "pages that name sources", candidates: unproven, total: new Set([...(sweepLeaves.cites?.keys() || []), ...rowCites.keys()]).size,
+        distrust: "the database's list of sources lacked sources they name, and asking for those did not show that they are gone" });
       standingHeld = sg.held || null;
       const j = judgeStanding(list, st.standing);
       // NO RECORD, NO DELETE: the pages withdrawn on proof are recorded first (the notice for many comes from the record); if the
@@ -1099,7 +1099,7 @@ async function compile(reason) {
         console.log(`[wiki-service] withdrew ${j.withdraw.length} page(s) that still named a hidden or erased source (${ids.length} entity page(s) to be written again; e.g. ${j.withdraw.slice(0, 3).join(", ")})`);
       }
       await save({ standing: j.next });
-      if (proofFailures || sweepGuard.failed()) { waiting = Math.max(waiting, 1); tail += ` | ${proofFailures} lookup(s) and ${sweepGuard.failed()} state write(s) failed`; } // unfinished: the watch asks again
+      if (proofFailures || sweepGuard.failed()) { waiting = Math.max(waiting, 1); tail += ` | ${proofFailures} lookup(s) failed, ${sweepGuard.failed()} clean-up(s) left out`; } // unfinished: the watch asks again
     }
     // Keep the drain converging: this compile consumed a slice and more
     // remains → schedule the next attempt (single timer; any compile that runs
@@ -1176,7 +1176,8 @@ async function compile(reason) {
       synthFailed && `notebook synthesis failed: ${synthFailed}`,
       // rw-wiki-sweep-guard: a clean-up that was held back is not an ok compile
       ...heldMessages([sweepEntities.held, sweepNotebooks.held, sweepLeaves.held, standingHeld]),
-      (proofFailures || sweepGuard.failed()) && `${proofFailures} lookup(s) that prove a source gone and ${sweepGuard.failed()} write(s) of the clean-up state failed; nothing was deleted for them and the watch asks again`,
+      proofFailures && `${proofFailures} lookup(s) that prove a source gone failed; the wiki tries again`,
+      sweepGuard.failed() && `${sweepGuard.failed()} clean-up(s) left out: ${SWEEP_STATE} could not be read or written; the wiki tries again`,
       rowsFailed && "wiki-service page rows did not land (see [wiki-pages] above)",
     ].filter(Boolean);
     lastStatus = {
@@ -1240,7 +1241,7 @@ async function compile(reason) {
     lastCompileThrew = true; // the watermark was held: the change watch retries through the capped backoff
     return { ok: false, error: msg, recovery_committed: recoveryCommitted };
   } finally {
-    await sweepGuard.tell({ final: true }).catch((e) => console.error(`[wiki-service] waiting notices: ${e?.message || e}`)); // this compile's removals are told, whatever happened in it
+    await sweepGuard.tell().catch((e) => console.error(`[wiki-service] waiting notices: ${e?.message || e}`)); // this compile's removals are told, whatever happened in it
     running = false;
     lastCompileEndedAt = Date.now();
   }
@@ -1277,7 +1278,7 @@ const httpServer = createServer((req, res) => {
 });
 
 httpServer.listen(PORT, () => {
-  sweepGuard.tell({ final: true }).catch(() => {}); // notices a refusal kept, removals a killed compile left
+  sweepGuard.tell().catch(() => {}); // notices a refusal kept, removals a killed compile left
   console.log(
     `[wiki-service] listening on :${PORT} ` +
       `(demand-driven: boot ${COMPILE_ON_BOOT ? "on" : "off"}, ` +

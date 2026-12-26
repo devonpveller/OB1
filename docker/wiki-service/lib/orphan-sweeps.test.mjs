@@ -4,7 +4,7 @@
 // are fakes. A wrong answer must not delete pages; an ordinary clean-up must; privacy withdrawals never wait for any limit.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, rmSync, copyFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOrphanSweeps } from "./orphan-sweeps.mjs";
@@ -43,10 +43,9 @@ const link = (n, { linked = n, type = "person", prefix = "e" } = {}) => ({
   entities: Array.from({ length: n }, (_, i) => ({ id: i + 1, canonical_name: `${prefix}${i}`, entity_type: type, metadata: null })),
   counts: new Map(Array.from({ length: linked }, (_, i) => [i + 1, 1])),
 });
-const held = (w) => join(w.out, ".sweep-state.json");
-const release = (w) => join(w.out, ".sweep-release.json");
-const told = async (w) => { await w.build().guard.tell({ final: true }); }; // the notice reaches the person: only then is a release possible
-const heldEntry = (w, step) => { try { return JSON.parse(readFileSync(held(w), "utf8")).held?.[step]; } catch { return undefined; } };
+const state = (w) => { try { return JSON.parse(readFileSync(join(w.out, ".sweep-state.json"), "utf8")); } catch { return {}; } };
+// the person's command (release.mjs), for every hold for a number that stands
+const release = (w) => { for (const [k, h] of Object.entries(state(w).holds || {})) if (!k.endsWith("?")) appendFileSync(join(w.out, ".sweep-release"), `${h.id}\n`); };
 
 test("an empty entity list while entity pages exist deletes nothing, is held, and is noticed once", async () => {
   const w = world(); w.pages("person", 40);
@@ -55,12 +54,11 @@ test("an empty entity list while entity pages exist deletes nothing, is held, an
   assert.equal(r.deleted, 0);
   assert.equal(w.count("person"), 40);
   assert.deepEqual(w.rowsDeleted, []);
-  assert.equal(r.held?.step, "entity");
-  assert.equal(r.held.count, 40);
-  await s.guard.deliver();
+  assert.equal(r.held, "40 of 40 entity pages: the database listed no entity with links");
+  await s.guard.tell();
   assert.equal(w.notices.length, 1);
   await s.sweepOrphanEntityPages(NONE()); // the next compile
-  await s.guard.deliver();
+  await s.guard.tell();
   assert.equal(w.notices.length, 1, "one notice, not one per compile");
   assert.equal(w.count("person"), 40);
   w.done();
@@ -96,17 +94,17 @@ test("ordinary clean-up is unchanged: a deleted, a merged and a renamed entity l
 });
 
 test("the limit: 10% of a middle-sized wiki, the cap of 250 on a big one, 50 on a small one; each at its border", async () => {
-  const run = async (pages, linked, opts) => { const w = world(opts); w.pages("person", pages); const r = await w.build().sweepOrphanEntityPages(link(pages, { linked })); const o = { deleted: r.deleted, held: r.held, left: w.count("person"), reason: r.held?.reason }; w.done(); return o; };
+  const run = async (pages, linked, opts) => { const w = world(opts); w.pages("person", pages); const r = await w.build().sweepOrphanEntityPages(link(pages, { linked })); const o = { deleted: r.deleted, held: r.held, left: w.count("person"), n: Number(/^\d+/.exec(r.held || "")) }; w.done(); return o; };
   // 1000 pages: 10% = 100 (below the cap)
   assert.equal((await run(1000, 900)).deleted, 100);
-  assert.equal((await run(1000, 899)).held.count, 101);
+  assert.equal((await run(1000, 899)).n, 101);
   // 5000 pages: 10% = 500, the cap of 250 is the limit
   assert.equal((await run(5000, 4750)).deleted, 250);
   const over = await run(5000, 4749);
-  assert.equal(over.deleted, 0); assert.equal(over.left, 5000); assert.equal(over.held.count, 251); assert.match(over.reason, /more than the limit of 250/);
+  assert.equal(over.deleted, 0); assert.equal(over.left, 5000); assert.equal(over.n, 251); assert.match(over.held, /more than the 250/);
   // 200 pages: 10% = 20, the floor of 50 is the limit
   assert.equal((await run(200, 150)).deleted, 50);
-  assert.equal((await run(200, 149)).held.count, 51);
+  assert.equal((await run(200, 149)).n, 51);
   // a small wiki deletes the few pages it has when the answer is not empty
   assert.equal((await run(20, 8)).deleted, 12);
 });
@@ -124,71 +122,7 @@ test("first compile on an empty vault, and a compile with nothing to remove: no 
   assert.deepEqual([r.deleted, r.held], [0, undefined]);
   w.pages("person", 5);
   const r2 = await w.build().sweepOrphanEntityPages(link(5));
-  assert.equal(r2.held, undefined); assert.equal(w.notices.length, 0); assert.equal(heldEntry(w, "entity"), undefined);
-  w.done();
-});
-
-test("letting a held clean-up through: the person's one step, once, bound to that clean-up", async () => {
-  const w = world(); w.pages("person", 40);
-  await w.build().sweepOrphanEntityPages(NONE());
-  assert.ok(existsSync(held(w)));
-  await told(w); copyFileSync(held(w), release(w)); // the person's step
-  const r = await w.build().sweepOrphanEntityPages(NONE());
-  assert.equal(r.deleted, 40); assert.equal(w.count("person"), 0); assert.equal(w.rowsDeleted.length, 40);
-  assert.equal(r.held, undefined);
-  w.pages("person", 40, "x"); // a later, different clean-up is not let through by it
-  const r2 = await w.build().sweepOrphanEntityPages(NONE());
-  assert.equal(r2.deleted, 0); assert.ok(r2.held); assert.equal(w.count("person"), 40);
-  w.done();
-});
-
-test("a release lets through only the pages it names: another step, other names, garbage, or a copy older than the newest notice lets nothing through", async () => {
-  const w = world(); w.pages("person", 40);
-  await w.build().sweepOrphanEntityPages(NONE()); await told(w);
-  const h = heldEntry(w, "entity");
-  const tryIt = async () => (await w.build().sweepOrphanEntityPages(NONE())).deleted;
-  writeFileSync(release(w), JSON.stringify({ held: { entity: { ...h, slugs: ["person/not-a-page.md"] } } }));
-  assert.equal(await tryIt(), 0);
-  writeFileSync(release(w), JSON.stringify({ held: { leaves: h } }));
-  assert.equal(await tryIt(), 0);
-  for (const bad of ["not json", "[]", "null", '{"held":{"entity":{"slugs":"person/e0.md"}}}', '{"held":{"entity":null}}']) { writeFileSync(release(w), bad); assert.equal(await tryIt(), 0, bad); }
-  writeFileSync(release(w), JSON.stringify({ held: { entity: { ...h, told: { ...h.told, at: "2020-01-01T00:00:00.000Z" } } } }));
-  assert.equal(await tryIt(), 0, "a copy that is not of the newest notice");
-  assert.equal(w.count("person"), 40);
-  w.done();
-});
-
-test("a release carries the pages: one more page dropped since does not make it miss; the new one is held, the release used once", async () => {
-  const w = world(); w.pages("person", 40);
-  await w.build().sweepOrphanEntityPages(NONE());
-  await told(w); copyFileSync(held(w), release(w)); // the person looked at these 40 ...
-  w.page("person", "dropped-since"); // ... and one more has gone since
-  const r = await w.build().sweepOrphanEntityPages(NONE());
-  assert.equal(r.deleted, 40); assert.equal(w.count("person"), 1); assert.ok(w.exists("person", "dropped-since"));
-  assert.equal(r.held?.count, 1, "the other one goes through the guard as usual");
-  w.page("person", "e3"); // a name the release held earlier, back as a candidate later
-  const r2 = await w.build().sweepOrphanEntityPages(NONE());
-  assert.equal(r2.deleted, 0); assert.equal(w.count("person"), 2);
-  w.done();
-});
-
-test("the leaves' release is used up too", async () => {
-  const w = world(); leaves(w, { sources: 20 });
-  await w.build().sweepOrphanLeafPages(); await told(w);
-  copyFileSync(held(w), release(w));
-  const r = await w.build().sweepOrphanLeafPages();
-  assert.equal(r.deleted, 20);
-  w.done();
-});
-
-test("a restart between holding back and letting through: no second notice, the release still works", async () => {
-  const w = world(); w.pages("person", 40);
-  const s1 = w.build(); await s1.sweepOrphanEntityPages(NONE()); await s1.guard.deliver();
-  assert.equal(w.notices.length, 1);
-  const s2 = w.build(); await s2.sweepOrphanEntityPages(NONE()); await s2.guard.deliver(); // a new process: nothing in memory
-  assert.equal(w.notices.length, 1, "the held file remembers that it was told");
-  await told(w); copyFileSync(held(w), release(w));
-  assert.equal((await w.build().sweepOrphanEntityPages(NONE())).deleted, 40);
+  assert.equal(r2.held, undefined); assert.equal(w.notices.length, 0); assert.deepEqual(state(w), {});
   w.done();
 });
 
@@ -196,24 +130,28 @@ test("when the answer is right again the hold ends: the record goes and the next
   const w = world(); w.pages("person", 40);
   const s = w.build();
   await s.sweepOrphanEntityPages(NONE());
-  assert.ok(heldEntry(w, "entity"));
+  assert.equal(Object.keys(state(w).holds).length, 1);
   await s.sweepOrphanEntityPages(link(40));
-  assert.equal(heldEntry(w, "entity"), undefined);
-  await s.guard.deliver();
+  assert.deepEqual(state(w).holds, {});
+  await s.guard.tell();
   assert.equal(w.notices.length, 1, "the notice of the first hold still goes out: the event happened");
-  await s.sweepOrphanEntityPages(NONE()); await s.guard.deliver();
+  await s.sweepOrphanEntityPages(NONE()); await s.guard.tell();
   assert.equal(w.notices.length, 2, "a new hold after the end of the first is noticed again");
   w.done();
 });
 
-test("the notice says what was held back, how many, and what to do", async () => {
-  const w = world(); w.pages("person", 40);
-  const s = w.build(); await s.sweepOrphanEntityPages(NONE()); await s.guard.deliver();
-  const n = w.notices[0];
-  assert.equal(n.cls, "structural");
-  const text = `${n.subject} ${n.error}`;
-  assert.match(text, /40 of 40 entity pages/); assert.match(text, /docker exec openbrain-wiki cp \/wiki\/content\/\.sweep-state\.json \/wiki\/content\/\.sweep-release\.json/); assert.match(text, /Nothing was deleted/); assert.match(text, /nothing is lost/); assert.match(text, /run it again/); assert.doesNotMatch(text, /list lacks|source and thought/);
-  assert.ok(text.length < 650);
+test("the person's command lets a held clean-up of each kind through, once: file and row; a later one is held again; a restart changes nothing", async () => {
+  const w = world(); w.pages("person", 200);
+  assert.equal((await w.build().sweepOrphanEntityPages(link(200, { linked: 100 }))).deleted, 0);
+  release(w); w.page("person", "dropped-since");
+  const r = await w.build().sweepOrphanEntityPages(link(200, { linked: 100 }));
+  assert.equal(r.deleted, 101, "the 100 named and one more, within the limit"); assert.equal(w.rowsDeleted.length, 101); assert.equal(r.held, undefined);
+  for (let i = 100; i < 200; i++) w.page("person", `e${i}`);
+  assert.equal((await w.build().sweepOrphanEntityPages(link(200, { linked: 100 }))).deleted, 0);
+  leaves(w, { sources: 100 }); w.page("person", "citing", `[[content/source/${uuid(1)}]]`);
+  await w.build().sweepOrphanLeafPages(); release(w); assert.equal((await w.build().sweepOrphanLeafPages()).deleted, 99);
+  w.threads = ["nb0"]; hubs(w, Array.from({ length: 80 }, (_, i) => `nb${i}`));
+  await w.build().sweepOrphanNotebookPages(); release(w); assert.equal((await w.build().sweepOrphanNotebookPages()).deleted, 79);
   w.done();
 });
 
@@ -228,7 +166,7 @@ test("notebook hubs: an empty list of active notebooks while hubs exist deletes 
   const r = await w.build().sweepOrphanNotebookPages();
   assert.equal(readdirSync(join(w.out, "notebooks")).length, 12);
   assert.ok(existsSync(join(w.out, "notebooks", "nb3", "nb3.md")));
-  assert.ok(r.held); assert.equal(r.held.step, "hubs");
+  assert.equal(r.held, "12 of 12 notebook hubs: the database listed no active notebook");
   assert.equal(existsSync(join(w.out, "topic")), false, "a retired layer is retired whatever the database says");
   assert.deepEqual(w.rowsDeleted, []);
   w.done();
@@ -263,7 +201,7 @@ const cites = (w, ids) => { w.page("person", "citing", ids.map((i) => `[[content
 test("leaves: no page cites any leaf (pages unreadable or gone) while leaves exist: none is deleted", async () => {
   const w = world(); leaves(w, { thoughts: 10, sources: 10 });
   const r = await w.build().sweepOrphanLeafPages();
-  assert.equal(w.count("source"), 10); assert.ok(r.held); assert.equal(r.held.step, "leaves");
+  assert.equal(w.count("source"), 10); assert.equal(r.held, "10 of 10 source pages: no page of the wiki names a source");
   assert.equal(w.count("thought"), 0, "thought leaves have no proof and go as on the base, outside the guard");
   assert.equal(w.rowsDeleted.length, 10);
   w.done();
@@ -279,7 +217,7 @@ test("leaves: an uncited leaf goes with its row, a cited one stays (ordinary cle
 test("leaves: more than the limit is held even when pages cite some", async () => {
   const w = world(); leaves(w, { sources: 600 }); w.page("person", "citing", Array.from({ length: 300 }, (_, i) => `[[content/source/${uuid(i + 1)}]]`).join(" "));
   const r = await w.build().sweepOrphanLeafPages();
-  assert.equal(r.deleted, 0); assert.equal(r.held.count, 300); assert.equal(w.count("source"), 600);
+  assert.equal(r.deleted, 0); assert.match(r.held, /^300 of 600 source pages/); assert.equal(w.count("source"), 600);
   w.done();
 });
 

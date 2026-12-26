@@ -1,282 +1,290 @@
 // node --test docker/wiki-service/lib/sweep-guard.test.mjs
-// rw-wiki-sweep-guard: the verdict, the one state file (NO RECORD, NO DELETE; a notice leaves it only when the database said yes),
-// the words of the compile result, and the wiring in wiki-service.mjs.
+// rw-wiki-sweep-guard: the limit, a hold and its one notice, the person's command, the one state file, and the wiring in
+// wiki-service.mjs. U1 to U14 and R1 to R3 are the cells of the state table in the item's findings.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync, copyFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { judge, createSweepGuard, heldMessages, DEFAULT_MAX_PAGES, maxPagesOf, limitOf, STATE_FILE, RELEASE_FILE } from "./sweep-guard.mjs";
+import { createSweepGuard, heldMessages, DEFAULT_MAX_PAGES, maxPagesOf, limitOf, STATE_FILE, RELEASE_FILE, COMMAND } from "./sweep-guard.mjs";
 
-test("judge: nothing to delete is never held; an empty basis always is; 10% between the floor of 50 and the cap of 250", () => {
-  assert.equal(judge({ count: 0, total: 0, basisEmpty: true }).hold, false);
-  assert.equal(judge({ count: 1, total: 1, basisEmpty: true }).why, "empty");
-  assert.equal(judge({ count: 20, total: 20, basisEmpty: false }).hold, false, "a small wiki may delete all it has (basis not empty)");
-  const at = (total) => limitOf(total);
-  assert.deepEqual([at(10), at(200), at(500), at(501), at(1000), at(2500), at(2510), at(60000)], [50, 50, 50, 50, 100, 250, 250, 250]);
-  for (const [total, lim] of [[200, 50], [1000, 100], [60000, 250], [14057, 250]]) {
-    assert.equal(judge({ count: lim, total, basisEmpty: false }).hold, false, `${lim} of ${total}`);
-    const v = judge({ count: lim + 1, total, basisEmpty: false });
-    assert.equal(v.hold, true, `${lim + 1} of ${total}`); assert.equal(v.limit, lim);
-  }
+const names = (n, from = 0) => Array.from({ length: n }, (_, i) => `x${from + i}`);
+const EMPTY = "the database listed no entity with links";
+const ALL = async (n) => new Set(n);
+
+// one wiki folder; w.rows = the notices the person can read: subject -> text, as the database keeps them (the first text stays)
+function world({ clock, maxPages } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "sweep-guard-"));
+  const w = { dir, clock: 1.8e12, rows: new Map(), posts: 0, door: "up", state: join(dir, STATE_FILE) };
+  const notify = async ({ cls, subject, error, outDir }) => {
+    assert.equal(cls, "structural"); assert.equal(outDir, dir); w.posts++;
+    if (w.door === "down") return false;
+    if (w.door === "throws") throw new Error("down");
+    if (!w.rows.has(subject)) w.rows.set(subject, error);
+    return w.door === "answer lost" ? false : w.rows.get(subject) === error;
+  };
+  w.start = () => { w.g = createSweepGuard({ dir, notify, forget: () => {}, log: () => {}, now: clock ? () => w.clock : undefined, maxPages }); return w.g; };
+  w.start();
+  // one compile with one clean-up
+  w.compile = async (candidates, extra = {}) => {
+    await w.g.begin();
+    const r = await w.g.check({ step: "entity", label: "entity pages", candidates, total: 3000, ...extra });
+    await w.g.tell(); return r;
+  };
+  w.texts = () => [...w.rows.values()];
+  w.ids = () => [...w.rows.keys()].map((s) => /\((\S+)\)$/.exec(s)[1]);
+  w.cmd = (id) => { const r = spawnSync(process.execPath, [fileURLToPath(new URL("./release.mjs", import.meta.url)), ...(id === undefined ? [] : [id])], { env: { ...process.env, WIKI_OUT_DIR: dir }, encoding: "utf8" }); return { code: r.status, out: r.stdout + r.stderr }; };
+  w.read = () => JSON.parse(readFileSync(w.state, "utf8"));
+  w.block = () => { w.tmp = `${w.state}.tmp-${process.pid}`; mkdirSync(w.tmp); }; w.unblock = () => rmSync(w.tmp, { recursive: true }); // every write fails
+  w.done = () => rmSync(dir, { recursive: true, force: true });
+  return w;
+}
+const T = (name, fn, opt) => test(name, async () => { const w = world(opt); try { await fn(w); } finally { w.done(); } });
+const DAY = 24 * 3600_000;
+
+test("the limit: 10% of the kind between 50 and the setting, which is 250 unless it is a whole number above 0", () => {
+  assert.deepEqual([10, 200, 500, 501, 1000, 2500, 2510, 60000].map((t) => limitOf(t)), [50, 50, 50, 50, 100, 250, 250, 250]);
+  assert.equal(DEFAULT_MAX_PAGES, 250);
+  for (const bad of [undefined, "", "0", "-1", "x", "1.5", NaN, null, 0, -3]) assert.equal(maxPagesOf(bad), 250, String(bad));
+  assert.equal(maxPagesOf("400"), 400); assert.equal(limitOf(60000, 400), 400); assert.equal(limitOf(60000, 10), 50, "the floor still holds");
 });
 
-test("the setting is the cap: a whole number above 0, anything else is the default 250", () => {
-  assert.equal(DEFAULT_MAX_PAGES, 250);
-  assert.equal(maxPagesOf(undefined), 250);
-  for (const bad of ["", "0", "-1", "x", "1.5", NaN, null, 0, -3]) assert.equal(maxPagesOf(bad), 250, String(bad));
-  assert.equal(maxPagesOf("400"), 400); assert.equal(maxPagesOf(10), 10);
-  assert.equal(limitOf(60000, 400), 400); assert.equal(limitOf(60000, 10), 50, "the floor still holds");
+T("the border: the limit goes, one more is held whole; nothing to delete is never held; a small kind may lose all it has", async (w) => {
+  assert.equal((await w.compile(names(250))).remove.length, 250);
+  assert.deepEqual(await w.compile([]), { remove: [] });
+  const w2 = world(); const r = await w2.compile(names(251)); assert.deepEqual(r.remove, []); assert.match(r.held, /^251 of 3000 entity pages: that is more than the 250 it removes by itself in 24 hours$/); w2.done();
+  assert.equal((await w.compile(names(20), { step: "hubs", total: 20 })).remove.length, 20);
+});
+
+T("U3 a distrusted (empty) list: nothing goes whatever the number, one notice without a command, once per hold", async (w) => {
+  for (let i = 0; i < 4; i++) assert.deepEqual((await w.compile(names(3), { total: 3, distrust: EMPTY })).remove, []);
+  assert.equal(w.rows.size, 1);
+  assert.match(w.texts()[0], /3 of 3 entity pages: the database listed no entity with links\. That looks like a fault, so nothing of it was removed, and there is no command/);
+  assert.doesNotMatch(w.texts()[0], /docker/);
+  await w.compile([]); await w.compile(names(3), { total: 3, distrust: EMPTY });
+  assert.equal(w.rows.size, 2, "a new incident is a new hold with a notice of its own");
+  assert.equal(w.cmd(w.ids()[1]).code, 1, "its id is no key either"); appendFileSync(join(w.dir, RELEASE_FILE), `${w.ids()[1]}\n`);
+  assert.deepEqual((await w.compile(names(3), { total: 3, distrust: EMPTY })).remove, []);
+});
+
+T("U3 an empty list in between: the hold for a number and its release stay as they were; the release works in the next compile with a list", async (w) => {
+  await w.compile(names(300)); w.cmd(w.ids()[0]);
+  const r = await w.compile(names(3000), { distrust: EMPTY });
+  assert.deepEqual(r.remove, [], "review 1, run A: nothing goes on an empty list, released or not"); assert.equal(w.rows.size, 2, "and the person hears of it");
+  assert.deepEqual((await w.compile(names(300))).remove, names(300)); assert.equal(w.rows.size, 2);
+});
+
+T("review 1, D1 B, and r2 test 1: a larger hold while a told one stands, or one in the compile that used a release, is a hold of its own and told", async (w) => {
+  await w.compile(names(300)); assert.equal(w.rows.size, 1);
+  await w.compile(names(300)); await w.compile(names(550)); assert.equal(w.rows.size, 1, "the same hold, also with 250 more: once");
+  await w.compile(names(1000)); assert.equal(w.rows.size, 2, "more than the limit more");
+  assert.equal(w.cmd(w.ids()[1]).code, 0);
+  const r = await w.compile(names(1300));
+  assert.equal(r.remove.length, 1000); assert.match(r.held, /^300 of/); assert.equal(w.rows.size, 3);
+  assert.match(w.texts()[2], /300 of 3000 entity pages/);
+});
+
+T("growth is measured with the limit of the KIND: 60 of 120 hubs, then 115 (T8)", async (w) => {
+  const hubs = (n) => w.compile(names(n), { step: "hubs", label: "notebook hubs", total: 120 });
+  await hubs(60); await hubs(110); assert.equal(w.rows.size, 1); await hubs(115); assert.equal(w.rows.size, 2);
+});
+
+T("thirty compiles with two more pages each: one notice; its command removes its pages, the later ones are within the limit", async (w) => {
+  for (let k = 0; k <= 30; k++) await w.compile(names(260 + 2 * k));
+  assert.equal(w.rows.size, 1); w.cmd(w.ids()[0]);
+  const r = await w.compile(names(320)); assert.equal(r.remove.length, 320); assert.equal(r.held, undefined);
+});
+
+T("the 24-hour count: what went is counted and named (T10); released and proven pages are not; a day later it is free; dates ahead are ignored", async (w) => {
+  assert.equal((await w.compile(names(245))).remove.length, 245);
+  const r = await w.compile(names(10, 1000));
+  assert.match(r.held, /10 of 3000 entity pages: that is more than the 250 it removes by itself in 24 hours, of which 245 were already used/);
+  assert.match(w.texts()[0], /10 of 3000 entity pages: that is more than the 250 it removes by itself in 24 hours, of which 245 were already used\./);
+  w.cmd(w.ids()[0]); assert.equal((await w.compile(names(13, 1000))).remove.length, 13, "10 released, 3 more within the limit");
+  assert.equal((await w.compile(names(400, 2000), { prove: ALL })).remove.length, 400);
+  assert.deepEqual(w.read().spent.entity.map((e) => e[1]), [245, 3]);
+  w.clock += DAY; assert.equal((await w.compile(names(250, 5000))).remove.length, 250);
+  w.clock -= 3 * DAY; assert.equal((await w.compile(names(250, 6000))).remove.length, 250);
+}, { clock: true });
+
+T("proven pages go at once, without a limit, also on an empty list; the rest is judged without them", async (w) => {
+  const r = await w.compile(names(900), { distrust: EMPTY, prove: async (l) => new Set(l.slice(0, 600)) });
+  assert.equal(r.remove.length, 600); assert.match(r.held, /^300 of/);
+  assert.match(w.texts().join(), /decided to remove 600 pages/); assert.match(w.texts().join(), /300 of 3000/);
+});
+
+T("U12 the person's command: once, whether run once or twice", async (w) => {
+  await w.compile(names(300));
+  const text = w.texts()[0]; const id = w.ids()[0];
+  assert.ok(text.includes(`${COMMAND} ${id} `), "the notice carries the ready command"); assert.match(COMMAND, /^docker exec openbrain-wiki node lib\/release\.mjs$/);
+  const a = w.cmd(id); assert.equal(a.code, 0); assert.match(a.out, new RegExp(`^Noted.*${id}`)); w.cmd(id);
+  assert.equal((await w.compile(names(300))).remove.length, 300);
+  assert.equal(w.cmd(id).code, 1);
+  const r = await w.compile(names(300)); assert.deepEqual(r.remove, [], "U13 the same pages dropped again are a new hold"); assert.equal(w.rows.size, 2);
+});
+
+T("U13 a hold that is over by itself: its id is dead, also written into the file by hand, also under a new wrong answer", async (w) => {
+  await w.compile(names(1000)); const id = w.ids()[0];
+  await w.compile([]); // the list was right again
+  assert.equal(w.cmd(id).code, 1); assert.equal(existsSync(join(w.dir, RELEASE_FILE)), false);
+  writeFileSync(join(w.dir, RELEASE_FILE), `\n${id}\n`);
+  assert.deepEqual((await w.compile(names(1000))).remove, []); assert.equal(w.rows.size, 2);
+});
+
+T("U14 an older notice than the newest: its id is dead and says so", async (w) => {
+  await w.compile(names(300)); w.cmd(w.ids()[0]); await w.g.begin();
+  const w2 = world(); await w2.compile(names(300)); await w2.compile(names(1000)); const r = w2.cmd(w2.ids()[0]);
+  assert.equal(r.code, 1); assert.match(r.out, /Nothing was changed/); assert.deepEqual((await w2.compile(names(1000))).remove, []); w2.done();
+});
+
+T("U11 a page that any answer has listed since the notice is out of reach of the command", async (w) => {
+  await w.compile(names(1000)); // a short answer: x0..x299 are really gone, the other 700 are good
+  await w.compile(names(300)); // a right one
+  w.cmd(w.ids()[0]);
+  const r = await w.compile(names(1000)); // short again
+  assert.deepEqual(r.remove, names(300)); assert.match(r.held, /^700 of/); assert.equal(w.rows.size, 2);
+});
+
+T("a hold of which nothing is left is over, even if others are held for the same reason", async (w) => {
+  await w.compile(names(230)); await w.compile(names(30, 1000)); assert.equal(w.rows.size, 1);
+  await w.compile(names(30, 2000)); assert.equal(w.rows.size, 2);
+});
+
+T("the steps do not touch each other", async (w) => {
+  await w.compile(names(300)); await w.compile(names(60), { step: "hubs", label: "notebook hubs", total: 120 });
+  assert.deepEqual(w.rows.size, 2); w.cmd(w.ids()[0]);
+  assert.deepEqual((await w.compile(names(60), { step: "hubs", label: "notebook hubs", total: 120 })).remove, []);
+  assert.equal((await w.compile(names(300))).remove.length, 300);
+});
+
+T("U1 a failed READ of the state is not an empty state: nothing goes, nothing that waits is lost", async (w) => {
+  w.door = "down"; await w.compile(names(300)); const before = readFileSync(w.state, "utf8");
+  const real = fsp.readFile; fsp.readFile = async (p, ...a) => { if (p.endsWith(STATE_FILE)) throw Object.assign(new Error("EIO"), { code: "EIO" }); return real(p, ...a); }; syncBuiltinESMExports(); // reads fail, writes would not
+  try {
+    w.door = "up"; await w.g.begin();
+    assert.deepEqual((await w.g.check({ step: "entity", label: "entity pages", candidates: names(5), total: 3000 })).remove, []); assert.equal(w.g.failed(), 1);
+  } finally { fsp.readFile = real; syncBuiltinESMExports(); }
+  assert.equal(readFileSync(w.state, "utf8"), before); await w.g.tell();
+  assert.ok(w.texts().some((t) => /300 of 3000/.test(t)));
+});
+
+T("U2 a damaged state counts as empty: the hold and its notice are made anew, under a new id", async (w) => {
+  await w.compile(names(300)); const old = w.ids()[0]; w.cmd(old);
+  for (const [i, bad] of ["{cut", "", "null", "[]", "{}", '{"holds":{"entity":null},"notices":[],"spent":{}}', '{"holds":{},"notices":[null],"spent":{}}', '{"holds":{},"notices":[],"spent":{"entity":[1]}}'].entries()) {
+    writeFileSync(w.state, bad); assert.deepEqual((await w.compile(names(300))).remove, [], bad); assert.equal(w.rows.size, i + 2, bad);
+  }
+  assert.equal(new Set(w.ids()).size, w.rows.size);
+});
+
+T("U5 the state cannot be written: nothing goes (ordinary, proven, released, recorded), the failure counts, one notice a day", async (w) => {
+  await w.compile(names(300)); w.cmd(w.ids()[0]); w.block();
+  for (let i = 0; i < 3; i++) { assert.deepEqual((await w.compile(names(300))).remove, []); assert.equal(w.g.failed(), 1); }
+  assert.deepEqual((await w.compile(names(300), { prove: ALL })).remove, []); assert.deepEqual((await w.compile(names(5), { step: "hubs" })).remove, []);
+  assert.equal(await w.g.record(5), false);
+  assert.equal(w.rows.size, 2); assert.match(w.texts()[1], /could not read or write the file/);
+  w.unblock(); assert.equal((await w.compile(names(300))).remove.length, 300, "the release still stands"); assert.equal(w.g.failed(), 0);
+  w.block(); await w.compile(names(400)); assert.equal(w.rows.size, 2, "a disk that fails now and then: not a notice each time"); w.clock += DAY; await w.compile(names(400)); assert.equal(w.rows.size, 3, "a day later again"); w.unblock();
+}, { clock: true });
+
+T("U5 that notice is kept through refusals too, also when the disk is well again first", async (w) => {
+  w.door = "down"; w.block(); await w.compile(names(5)); w.unblock(); await w.compile(names(5)); assert.equal(w.rows.size, 0);
+  w.door = "up"; await w.g.tell(); assert.equal(w.rows.size, 1); const n = w.posts; await w.g.tell(); assert.equal(w.posts, n);
+});
+
+T("U6 the process dies after the write, before the deletes: a used release is used; the pages are held anew and told again", async (w) => {
+  await w.compile(names(300)); w.cmd(w.ids()[0]);
+  await w.g.begin(); await w.g.check({ step: "entity", label: "entity pages", candidates: names(300), total: 3000 }); // and dies
+  w.start(); assert.deepEqual((await w.compile(names(300))).remove, []); assert.equal(w.rows.size, 2); assert.equal(w.cmd(w.ids()[0]).code, 1);
+});
+
+T("U7 U8 U9 a notice waits through refusals, lost answers and restarts until the database shows it; it is never rewritten and never a second row", async (w) => {
+  for (const door of ["down", "throws", "down"]) { w.door = door; await w.compile(names(300)).catch(() => {}); }
+  assert.equal(w.rows.size, 0); assert.equal(w.read().notices.length, 1, "one waits, not one per compile");
+  w.start(); w.door = "answer lost"; await w.g.tell(); assert.equal(w.rows.size, 1); assert.equal(w.read().notices.length, 1);
+  const text = w.texts()[0]; assert.equal(w.cmd(w.ids()[0]).code, 0, "the person can act on it already");
+  w.door = "up"; w.block(); await w.g.tell(); assert.equal(w.read().notices.length, 1, "shown, but crossing it off failed"); w.unblock();
+  await w.g.tell(); assert.equal(w.read().notices.length, 0); assert.deepEqual(w.texts(), [text]);
+  const n = w.posts; await w.g.tell(); assert.equal(w.posts, n);
+});
+
+T("a yes that shows another text is no yes", async (w) => {
+  w.door = "down"; await w.compile(names(300)); w.rows.set(w.read().notices[0].subject, "an older text"); w.door = "up"; await w.g.tell();
+  assert.equal(w.read().notices.length, 1);
+});
+
+T("a notice that comes late, after its hold is over, is still true: past tense, and its command changes nothing", async (w) => {
+  w.door = "down"; await w.compile(names(300)); await w.compile([]); w.door = "up"; await w.g.tell();
+  assert.match(w.texts()[0], /^On \d+ \w+ \d{4} at \d\d:\d\d \S+ the wiki held back a clean-up\. It would have removed 300 of 3000/); assert.equal(w.cmd(w.ids()[0]).code, 1);
+});
+
+T("the first refusal ends the round: a door that is down is not asked for every waiting notice", async (w) => {
+  w.door = "down"; await w.compile(names(300)); await w.compile(names(600)); await w.compile(names(900)); w.posts = 0; await w.g.tell(); assert.equal(w.posts, 1);
+  w.door = "up"; await w.g.tell(); assert.equal(w.rows.size, 3);
+});
+
+T("a large removal on proof is told from the record written before it, also when the process dies; steps of one compile add up, two compiles do not", async (w) => {
+  const prove = ALL, go = (n, step) => w.g.check({ step, label: "entity pages", candidates: names(n), total: 200, prove });
+  await w.g.begin(); assert.equal((await go(150, "entity")).remove.length, 150); assert.equal(w.read().removed.n, 150); await go(150, "leaves"); // and dies
+  w.start(); await w.g.tell(); assert.equal(w.rows.size, 1); assert.match(w.texts()[0], /decided to remove 300 pages at once/);
+  await w.g.begin(); assert.equal(await w.g.record(150), true); await w.g.tell(); await new Promise((r) => setTimeout(r, 2));
+  await w.g.begin(); await w.g.record(150); await w.g.tell(); assert.equal(w.rows.size, 1, "150 and 150 in two compiles");
+  await w.g.begin(); await w.g.record(250); await w.g.tell(); assert.equal(w.rows.size, 1, "250 is not more than the limit"); await w.g.begin(); await w.g.record(251); await w.g.tell(); assert.equal(w.rows.size, 2);
+});
+
+T("the record of an earlier compile that could not be told at the start is not mixed with this one's", async (w) => {
+  await w.g.begin(); await w.g.record(300); w.start(); w.block(); await new Promise((r) => setTimeout(r, 2)); await w.g.begin(); w.unblock(); await w.g.record(20); await w.g.tell();
+  assert.deepEqual(w.texts().map((t) => /remove (\d+) pages/.exec(t)[1]), ["300"]);
+});
+
+T("the start of the service and the first compile at once: one row, one post", async (w) => {
+  w.door = "down"; await w.compile(names(300)); w.door = "up"; w.posts = 0; w.start();
+  await Promise.all([w.g.tell(), w.compile(names(300)), w.g.tell()]); assert.equal(w.posts, 1); assert.equal(w.rows.size, 1);
+});
+
+T("R1 R2 R3 the command: garbage, no id, a cut-off id, no state, a damaged one, a folder in the way: it says that nothing was changed", async (w) => {
+  assert.equal(w.cmd("1226-abcdef").code, 1, "no state at all");
+  await w.compile(names(300)); const id = w.ids()[0];
+  for (const bad of [undefined, "", id.slice(0, -1), `${id}x`, "entity", "../x", "a b"]) { const r = w.cmd(bad); assert.equal(r.code, 1, String(bad)); assert.match(r.out, /^Nothing was changed/); }
+  assert.equal(existsSync(join(w.dir, RELEASE_FILE)), false);
+  mkdirSync(join(w.dir, RELEASE_FILE)); assert.match(w.cmd(id).out, /^Nothing was changed/); assert.deepEqual((await w.compile(names(300))).remove, [], "U10 a release that cannot be read is none"); rmSync(join(w.dir, RELEASE_FILE), { recursive: true });
+  writeFileSync(join(w.dir, RELEASE_FILE), id.slice(0, 5)); assert.equal(w.cmd(id).code, 0); assert.equal((await w.compile(names(300))).remove.length, 300, "a line cut off by a full disk does not spoil the next");
+  writeFileSync(w.state, "{cut"); assert.match(w.cmd(id).out, /^Nothing was changed/);
+});
+
+T("every notice: one id at the end of the subject, no page name, short enough for the row", async (w) => {
+  await w.compile(names(245)); await w.compile(names(300)); await w.compile(names(300), { step: "standing", label: "pages that name sources", distrust: "the database's list of sources lacked sources they name, and asking for those did not show that they are gone" }); await w.g.begin(); await w.g.record(99999); w.block(); await w.g.record(1); w.unblock(); await w.g.tell();
+  assert.equal(w.rows.size, 4);
+  for (const [s, t] of w.rows) { assert.match(s, / \(\d{4}-[0-9a-f]{6}\)$/); assert.ok(t.length < 1000, `${t.length}`); assert.doesNotMatch(s + t, /\bx\d+\b/); }
 });
 
 test("the compile result says what was held back", () => {
   assert.deepEqual(heldMessages([undefined, null]), []);
-  const m = heldMessages([{ count: 80, total: 80, label: "entity pages", reason: "the database listed no entity with links" }]);
-  assert.equal(m.length, 1); assert.match(m[0], /held back/); assert.match(m[0], /80 of 80 entity pages/); assert.match(m[0], /\.sweep-state\.json/);
-});
-
-function guardIn(extra = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "sweep-guard-unit-"));
-  const sent = [];
-  const mk = (more = {}) => createSweepGuard({ dir, notify: async (n) => { sent.push(n); return true; }, forget: () => {}, log: () => {}, ...extra, ...more });
-  return { dir, g: mk(), mk, sent, done: () => rmSync(dir, { recursive: true, force: true }) };
-}
-const names = (n) => Array.from({ length: n }, (_, i) => `x${i}`);
-const ARGS = (extra = {}) => ({ step: "entity", label: "entity pages", candidates: names(80), total: 80, basisEmpty: true, reason: "r", ...extra });
-const state = (t) => { try { return JSON.parse(readFileSync(join(t.dir, STATE_FILE), "utf8")); } catch { return {}; } };
-const ALL = async (n) => new Set(n);
-
-test("NO RECORD, NO DELETE: when the state cannot be written nothing is deleted, the failure is counted, a held notice is sent directly", async () => {
-  const t = guardIn(); t.g.beginCompile();
-  mkdirSync(join(t.dir, STATE_FILE)); // a directory where the file belongs: every write fails
-  const held = await t.g.check(ARGS());
-  assert.deepEqual(held.remove, []); assert.ok(held.held); assert.equal(held.failed, true); assert.equal(t.g.failed(), 1);
-  assert.equal(t.sent.length, 1, "the hold cannot be written either: told directly in this compile");
-  await t.g.check(ARGS()); assert.equal(t.sent.length, 2, "and again in the next");
-  const proven = await t.g.check(ARGS({ basisEmpty: false, candidates: names(300), total: 3000, prove: ALL }));
-  assert.deepEqual(proven.remove, [], "proven pages too: no record, no delete");
-  const ord = await t.g.check(ARGS({ basisEmpty: false, candidates: names(10), total: 3000 }));
-  assert.deepEqual(ord.remove, [], "ordinary pages too");
-  assert.equal(t.g.failed(), 4);
-  assert.equal(await t.g.record(5), false);
-  t.done();
-});
-
-test("a removal on proof is on disk before anything is deleted; a killed or failed compile after it is still told", async () => {
-  const t = guardIn(); t.g.beginCompile();
-  const r = await t.g.check(ARGS({ basisEmpty: false, candidates: names(300), total: 3000, prove: ALL }));
-  assert.equal(r.remove.length, 300);
-  assert.deepEqual(Object.values(state(t).removals).map((x) => x.n), [300], "the record is there when check returns");
-  assert.equal(t.sent.length, 0, "nothing told yet: the compile has not ended");
-  // the process dies here (no tell): the next process, at its start, tells it
-  await t.mk().tell({ final: true });
-  assert.equal(t.sent.length, 1); assert.match(t.sent[0].error, /removed 300 pages/); assert.equal(t.sent[0].subject, "wiki pages removed: sources gone");
-  assert.deepEqual(state(t), {}, "told and gone");
-  t.done();
-});
-
-test("a compile that stumbles after the removal: the next compile's start tells it; the end of the compile tells its own; fewer than the limit are not told", async () => {
-  const t = guardIn(); t.g.beginCompile();
-  await t.g.check(ARGS({ basisEmpty: false, candidates: names(300), total: 3000, prove: ALL }));
-  await t.g.tell(); assert.equal(t.sent.length, 0, "not at its own start-of-compile pass: it is still running");
-  t.g.beginCompile(); await t.g.tell(); assert.equal(t.sent.length, 1, "the next compile finds the record of the one that never ended");
-  t.g.beginCompile();
-  await t.g.check(ARGS({ step: "leaves", basisEmpty: false, candidates: names(250), total: 300, prove: ALL }));
-  await t.g.tell({ final: true }); assert.equal(t.sent.length, 1, "250 is not more than the limit");
-  await t.g.check(ARGS({ basisEmpty: false, candidates: names(150), total: 300, prove: ALL })); // two steps of one compile add up
-  await t.g.check(ARGS({ step: "leaves", basisEmpty: false, candidates: names(150), total: 300, prove: ALL }));
-  await t.g.tell({ final: true }); assert.equal(t.sent.length, 2); assert.match(t.sent[1].error, /removed 300 pages/);
-  t.done();
-});
-
-test("the standing check's own record: written first; a failure says so", async () => {
-  const t = guardIn(); t.g.beginCompile();
-  assert.equal(await t.g.record(400), true);
-  await t.g.tell({ final: true }); assert.match(t.sent[0].error, /removed 400 pages/);
-  t.done();
-});
-
-test("a notice stays until the database said yes: a refusal, a throw, a restart in between change nothing; 'told' is set only by that yes", async () => {
-  let answer = "ledger"; const sent = [];
-  const t = guardIn({ notify: async (n) => { sent.push(n); if (answer === "throw") throw new Error("down"); return answer; } });
-  t.g.beginCompile();
-  assert.ok((await t.g.check(ARGS())).held);
-  await t.g.tell(); answer = "throw"; await t.g.tell(); answer = false; await t.g.tell();
-  assert.equal(sent.length, 3); assert.ok(state(t).pending["held:entity"]); assert.equal(state(t).held.entity.told, undefined, "no 'told' by hope");
-  await t.g.check(ARGS()); assert.equal(Object.keys(state(t).pending).length, 1, "one notice waits, not one per compile");
-  answer = true;
-  const g2 = t.mk({ notify: async (n) => { sent.push(n); return answer; } }); // a restart
-  await g2.tell({ final: true });
-  assert.equal(sent.length, 4); assert.deepEqual(state(t).pending, {}); assert.ok(state(t).held.entity.told, "told, by the database's yes");
-  await g2.check(ARGS()); await g2.tell(); assert.equal(sent.length, 4, "the hold goes on, told once");
-  assert.equal(sent[0].latest, true); assert.equal(sent[0].outDir, t.dir);
-  t.done();
-});
-
-test("while a hold stands and no delivery is confirmed, every compile makes sure a notice waits (also after the state was lost)", async () => {
-  const t = guardIn({ notify: async () => false }); t.g.beginCompile();
-  await t.g.check(ARGS()); writeFileSync(join(t.dir, STATE_FILE), "{cut off"); // the state is lost
-  await t.g.check(ARGS());
-  assert.ok(state(t).pending["held:entity"], "the hold is recomputed and its notice is back");
-  t.done();
-});
-
-test("a damaged state: bad entries are skipped, good ones kept; one that cannot be parsed counts as empty", async () => {
-  const t = guardIn(); const good = { subject: "s", error: "e", at: new Date().toISOString() };
-  writeFileSync(join(t.dir, STATE_FILE), JSON.stringify({ pending: { a: null, b: good, c: { subject: 3 } }, held: { x: null }, removals: { r: { n: "no" } }, spent: { s: "no" } }));
-  await t.g.tell(); assert.equal(t.sent.length, 1, "the good notice goes behind the null one"); assert.deepEqual(state(t), {});
-  writeFileSync(join(t.dir, STATE_FILE), "{cut off"); await t.g.tell(); assert.equal(t.sent.length, 1);
-  t.done();
-});
-
-test("two deliveries at once post once (the start of the service and the first compile)", async () => {
-  const t = guardIn({ notify: async (n) => { await new Promise((r) => setTimeout(r, 30)); t.sent.push(n); return true; } });
-  await t.g.check(ARGS());
-  await Promise.all([t.g.tell({ final: true }), t.g.tell({ final: true })]);
-  assert.equal(t.sent.length, 1);
-  t.done();
-});
-
-test("each step has its own hold and its own notice", async () => {
-  const t = guardIn();
-  await t.g.check(ARGS()); await t.g.check(ARGS({ step: "hubs", label: "notebook hubs", candidates: names(8), total: 8 }));
-  await t.g.tell();
-  assert.deepEqual(Object.keys(state(t).held).sort(), ["entity", "hubs"]); assert.equal(t.sent.length, 2);
-  t.done();
-});
-
-test("entries of the 24-hour count dated in the future are ignored", async () => {
-  const t = guardIn({ now: () => 1_000_000_000_000 });
-  writeFileSync(join(t.dir, STATE_FILE), JSON.stringify({ spent: { entity: [[1_000_000_000_000 + 400 * 24 * 3600_000, 5000]] } }));
-  const r = await t.g.check(ARGS({ basisEmpty: false, candidates: names(40), total: 4000 }));
-  assert.equal(r.remove.length, 40); assert.equal(r.held, undefined);
-  t.done();
-});
-
-const cp = (t) => copyFileSync(join(t.dir, STATE_FILE), join(t.dir, RELEASE_FILE)); // the person's command
-const compile = async (t, args) => { t.g.beginCompile(); await t.g.tell(); const r = await t.g.check(args); await t.g.tell({ final: true }); return r; };
-const E = (extra = {}) => ARGS({ total: 3000, basisEmpty: false, candidates: names(300), ...extra });
-
-test("D1 A: a told hold of 300, the command, then an EMPTY list holds 3,000: only what was told goes; the new hold is told", async () => {
-  const t = guardIn();
-  await compile(t, E()); assert.equal(t.sent.length, 1); cp(t);
-  const r = await compile(t, E({ candidates: names(3000), basisEmpty: true }));
-  assert.equal(r.remove.length, 300, "the 300 the person was told of"); assert.deepEqual(r.remove, names(300)); assert.equal(r.held.count, 2700);
-  assert.equal(t.sent.length, 2, "the second hold is told: another reason, and a hold in the compile that used a release");
-  const r3 = await compile(t, E({ candidates: names(3000).slice(300), basisEmpty: true }));
-  assert.deepEqual(r3.remove, [], "the copy is older than the newest notice: it releases nothing"); assert.equal(t.sent.length, 2, "told once");
-  cp(t); // the person read the second notice and runs the command
-  assert.equal((await compile(t, E({ candidates: names(3000).slice(300), basisEmpty: true }))).remove.length, 2700);
-  t.done();
-});
-
-test("D1 B: a release is used and more is held in that compile: told", async () => {
-  const t = guardIn();
-  await compile(t, E()); cp(t);
-  const r = await compile(t, E({ candidates: names(1000) }));
-  assert.equal(r.remove.length, 300); assert.equal(r.held.count, 700); assert.equal(t.sent.length, 2); assert.match(t.sent[1].error, /700 of 3000/);
-  t.done();
-});
-
-test("something held in the compile that used a release is told, even a few pages of the same reason", async () => {
-  const t = guardIn({ now: () => 1_000_000_000_000 });
-  writeFileSync(join(t.dir, STATE_FILE), JSON.stringify({ spent: { entity: [[1_000_000_000_000 - 60_000, 240]] } })); // 240 of 250 already removed today
-  await compile(t, E({ candidates: names(30) })); assert.equal(t.sent.length, 1); cp(t);
-  const r = await compile(t, E({ candidates: names(50) }));
-  assert.equal(r.remove.length, 30); assert.equal(r.held.count, 20); assert.equal(t.sent.length, 2, "20 more pages, the same reason, but a release was used in that compile");
-  t.done();
-});
-
-test("a hold that grows by more than the limit, or changes its reason, is told again; a few pages of drift, and the same hold, are not", async () => {
-  const t = guardIn();
-  await compile(t, E()); assert.equal(t.sent.length, 1);
-  for (let i = 0; i < 5; i++) await compile(t, E({ candidates: [...names(300).slice(i * 10), ...names(i * 10, 300 + i * 10)].slice(0, 300) }));
-  assert.equal(t.sent.length, 1, "daily drift of a few pages and the same hold, compile after compile: once");
-  await compile(t, E({ candidates: names(600) })); assert.equal(t.sent.length, 2, "300 more is more than the limit of 250");
-  await compile(t, E({ candidates: names(600), basisEmpty: true })); assert.equal(t.sent.length, 3, "another reason");
-  t.done();
-});
-
-test("a second notice that waits (the door refuses): the command releases only what the first notice told", async () => {
-  let up = true; const t = guardIn({ notify: async () => up });
-  await compile(t, E()); cp(t);
-  up = false; await compile(t, E({ candidates: names(3000), basisEmpty: true }));
-  const pend = state(t).pending["held:entity"]; assert.ok(pend, "the second notice waits");
-  up = true;
-  const r = await compile(t, E({ candidates: names(3000).slice(300), basisEmpty: true }));
-  assert.deepEqual(r.remove, [], "the first notice's pages are already gone; the 2,700 were never told: nothing is released");
-  t.done();
-});
-
-test("the hold changes between the notice and the command: only the told pages that are still held go; the new ones are judged as usual", async () => {
-  const t = guardIn();
-  await compile(t, E()); // x0..x299 told
-  const drift = [...names(250), ...names(50, 5000)]; // 50 gone back, 50 new
-  await compile(t, E({ candidates: drift })); cp(t);
-  const r = await compile(t, E({ candidates: drift }));
-  assert.deepEqual(r.remove.sort(), [...names(250), ...names(50, 5000)].sort(), "250 told + the 50 new ones, which are within the limit and so ordinary");
-  t.done();
-});
-
-test("a notice that was delayed tells what it said, not the hold of the day it arrives", async () => {
-  let up = false; const t = guardIn({ notify: async () => up });
-  await compile(t, E({ basisEmpty: true })); // 300 held, the door is down: the notice waits
-  const grown = names(400); // the hold grows by 100 meanwhile: too little for a new notice
-  await compile(t, E({ candidates: grown, basisEmpty: true })); assert.equal(Object.keys(state(t).pending).length, 1);
-  up = true; await t.g.tell({ final: true }); assert.deepEqual(state(t).held.entity.told.slugs, names(300), "the names of the notice");
-  cp(t);
-  const r = await compile(t, E({ candidates: grown, basisEmpty: true }));
-  assert.equal(r.remove.length, 300, "the 100 new ones were never told and an empty list holds them"); assert.equal(r.held.count, 100);
-  t.done();
-});
-
-test("the command run twice, or after it was used: the told pages are used up, whatever the file says", async () => {
-  const t = guardIn();
-  await compile(t, E()); cp(t); cp(t);
-  assert.equal((await compile(t, E())).remove.length, 300);
-  const again = await compile(t, E({ candidates: names(300), total: 300, basisEmpty: true })); // the same names are dropped again
-  assert.deepEqual(again.remove, [], "used once: they are held and told afresh");
-  assert.equal(t.sent.length, 2);
-  t.done();
-});
-
-test("a copy older than the newest notice releases nothing; a copy of nothing told, of another step, or garbage, releases nothing", async () => {
-  const t = guardIn();
-  await compile(t, E()); cp(t); // copy of notice 1
-  await compile(t, E({ candidates: names(300), basisEmpty: true })); // another reason: notice 2
-  assert.deepEqual((await compile(t, E({ candidates: names(300), basisEmpty: true }))).remove, []);
-  writeFileSync(join(t.dir, RELEASE_FILE), "garbage"); assert.deepEqual((await compile(t, E())).remove, []);
-  const t2 = guardIn(); await t2.g.check(E()); cp(t2); // nothing was told yet: the notice only waits
-  assert.deepEqual((await t2.g.check(E())).remove, []);
-  t.done(); t2.done();
+  assert.deepEqual(heldMessages(["80 of 80 entity pages: why"]), ["a clean-up was held back and not done, 80 of 80 entity pages: why"]);
 });
 
 test("wiring: the privacy paths never import the guard; the compile result carries the held clean-ups; the sweeps use the guard", () => {
   const here = fileURLToPath(new URL(".", import.meta.url));
   const read = (f) => readFileSync(join(here, f), "utf8");
-  assert.doesNotMatch(read("hidden-leaves.mjs"), /sweep-guard/, "privacy withdrawals never wait for the guard");
+  assert.doesNotMatch(read("hidden-leaves.mjs"), /sweep-guard|ERASED_MAX/, "privacy withdrawals never wait for the guard, nor for a count");
   const ws = read("../wiki-service.mjs");
   assert.match(ws, /\.\.\.heldMessages\(\[sweepEntities\.held, sweepNotebooks\.held, sweepLeaves\.held, standingHeld\]\)/, "a held clean-up fails the compile result");
-  assert.match(ws, /notify, forgetNotice: forgetNotification, maxPages: ENV\.WIKI_SWEEP_MAX_PAGES/, "the notice path and the setting reach the sweeps");
-  assert.match(ws, /writePlannedManifest\(sweepEntities\.held\?\.empty \? null : linkData\)/);
+  assert.match(ws, /notify, forgetNotice: forgetNotification, maxPages: ENV\.WIKI_SWEEP_MAX_PAGES, proveIds,/, "the notice path, the setting and the proof reach the sweeps");
+  assert.match(ws, /writePlannedManifest\(sweepEntities\.held && !sweepEntities\.kept \? null : linkData\)/, "no plan from an empty list that was held");
   const sw = read("orphan-sweeps.mjs");
   for (const step of ["entity", "hubs", "leaves"]) assert.match(sw, new RegExp(`guard\\.check\\(\\{\\s*step: "${step}"`), `${step} asks the guard`);
-  assert.match(ws, /sweepGuard\.check\(\{ step: "standing"/, "pages that name a source nobody could prove gone are held by the same guard");
+  assert.match(ws, /sweepGuard\.check\(\{ step: "standing"[^;]*distrust: "/, "pages that name a source nobody could prove gone are held, without a command");
   assert.match(ws, /applyProof\(raw, gone\)/, "a source missing from a list is withdrawn only on proof");
-  assert.match(ws, /alwaysHold: true \}\);/, "pages naming an unproven source are held");
-  assert.match(ws, /import \{[^}]*notify[^}]*\} from "file:\/\/\/recipes\/_shared\/compile-notify\.mjs"/, "the real notify (its answer true or \"ledger\") is the one handed to the guard");
-  assert.equal((ws.match(/notify\(/g) || []).length, 1, "one other caller of notify in the service (the five-failures notice, not this item); the guard's own is its delivery");
-  assert.match(ws, /sweepGuard\.beginCompile\(\);[\s\S]{0,120}sweepGuard\.tell\(\)/, "a compile starts by telling what waits and what a compile that never ended removed");
-  assert.match(ws, /finally \{\s*await sweepGuard\.tell\(\{ final: true \}\)/, "and ends by telling its own removals, whatever happened in it");
-  assert.match(ws, /httpServer\.listen\(PORT, \(\) => \{\s*sweepGuard\.tell\(\{ final: true \}\)/, "so does the start of the service");
+  assert.match(ws, /import \{[^}]*notify[^}]*\} from "file:\/\/\/recipes\/_shared\/compile-notify\.mjs"/, "the real notify is the one handed to the guard");
+  assert.match(ws, /await sweepGuard\.begin\(\)/, "a compile starts by telling what waits");
+  assert.match(ws, /finally \{\s*await sweepGuard\.tell\(\)/, "and ends by telling, whatever happened in it");
+  assert.match(ws, /httpServer\.listen\(PORT, \(\) => \{\s*sweepGuard\.tell\(\)/, "so does the start of the service");
   assert.match(ws, /sweepGuard\.record\(mine\.length\)/, "the standing check records what it withdraws on proof first");
   assert.match(ws, /proofFailures \|\| sweepGuard\.failed\(\)\) \{ waiting = Math\.max\(waiting, 1\)/, "a failed lookup or write leaves the compile unfinished, so the watch asks again");
-  assert.doesNotMatch(ws, /provenPages|noteProven/, "no number in memory");
   assert.match(ws, /proofKnown = \(srcList \|\| \[\]\)/, "the control rows are read fresh in every compile");
-  assert.doesNotMatch(ws, /sharedThoughts/, "thoughts have no proof");
-  assert.match(ws, /maxPages: ENV\.WIKI_SWEEP_MAX_PAGES, proveIds,/, "the proof reaches the sweeps");
   assert.match(ws, /fetchActiveThreadSlugs: async \(\) => \(await obFetchAll\("threads\?select=slug&status=eq\.active&slug=not\.is\.null&order=slug\.asc"\)\)/, "the active notebooks are read in pages");
-  assert.doesNotMatch(read("hidden-leaves.mjs"), /ERASED_MAX/, "no count limit on withdrawals of proven pages");
   assert.equal((sw.match(/await rm\(/g) || []).length, 6, "every delete in the sweeps is known: 3 guarded, the retired layers (3)");
 });

@@ -43,7 +43,7 @@ function world() {
   };
   const AsyncFunction = (async () => {}).constructor;
   const run = new AsyncFunction(...Object.keys(deps), "st", `let waiting = 0, tail = "", standingHeld = null;\n${standingBlock()}`);
-  w.compile = async () => { guard.beginCompile(); w.removed = []; await run(...Object.values(deps), w.st); return w.removed; };
+  w.compile = async () => { await guard.begin(); w.removed = []; await run(...Object.values(deps), w.st); return w.removed; };
   w.failed = guard.failed;
   w.done = () => rmSync(dir, { recursive: true, force: true });
   return w;

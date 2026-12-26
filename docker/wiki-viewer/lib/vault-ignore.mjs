@@ -50,7 +50,7 @@ export const REQUIRED_IGNORES = [
   ".withheld-backup-*/",
   ".sweep-state.json",
   ".sweep-state.json.tmp-*",
-  ".sweep-release.json",
+  ".sweep-release",
 ];
 
 function globToRegex(glob) {

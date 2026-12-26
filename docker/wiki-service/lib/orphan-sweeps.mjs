@@ -102,8 +102,8 @@ async function sweepOrphanEntityPages(linkData) {
   const relOf = (abs) => abs.slice(WIKI_OUT_DIR.length + 1);
   const drop = files.filter((abs) => !kept.has(relOf(abs)));
   const gate = await guard.check({
-    step: "entity", label: "entity pages", candidates: drop.map(relOf), total: files.length, basisEmpty: kept.size === 0,
-    reason: "the database listed no entity with links",
+    step: "entity", label: "entity pages", candidates: drop.map(relOf), total: files.length,
+    distrust: kept.size === 0 ? "the database listed no entity with links" : null,
     prove: (names) => proveFiles(names.map((n) => ({ key: n, abs: `${WIKI_OUT_DIR}/${n}` }))),
   });
   const removeSet = new Set(gate.remove);
@@ -172,8 +172,8 @@ async function sweepOrphanNotebookPages() {
   const withHub = folders.filter((slug) => existsSync(hubOf(slug)));
   const drop = withHub.filter((slug) => !active.has(slug));
   const gate = await guard.check({
-    step: "hubs", label: "notebook hubs", candidates: drop, total: withHub.length, basisEmpty: active.size === 0,
-    reason: "the database listed no active notebook",
+    step: "hubs", label: "notebook hubs", candidates: drop, total: withHub.length,
+    distrust: active.size === 0 ? "the database listed no active notebook" : null,
     prove: (names) => proveFiles(names.map((n) => ({ key: n, abs: hubOf(n) }))),
   });
   for (const slug of gate.remove) {
@@ -277,7 +277,7 @@ async function sweepOrphanLeafPages() {
   const dropSources = drop.filter((l) => l.isSource);
   const gate = await guard.check({
     step: "leaves", label: "source pages", candidates: dropSources.map((l) => `source/${l.id}`), total: all.filter((l) => l.isSource).length,
-    basisEmpty: keptThoughts.size === 0 && keptSources.size === 0, reason: "no page names any source or thought page",
+    distrust: keptThoughts.size === 0 && keptSources.size === 0 ? "no page of the wiki names a source" : null,
     prove: (names) => proveOwn(names.map((n) => ({ key: n, source: n.slice(7).toLowerCase() })).filter((i) => UUID.test(i.source))),
   });
   const removeSet = new Set(gate.remove);

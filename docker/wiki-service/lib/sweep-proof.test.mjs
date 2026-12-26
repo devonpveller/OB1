@@ -3,7 +3,7 @@
 // the notice's return value. The sweeps are the real ones on a real folder; the database is a fake that answers like PostgREST.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, rmSync, copyFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOrphanSweeps } from "./orphan-sweeps.mjs";
@@ -39,9 +39,9 @@ const link = (n, linked = n) => ({
   entities: Array.from({ length: n }, (_, i) => ({ id: i + 1, canonical_name: `e${i}`, entity_type: "person", metadata: null })),
   counts: new Map(Array.from({ length: linked }, (_, i) => [i + 1, 1])),
 });
-const held = (w) => join(w.out, ".sweep-state.json");
-const spentOf = (w) => { try { return Object.keys(JSON.parse(readFileSync(join(w.out, ".sweep-state.json"), "utf8")).spent).length; } catch { return 0; } };
-const heldEntry = (w, step) => { try { return JSON.parse(readFileSync(held(w), "utf8")).held?.[step]; } catch { return undefined; } };
+const state = (w) => { try { return JSON.parse(readFileSync(join(w.out, ".sweep-state.json"), "utf8")); } catch { return { spent: {}, holds: {} }; } };
+const spentOf = (w) => Object.keys(state(w).spent).length;
+const n = (r) => Number(/^\d+/.exec(r.held || ""));
 
 // The lookup the service makes (sources?id=in.(...)): the rows of the asked ids that exist. skewAt: in that request (1-based) the
 // answer lacks the control rows.
@@ -96,7 +96,7 @@ for (const n of [300, 600, 1000]) {
     const w = world(); naming(w, n);
     const r = await w.build(prover()).sweepOrphanEntityPages(NONE());
     assert.equal(r.deleted, n); assert.equal(w.count("person"), 0); assert.equal(w.rowsDeleted.length, n);
-    assert.equal(r.held, undefined); assert.equal(w.notices.length, 0); assert.equal(heldEntry(w, "entity"), undefined);
+    assert.equal(r.held, undefined); assert.equal(w.notices.length, 0); assert.deepEqual(state(w).holds, {});
     w.done();
   });
 }
@@ -106,7 +106,7 @@ test("600 pages already held: the compile that can prove their sources gone remo
   const r1 = await w.build().sweepOrphanEntityPages(NONE()); // no proof available: held
   assert.equal(r1.deleted, 0); assert.ok(r1.held); assert.equal(w.count("person"), 600);
   const r2 = await w.build(prover()).sweepOrphanEntityPages(NONE());
-  assert.equal(r2.deleted, 600); assert.equal(heldEntry(w, "entity"), undefined);
+  assert.equal(r2.deleted, 600); assert.deepEqual(state(w).holds, {});
   w.done();
 });
 
@@ -125,13 +125,13 @@ test("empty or short answers with nothing proven delete nothing: the sources sti
 test("controls missing in the second of three batches: only the other two are proven", async () => {
   const w = world(); naming(w, 200);
   const r = await w.build(prover({ skewAt: 2 })).sweepOrphanEntityPages(NONE());
-  assert.equal(r.deleted, 123); assert.equal(r.held.count, 77); assert.equal(w.count("person"), 77);
+  assert.equal(r.deleted, 123); assert.equal(n(r), 77); assert.equal(w.count("person"), 77);
   w.done();
 });
 
 test("a source the list lacked but the lookup returns is present: its pages stay, and the person is told", async () => {
   const w = world(); naming(w, 10, () => uuid(500));
-  const sw = w.build(prover({ have: [...KNOWN, uuid(500)] })); const r = await sw.sweepOrphanEntityPages(NONE()); await sw.guard.deliver();
+  const sw = w.build(prover({ have: [...KNOWN, uuid(500)] })); const r = await sw.sweepOrphanEntityPages(NONE()); await sw.guard.tell();
   assert.equal(w.notices.length, 1);
   assert.equal(r.deleted, 0); assert.ok(r.held); assert.equal(w.count("person"), 10);
   w.done();
@@ -143,7 +143,7 @@ test("a restored database with a third of the sources gone: those pages go, the 
   w.page("person", "citing", `[[content/source/${uuid(9001)}]]`);
   const have = [...KNOWN, ...Array.from({ length: 400 }, (_, i) => uuid(i + 201))];
   const r = await w.build(prover({ have })).sweepOrphanLeafPages();
-  assert.equal(r.deleted, 200); assert.equal(w.count("source"), 400); assert.equal(r.held.count, 400);
+  assert.equal(r.deleted, 200); assert.equal(w.count("source"), 400); assert.equal(n(r), 400);
   assert.deepEqual([...r.cites.get("content/person/citing")], [uuid(9001)]);
   w.done();
 });
@@ -167,7 +167,7 @@ test("a page that names only thoughts goes as on the base even while a hold is o
   for (let i = 0; i < 100; i++) w.page("person", `t${i}`, "# t\n\n[[content/thought/12]]\n");
   for (let i = 0; i < 100; i++) w.page("person", `m${i}`, `# m\n\n[[content/thought/12]] [[content/source/${KNOWN[0]}]]\n`);
   const r = await w.build(prover()).sweepOrphanEntityPages(NONE());
-  assert.equal(r.deleted, 100); assert.equal(r.held.count, 100); assert.equal(w.count("person"), 100);
+  assert.equal(r.deleted, 100); assert.equal(n(r), 100); assert.equal(w.count("person"), 100);
   assert.equal(spentOf(w), 0);
   w.done();
 });
@@ -187,7 +187,7 @@ test("a hub that names an erased source goes on proof although the notebook list
   const w = world({ threads: [] }); hubs(w, ["a", "b"]);
   writeFileSync(join(w.out, "notebooks", "a", "a.md"), `hub [[content/source/${uuid(1)}]]`);
   const r = await w.build(prover()).sweepOrphanNotebookPages();
-  assert.ok(!existsSync(join(w.out, "notebooks", "a", "a.md"))); assert.ok(existsSync(join(w.out, "notebooks", "b", "b.md"))); assert.equal(r.held.count, 1);
+  assert.ok(!existsSync(join(w.out, "notebooks", "a", "a.md"))); assert.ok(existsSync(join(w.out, "notebooks", "b", "b.md"))); assert.equal(n(r), 1);
   w.done();
 });
 
@@ -195,7 +195,7 @@ test("the hubs' total counts only folders that have a hub", async () => {
   const w = world({ threads: ["x"] }); hubs(w, Array.from({ length: 60 }, (_, i) => `h${i}`));
   for (let i = 0; i < 540; i++) mkdirSync(join(w.out, "notebooks", `note-only${i}`), { recursive: true });
   const r = await w.build().sweepOrphanNotebookPages();
-  assert.ok(r.held, "60 of 60 hubs is more than the floor of 50"); assert.equal(r.held.total, 60);
+  assert.match(r.held, /^60 of 60 notebook hubs/, "more than the floor of 50");
   w.done();
 });
 
@@ -204,7 +204,7 @@ test("the 24-hour limit: 249 more in every compile is held from the second one, 
   const run = (linked) => w.build().sweepOrphanEntityPages(link(4000, linked));
   assert.equal((await run(3751)).deleted, 249);
   const r2 = await run(3502);
-  assert.equal(r2.deleted, 0); assert.match(r2.held.reason, /more than the limit of 250 in 24 hours/); assert.equal(w.count("person"), 3751);
+  assert.equal(r2.deleted, 0); assert.match(r2.held, /more than the 250 it removes by itself in 24 hours, of which 249 were already used/); assert.equal(w.count("person"), 3751);
   t += 25 * 3600_000;
   assert.equal((await run(3502)).deleted, 249, "a day later the window has passed");
   w.done();
@@ -220,14 +220,9 @@ test("the 24-hour count survives a restart; a corrupt or missing count is no mor
   w.done();
 });
 
-test("released and proven deletions are not counted", async () => {
-  const w = world(); w.pages("person", 400);
-  await w.build().sweepOrphanEntityPages(NONE());
-  await w.build().guard.tell({ final: true }); copyFileSync(held(w), join(w.out, ".sweep-release.json"));
-  assert.equal((await w.build().sweepOrphanEntityPages(NONE())).deleted, 400);
-  assert.equal(spentOf(w), 0, "nothing was spent by a release");
-  naming(w, 300);
+test("proven deletions are not counted", async () => {
+  const w = world(); naming(w, 300);
   assert.equal((await w.build(prover()).sweepOrphanEntityPages(NONE())).deleted, 300);
-  assert.equal(spentOf(w), 0, "nor by proof");
+  assert.equal(spentOf(w), 0);
   w.done();
 });
