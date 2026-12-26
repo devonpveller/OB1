@@ -44,8 +44,8 @@ anything is deleted. A save that fails is tried again at every step, and until i
 notice says so (at most one a day). A notice waits until the database shows it. A file that cannot be parsed counts as empty: holds and
 their notices are made anew.
 
-**Known limits.** If a save fails AND the service is restarted before the next good save, what it learned in between is lost: a page
-that was listed again can then be in an old hold once more. If a person releases a clean-up while the database is still wrong, good
+**Known limits.** If a save fails, or a kill cuts it off, AND the service starts again before the next good save, what it learned in
+between is lost: a page that was listed again can then be in an old hold once more. If a person releases a clean-up while the database is still wrong, good
 pages go; the notice warns. When the last source is erased, no proof is possible: its text stays until there is a source again. A role
 that cannot see part of the sources looks like erasure; the notice "wiki pages removed" is the sign. A row cap on the REST door below 80
 (none is set) would too. While the file cannot be written, text of erased (not hidden) sources stays.
