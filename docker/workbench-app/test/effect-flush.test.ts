@@ -31,6 +31,10 @@ describe("the wait that lets the effects run (setup-load-tolerance.ts) under lat
   it("a wait with its own { timeout } still gives up at it with its own message", () => {
     expect(run("own-timeout.case.tsx", {}).code).toBe(0);
   });
+  it("a test's fake timers stop neither the late effects mode nor the wait", () => {
+    expect(run("timers.case.tsx", { LATE_EFFECTS: "8" }).code).toBe(0);
+    expect(run("timers.case.tsx", {}).code).toBe(0);
+  });
   it("a late focus move that must not happen: hidden without the wrapper (the check ran before the move), caught with it", () => {
     expect(run("badfocus.case.tsx", { LATE_EFFECTS: "100", NO_EFFECT_FLUSH: "1" }).code).toBe(0);
     const r = run("badfocus.case.tsx", { LATE_EFFECTS: "100" });

@@ -4,5 +4,9 @@
 // An act() is not affected (it flushes the effects itself). Use: LATE_EFFECTS=150 npx vitest run [files].
 if (process.env.LATE_EFFECTS) {
   const ms = Number(process.env.LATE_EFFECTS);
-  globalThis.setImmediate = ((fn: (...a: any[]) => void, ...a: any[]) => setTimeout(fn, ms, ...a)) as any;
+  // the REAL timers, taken before any test can fake them: a test that fakes setTimeout (and not setImmediate) must still get its immediates, only late
+  const later = globalThis.setTimeout.bind(globalThis);
+  const drop = globalThis.clearTimeout.bind(globalThis);
+  globalThis.setImmediate = ((fn: (...a: any[]) => void, ...a: any[]) => later(fn, ms, ...a)) as any;
+  globalThis.clearImmediate = ((t: any) => drop(t)) as any;
 }

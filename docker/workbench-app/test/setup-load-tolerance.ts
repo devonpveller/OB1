@@ -16,7 +16,9 @@ configure({ asyncUtilTimeout: Number(process.env.WAITFOR_MS) || 150000 }); // (W
 // NO_EFFECT_FLUSH=1 switches it off (to measure how large the class was). Test mode: LATE_EFFECTS=<ms>, test/setup-late-effects.ts.
 if (!process.env.NO_EFFECT_FLUSH) {
   const base = getConfig().asyncWrapper;
-  configure({ asyncWrapper: async (cb: () => Promise<any>) => { const result = await base(cb); await act(async () => { await new Promise<void>((r) => setImmediate(r)); }); return result; } });
+  // taken now, before any test can fake it: vi.useFakeTimers() fakes setImmediate too, and a wait that succeeded at once under fake timers would then never return
+  const tick = globalThis.setImmediate;
+  configure({ asyncWrapper: async (cb: () => Promise<any>) => { const result = await base(cb); await act(async () => { await new Promise<void>((r) => tick(r)); }); return result; } });
 }
 
 
