@@ -7,12 +7,15 @@ import { readdir, readFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { keptEntityPages } from "./entity-links.mjs";
 import { citedIn } from "./hidden-leaves.mjs";
+import { createSweepGuard } from "./sweep-guard.mjs";
 
 export function createOrphanSweeps({
   outDir: WIKI_OUT_DIR, notesDir: NOTES_DIR, minLinked: BATCH_MIN_LINKED, slugifyEntity,
   fetchActiveThreadSlugs, deleteWikiPages, deleteWikiPagesUnder, pendingWithdrawnPages,
-  log = console.log, error = console.error,
+  notify, forgetNotice, share, log = console.log, error = console.error,
 }) {
+  // the one gate of every bulk clean-up below (sweep-guard.mjs); the privacy withdrawals never use it
+  const guard = createSweepGuard({ dir: WIKI_OUT_DIR, notify, forget: forgetNotice, share, log: error });
 // ── Orphan sweep ────────────────────────────────────────────────────────────
 // slugifyEntity / slugifyNotebook are imported from the shared canonical
 // module (top of file). Only used when an entity has no pinned wiki_slug yet.
@@ -74,11 +77,17 @@ async function sweepOrphanEntityPages(linkData) {
   const files = await listEntityFiles(WIKI_OUT_DIR);
   let deleted = 0;
   const droppedSlugs = [];
-  for (const abs of files) {
-    // listEntityFiles joins with "/": a "\" here is part of a file name (Linux),
-    // never a separator - the dropped row is the file's own (rw-p1a-deploy-prep attempt 2)
-    const rel = abs.slice(WIKI_OUT_DIR.length + 1);
-    if (kept.has(rel)) continue;
+  // listEntityFiles joins with "/": a "\" here is part of a file name (Linux),
+  // never a separator - the dropped row is the file's own (rw-p1a-deploy-prep attempt 2)
+  const relOf = (abs) => abs.slice(WIKI_OUT_DIR.length + 1);
+  const drop = files.filter((abs) => !kept.has(relOf(abs)));
+  const gate = await guard.check({
+    step: "entity", label: "entity pages", candidates: drop.map(relOf), total: files.length, basisEmpty: kept.size === 0,
+    reason: "the database listed no entity with links",
+  });
+  if (!gate.allow) return { kept: kept.size, deleted: 0, held: gate.held };
+  for (const abs of drop) {
+    const rel = relOf(abs);
     try {
       await rm(abs, { force: true });
       deleted++;
@@ -91,6 +100,7 @@ async function sweepOrphanEntityPages(linkData) {
     log(`[wiki-service] orphan-sweep: deleted ${deleted} stale entity page(s)`);
     await deleteWikiPages(droppedSlugs);
   }
+  if (gate.released) await guard.finish("entity", "entity pages");
   return { kept: kept.size, deleted };
 }
 
@@ -137,18 +147,21 @@ async function sweepOrphanNotebookPages() {
   try { entries = await readdir(nbDir, { withFileTypes: true }); } catch { return { kept: active.size, deleted: retired }; }
   let deleted = 0;
   const droppedHubSlugs = [];
-  for (const e of entries) {
-    if (!e.isDirectory()) continue;
-    const slug = e.name;
-    if (active.has(slug)) continue;
-    const hub = `${nbDir}/${slug}/${slug}.md`;
-    if (existsSync(hub)) {
-      try {
-        await rm(hub, { force: true });
-        deleted++;
-        droppedHubSlugs.push(`content/notebooks/${slug}/${slug}`); // the slug form the entity sweep uses
-      } catch (err) { error(`[wiki-service] notebook hub delete failed for ${slug}:`, err?.message || err); }
-    }
+  const hubOf = (slug) => `${nbDir}/${slug}/${slug}.md`;
+  const folders = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  const withHub = folders.filter((slug) => existsSync(hubOf(slug)));
+  const drop = withHub.filter((slug) => !active.has(slug));
+  const gate = await guard.check({
+    step: "hubs", label: "notebook hubs", candidates: drop, total: withHub.length, basisEmpty: active.size === 0,
+    reason: "the database listed no active notebook",
+  });
+  if (!gate.allow) return { kept: active.size, deleted: retired, held: gate.held };
+  for (const slug of drop) {
+    try {
+      await rm(hubOf(slug), { force: true });
+      deleted++;
+      droppedHubSlugs.push(`content/notebooks/${slug}/${slug}`); // the slug form the entity sweep uses
+    } catch (err) { error(`[wiki-service] notebook hub delete failed for ${slug}:`, err?.message || err); }
   }
   // The DELETE half, as the entity and leaf sweeps do: a swept hub must lose
   // its row too, or the live renderer keeps presenting it (rw-p1a-render
@@ -157,6 +170,7 @@ async function sweepOrphanNotebookPages() {
   if (deleted > 0 || retired > 0) {
     log(`[wiki-service] orphan-sweep: deleted ${deleted} stale notebook hub(s)${retired ? " + retired topic/+notebook/ layers" : ""}`);
   }
+  if (gate.released) await guard.finish("hubs", "notebook hubs");
   return { kept: active.size, deleted: deleted + retired };
 }
 
@@ -223,6 +237,8 @@ async function sweepOrphanLeafPages() {
     for (const e of await pendingWithdrawnPages()) for (const id of e.leaves || []) keptSources.add(String(id).toLowerCase());
   } catch { /* the ledger is best effort; the leaves come back with the hub */ }
   let deleted = 0;
+  const all = [];
+  const drop = [];
   for (const [dir, kept, isSource] of [
     [thoughtDir, keptThoughts, false],
     [sourceDir, keptSources, true],
@@ -233,20 +249,30 @@ async function sweepOrphanLeafPages() {
       if (!e.isFile() || !e.name.endsWith(".md")) continue;
       const id = e.name.replace(/\.md$/, "");
       const key = isSource ? id.toLowerCase() : id;
-      if (kept.has(key)) continue;
-      try {
-        await rm(`${dir}/${e.name}`, { force: true });
-        deleted++;
-        droppedLeafSlugs.push(`content/${isSource ? "source" : "thought"}/${id}`);
-      } catch (err) {
-        error(`[wiki-service] leaf orphan delete failed for ${e.name}:`, err?.message || err);
-      }
+      const leaf = { dir, name: e.name, id, isSource };
+      all.push(leaf);
+      if (!kept.has(key)) drop.push(leaf);
+    }
+  }
+  const gate = await guard.check({
+    step: "leaves", label: "source and thought pages", candidates: drop.map((l) => `${l.isSource ? "source" : "thought"}/${l.id}`), total: all.length,
+    basisEmpty: keptThoughts.size === 0 && keptSources.size === 0, reason: "no page names any source or thought page",
+  });
+  if (!gate.allow) return { kept: keptThoughts.size + keptSources.size, deleted: 0, cites, held: gate.held };
+  for (const { dir, name, id, isSource } of drop) {
+    try {
+      await rm(`${dir}/${name}`, { force: true });
+      deleted++;
+      droppedLeafSlugs.push(`content/${isSource ? "source" : "thought"}/${id}`);
+    } catch (err) {
+      error(`[wiki-service] leaf orphan delete failed for ${name}:`, err?.message || err);
     }
   }
   if (deleted > 0) {
     log(`[wiki-service] orphan-sweep: deleted ${deleted} stale leaf page(s)`);
     await deleteWikiPages(droppedLeafSlugs);
   }
+  if (gate.released) await guard.finish("leaves", "source and thought pages");
   return { kept: keptThoughts.size + keptSources.size, deleted, cites };
 }
 

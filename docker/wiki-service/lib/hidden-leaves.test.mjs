@@ -399,7 +399,7 @@ test("round 6 (review 5): the state file is written atomically and an unreadable
 test("round 6 (review c): the ledger carries the visible leaves a withdrawn hub linked, and the orphan-leaf sweep keeps them while it is pending", () => {
   const led = mergeWithdrawn([], [{ slug: "content/notebooks/a/a", leaves: [uuid(8)] }, "content/notebooks/index"], 5);
   assert.deepEqual(led.map((e) => [e.slug, e.leaves]), [["content/notebooks/a/a", [uuid(8)]], ["content/notebooks/index", []]]);
-  const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
+  const src = readFileSync(fileURLToPath(new URL("./orphan-sweeps.mjs", import.meta.url)), "utf8"); // the sweeps moved there (rw-wiki-sweep-guard)
   const sweep = src.indexOf("async function sweepOrphanLeafPages()");
   const keep = src.indexOf("for (const id of e.leaves || []) keptSources.add(", sweep);
   const del = src.indexOf("for (const [dir, kept, isSource] of [", sweep);

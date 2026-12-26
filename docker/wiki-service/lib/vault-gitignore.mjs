@@ -45,6 +45,11 @@ export const REQUIRED_IGNORES = [
   ".withheld-pages.json",
   ".withheld-pages.json.tmp-*",
   ".withheld-backup-*/",
+  // rw-wiki-sweep-guard: the clean-ups held back, and the person's release of one (sweep-guard.mjs); *.tmp-* of their writes
+  ".sweep-held.json",
+  ".sweep-release.json",
+  ".sweep-held.json.tmp-*",
+  ".sweep-release.json.tmp-*",
 ];
 
 const HEADER = "# openbrain-wiki: state files the wiki-service and its recipes write (never committed)";

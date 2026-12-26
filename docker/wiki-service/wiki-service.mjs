@@ -19,6 +19,7 @@
  *   COMPILE_ON_BOOT (=true)
  *   WIKI_WATCH_ENABLED (=true) WIKI_WATCH_INTERVAL_MIN (=3)
  *   WIKI_BATCH_MIN_LINKED (=1)  WIKI_MAX_SOURCES (=5)  PORT (=8000)
+ *   WIKI_SWEEP_MAX_SHARE (=0.1)  the most of one kind of page a compile's clean-up may delete before it is held back (lib/sweep-guard.mjs)
  *   TZ (log and commit times in local time)
  */
 import { createServer } from "node:http";
@@ -46,6 +47,7 @@ import {
 } from "./lib/entity-links.mjs";
 import { shouldSupervisorCompile } from "./lib/drain-supervisor.mjs";
 import { createOrphanSweeps } from "./lib/orphan-sweeps.mjs";
+import { heldMessages } from "./lib/sweep-guard.mjs";
 // rw-wiki-compile-portions: the changed entities are worked through in portions, and a stopped step says why it stopped.
 // The decisions are in lib/catch-up.mjs (unit-tested); this file supplies their effects.
 import { runCatchUp, readChanged, closing, continueIn, owedWork, makeUrgent, putOnRecord, takeOver, soberState } from "./lib/catch-up.mjs";
@@ -650,6 +652,8 @@ const { sweepOrphanEntityPages, sweepOrphanNotebookPages, sweepOrphanLeafPages }
   // the active notebooks' slugs: read in pages (a flat limit= clipped silently); the sweep reads them only as a whole
   fetchActiveThreadSlugs: async () => (await obFetchAll("threads?select=slug&status=eq.active&slug=not.is.null&order=slug.asc")).map((r) => r.slug),
   deleteWikiPages, deleteWikiPagesUnder, pendingWithdrawnPages,
+  // rw-wiki-sweep-guard: a clean-up that looks wrong is held back and noticed once (lib/sweep-guard.mjs; WIKI_SWEEP_MAX_SHARE)
+  notify, forgetNotice: forgetNotification, share: ENV.WIKI_SWEEP_MAX_SHARE,
   log: (...a) => console.log(...a), error: (...a) => console.error(...a),
 });
 
@@ -996,7 +1000,8 @@ async function compile(reason) {
       }
     } catch { /* the ledger is best effort here; the watch reads it itself */ }
     // AFTER pages + sweeps, so the on-disk diff is accurate.
-    const plannedRemaining = await writePlannedManifest(linkData);
+    // an empty answer that kept the entity sweep back is no list to plan from: the last manifest stays
+    const plannedRemaining = await writePlannedManifest(sweepEntities.held?.empty ? null : linkData);
 
     // This service's own page rows land before the reconciliation measures.
     const rowsFailed = (await finishWikiPages("wiki-service", { outDir: WIKI_OUT_DIR })) !== 0;
@@ -1132,6 +1137,8 @@ async function compile(reason) {
     const failures = [
       recipeFailed && `generate-wiki: ${recipeFailed}`,
       synthFailed && `notebook synthesis failed: ${synthFailed}`,
+      // rw-wiki-sweep-guard: a clean-up that was held back is not an ok compile
+      ...heldMessages([sweepEntities.held, sweepNotebooks.held, sweepLeaves.held]),
       rowsFailed && "wiki-service page rows did not land (see [wiki-pages] above)",
     ].filter(Boolean);
     lastStatus = {
