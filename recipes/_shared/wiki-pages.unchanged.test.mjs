@@ -218,13 +218,14 @@ const SLOW = "content/source/slow-1";
 
 test("1. an UNCHANGED page whose earlier send is still outstanding is not 'repaired' by a later compile; 3. a timed-out chunk is not re-sent at once", async () => {
   process.env.WIKI_PAGES_SYNC_TIMEOUT_MS = "300";
+  process.env.WIKI_PAGES_SETTLE_MS = "1"; // the reading back has its own test (wiki-pages.held-and-old.test.mjs)
   process.env.WIKI_UNSYNCED_BACKOFF_BASE_MS = "60000";
   rows.delete(SLOW);
   for (const key of Object.keys(stat)) stat[key] = 0;
   // compile A: a new page whose statement outlives the 300 ms client timeout
   writeSourceLeaves([slowLeaf()], outDir);
   const codeA = await m.finishWikiPages("A", { outDir });
-  assert.equal(codeA, 1, "recorded as unsynced (database unavailable)");
+  assert.equal(codeA, 0, "no answer in time is not a failure (rw-wiki-compile-portions): recorded, and looked up by the retry");
   assert.equal(stat.slowPosts, 1, "ONE send: a timed-out chunk is not retried at once");
   const rec = JSON.parse(readFileSync(FILE, "utf8")).rows[SLOW];
   assert.equal(rec.attempts, 1);

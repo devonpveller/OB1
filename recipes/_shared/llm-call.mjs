@@ -78,8 +78,28 @@ export async function endpointCheck(baseUrl, apiKey, model) {
 }
 
 /**
+ * Does the model do the simplest thing? One tiny completion, the same way as the page's own call: same address, key and model
+ * (never a /health address). Any answer that is not an error counts, whatever it says. Asked by generate-wiki after a failed
+ * call, so that a page is not blamed for a refused key, a dead model or a full queue.
+ */
+export async function askModel({ baseUrl, apiKey, model, headers = {} }) {
+  try {
+    const r = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}), ...headers },
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "Answer with OK." }], temperature: 0, max_tokens: 8 }),
+      signal: AbortSignal.timeout(Math.max(1000, Number(process.env.WIKI_ASK_MODEL_MS ?? "120000"))),
+    });
+    await r.text();
+    return r.ok ? null : `HTTP ${r.status}`;
+  } catch (e) {
+    return String(e?.cause?.code || e?.message || e);
+  }
+}
+
+/**
  * opts: { baseUrl, apiKey, model, messages, temperature, max_tokens, headers,
  *         task (entity / notebook label for the notification), outDir,
+ *         quiet (no notification for this one task: the caller keeps its own record of it),
  *         parse(text) -> page text (throws on a reply the page parser rejects) }
  * Returns the parsed page text. Throws CompileError.
  */
@@ -143,7 +163,7 @@ export async function chatComplete(opts) {
     await notify({ cls: "transient", subject: `model unavailable: ${model}`, entity: task, error: `${last}; ${check.why}`, outDir });
     throw new CompileError("transient", `model unavailable: ${model} (${check.why}); last: ${last}`);
   }
-  await notify({ cls: "transient", subject: `LLM call failing for this task: ${task}`, entity: task, error: last, outDir });
+  if (!opts.quiet) await notify({ cls: "transient", subject: `LLM call failing for this task: ${task}`, entity: task, error: last, outDir });
   throw new CompileError("transient", `LLM call failing for this task: ${task}; last: ${last}`);
 }
 

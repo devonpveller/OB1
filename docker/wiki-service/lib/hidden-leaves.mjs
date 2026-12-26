@@ -207,6 +207,91 @@ export async function hiddenPrelude({ sinceIso, fetchHiddenSince, fetchEntityIds
   return [...citing];
 }
 
+// ── rw-wiki-compile-portions: by STATE, not by time ─────────────────────────────────────────────────────────────────
+// A hide is stamped with the START of its transaction. Asked "what was hidden since T", a hide still open at T is never seen.
+// So nothing here asks for a time: the whole list of hidden sources (one small query) is compared with the list already dealt
+// with. The stamp is only a name for this particular hide, so hiding, restoring and hiding again is a new one.
+export const hiddenListQuery = (afterId, limit = 1000) =>
+  `sources?select=id,retraction_committed_at&retraction_committed_at=not.is.null${afterId ? `&id=gt.${afterId}` : ""}&order=id.asc&limit=${limit}`;
+export const allSourcesQuery = (afterId, limit = 5000) =>
+  `sources?select=id,retraction_committed_at${afterId ? `&id=gt.${afterId}` : ""}&order=id.asc&limit=${limit}`;
+export async function readById(fetchRows, query) {
+  const out = [];
+  for (let after = null; ;) {
+    const rows = await fetchRows(query(after));
+    if (!Array.isArray(rows)) throw new Error("the list of sources could not be read (no rows in the answer)");
+    if (!rows.length) return out;
+    out.push(...rows);
+    after = rows[rows.length - 1].id;
+  }
+}
+
+/**
+ * seen = { id: stamp } of the hides already dealt with. fresh: to withdraw now; restored: shown again (or erased): the
+ * entities they are linked to are written again. No list yet: with a mark (the service before this item, which withdrew by
+ * time) only hides from a day before it are fresh, and standingSources finds what that missed; with no mark every one is.
+ */
+export function diffHidden(seen, rows, markIso = null) {
+  const now = Object.fromEntries(rows.map((r) => [r.id, r.retraction_committed_at]));
+  if (!seen) {
+    const from = markIso ? Date.parse(markIso) - 24 * 3600_000 : -Infinity;
+    return { fresh: rows.filter((r) => !(Date.parse(r.retraction_committed_at) < from)).map((r) => r.id), restored: [], seen: now };
+  }
+  return { fresh: rows.filter((r) => seen[r.id] !== r.retraction_committed_at).map((r) => r.id), restored: Object.keys(seen).filter((id) => !(id in now)), seen: now };
+}
+
+const CITED = /(?:^|\[\[)(?:content\/)?source\/([0-9a-fA-F-]{36})/g;
+export const citedIn = (text) => new Set([...String(text || "").matchAll(CITED)].map((m) => m[1].toLowerCase()));
+
+/**
+ * The check of what STANDS on the pages, once per compile: which compiler-owned pages name a source that is hidden or no
+ * longer there, in the FILE or in the ROW (the two can differ). Pages under content/source are judged by their own id.
+ *   files, rows   Map slug -> Set of source ids
+ *   sources       Map id -> hidden? (every source there is)
+ * Returns [{ slug, hidden: [ids], erased: [ids] }], sorted.
+ */
+export function standingSources({ files, rows, sources, isRegenerable }) {
+  const out = new Map();
+  for (const m of [files, rows]) {
+    for (const [slug, ids] of m) {
+      const own = /^content\/source\/([0-9a-fA-F-]{36})$/.exec(slug)?.[1]?.toLowerCase();
+      if (!own && (ownedBySourceLeafSweep(slug) || !isRegenerable(`${slug}.md`))) continue;
+      for (const id of own ? [own] : ids) {
+        const hidden = sources.get(id);
+        if (hidden === false) continue;
+        const e = out.get(slug) || { slug, hidden: new Set(), erased: new Set() };
+        (hidden ? e.hidden : e.erased).add(id);
+        out.set(slug, e);
+      }
+    }
+  }
+  return [...out.values()].map((e) => ({ slug: e.slug, hidden: [...e.hidden].sort(), erased: [...e.erased].sort() })).sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+/**
+ * What to do with them. before = { slug: key } of the last compile's withdrawals. A page that is back with the SAME ids names
+ * them for another reason than its sources (a thought that quotes the link): with a hidden one it is withdrawn and set aside,
+ * with erased ones only it stays (the link leads nowhere, and there is nothing to protect any more).
+ * Pages that name erased sources only: at most ERASED_MAX per compile. If the database ever answers with too few sources,
+ * that is what limits the damage; the rest follows in the next compiles.
+ */
+export const ERASED_MAX = 200;
+export function judgeStanding(list, before = {}) {
+  let erased = 0;
+  const withdraw = [];
+  const aside = [];
+  const next = {};
+  for (const e of list) {
+    const key = [...e.hidden, "|", ...e.erased].join(",");
+    const again = before[e.slug] === key;
+    if (!e.hidden.length && !again && ++erased > ERASED_MAX) continue;
+    next[e.slug] = key;
+    if (e.hidden.length || !again) withdraw.push(e.slug);
+    if (e.hidden.length && again) aside.push(e.slug);
+  }
+  return { withdraw, aside, next };
+}
+
 /** remove pages by slug: the file under the vault root and the wiki_pages row */
 export async function withdrawSlugPages({ slugs, vaultRoot, remove, deleteRows }) {
   for (const s of slugs) await remove(`${vaultRoot}/${s}.md`);

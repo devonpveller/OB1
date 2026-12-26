@@ -48,7 +48,7 @@ ARG OB1_SHA=
 LABEL org.opencontainers.image.revision="$OB1_SHA"
 
 # HEALTH: healthy = /__health answers 200 - the site index is warm, the
-# database is up, the files-vs-rows reconciliation ran with zero drift, no
+# database is up, the files-vs-rows reconciliation ran with no drift that is a fault (judgeDrift), no
 # page class is broken and no render failed (serve.mjs health()). The SAME
 # command is the compose healthcheck (docker-compose.yml openbrain-wiki-viewer).
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \

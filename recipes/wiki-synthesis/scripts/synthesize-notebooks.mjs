@@ -81,6 +81,7 @@ function sbClient(env) {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(Math.max(1000, Number(env.WIKI_READ_TIMEOUT_MS || "60000"))), // as in generate-wiki.mjs
     });
     if (!r.ok) throw new Error(`${method} ${pathq}: ${r.status} ${(await r.text()).slice(0, 300)}`);
     if (r.status === 204) return null;

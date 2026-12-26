@@ -13,7 +13,7 @@
  *
  * Only names matching STAGED are touched; .git/ is never entered.
  */
-import { readdir, rm } from "node:fs/promises";
+import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 export const STAGED = /^\..+\.wp-staged-\d+$/;
@@ -35,5 +35,23 @@ export async function sweepStaged(root) {
     }
   };
   await walk(root, "");
+  return removed;
+}
+
+/**
+ * A git process killed with this service leaves its lock file, and from then on every commit of the vault fails, in every
+ * compile (rw-wiki-compile-portions). The workbench commits on this volume too, so a lock counts as left behind only when it
+ * is older than any commit takes. -> [names removed]
+ */
+export async function sweepGitLocks(root, olderMs = 10 * 60_000) {
+  const removed = [];
+  for (const dir of ["", "refs/heads"]) {
+    for (const name of await readdir(join(root, ".git", dir)).catch(() => [])) {
+      const f = join(root, ".git", dir, name);
+      if (!name.endsWith(".lock") || !(Date.now() - ((await stat(f).catch(() => null))?.mtimeMs ?? Infinity) > olderMs)) continue;
+      await rm(f, { force: true });
+      removed.push(name);
+    }
+  }
   return removed;
 }

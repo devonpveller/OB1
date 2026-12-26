@@ -1402,10 +1402,14 @@ services:
       WIKI_BACKFILL_CONTINUE_MIN: ${WIKI_BACKFILL_CONTINUE_MIN:-10}
       # (research-workbench P1c: the viewer-idle gate WIKI_BACKFILL_IDLE_MIN is
       # gone - "purely performance-based", operator 2026-09-25 20:27.)
-      # Recipe-execution timeouts (minutes). A FULL compile of the whole
-      # graph plus topic synthesis can outrun 1-2h once the thought corpus
-      # grows; killing pexec mid-write leaves an unstaged dirty tree that
-      # blocks the next pull --rebase. Generous defaults; tune if needed.
+      # Changed entities are worked through oldest change first (wiki-service/lib/catch-up.mjs). A child process writes pages
+      # until WIKI_PORTION_MIN minutes are over, each page saved when it has landed; one that is silent for WIKI_STUCK_MIN is
+      # ended. After WIKI_ROUND_MIN no new child starts: the notebooks, sweeps, reconciliation and commit run, and the next
+      # compile goes on a minute later. A page that did not work is tried again after 1, 2, 4 ... 24 hours.
+      WIKI_PORTION_MIN: ${WIKI_PORTION_MIN:-10}
+      WIKI_ROUND_MIN: ${WIKI_ROUND_MIN:-60}
+      WIKI_STUCK_MIN: ${WIKI_STUCK_MIN:-15}
+      # The longest any one child may run (minutes): a fuse for pages, the limit for the graph step.
       WIKI_COMPILE_TIMEOUT_MIN: ${WIKI_COMPILE_TIMEOUT_MIN:-240}
       WIKI_SYNTH_TIMEOUT_MIN: ${WIKI_SYNTH_TIMEOUT_MIN:-120}
       # Optional notebook/project scoping (req 10). Empty = whole brain.
@@ -1521,7 +1525,7 @@ services:
       # app-net — can reach openbrain-wiki-viewer:8080 by name.
       - app-net
     # research-workbench P1b: healthy = /__health answers 200 (database up,
-    # files-vs-rows reconciliation at zero drift, no broken page class, no
+    # files-vs-rows reconciliation without drift that is a fault (judgeDrift), no broken page class, no
     # render error). The same command is the image's HEALTHCHECK
     # (wiki-viewer/Dockerfile). start_period covers the first reconciliation
     # of the whole vault; a probe never counts as reader activity.

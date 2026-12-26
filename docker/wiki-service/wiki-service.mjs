@@ -42,8 +42,13 @@ import {
   keptEntityPages,
   planEntityQueue,
   backfillSlice,
+  entitySlug,
 } from "./lib/entity-links.mjs";
 import { shouldSupervisorCompile } from "./lib/drain-supervisor.mjs";
+// rw-wiki-compile-portions: the changed entities are worked through in portions, and a stopped step says why it stopped.
+// The decisions are in lib/catch-up.mjs (unit-tested); this file supplies their effects.
+import { runCatchUp, readChanged, closing, continueIn, owedWork, makeUrgent, putOnRecord, takeOver, soberState } from "./lib/catch-up.mjs";
+import { runChild, childError } from "./lib/run-child.mjs";
 // The sweeps are the DELETE half of the wiki_pages contract: a page removed
 // from disk must lose its row, or search/nav would keep serving a dead link
 // (wiki-dynamic-index P1). Best-effort: never fails a compile.
@@ -51,7 +56,7 @@ import { shouldSupervisorCompile } from "./lib/drain-supervisor.mjs";
 // get their rows through the same queue + flush as every compiled page (D13:
 // compiled means the row landed).
 import {
-  deleteWikiPages, deleteWikiPagesUnder, queueWikiPage, queueWikiPageIfRowDiffers, writeWikiPage, finishWikiPages, retryUnsyncedRows, EXIT_COMPLETED_WITH_FAILURES,
+  deleteWikiPages, deleteWikiPagesUnder, queueWikiPage, queueWikiPageIfRowDiffers, writeWikiPage, finishWikiPages, retryUnsyncedRows, recordDriftedRows, EXIT_COMPLETED_WITH_FAILURES,
   isDatabaseUnavailableError,
 } from "file:///recipes/_shared/wiki-pages.mjs";
 // rw-p1a-deploy-prep (RV-5): the vault .gitignore is MERGED, never rewritten.
@@ -61,24 +66,24 @@ import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 import { isRegenerable } from "file:///recipes/_shared/page-classes.mjs";
 // rw-wiki-hidden-source round 3: a bounded retry of failed entities.
 import { planRetry, watchGate } from "./lib/retry-backoff.mjs";
-import { readStateFile, writeStateFile, readStateWithdrawingOnFailure, preludeBaseline } from "./lib/state-file.mjs";
-import { sweepStaged } from "./lib/staged-sweep.mjs";
+import { readStateFile, writeStateFile, readStateWithdrawingOnFailure } from "./lib/state-file.mjs";
+import { sweepStaged, sweepGitLocks } from "./lib/staged-sweep.mjs";
 // rw-vault-commit-scope: the compile commits only what it generates, never a person's note or anything anyone staged
 import { commitGenerated } from "./lib/compile-commit.mjs";
 import { rebaseKeepingDrafts } from "./lib/pull-rebase.mjs";
 // rw-wiki-git-maint-cause: no auto-maintenance on the vault; one foreground run per compile.
 import { applyVaultMaintenanceConfig, runVaultMaintenance } from "./lib/vault-maintenance.mjs";
 // rw-wiki-hidden-source: a suppressed / cut-loose source's leaf page is removed, linked or not.
-import { sweepHiddenSourceLeaves, hiddenIdsQuery, hiddenPrelude, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages, withdrawSlugPages, mergeWithdrawn, pendingWithdrawn, WITHDRAWN_FILE } from "./lib/hidden-leaves.mjs";
+import { sweepHiddenSourceLeaves, hiddenIdsQuery, hiddenPrelude, hiddenSinceQuery, hiddenListQuery, allSourcesQuery, readById, diffHidden, citedIn, standingSources, judgeStanding, entitiesOfSourcesQuery, withdrawEntityPages, withdrawSlugPages, mergeWithdrawn, pendingWithdrawn, WITHDRAWN_FILE } from "./lib/hidden-leaves.mjs";
 // rw-p1a-render attempt 4 (tester NA3-3): a compile the database outage
 // stopped sends one transient notification per outage (lib/outage-notify.mjs).
 import { notify, forgetNotification } from "file:///recipes/_shared/compile-notify.mjs";
 import { createOutageNotifier } from "./lib/outage-notify.mjs";
 // D13 item 4: the files-vs-rows check runs after every compile.
-import { reconcile, formatReport } from "file:///recipes/_shared/reconcile-wiki-pages.mjs";
+import { reconcile, formatReport, compileOwns, HEAL_MAX } from "file:///recipes/_shared/reconcile-wiki-pages.mjs";
 // D13 item 6: the compile's open structural failures (skipped until their
 // inputs change; listed in /status and by the reconciliation).
-import { listOpen } from "file:///recipes/_shared/structural-ledger.mjs";
+import { listOpen, clearStructuralKeys } from "file:///recipes/_shared/structural-ledger.mjs";
 
 const pexec = promisify(execFile);
 
@@ -100,7 +105,19 @@ const COMPILE_ON_BOOT = (ENV.COMPILE_ON_BOOT || "true") !== "false";
 const WATCH_ENABLED = (ENV.WIKI_WATCH_ENABLED || "true") !== "false";
 const WATCH_INTERVAL_MIN = Math.max(1, Number(ENV.WIKI_WATCH_INTERVAL_MIN || "3"));
 const BATCH_MIN_LINKED = ENV.WIKI_BATCH_MIN_LINKED || "1";
-const BATCH_LIMIT = ENV.WIKI_BATCH_LIMIT || "1000";
+// rw-wiki-compile-portions (lib/catch-up.mjs): the entity pages of a compile are written in portions of about PORTION_MS each,
+// one child process per portion, the progress saved after each; after ROUND_MS no new portion starts, the once-per-compile
+// steps run (notebooks, sweeps, manifest, reconciliation, commit), and the next compile goes on CONTINUE_MS later.
+// WIKI_BATCH_LIMIT is no longer read: no number of changes turns a compile into a FULL one.
+const PORTION_MS = Math.max(0.1, Number(ENV.WIKI_PORTION_MIN || "10")) * 60_000;
+const ROUND_MS = Math.max(0.1, Number(ENV.WIKI_ROUND_MIN || "60")) * 60_000;
+const CONTINUE_MS = 60_000;
+// a child that reports and prints nothing for this long is ended (one try of the model call has 10 minutes, and prints when it fails)
+const STUCK_LIMIT_MS = Math.max(0.05, Number(ENV.WIKI_STUCK_MIN || "15")) * 60_000;
+// a page that did not work waits 1, 2, 4 ... hours for its next try, a day at most
+const WAITS = { waitMs: Math.max(0.01, Number(ENV.WIKI_FAILED_WAIT_MIN || "60")) * 60_000, waitMaxMs: Math.max(0.01, Number(ENV.WIKI_FAILED_WAIT_MAX_MIN || "1440")) * 60_000 };
+// how long an entity is left alone after its stamp: the worker links the evidence after it
+const SETTLE_MS = Math.max(0, Number(ENV.WIKI_SETTLE_S || "60")) * 1000;
 const MAX_SOURCES = ENV.WIKI_MAX_SOURCES || "5";
 // Bounded queue drain: each incremental compile ALSO generates this many
 // pages from the planned manifest (most-recently-active first), so the
@@ -146,11 +163,8 @@ const WORKER_URL = ENV.WORKER_URL || "http://openbrain-entity-worker:8000";
 const DRAIN_BEFORE_COMPILE = (ENV.DRAIN_BEFORE_COMPILE || "true") !== "false";
 const WORKER_DRAIN_MAX_MIN = Math.max(1, Number(ENV.WORKER_DRAIN_MAX_MIN || "30"));
 
-// Recipe-execution timeouts. A FULL compile of the whole graph + topic
-// synthesis can outrun the prior 55/30-min defaults once the thought
-// corpus grows (post-import floods of new entities). Killing pexec
-// mid-write leaves an unstaged dirty tree that blocks the next
-// pull --rebase (Catch-22). Defaults raised; tunable per environment.
+// The longest ONE child process may run. A child that writes entity pages ends
+// by its own clock (WIKI_PORTION_MIN) long before; for it this is only a fuse.
 const COMPILE_TIMEOUT_MS = Math.max(1, Number(ENV.WIKI_COMPILE_TIMEOUT_MIN || "120")) * 60_000;
 const SYNTH_TIMEOUT_MS = Math.max(1, Number(ENV.WIKI_SYNTH_TIMEOUT_MIN || "60")) * 60_000;
 
@@ -182,7 +196,8 @@ let outage = null; // createOutageNotifier(...), made once WIKI_OUT_DIR is known
 let lastCompileEndedAt = Date.now();
 let lastCompileThrew = false; // the last compile THREW (the watermark was held); set in compile()
 let lastStatus = { state: "idle", at: null, ok: null, summary: null, error: null };
-let backfillContinueTimer = null; // single continuation timer (see compile())
+let progress = null; // how far the catch-up is (GET /status); set per portion, kept between compiles
+let backfillContinueTimer = null; // single continuation timer (see compile()); null when no compile is scheduled
 
 async function git(args) {
   return pexec("git", ["-C", WIKI_GIT_DIR, ...args], { maxBuffer: 8 * 1024 * 1024 });
@@ -193,7 +208,12 @@ const STATE_FILE = `${WIKI_GIT_DIR}/.wikistate.json`;
 
 // round 6 (review 5): see lib/state-file.mjs - atomic write, and an unreadable file fails the compile closed
 const readState = () => readStateFile(STATE_FILE);
-const writeState = (s) => writeStateFile(STATE_FILE, s);
+// The state file is the truth. The ids on the record are copied to the ledger the service before rw-wiki-compile-portions reads
+// (the way back), BEFORE the state: a kill between the two leaves a page there too often, never too seldom.
+const writeState = async (s) => {
+  if (s.failed) writeIfChanged(FAILED_LEDGER, JSON.stringify(Object.keys(s.failed).map(Number)) + "\n");
+  await writeStateFile(STATE_FILE, s);
+};
 
 let _stagedSwept = false;
 async function ensureRepo() {
@@ -201,9 +221,13 @@ async function ensureRepo() {
   // notes/ is the human-owned layer — created once, then never touched
   // by the compiler (it only writes under content/).
   await mkdir(NOTES_DIR, { recursive: true });
-  const freshRepo = !existsSync(`${WIKI_GIT_DIR}/.git`);
-  if (freshRepo) {
-    await git(["init", "-q"]);
+  const locks = await sweepGitLocks(WIKI_GIT_DIR, Math.max(0.01, Number(ENV.WIKI_GIT_LOCK_MIN || "10")) * 60_000);
+  if (locks.length) console.log(`[wiki-service] removed ${locks.length} git lock(s) a killed process left behind: ${locks.join(" ")}`);
+  // a repository only with all three: a kill during `git init` leaves some of them, and `git init` completes what is there
+  const freshRepo = !["HEAD", "objects", "refs"].every((f) => existsSync(`${WIKI_GIT_DIR}/.git/${f}`));
+  if (freshRepo) await git(["init", "-q"]);
+  // a kill between `git init` and `git config` on an empty vault left a repository without an identity: every commit failed
+  if (!(await git(["config", "user.name"]).catch(() => null))) {
     await git(["config", "user.email", "wiki@openbrain.local"]);
     await git(["config", "user.name", "openbrain-wiki"]);
   }
@@ -259,7 +283,8 @@ async function ensureRepo() {
     // refused now is ledgered for the next cycle's retry like any unsynced row
     await finishWikiPages("boot", { outDir: WIKI_OUT_DIR });
   }
-  if (freshRepo) {
+  // the first commit; a kill before it left a repository without one
+  if (!(await git(["rev-parse", "-q", "--verify", "HEAD"]).catch(() => null))) {
     await git(["add", "-A"]);
     await git(["commit", "-q", "-m", "wiki: initial repo"]).catch(() => {});
     console.log("[wiki-service] initialized git repo at", WIKI_GIT_DIR);
@@ -433,6 +458,7 @@ async function obFetchAll(pathq, pageSize = 5000, hardCeiling = 500000) {
   return out;
 }
 
+const OB_TIMEOUT_MS = Math.max(1000, Number(ENV.WIKI_OB_TIMEOUT_MS || "120000"));
 async function obFetch(method, pathq, body) {
   const r = await fetch(`${OB_URL}/rest/v1/${pathq}`, {
     method,
@@ -443,6 +469,7 @@ async function obFetch(method, pathq, body) {
       prefer: method === "POST" ? "return=representation" : "return=minimal",
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(OB_TIMEOUT_MS), // a database that accepts and never answers must not hold a compile for ever
   });
   if (!r.ok) throw new Error(`OB ${method} ${pathq}: ${r.status} ${(await r.text()).slice(0, 300)}`);
   const t = await r.text();
@@ -570,41 +597,27 @@ async function ingestNotes(prevCommit) {
   return { ingested, deleted: delc };
 }
 
-// Entities whose links/metadata changed since the last compile (the set
-// that needs regeneration). upsertEntity bumps entities.updated_at on
-// every extraction, so this captures note- and source-driven changes.
-// Entities that FAILED last compile (ledger written by generate-wiki) are
-// unioned in — before this, a failure exited 0, the watermark advanced, and
-// the page froze stale forever.
-async function dirtyEntityIds(prevIso, citing = []) {
-  if (!prevIso) return null; // null → full rebuild
+// Types the compiler no longer emits (topic layer retired P2.3 - swept wholesale): neither queued nor on the list of changes.
+const RETIRED_TYPES = new Set(["topic"]);
+const FAILED_LEDGER = `${WIKI_OUT_DIR}/.failed-entity-ids.json`;
+async function readFailedLedger() {
   try {
-    const rows = await obFetchAll(
-      `entities?select=id&updated_at=gte.${encodeURIComponent(prevIso)}&order=id.asc`,
-    );
-    const ids = new Set(rows.map((r) => r.id));
-    // rw-wiki-hidden-source: the entities citing a newly hidden source (read by the caller, fail closed) are dirty too.
-    for (const id of citing) ids.add(id);
-    try {
-      const failed = JSON.parse(
-        await readFile(`${WIKI_OUT_DIR}/.failed-entity-ids.json`, "utf8"),
-      );
-      if (Array.isArray(failed) && failed.length) {
-        for (const id of failed) ids.add(id);
-        // Name the ids: a ledger entry that never clears is invisible without
-        // them (entity 27198 retried+failed silently for days — the recipe's
-        // per-entity error only ever went to its swallowed stderr).
-        console.log(
-          `[wiki-service] retrying ${failed.length} failed entity id(s) from last compile: ` +
-            failed.slice(0, 10).join(","),
-        );
-      }
-    } catch { /* no ledger — nothing failed last run */ }
-    return [...ids];
-  } catch (e) {
-    console.error("[wiki-service] dirty-entity query failed; full rebuild:", e?.message || e);
-    return null;
-  }
+    const j = JSON.parse(await readFile(FAILED_LEDGER, "utf8"));
+    return Array.isArray(j) ? j : [];
+  } catch { return []; } // no ledger - nothing failed
+}
+
+// Rows of WITHDRAWN pages: a delete that did not land fails the compile (deleteWikiPages only says so).
+async function deleteWithdrawnRows(slugs) {
+  if (!(await deleteWikiPages(slugs))) throw new Error("the rows of withdrawn pages could not be deleted (the compile fails closed)");
+}
+
+// One step of the compile as a child process; throws when it does not end by itself. Exit 3 = completed, with failures that are
+// recorded where they belong (structural ledger, retry record): the cycle goes on.
+async function runStep(step, args, { env, limitMs }) {
+  const r = await runChild(args, { env, limitMs });
+  if (r.code === 0 || r.code === EXIT_COMPLETED_WITH_FAILURES) return r;
+  throw childError(r, { step, limitMs });
 }
 
 // ── Orphan sweep ────────────────────────────────────────────────────────────
@@ -810,7 +823,6 @@ async function collectMarkdown(dir, skip, acc = []) {
 async function sweepOrphanLeafPages() {
   const thoughtDir = `${WIKI_OUT_DIR}/thought`;
   const sourceDir = `${WIKI_OUT_DIR}/source`;
-  if (!existsSync(thoughtDir) && !existsSync(sourceDir)) return { kept: 0, deleted: 0 };
   const droppedLeafSlugs = [];
   // Scan content/ (minus the leaf dirs themselves) + the author-owned notes/
   // layer, since a hand-written note may also [[source/…]] a leaf.
@@ -829,12 +841,14 @@ async function sweepOrphanLeafPages() {
   // wrongly swept as an orphan.
   const reThought = /\[\[(?:content\/)?thought\/(\d+)/g;
   const reSource = /\[\[(?:content\/)?source\/([0-9a-fA-F-]{36})/g;
+  const cites = new Map(); // slug -> the source ids its FILE names (the hidden-source check of what stands reads it)
   for (const p of pages) {
     let text;
     try { text = await readFile(p, "utf8"); } catch { continue; }
     let m;
     while ((m = reThought.exec(text)) !== null) keptThoughts.add(m[1]);
     while ((m = reSource.exec(text)) !== null) keptSources.add(m[1].toLowerCase());
+    if (p.startsWith(`${WIKI_OUT_DIR}/`)) { const c = citedIn(text); if (c.size) cites.set(`content/${p.slice(WIKI_OUT_DIR.length + 1).replace(/\.md$/, "")}`, c); }
   }
   // rw-wiki-hidden-source round 6 (review c): a notebook hub withdrawn for a hidden source and not back yet (the model is down)
   // takes its VISIBLE leaves with it in this sweep (no page links them). Keep the leaves the ledger says it linked.
@@ -866,7 +880,7 @@ async function sweepOrphanLeafPages() {
     console.log(`[wiki-service] orphan-sweep: deleted ${deleted} stale leaf page(s)`);
     await deleteWikiPages(droppedLeafSlugs);
   }
-  return { kept: keptThoughts.size + keptSources.size, deleted };
+  return { kept: keptThoughts.size + keptSources.size, deleted, cites };
 }
 
 // The truthful "wiki filler" queue (2026-08-23). Entities the brain knows
@@ -887,9 +901,7 @@ async function writePlannedManifest(linkData) {
     return 0;
   }
   try {
-    // The queue must be TRUE: types the compiler no longer emits (topic layer
-    // retired P2.3 — swept wholesale) would sit "queued" forever.
-    const RETIRED_TYPES = new Set(["topic"]);
+    // The queue must be TRUE: RETIRED_TYPES would sit "queued" forever.
     const minLinked = Math.max(1, Number(BATCH_MIN_LINKED) || 1);
     const { planned, linkedQueued, unlinkedQueued } = planEntityQueue({
       entities: linkData.entities,
@@ -965,10 +977,11 @@ function outageNotifier() {
 
 // the hidden-source prelude with this service's readers and withdrawers (used by compile() and, with an epoch baseline, when the
 // state file is unreadable)
-function runHiddenPrelude(sinceIso) {
+// ids: withdraw exactly these; without them, everything hidden since sinceIso (the unreadable state file: the epoch)
+function runHiddenPrelude(sinceIso, ids = null) {
   return hiddenPrelude({
       sinceIso,
-      fetchHiddenSince: (iso) => obFetchAll(hiddenSinceQuery(iso)),
+      fetchHiddenSince: async (iso) => (ids ? ids.map((id) => ({ id })) : obFetchAll(hiddenSinceQuery(iso))),
       fetchEntityIds: (list) => obFetch("GET", entitiesOfSourcesQuery(list)),
       // the page of an entity that cites a newly hidden source is withdrawn (file + row) BEFORE the recipe regenerates it
       // (round 3, fail closed): a failed regeneration leaves the pending screen, never the old page with the hidden title
@@ -978,13 +991,13 @@ function runHiddenPrelude(sinceIso) {
         slugifyEntity,
         outDir: WIKI_OUT_DIR,
         remove: (f) => rm(f, { force: true }),
-        deleteRows: deleteWikiPages,
+        deleteRows: deleteWithdrawnRows,
       }),
       // round 5: every other compiler-owned page that names a newly hidden source (the notebook hub above all) is
       // withdrawn the same way and ledgered, so the retry fires until it is back
       fetchRows: (q) => obFetch("GET", q),
       isRegenerable,
-      withdrawSlugs: (slugs) => withdrawSlugPages({ slugs, vaultRoot: WIKI_GIT_DIR, remove: (f) => rm(f, { force: true }), deleteRows: deleteWikiPages }),
+      withdrawSlugs: (slugs) => withdrawSlugPages({ slugs, vaultRoot: WIKI_GIT_DIR, remove: (f) => rm(f, { force: true }), deleteRows: deleteWithdrawnRows }),
       record: (items) => recordWithdrawn(items),
       log: (m) => console.log(`[wiki-service] ${m}`),
     });
@@ -1006,21 +1019,26 @@ async function compile(reason) {
     const pull = await gitPullRebase();
     // an unreadable state file withdraws every hidden source's pages first, then fails the compile (round 6, coordinator)
     const state = await readStateWithdrawingOnFailure({ read: readState, prelude: runHiddenPrelude, log: (m) => console.error(`[wiki-service] ${m}`) });
-    const prevIso = state.last_compile_iso || null;
     const prevCommit = state.last_commit || null;
+    // an earlier version's ledgers, and pages a run by hand put on the structural ledger, enter the record of failed pages
+    const structuralIds = [...openEntityIds()];
+    let st = takeOver(state, { failedIds: await readFailedLedger(), structuralIds }, Date.now());
+    if (structuralIds.length) { await writeState(st); clearStructuralKeys(WIKI_OUT_DIR, structuralIds.join(",")); }
+    const save = async (patch) => { st = { ...st, ...patch }; await writeState(st); };
 
     // Tethered note ingest → enqueues extraction for changed notes.
     await ingestNotes(prevCommit);
     // Extract from the freshly-ingested notes + any pending sources.
     await drainWorkerQueues();
-    // Rows an earlier cycle left unsynced because the DATABASE was down
-    // (transient infrastructure, notified as such) are written from their
-    // files now, before this cycle's compile (rw-p1a-render attempt 3).
-    try {
-      await retryUnsyncedRows({ outDir: WIKI_OUT_DIR, vaultDir: WIKI_GIT_DIR, log: (m) => console.log(m) });
-    } catch (e) {
-      console.error(`[wiki-service] unsynced-row retry FAILED (kept for the next cycle): ${e?.message || e}`);
-    }
+    // Rows an earlier portion or cycle left unsynced (the database did not answer, or the reconciliation found them old) are
+    // written from their files, before each portion (rw-p1a-render attempt 3; per portion since rw-wiki-compile-portions).
+    const retryRows = async () => {
+      try {
+        await retryUnsyncedRows({ outDir: WIKI_OUT_DIR, vaultDir: WIKI_GIT_DIR, log: (m) => console.log(m) });
+      } catch (e) {
+        console.error(`[wiki-service] unsynced-row retry FAILED (kept for the next portion): ${e?.message || e}`);
+      }
+    };
 
     const childEnv = {
       ...ENV,
@@ -1028,103 +1046,93 @@ async function compile(reason) {
       OPEN_BRAIN_SERVICE_KEY: ENV.OPEN_BRAIN_SERVICE_KEY || ENV.OPEN_BRAIN_REST_TOKEN || "local-trust",
       OB_WIKI_OUT_DIR: WIKI_OUT_DIR,
     };
-    // Incremental: regenerate only entities touched since last compile.
-    // First run (no state) or huge delta → full batch. graph.json +
-    // index.md are whole-graph aggregates the recipe always rewrites.
-    // rw-wiki-hidden-source: the change watermark is taken HERE, before the dirty set and every sweep read the database, not
-    // at the end of the compile. A source hidden after this point is then newer than the watermark and the change watch
-    // sees it (taken at the end, one hidden during the compile's tail was older than the mark and no tick ever counted it).
+    // rw-wiki-hidden-source: the change watch's watermark is taken HERE, before anything of this compile reads the database,
+    // not at its end: a source changed after this point is newer than it, and the next tick counts it.
     const compileWatermarkIso = new Date().toISOString();
-    // FAIL CLOSED (round 4): the newly hidden sources' citing entities are read BEFORE anything else, and a failed read fails
-    // the compile here - no recipe run, no full-rebuild fallback, the watermark is not written - so the next tick retries
-    // (through the backoff in the change watch). A full rebuild, when needed, runs only after this read succeeded and the
-    // pages were withdrawn.
-    const hiddenInfo = { hiddenCiting: await runHiddenPrelude(preludeBaseline(prevIso)) }; // no watermark (no state file) = the epoch baseline: withdraw EVERY hidden source before the full rebuild (rw-v8-chores)
-    const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);
-    const fullRebuild = dirty === null || dirty.length > Number(BATCH_LIMIT);
-    // Bounded backfill: drain the planned queue (LAST compile's manifest —
-    // freshly diffed against disk below after this run's pages land) a slice
-    // per compile, most-recently-active entities first.
-    let backfillAdded = 0;
-    if (!fullRebuild && BACKFILL_PER_COMPILE > 0) {
-      // (P1c: no viewer-idle deferral - the slice runs whenever a compile does)
-      try {
-        const manifest = JSON.parse(await readFile(`${WIKI_GIT_DIR}/planned.json`, "utf8"));
-        // Only backfill-eligible entries (entity-links.mjs): generating a
-        // page the sweep deletes the same compile is the churn loop.
-        const queued = backfillSlice(manifest.planned, BACKFILL_PER_COMPILE);
-        if (queued.length) {
-          const before = dirty.length;
-          for (const id of queued) if (!dirty.includes(id)) dirty.push(id);
-          backfillAdded = dirty.length - before;
-          console.log(`[wiki-service] backfill: +${backfillAdded} queued page(s) this compile`);
-        }
-      } catch { /* no manifest yet — nothing to drain */ }
-    }
-    const args = fullRebuild
-      ? [
-          RECIPE_PATH, "--batch",
-          "--batch-min-linked", String(BATCH_MIN_LINKED),
-          "--batch-limit", String(BATCH_LIMIT),
-          "--include-sources", "--max-sources", String(MAX_SOURCES),
-          "--out-dir", WIKI_OUT_DIR,
-        ]
-      : [
-          RECIPE_PATH, "--ids", dirty.join(","),
-          "--include-sources", "--max-sources", String(MAX_SOURCES),
-          "--out-dir", WIKI_OUT_DIR,
-        ];
-    if (ENV.WIKI_NOTEBOOK) args.push("--notebook", ENV.WIKI_NOTEBOOK);
-    console.log(
-      `[wiki-service] ${fullRebuild ? "FULL" : "incremental"} compile` +
-        `${fullRebuild ? "" : ` (${dirty.length} dirty entities)`}`,
-    );
-    // A run that COMPLETED with structural failures or unsynced rows exits
-    // EXIT_COMPLETED_WITH_FAILURES: the pages that compiled landed, the
-    // failures are recorded (structural ledger, notifications), so the rest
-    // of this cycle runs and the watermark advances - a structural failure is
-    // never retried by the next cycle (D13 item 6; it would fail identically).
-    // Any other non-zero exit is a crashed run: the recovery path below.
-    let stdout = "";
-    let stderr = "";
-    let recipeFailed = null;
+    // FAIL CLOSED (round 4): the newly hidden sources and the pages citing them are read, and those pages withdrawn, BEFORE
+    // any page is written, and before every portion: a catch-up runs for hours. A failed read or withdrawal fails the compile
+    // here - no recipe run, no mark moved - and the change watch retries. By state, not by time (hidden-leaves.mjs
+    // diffHidden). The entities to write again are saved with the new list in one write, so a kill neither forgets them nor
+    // withdraws their new pages a second time. No state file = every hidden source (rw-v8-chores).
+    const entitiesOf = async (sourceIds) => {
+      const out = new Set();
+      for (let i = 0; i < sourceIds.length; i += 100) for (const r of await obFetch("GET", entitiesOfSourcesQuery(sourceIds.slice(i, i + 100)))) out.add(r.entity_id);
+      return [...out];
+    };
+    const withdrawHidden = async (s) => {
+      const d = diffHidden(s.hidden_seen, await readById((q) => obFetch("GET", q), hiddenListQuery), s.last_compile_iso);
+      const citing = d.fresh.length ? await runHiddenPrelude("listed", d.fresh) : [];
+      if (d.restored.length) citing.push(...await entitiesOf(d.restored));
+      return { hidden_seen: d.seen, urgent: citing };
+    };
+    const recipeFailures = [];
+    // One child over these ids (catch-up.mjs says what follows from its reports). null = it ended by itself.
+    const writePages = async (ids, what, onMessage) => {
+      const args = [
+        RECIPE_PATH, "--ids", ids.join(","), "--budget-ms", String(PORTION_MS),
+        "--include-sources", "--max-sources", String(MAX_SOURCES),
+        "--no-graph", "--out-dir", WIKI_OUT_DIR,
+      ];
+      if (ENV.WIKI_NOTEBOOK) args.push("--notebook", ENV.WIKI_NOTEBOOK);
+      const r = await runChild(args, { env: childEnv, limitMs: COMPILE_TIMEOUT_MS, stuckMs: STUCK_LIMIT_MS, onMessage });
+      const errLines = r.stderr.trim().split("\n").filter((l) => l.trim()).slice(-3);
+      if (errLines.length) console.error(`[wiki-service] recipe stderr tail: ${errLines.join(" | ").slice(-600)}`);
+      if (r.code === 0 || r.code === EXIT_COMPLETED_WITH_FAILURES) return null;
+      _stagedSwept = false; // its staged files are swept at the next start (no writer runs then)
+      return childError(r, { step: what, limitMs: COMPILE_TIMEOUT_MS, stuckMs: STUCK_LIMIT_MS });
+    };
+    const run = await runCatchUp({
+      state: st,
+      cfg: { portionMs: PORTION_MS, roundMs: ROUND_MS, settleMs: SETTLE_MS, backfill: BACKFILL_PER_COMPILE, ...WAITS },
+      io: {
+        save: async (s) => { st = s; await writeState(s); },
+        withdraw: withdrawHidden,
+        retryRows,
+        list: (mark) => readChanged((q) => obFetch("GET", `${q}&entity_type=not.in.(${[...RETIRED_TYPES]})`), mark),
+        write: writePages,
+        notice: (id, f) => notify({ cls: "structural", subject: "a wiki page could not be written five times; it is tried again once a day at most", slug: /^(content\/\S+): /.exec(f.why)?.[1] || null, entity: id, error: f.why, outDir: WIKI_OUT_DIR }).catch(() => {}),
+        planned: async () => {
+          try {
+            // Only backfill-eligible entries (entity-links.mjs): generating a page the sweep deletes the same compile is the churn
+            // loop. The list is the LAST compile's: a page written since has its file.
+            const { planned } = JSON.parse(await readFile(`${WIKI_GIT_DIR}/planned.json`, "utf8"));
+            const slugOf = new Map(Object.entries(planned).map(([slug, p]) => [p.id, slug]));
+            return backfillSlice(planned, Number.MAX_SAFE_INTEGER).filter((id) => !existsSync(`${WIKI_GIT_DIR}/${slugOf.get(id)}.md`));
+          } catch { return []; } // no manifest yet - nothing to drain
+        },
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        log: (m) => console.log(`[wiki-service] ${m}`),
+        error: (m) => console.error(`[wiki-service] ${m}`),
+        progress: (p) => { progress = p; },
+      },
+    });
+    const { pending, pagesDone, firstRun, backfillAdded, backfillLeft } = run;
+    let waiting = pending;
+    for (const e of run.failures) recipeFailures.push(e.message);
+
+    // The whole-graph files (graph.json, entities.md), once per compile: the recipe with no ids. Its failure is reported and
+    // never keeps the sweeps and the hidden-source checks behind it from running.
+    let agg = { stdout: "", code: 0 };
     try {
-      ({ stdout, stderr } = await pexec("node", args, {
-        env: childEnv,
-        maxBuffer: 32 * 1024 * 1024,
-        timeout: COMPILE_TIMEOUT_MS,
-      }));
+      agg = await runStep("the graph and index step", [RECIPE_PATH, "--ids", "", "--out-dir", WIKI_OUT_DIR], { env: childEnv, limitMs: COMPILE_TIMEOUT_MS });
+      if (agg.code) recipeFailures.push("the graph and index step completed with failures");
     } catch (e) {
-      if (e?.code !== EXIT_COMPLETED_WITH_FAILURES) throw e;
-      stdout = String(e.stdout || "");
-      stderr = String(e.stderr || "");
-      const why = stderr.split("\n").filter((l) => /run FAILED|UNSYNCED/.test(l)).slice(-2).join(" | ");
-      recipeFailed = (why || "generate-wiki completed with failures").slice(0, 600);
-      console.error(`[wiki-service] generate-wiki completed WITH FAILURES (exit ${e.code}); the cycle continues: ${recipeFailed}`);
+      recipeFailures.push(e.message);
+      console.error(`[wiki-service] ${e.message}`);
     }
-    let tail = stdout.trim().split("\n").slice(-3).join(" | ");
-    // Surface the recipe's per-entity failures: they exit 0 (the rest of the
-    // batch still lands) and only ever reached the child's stderr, which this
-    // service used to discard — a deterministic failure (e.g. the surrogate
-    // 500 on entity 27198) was invisible for days.
-    const errLines = (stderr || "").trim().split("\n").filter((l) => l.trim()).slice(-3);
-    if (errLines.length) {
-      console.error(`[wiki-service] recipe stderr tail: ${errLines.join(" | ").slice(0, 600)}`);
-    }
+    let tail = `${pagesDone} page(s) finished, ${waiting} waiting, ${run.onRecord} did not work (${Object.keys(st.failed).length} on the record) | ` + agg.stdout.trim().split("\n").slice(-2).join(" | ");
+    const recipeFailed = recipeFailures.length ? recipeFailures.slice(-3).join(" ; ").slice(0, 1200) : null;
 
     // Notebook hub synthesis. Its failure no longer reads as a clean compile
     // (D13 item 1: the same for notebook synthesis): the rest of the compile
     // still runs and commits what landed, then the compile reports FAILED.
     let synthFailed = null;
     try {
-      const { stdout: so } = await pexec("node", [SYNTH_PATH], {
-        env: childEnv,
-        maxBuffer: 32 * 1024 * 1024,
-        timeout: SYNTH_TIMEOUT_MS,
-      });
-      tail += " | " + so.trim().split("\n").slice(-1)[0];
+      const s = await runChild([SYNTH_PATH], { env: childEnv, limitMs: SYNTH_TIMEOUT_MS });
+      if (s.code !== 0) throw childError(s, { step: "notebook synthesis", limitMs: SYNTH_TIMEOUT_MS });
+      tail += " | " + s.stdout.trim().split("\n").slice(-1)[0];
     } catch (e) {
-      synthFailed = (e?.stderr || e?.message || String(e)).toString().slice(-600);
+      synthFailed = e.message;
       console.error("[wiki-service] notebook synthesis FAILED:", synthFailed);
     }
 
@@ -1200,7 +1208,7 @@ async function compile(reason) {
         sourceDir: `${WIKI_OUT_DIR}/source`,
         fetchHiddenIds: async (ids) => new Set((await obFetch("GET", hiddenIdsQuery(ids))).map((r) => r.id)),
         remove: (p) => rm(p, { force: true }),
-        deleteRows: deleteWikiPages,
+        deleteRows: deleteWithdrawnRows,
       });
       if (hid.deleted) { sweepLeaves = { ...sweepLeaves, deleted: sweepLeaves.deleted + hid.deleted }; tail += ` | removed ${hid.deleted} hidden-source leaf page(s)`; }
     } catch (e) {
@@ -1227,8 +1235,15 @@ async function compile(reason) {
     // page_class, no file without a row, no row older than its file. Non-zero
     // drift is red and names the slugs; the viewer repairs it on (re)connect.
     let drift = null;
+    let rowCites = null; // slug -> the source ids its ROW links
     try {
-      const report = await reconcile({ vault: WIKI_GIT_DIR });
+      const report = await reconcile({ vault: WIKI_GIT_DIR, onRows: (rows) => {
+        rowCites = new Map();
+        for (const [slug, r] of rows) {
+          const c = new Set((Array.isArray(r.links) ? r.links : []).flatMap((l) => [...citedIn(l)]));
+          if (c.size || slug.startsWith("content/source/")) rowCites.set(slug, c);
+        }
+      } });
       drift = {
         drift: report.drift, missing: report.missing.slice(0, 20), stale: report.stale.slice(0, 20),
         empty: report.empty.slice(0, 20), orphan: report.orphan.slice(0, 20), failed: report.failed.slice(0, 20),
@@ -1236,25 +1251,61 @@ async function compile(reason) {
       const text = formatReport(report);
       if (report.drift > 0) console.error(text);
       else console.log(text.split("\n")[0]);
+      // rows it found missing or old join the retry record: the next portion writes them again
+      const again = recordDriftedRows(WIKI_OUT_DIR, [...report.missing, ...report.stale, ...report.empty].filter(compileOwns), { vaultDir: WIKI_GIT_DIR });
+      if (again) console.log(`[wiki-service] ${again} page row(s) recorded to be written again`);
+      // rows without a file: a delete that did not land. A few are deleted now; many mean the vault is not what it should be.
+      const orphans = report.orphan.filter(compileOwns);
+      if (orphans.length && orphans.length <= HEAL_MAX && await deleteWikiPages(orphans)) console.log(`[wiki-service] deleted ${orphans.length} row(s) without a file`);
     } catch (e) {
       drift = { error: String(e?.message || e) };
       console.error(`[reconcile] CANNOT CHECK after compile: ${e?.message || e}`);
     }
+    // What STANDS on the pages (hidden-leaves.mjs standingSources): a hidden or erased source still named by a page's file or
+    // row, whatever its time stamp and however it got there - a page written while its source was being hidden, a row an
+    // abandoned request saved late, a hide an earlier version missed. Both lists were read above anyway. Fails closed.
+    if (!rowCites) throw new Error("the page rows could not be read, so nobody has checked them for hidden sources (the compile fails closed)");
+    {
+      const sources = new Map((await readById((q) => obFetch("GET", q), allSourcesQuery)).map((r) => [String(r.id).toLowerCase(), !!r.retraction_committed_at]));
+      if (!sources.size && rowCites.size) throw new Error("the database names no source at all, but pages do (the compile fails closed: nothing is withdrawn on that answer)");
+      const list = standingSources({ files: sweepLeaves.cites || new Map(), rows: rowCites, sources, isRegenerable });
+      const j = judgeStanding(list, st.standing);
+      if (j.withdraw.length) {
+        const idOf = new Map();
+        for (const e of linkData?.entities || []) idOf.set(`content/${e.entity_type}/${entitySlug(e, slugifyEntity)}`, e.id);
+        const ids = j.withdraw.map((s) => idOf.get(s)).filter((x) => x !== undefined);
+        const hubs = j.withdraw.filter((s) => !idOf.has(s) && !s.startsWith("content/source/"));
+        // a hub that cannot be written again at once keeps the pages of its other, visible sources (sweepOrphanLeafPages)
+        const visible = (slug) => [...(sweepLeaves.cites?.get(slug) || []), ...(rowCites.get(slug) || [])].filter((id) => sources.get(id) === false);
+        if (hubs.length) recordWithdrawn(hubs.map((slug) => ({ slug, leaves: visible(slug) })));
+        // first what must be written again, then the withdrawal: a kill in between repeats it
+        const aside = j.aside.map((s) => idOf.get(s)).filter((x) => x !== undefined);
+        await save({ ...makeUrgent(st, ids), unfinished: true });
+        for (const id of aside) await save(putOnRecord(st, id, { why: "it names a hidden source again after it was written again", nowMs: Date.now(), cfg: WAITS }));
+        await withdrawSlugPages({ slugs: j.withdraw, vaultRoot: WIKI_GIT_DIR, remove: (f) => rm(f, { force: true }), deleteRows: deleteWithdrawnRows });
+        waiting = Math.max(waiting, st.urgent.length);
+        tail += ` | withdrew ${j.withdraw.length} page(s) naming a hidden or erased source`;
+        console.log(`[wiki-service] withdrew ${j.withdraw.length} page(s) that still named a hidden or erased source (${ids.length} entity page(s) to be written again; e.g. ${j.withdraw.slice(0, 3).join(", ")})`);
+      }
+      await save({ standing: j.next });
+    }
     // Keep the drain converging: this compile consumed a slice and more
     // remains → schedule the next attempt (single timer; any compile that runs
     // in the meantime re-schedules through this same path).
-    const continueMs = backfillAdded > 0 && plannedRemaining > 0 && BACKFILL_CONTINUE_MIN > 0
-      ? BACKFILL_CONTINUE_MIN * 60_000
-      : 0;
-    if (continueMs > 0 && BACKFILL_PER_COMPILE > 0) {
+    // Changed pages still waiting: go on after a short pause, whatever the backfill's setting.
+    const end = closing({ state: st, pending: waiting, failures: run.failures });
+    const continueMs = continueIn(
+      { pending: waiting, failures: run.failures, streak: end.fail_streak, backfillAdded, backfillLeft, plannedRemaining },
+      { continueMs: CONTINUE_MS, backfillContinueMs: BACKFILL_CONTINUE_MIN * 60_000, retryBaseMs: RETRY_BASE_MS, retryCapMs: RETRY_CAP_MS },
+    );
+    if (continueMs > 0) {
       clearTimeout(backfillContinueTimer);
       backfillContinueTimer = setTimeout(
-        () => { compile("backfill-continue").catch(() => {}); },
+        () => { backfillContinueTimer = null; compile(waiting > 0 ? "catch-up" : "backfill-continue").catch(() => {}); },
         continueMs,
       );
       console.log(
-        `[wiki-service] backfill continues: ` +
-          `${plannedRemaining} still queued — next attempt in ${(continueMs / 60000).toFixed(1)}min`,
+        `[wiki-service] ${waiting > 0 ? `catch-up continues: ${waiting} changed page(s) waiting` : `backfill continues: ${plannedRemaining} still queued`} — next attempt in ${(continueMs / 60000).toFixed(1)}min`,
       );
     }
 
@@ -1276,16 +1327,26 @@ async function compile(reason) {
       else if (maint.ms > 5000) console.log(`[wiki-service] vault maintenance ran ${maint.ms} ms`);
     }
 
-    // Persist compile watermark for the next incremental run. Use the
+    // Persist the change watch's watermark and the commit. Use the
     // post-commit HEAD so the next note-diff starts after our own commit.
     let head = "";
     try { head = (await git(["rev-parse", "HEAD"])).stdout.trim(); } catch { /* */ }
-    await writeState({
-      last_compile_iso: compileWatermarkIso,
+    // (the entities' mark, last_compile_iso, was saved portion by portion)
+    await save({
+      watch_iso: compileWatermarkIso,
       last_commit: head || prevCommit || null,
-      mode: fullRebuild ? "full" : "incremental",
-    }).catch(() => {});
-    outageNotifier().onCompleted(); // the compile got through the database: a database outage is over
+      mode: firstRun ? "full" : "incremental",
+      ...end,
+    });
+    if (progress) progress = { ...progress, pages_waiting: waiting, pages_done_this_compile: pagesDone, pages_on_record: Object.keys(st.failed || {}).length, at: new Date().toISOString() };
+    for (const e of run.failures) {
+      try {
+        await outageNotifier().onFailed(e.message, String(e.stderr || ""), e.failure || null);
+      } catch (ne) {
+        console.error(`[wiki-service] outage notification FAILED: ${ne?.message || ne}`);
+      }
+    }
+    if (!run.failures.length) outageNotifier().onCompleted(); // the compile got through the database: a database outage is over
 
     // The compile's failures, each already loud where it happened: a run
     // that completed with structural failures / unsynced rows, notebook
@@ -1300,13 +1361,15 @@ async function compile(reason) {
     }
     const failures = [
       recipeFailed && `generate-wiki: ${recipeFailed}`,
-      synthFailed && `notebook synthesis failed: ${synthFailed.slice(-300)}`,
+      synthFailed && `notebook synthesis failed: ${synthFailed}`,
       rowsFailed && "wiki-service page rows did not land (see [wiki-pages] above)",
     ].filter(Boolean);
     lastStatus = {
       state: "idle", at: new Date().toISOString(), ok: failures.length === 0,
       summary: tail, committed, push,
-      mode: fullRebuild ? "full" : "incremental",
+      mode: firstRun ? "full" : "incremental",
+      pages_waiting: waiting,
+      ...(run.failures.find((e) => e.failure) ? { failure: run.failures.find((e) => e.failure).failure } : {}),
       pull_ok: pull.ok !== false,
       reconcile: drift,
       structural_open: structuralOpen,
@@ -1315,7 +1378,7 @@ async function compile(reason) {
     if (failures.length) {
       console.error(
         `[wiki-service] compile FAILED (${failures.length} failure(s); committed=${committed}, ` +
-          `pushed=${push.pushed}, watermark advanced): ${failures.join(" ; ").slice(0, 800)}`,
+          `pushed=${push.pushed}, watermark advanced): ${failures.join(" ; ").slice(0, 2000)}`,
       );
       return { ok: false, committed, summary: tail, error: lastStatus.error };
     }
@@ -1325,7 +1388,9 @@ async function compile(reason) {
     );
     return { ok: true, committed, summary: tail };
   } catch (e) {
-    const msg = (e?.stderr || e?.message || String(e)).toString().slice(0, 1000);
+    // rw-wiki-compile-portions: the reason first (time limit with the elapsed time, signal, exit code), then the END of the
+    // child's stderr - never its start, where an old harmless warning stands.
+    const msg = (e?.failure ? e.message : [e?.message || String(e), e?.stderr ? String(e.stderr).trim().slice(-600) : ""].filter(Boolean).join(" ; ")).slice(0, 1000);
     // Recovery commit: snapshot any files the recipe wrote before throwing,
     // so the next cycle's pull --rebase doesn't fail on a dirty tree
     // (otherwise: throw → unstaged files → rebase blocked → loop forever).
@@ -1343,15 +1408,17 @@ async function compile(reason) {
     lastStatus = {
       state: "idle", at: new Date().toISOString(), ok: false,
       error: msg, recovery_committed: recoveryCommitted,
+      ...(e?.failure ? { failure: e.failure } : {}),
     };
     console.error(
       `[wiki-service] compile FAILED (recovery_committed=${recoveryCommitted}):`,
       msg,
     );
     // A database outage stopped the compile: ONE transient notification per
-    // outage (NA3-3); the watermark is held - this path never writes state.
+    // outage (NA3-3); a step stopped by the time limit or a signal: one with that reason. The portions finished
+    // before it stay done; what it was doing is due again.
     try {
-      await outageNotifier().onFailed(`${e?.message || ""}\n${msg}`, String(e?.stderr || ""));
+      await outageNotifier().onFailed(msg, String(e?.stderr || ""), e?.failure || null);
     } catch (ne) {
       console.error(`[wiki-service] outage notification FAILED: ${ne?.message || ne}`);
     }
@@ -1381,7 +1448,7 @@ const httpServer = createServer((req, res) => {
   }
   if (req.method === "GET" && url.pathname === "/status") {
     if (!authed(req)) return send(res, 401, { error: "unauthorized" });
-    return send(res, 200, { running, last: lastStatus });
+    return send(res, 200, { running, last: lastStatus, catch_up: progress });
   }
   if (req.method === "POST" && url.pathname === "/recompile") {
     if (!authed(req)) return send(res, 401, { error: "unauthorized" });
@@ -1426,11 +1493,14 @@ function recordWithdrawn(items) {
 async function pendingWithdrawnPages() {
   return pendingWithdrawn(await readWithdrawnLedger(), { exists: (slug) => existsSync(`${WIKI_GIT_DIR}/${slug}.md`), nowMs: Date.now() });
 }
-async function failedLedgerCount() {
+// entities on the structural ledger: an earlier version put them there, or a run by hand
+function openEntityIds() {
+  try { return new Set(listOpen(WIKI_OUT_DIR).map((e) => Number(e.entity)).filter(Number.isInteger)); } catch { return new Set(); }
+}
+async function withdrawnCount() {
   try {
-    const failed = JSON.parse(await readFile(`${WIKI_OUT_DIR}/.failed-entity-ids.json`, "utf8"));
-    return (Array.isArray(failed) ? failed.length : 0) + (await pendingWithdrawnPages()).length;
-  } catch { return (await pendingWithdrawnPages()).length; }
+    return (await pendingWithdrawnPages()).length;
+  } catch { return 0; }
 }
 async function changeWatchTick() {
   try {
@@ -1443,6 +1513,9 @@ async function changeWatchTick() {
     let st;
     try {
       st = await readState();
+      // a clock that was set back is noticed here, within one tick, not at some later compile
+      const sober = soberState(st, Date.now());
+      if (sober && st.watch_iso) { st = sober; await writeState(st); console.error("[wiki-service] change-watch: a progress mark lay in the future (the clock was set back): going back one day"); }
     } catch (e) {
       // an unreadable state file: do not go quiet - retry the (failing-closed) compile through the capped backoff
       console.error(`[wiki-service] change-watch: ${e?.message || e}`);
@@ -1454,14 +1527,23 @@ async function changeWatchTick() {
       }
       return;
     }
-    const since = st.last_compile_iso;
-    if (!since) return; // no baseline yet (pre-first-compile)
-    const enc = encodeURIComponent(since);
+    // work a stopped compile left behind (saved portion by portion), or a compile that threw: retried below, though no
+    // source or thought is new
+    const owed = owedWork(st, { threw: lastCompileThrew, scheduled: backfillContinueTimer !== null, nowMs: Date.now(), waitMaxMs: WAITS.waitMaxMs });
+    const since = st.watch_iso || st.last_compile_iso;
+    if (!since && !owed) return; // no baseline yet (pre-first-compile)
+    const enc = encodeURIComponent(since || "1970-01-01T00:00:00Z");
     const orF = `or=(created_at.gt.${enc},updated_at.gt.${enc})`;
     let n = 0;
     for (const tbl of ["sources", "thoughts"]) {
       const rows = await obFetch("GET", `${tbl}?select=id&${orF}&limit=200`);
       n += Array.isArray(rows) ? rows.length : 0;
+    }
+    // A hide is stamped with the START of its transaction: one that was open for a whole compile is older than `since`. The
+    // list itself tells (hidden-leaves.mjs diffHidden), also for a source that is shown again.
+    if (st.hidden_seen) {
+      const d = diffHidden(st.hidden_seen, await readById((q) => obFetch("GET", q), hiddenListQuery));
+      n += d.fresh.length + d.restored.length;
     }
     // User notes are FILES first (working-draft model): a new/edited note is
     // uncommitted vault dirt, not a DB row, so the DB polls above never saw
@@ -1473,11 +1555,14 @@ async function changeWatchTick() {
     } catch { /* status failure — DB signal still applies */ }
     if (n === 0) {
       _watchPrevCount = -1;
-      const plan = planRetry(_retryState, { nowMs: Date.now(), failedCount: await failedLedgerCount(), baseMs: RETRY_BASE_MS, capMs: RETRY_CAP_MS });
+      const plan = planRetry(_retryState, { nowMs: Date.now(), failedCount: owed + await withdrawnCount(), baseMs: RETRY_BASE_MS, capMs: RETRY_CAP_MS });
       _retryState = plan.state;
       if (plan.fire) {
-        console.log(`[wiki-service] change-watch: failed entities from the last compile, retry ${_retryState.attempts} (next not before ${new Date(_retryState.notBefore).toISOString()})`);
+        console.log(`[wiki-service] change-watch: work left by the last compile, retry ${_retryState.attempts} (next not before ${new Date(_retryState.notBefore).toISOString()})`);
         await compile("retry").catch(() => ({ skipped: true }));
+      } else if (!running) {
+        // nothing to compile: rows whose retry is due are written now, not at some later compile
+        await retryUnsyncedRows({ outDir: WIKI_OUT_DIR, vaultDir: WIKI_GIT_DIR, log: (m) => { if (!/waiting out/.test(m)) console.log(m); } });
       }
       return;
     }
@@ -1512,14 +1597,14 @@ async function changeWatchTick() {
 // How many BACKFILL-ELIGIBLE pages are waiting, without running a compile.
 // Reuses backfillSlice so "eligible" means exactly what the drain means by it
 // (unlinked entities sit in planned.json by design and are not work).
-async function queuedBackfillPages() {
+async function queuedBackfillPages(failed) {
   try {
     const manifest = JSON.parse(await readFile(`${WIKI_GIT_DIR}/planned.json`, "utf8"));
     // Count them ALL, not a slice of 1: this number goes into the stall
     // warning, and "1 page(s) queued" while 7,026 wait would mislead exactly
     // when someone is reading the log under pressure. Runs every
     // SUPERVISOR_MIN over a few thousand entries — noise.
-    return backfillSlice(manifest.planned, Number.MAX_SAFE_INTEGER).length;
+    return backfillSlice(manifest.planned, Number.MAX_SAFE_INTEGER).filter((id) => !(id in failed)).length;
   } catch {
     return 0; // no manifest yet -> nothing to drain
   }
@@ -1527,7 +1612,9 @@ async function queuedBackfillPages() {
 
 async function backfillSupervisorTick() {
   try {
-    const queued = await queuedBackfillPages();
+    let s = {};
+    try { s = await readState(); } catch { /* the change watch handles an unreadable file */ }
+    const queued = owedWork(s, { nowMs: Date.now(), waitMaxMs: WAITS.waitMaxMs }) + await queuedBackfillPages(s.failed || {}); // pages on the record have their own time
     const msSinceCompile = Date.now() - lastCompileEndedAt;
     if (
       !shouldSupervisorCompile({
@@ -1541,7 +1628,7 @@ async function backfillSupervisorTick() {
     }
     console.warn(
       `[wiki-service] drain supervisor: ${queued} page(s) queued and no compile finished for ` +
-        `${(msSinceCompile / 60000).toFixed(1)}min — the backfill chain is not running; restarting it`,
+        `${(msSinceCompile / 60000).toFixed(1)}min — the chain is not running; restarting it`,
     );
     await compile("backfill-supervisor").catch(() => {});
   } catch (e) {

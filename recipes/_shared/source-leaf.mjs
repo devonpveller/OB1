@@ -179,7 +179,11 @@ export function writeSourceLeaves(rows, outDir) {
   for (const r of rows) {
     if (!r || !r.id || isHiddenSource(r)) continue;
     const lp = path.join(dir, `${r.id}.md`);
-    const lmd = renderSourceLeaf(r);
+    let lmd;
+    try { lmd = renderSourceLeaf(r); } catch (e) { // one source that cannot be shown never costs the others their pages
+      console.error(`[wiki] source page ${r.id} could not be made: ${e?.message || e}`);
+      continue;
+    }
     if (writeWikiPage(lp, lmd)) n++; // row first for an update (rw-p1b-ready round 2), and the row queued
   }
   return n;
