@@ -19,14 +19,14 @@ export type Note =
 
 export type AskState =
   | { k: "none" }
-  | { k: "sending"; words: string; known: string[] }
+  | { k: "sending"; words: string; known: string[]; since: number }
   | { k: "refused"; words: string; why: AskWhy; status: number }
   | { k: "blocked"; words: string; why: Why }
-  | { k: "maybe"; words: string; known: string[]; how: LostHow; status: number; note: Note | null }
+  | { k: "maybe"; words: string; known: string[]; since: number; how: LostHow; status: number; note: Note | null }
   | { k: "landed"; words: string };
 
 export type Ev =
-  | { t: "begin"; words: string; known: string[] }
+  | { t: "begin"; words: string; known: string[]; since: number }
   | { t: "answered" }
   | { t: "refused"; why: AskWhy; status: number }
   | { t: "lost"; how: LostHow; status: number }
@@ -38,10 +38,10 @@ export const NONE: AskState = { k: "none" };
 
 export function step(s: AskState, e: Ev): AskState {
   switch (e.t) {
-    case "begin": return s.k === "sending" ? s : { k: "sending", words: e.words, known: e.known }; // one at a time; a maybe is replaced only here, by a knowing press
+    case "begin": return s.k === "sending" ? s : { k: "sending", words: e.words, known: e.known, since: e.since }; // one at a time; a maybe is replaced only here, by a knowing press
     case "answered": return s.k === "sending" ? { k: "landed", words: s.words } : s;
     case "refused": return s.k === "sending" ? { k: "refused", words: s.words, why: e.why, status: e.status } : s;
-    case "lost": return s.k === "sending" ? { k: "maybe", words: s.words, known: s.known, how: e.how, status: e.status, note: null } : s;
+    case "lost": return s.k === "sending" ? { k: "maybe", words: s.words, known: s.known, since: s.since, how: e.how, status: e.status, note: null } : s;
     case "checked":
       if (s.k !== "maybe") return s;
       return e.r === "landed" ? { k: "landed", words: s.words } : { ...s, note: { kind: e.r === "unread" ? "unread" : "not-seen" } };
@@ -53,11 +53,16 @@ export function step(s: AskState, e: Ev): AskState {
   }
 }
 
-/** Is `words` in the chat as a NEW entry: kind "user", an id that was not there before the send, the same words. Nothing else counts. */
-export function landedIn(entries: readonly { id: string; kind: string; body: string }[], known: readonly string[], words: string): boolean {
+/** How far before the click (on the server's clock) an entry may be stamped and still be the one this click wrote: the server's clock is read from the
+ *  answers' Date header, which is cut to whole seconds and taken before the answer travelled, so it is never later than the true time; 2 s covers the cut. */
+export const SINCE_SLACK_MS = 2000;
+
+/** Is `words` in the chat as the entry this send wrote: kind "user", an id the page did not have at the click, the same words, and stamped by the server no
+ *  earlier than the click (less the slack). An entry with no readable stamp never counts. Nothing is read before the send to tell this. */
+export function landedIn(entries: readonly { id: string; kind: string; body: string; at: string }[], known: readonly string[], words: string, since: number): boolean {
   const seen = new Set(known);
   const w = words.trim();
-  return entries.some((e) => e.kind === "user" && !seen.has(e.id) && e.body.trim() === w);
+  return entries.some((e) => e.kind === "user" && !seen.has(e.id) && e.body.trim() === w && Date.parse(e.at) >= since - SINCE_SLACK_MS);
 }
 
 /** The box belongs to the person: after a landing it is cleared only when it still holds exactly the words that landed. */

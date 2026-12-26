@@ -25,7 +25,7 @@ const isChat = (u: string) => /^\/workbench\/rooms\/[^/]+\/chat$/.test(u.split("
 const nPosts = () => requestLog().filter((r) => r.method === "POST" && isChat(r.url)).length;
 const nGets = (re: RegExp) => requestLog().filter((r) => r.method === "GET" && re.test(r.url)).length;
 
-function seed() { fake = createChatFake(); ids = plant(fake); override = null; seen = []; }
+function seed() { resetState(); fake = createChatFake(); ids = plant(fake); override = null; seen = []; }
 function stub() {
   setFetcher(async (u, init) => {
     const method = (init?.method ?? "GET").toUpperCase();
@@ -429,9 +429,9 @@ describe("an ask: what each ending says, and what it never says", () => {
   });
   it("the person is asked BEFORE the write: a different person, nobody, unknown or a reset page sends no POST and keeps the question", async () => {
     const cases: [string, Ov, RegExp][] = [
-      ["other", (u) => (u === "/workbench/workspace/whoami" ? WHOAMI("u-bob") : null), /A different person is signed in now, so nothing was sent\./],
-      ["out", (u) => (u === "/workbench/workspace/whoami" ? J({ error: "x" }, 401) : null), /You are signed out, so nothing was sent\./],
-      ["unknown", (u) => (u === "/workbench/workspace/whoami" ? J({ error: "x" }, 500) : null), /could not say who is signed in just now, so nothing was sent\./],
+      ["other", (u) => (u === "/workbench/workspace/whoami" ? WHOAMI("u-bob") : null), /A different person is signed in now, so this press sent nothing\./],
+      ["out", (u) => (u === "/workbench/workspace/whoami" ? J({ error: "x" }, 401) : null), /You are signed out, so this press sent nothing\./],
+      ["unknown", (u) => (u === "/workbench/workspace/whoami" ? J({ error: "x" }, 500) : null), /could not say who is signed in just now, so this press sent nothing\./],
     ];
     for (const [name, ov, say] of cases) {
       cleanup(); seed(); stub(); clearRequestLog();
@@ -459,7 +459,7 @@ describe("an ask: what each ending says, and what it never says", () => {
     const box = await screen.findByTestId("ask-failure");
     override = (u) => (u === "/workbench/workspace/whoami" ? WHOAMI("u-bob") : null);
     fireEvent.click(within(box).getByTestId("fc-retry"));
-    await waitFor(() => expect(card(screen.getByTestId("ask-failure")).what).toMatch(/different person is signed in now, so nothing was sent/));
+    await waitFor(() => expect(card(screen.getByTestId("ask-failure")).what).toMatch(/different person is signed in now, so this press sent nothing/));
     expect(nPosts()).toBe(1);
   });
   it("the failure card is axe-clean in its words: no overflow classes, every sentence is plain text (no server text reaches it)", async () => {

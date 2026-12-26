@@ -71,15 +71,14 @@ describe("the ask's sentences", () => {
   });
 });
 
-describe("drift: the chat route's own codes, the app's reading of them, and the fake", () => {
+// the server source exists in this checkout (the app image does not carry it: the server cases then stand down, as the other drift tests do)
+const here = existsSync(resolve(__dirname, "../../workbench/src/routes/rooms.ts"));
+describe.skipIf(!here)("drift: the chat route's own codes and the app's reading of them", () => {
   const SERVER = resolve(__dirname, "../../workbench/src"), APP = resolve(__dirname, "..");
   const rd = (p: string) => readFileSync(p, "utf8").split("\r\n").join("\n");
-  // the server source exists in this checkout (the app image does not carry it: the drift cases then stand down, as the other drift tests do)
-  const here = existsSync(resolve(SERVER, "routes/rooms.ts"));
   const routes = here ? rd(resolve(SERVER, "routes/rooms.ts")) : "", chat = here ? rd(resolve(SERVER, "rooms/chat.ts")) : "";
-  const app = rd(resolve(APP, "src/screens/chat/chat-data.ts")), fake = rd(resolve(APP, "e2e/chat-fake.mjs"));
+  const app = rd(resolve(APP, "src/screens/chat/chat-data.ts"));
   it("every code the ask route can answer with is read by the app (else it would be a lost answer)", () => {
-    expect(here, "the server source must be beside the app in this checkout").toBe(true);
     const codes = new Set<string>([...(routes + chat).matchAll(/"(chat-[a-z-]+|refinery-archived)"/g)].map((m) => m[1]));
     for (const c of ["chat-off", "chat-misrouted", "chat-key-shared", "chat-not-local", "chat-unavailable", "chat-context-unavailable", "refinery-archived"]) expect(codes.has(c), "server: " + c).toBe(true);
     for (const c of codes) expect(app.includes(c), "app reads " + c).toBe(true);
@@ -91,16 +90,20 @@ describe("drift: the chat route's own codes, the app's reading of them, and the 
     expect(routes).toMatch(/chat-context-unavailable" }, 502\)/);
     expect(routes).toMatch(/code: "chat-off" }, 503\)/);
   });
-  it("the fake the labs serve answers the codes it can with the same status", () => {
-    expect(fake).toMatch(/code: "chat-off" \}\)?/);
-    expect(fake).toMatch(/status: 503, body: \{ error: "chat is off[^}]*code: "chat-off"/);
-    expect(fake).toMatch(/status: 503, body: \{ error: "chat is refused[^}]*code: "chat-not-local"/);
-    expect(fake).toMatch(/status: 409, body: \{ error: "this idea's refinery is archived[^}]*code: "refinery-archived"/);
-  });
   it("the server writes the question and the answer together AFTER the model call (so a known refusal wrote nothing)", () => {
     const a = routes.indexOf("chatCall(cfg");
     const b = routes.indexOf("rooms.appendExchange(");
     expect(a).toBeGreaterThan(0);
     expect(b).toBeGreaterThan(a);
+  });
+});
+
+describe("drift: the fake the labs serve", () => {
+  const fake = readFileSync(resolve(__dirname, "../e2e/chat-fake.mjs"), "utf8");
+  it("the fake the labs serve answers the codes it can with the same status", () => {
+    expect(fake).toMatch(/code: "chat-off" \}\)?/);
+    expect(fake).toMatch(/status: 503, body: \{ error: "chat is off[^}]*code: "chat-off"/);
+    expect(fake).toMatch(/status: 503, body: \{ error: "chat is refused[^}]*code: "chat-not-local"/);
+    expect(fake).toMatch(/status: 409, body: \{ error: "this idea's refinery is archived[^}]*code: "refinery-archived"/);
   });
 });

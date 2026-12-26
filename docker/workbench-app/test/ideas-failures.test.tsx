@@ -6,6 +6,7 @@ import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { IDEAS_READ_MS } from "../src/screens/ideas/Ideas";
+import { WHOAMI_LIMIT } from "../src/screens/document-editor/editor-data";
 import { createFake, type Who } from "../e2e/ideas-fake.mjs";
 import { advanceFake } from "./advance-fake";
 
@@ -122,6 +123,24 @@ describe("the Ideas list failure card", () => {
     await waitFor(() => expect(nList()).toBeGreaterThan(1));
     expect(screen.queryByTestId("ideas-failed")).toBeNull();
     expect(screen.queryAllByTestId("idea-row").length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("a who-am-I that never answers", () => {
+  it("Save the idea: after the limit the panel says the server did not answer, the words stay, nothing is written", async () => {
+    await boot();
+    await waitFor(() => expect(screen.getByTestId("capture-open")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByTestId("ideas-loading")).toBeNull());
+    fireEvent.click(screen.getByTestId("capture-open"));
+    fireEvent.change(await screen.findByTestId("capture-text"), { target: { value: "a new idea" } });
+    WHOAMI_LIMIT.ms = 80;
+    override = (u) => (u === "/workbench/workspace/whoami" ? new Promise<Response>(() => {}) : null);
+    fireEvent.click(screen.getByTestId("capture-save"));
+    const f = await screen.findByTestId("capture-failed");
+    expect(f.textContent).toMatch(/the server did not answer/);
+    expect((screen.getByTestId("capture-text") as HTMLTextAreaElement).value).toBe("a new idea");
+    expect(requestLog().filter((r) => r.method === "POST")).toHaveLength(0);
+    WHOAMI_LIMIT.ms = 10000;
   });
 });
 

@@ -230,7 +230,7 @@ for (const w of [1440, 400]) {
   // a different person: nothing is sent
   await open(NEW, `/chat?room=${ids.rLibrary}`); await until(`!!${T("chat-open")}`);
   const b1 = await POSTS(0); await post("/__mode/bob"); await type("a question"); await click("compose-send");
-  ok(await until(`!!${T("ask-failure")}`) && /different person is signed in now, so nothing was sent/.test(await text("ask-failure")), tag("ask: the person is asked before the write; a different person: nothing is sent"));
+  ok(await until(`!!${T("ask-failure")}`) && /different person is signed in now, so this press sent nothing/.test(await text("ask-failure")), tag("ask: the person is asked before the write; a different person: nothing is sent"));
   ok((await POSTS(0)) === b1, tag("ask: ... and no POST left the page"));
   await post("/__mode/alice");
 

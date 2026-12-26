@@ -6,6 +6,7 @@ import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { READ_TIMEOUT_MS } from "../src/screens/home/home-data";
+import { WHOAMI_LIMIT } from "../src/screens/document-editor/editor-data";
 import { holdTimer } from "./hold-autosave";
 import { advanceFake } from "./advance-fake";
 
@@ -227,6 +228,16 @@ describe("Retry asks who is signed in before it reads (the person and the page's
     press("ideas");
     await waitFor(() => expect(screen.getByTestId("retry-blocked").textContent).toMatch(/page was reset while you waited/));
     expect(count(READ_OF.ideas)).toBe(n);
+  });
+  it("a who-am-I that never answers: after its limit the button unlocks, nothing is read, and the card says it could not tell who is signed in", async () => {
+    const n = await sameBefore();
+    WHOAMI_LIMIT.ms = 80;
+    whoami = () => new Promise<Response>(() => {});
+    press("ideas");
+    await waitFor(() => expect(screen.getByTestId("retry-blocked").textContent).toMatch(/could not say who is signed in just now, so nothing was read/));
+    await waitFor(() => expect((within(failedBox("ideas")).getByTestId("fc-retry") as HTMLButtonElement).disabled).toBe(false));
+    expect(count(READ_OF.ideas)).toBe(n);
+    WHOAMI_LIMIT.ms = 10000;
   });
   it("a blocked Retry unlocks the button and a later Retry (same person) reads", async () => {
     const n = await sameBefore();

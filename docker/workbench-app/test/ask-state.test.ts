@@ -2,7 +2,7 @@
 // random sequences (fixed seeds, a few thousand steps): a maybe ends only by landing, a knowing press or leaving; nothing else turns it into "not sent" or
 // offers to send; the box is cleared only when it holds exactly the words that landed; a landing is only a NEW user entry with these words.
 import { describe, it, expect } from "vitest";
-import { boxAfterLanding, boxVs, landedIn, NONE, offersSend, saysNotSent, step, type AskState, type Ev, type Why } from "../src/screens/chat/ask-state";
+import { boxAfterLanding, boxVs, landedIn, SINCE_SLACK_MS, NONE, offersSend, saysNotSent, step, type AskState, type Ev, type Why } from "../src/screens/chat/ask-state";
 import type { AskWhy } from "../src/screens/chat/chat-data";
 
 const rng = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
@@ -12,7 +12,7 @@ const REFUSALS: AskWhy[] = ["refused", "off", "not-local", "archived", "unavaila
 function randomEv(r: () => number): Ev {
   const pick = <T,>(a: readonly T[]) => a[Math.floor(r() * a.length)];
   switch (Math.floor(r() * 9)) {
-    case 0: return { t: "begin", words: pick(WORDS).trim(), known: ["e1", "e2"] };
+    case 0: return { t: "begin", words: pick(WORDS).trim(), known: ["e1", "e2"], since: 1000 };
     case 1: return { t: "answered" };
     case 2: return { t: "refused", why: pick(REFUSALS), status: 503 };
     case 3: return { t: "lost", how: pick(["dropped", "limit", "not-chat", "status"] as const), status: 502 };
@@ -27,17 +27,17 @@ function randomEv(r: () => number): Ev {
 describe("the state of the question that was sent", () => {
   it("the happy and the lost paths", () => {
     let s: AskState = NONE;
-    s = step(s, { t: "begin", words: "q", known: ["a"] });
-    expect(s).toEqual({ k: "sending", words: "q", known: ["a"] });
+    s = step(s, { t: "begin", words: "q", known: ["a"], since: 1000 });
+    expect(s).toEqual({ k: "sending", words: "q", known: ["a"], since: 1000 });
     expect(step(s, { t: "answered" })).toEqual({ k: "landed", words: "q" });
     expect(step(s, { t: "refused", why: "off", status: 503 })).toEqual({ k: "refused", words: "q", why: "off", status: 503 });
     const m = step(s, { t: "lost", how: "limit", status: -1 });
-    expect(m).toEqual({ k: "maybe", words: "q", known: ["a"], how: "limit", status: -1, note: null });
+    expect(m).toEqual({ k: "maybe", words: "q", known: ["a"], since: 1000, how: "limit", status: -1, note: null });
     expect(step(m, { t: "checked", r: "landed" })).toEqual({ k: "landed", words: "q" });
     expect(step(m, { t: "leave" })).toEqual(NONE);
   });
   it("a maybe survives a failing whoami, a failed read and a read that shows nothing yet, and gets a note; it never offers to send", () => {
-    const m: AskState = { k: "maybe", words: "q", known: [], how: "dropped", status: -1, note: null };
+    const m: AskState = { k: "maybe", words: "q", known: [], since: 0, how: "dropped", status: -1, note: null };
     for (const e of [{ t: "blocked", act: "read", why: "unknown", words: "q" }, { t: "blocked", act: "send", why: "out", words: "q" }, { t: "blocked", act: "send", why: "other", words: "zzz" },
       { t: "checked", r: "unread" }, { t: "checked", r: "not-seen" }, { t: "answered" }, { t: "refused", why: "off", status: 503 }, { t: "lost", how: "status", status: 500 }] as Ev[]) {
       const n = step(m, e);
@@ -98,15 +98,21 @@ describe("the box belongs to the person", () => {
 });
 
 describe("what counts as the question having landed", () => {
-  const E = (id: string, kind: string, body: string) => ({ id, kind, body });
-  it("only a NEW entry of kind user with these words", () => {
+  const T = Date.parse("2026-12-26T10:00:00.000Z");
+  const E = (id: string, kind: string, body: string, msAfter = 500) => ({ id, kind, body, at: new Date(T + msAfter).toISOString() });
+  it("only a NEW entry of kind user with these words, stamped no earlier than the click (less the slack)", () => {
     const known = ["u1", "a1"];
-    expect(landedIn([E("u1", "user", "q"), E("a1", "assistant", "an answer")], known, "q")).toBe(false);          // an older identical question
-    expect(landedIn([E("u1", "user", "q"), E("u2", "user", "q")], known, "q")).toBe(true);
-    expect(landedIn([E("a2", "assistant", "q")], known, "q")).toBe(false);                                         // an assistant or dossier entry with the same words
-    expect(landedIn([E("d2", "dossier", "q")], known, "q")).toBe(false);
-    expect(landedIn([E("u2", "user", "another tab asked this")], known, "q")).toBe(false);                         // another tab's different question
-    expect(landedIn([E("u2", "user", " q ")], known, "q")).toBe(true);
-    expect(landedIn([], known, "q")).toBe(false);
+    const L = (es: ReturnType<typeof E>[]) => landedIn(es, known, "q", T);
+    expect(L([E("u1", "user", "q"), E("a1", "assistant", "an answer")])).toBe(false);       // an identical question the page already had
+    expect(L([E("u1", "user", "q"), E("u2", "user", "q")])).toBe(true);
+    expect(L([E("a2", "assistant", "q")])).toBe(false);                                       // an assistant or dossier entry with the same words
+    expect(L([E("d2", "dossier", "q")])).toBe(false);
+    expect(L([E("u2", "user", "another tab asked this")])).toBe(false);                       // another tab's different question
+    expect(L([E("u2", "user", " q ")])).toBe(true);
+    expect(L([E("u2", "user", "q", -60000)])).toBe(false);                                    // identical, written before the click, unknown to the page
+    expect(L([E("u2", "user", "q", -SINCE_SLACK_MS - 1)])).toBe(false);
+    expect(L([E("u2", "user", "q", -SINCE_SLACK_MS)])).toBe(true);                             // the named ambiguity: within the slack
+    expect(landedIn([{ id: "u2", kind: "user", body: "q", at: "" }], known, "q", T)).toBe(false); // no readable stamp never counts
+    expect(L([])).toBe(false);
   });
 });

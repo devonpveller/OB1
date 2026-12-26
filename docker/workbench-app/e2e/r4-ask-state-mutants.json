@@ -1,6 +1,6 @@
 {
   "_howto": "rwr-r4-home-chat round 2 mutants (the Ask's state). MUTANTS=e2e/r4-ask-state-mutants.json node e2e/run-r4-home-chat-mutants.mjs [id ...] (from OB1/docker/workbench-app; restores every file, also on a crash; a hang is never a pass).",
-  "tests": "test/ask-state.test.ts test/chat-ask-state.test.tsx",
+  "tests": "test/ask-state.test.ts test/ask-store.test.ts test/chat-ask-path.test.tsx test/chat-ask-state.test.tsx",
   "mutants": [
     {
       "id": "M-own-1",
@@ -51,14 +51,6 @@
       "expect": ""
     },
     {
-      "id": "M-press-same",
-      "why": "Send with the same words while a maybe stands sends without reading the chat first",
-      "file": "src/screens/chat/Chat.tsx",
-      "find": "if (s0.k === \"maybe\" && s0.words === q) {",
-      "replace": "if (false) {",
-      "expect": ""
-    },
-    {
       "id": "M-how",
       "why": "every lost answer is said to be a dropped connection",
       "file": "src/screens/chat/chat-data.ts",
@@ -67,13 +59,101 @@
       "expect": ""
     },
     {
-      "id": "M-known-fresh",
-      "why": "the ids known before the send come from the page, not from the server now",
-      "file": "src/screens/chat/chat-data.ts",
-      "find": "  if (r.ok) for (const e of r.value.entries) ids.add(e.id);\n",
+      "id": "M-press-same",
+      "why": "Send with the same words while a maybe stands sends without reading the chat first",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "if (s.k === \"maybe\" && s.words === words) {",
+      "replace": "if (false) {",
+      "expect": ""
+    },
+    {
+      "id": "M-since",
+      "why": "an identical question written before the click counts as the landing",
+      "file": "src/screens/chat/ask-state.ts",
+      "find": " && Date.parse(e.at) >= since - SINCE_SLACK_MS",
       "replace": "",
+      "expect": ""
+    },
+    {
+      "id": "M-read-before-post",
+      "why": "something asynchronous comes between the last check and the POST",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "    this.dispatch({ t: \"begin\", words, known, since });\n",
+      "replace": "    await checkAsked(this.roomId, words, known, since);\n    this.dispatch({ t: \"begin\", words, known, since });\n",
+      "expect": ""
+    },
+    {
+      "id": "M-whoami-no-limit",
+      "why": "a who-am-I that never answers locks for ever",
+      "file": "src/screens/document-editor/editor-data.ts",
+      "find": "}, WHOAMI_LIMIT.ms);",
+      "replace": "}, 1e9);",
+      "expect": ""
+    },
+    {
+      "id": "M-store-per-screen",
+      "why": "a change of chat loses the sent question and the box",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "if (v.subject !== subject || v.epoch !== epoch) stores.delete(k);",
+      "replace": "if (k !== roomId || v.subject !== subject || v.epoch !== epoch) stores.delete(k);",
+      "expect": ""
+    },
+    {
+      "id": "M-store-shared",
+      "why": "one chat's words appear in another",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "let s = stores.get(roomId);",
+      "replace": "let s = stores.values().next().value;",
+      "expect": ""
+    },
+    {
+      "id": "M-dead-send",
+      "why": "a page reset during the who-am-I of a send is not noticed",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "// the person, then the page's epoch ...\n    if (this.dead()) return;",
+      "replace": "// the person, then the page's epoch ...\n",
+      "expect": ""
+    },
+    {
+      "id": "M-dead-answer",
+      "why": "a page reset during the POST is not noticed",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "// ... then the POST, at once\n    if (this.dead()) return;",
+      "replace": "// ... then the POST, at once\n",
+      "expect": ""
+    },
+    {
+      "id": "M-dead-look",
+      "why": "a page reset during a read back is not noticed",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "s.since);\n    if (this.dead()) return false;",
+      "replace": "s.since);\n",
+      "expect": ""
+    },
+    {
+      "id": "M-dead-check",
+      "why": "a page reset during the who-am-I of a Check again is not noticed",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "      const why = await whyNotRead(this.subject, this.epoch);\n      if (this.dead()) return;\n      if (why) { this.dispatch({ t: \"blocked\", act: \"read\"",
+      "replace": "      const why = await whyNotRead(this.subject, this.epoch);\n      if (why) { this.dispatch({ t: \"blocked\", act: \"read\"",
+      "expect": ""
+    },
+    {
+      "id": "M-dead-same",
+      "why": "a page reset during the who-am-I of a Send with the same words is not noticed",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "        if (this.dead()) return;\n        if (why) { this.dispatch({ t: \"blocked\", act: \"send\", why, words }); return; }\n        if (await this.look()) return;",
+      "replace": "        if (why) { this.dispatch({ t: \"blocked\", act: \"send\", why, words }); return; }\n        if (await this.look()) return;",
+      "expect": ""
+    },
+    {
+      "id": "M-unread-note",
+      "why": "a failed Check again says the chat was read",
+      "file": "src/screens/chat/ask-state.ts",
+      "find": "e.r === \"unread\" ? \"unread\" : \"not-seen\"",
+      "replace": "\"not-seen\"",
       "expect": ""
     }
   ],
-  "_equivalent": "M-retry-old (removing the click-time check `textRef.current.trim() !== s0.words` in retrySend) is not killable by a test: the card offers Retry only while the box holds the sent words (offersSend, M-retry-offer is killed), and a React render always follows a change of the box before a click can reach the button. It is kept in the code as a second guard."
+  "_equivalent": "Not in the list: (a) the click-time check of the box in retry() (the card offers Retry only while the box holds the sent words); (b) the second this.dead() after look() in a Send with the same words (post() asks whyNotRead with the store's epoch next, which refuses a reset page before the POST, and the dead store has no reader); (c) the single-flight check in once() (the input and buttons are disabled while busy; test A5 holds one POST for two clicks)."
 }

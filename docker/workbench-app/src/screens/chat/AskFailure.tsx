@@ -2,6 +2,7 @@
 // sent (ask-state.ts). The first sentences are Chat's own wording from before (ASK_WHY), kept as they were. WHICH sentence is picked comes from the route's own
 // codes (chat-data.ts ask) and from the state: "not kept" / "sent to no one" only where no write happened; a MAYBE card (the answer was lost) says what the shared
 // rule says (lib/lost-answer.ts LOST_UNSURE) with its own true line for HOW it was lost, and has NO send action: its one button reads the chat.
+// A blocked card speaks of THIS PRESS only ("this press sent nothing"): an earlier send of the same words may be in the chat.
 // Every sentence about "the box" is derived from comparing the box with the sent words (`boxVs`).
 import { FailureCard, words, type Words } from "../../components/failure";
 import { LOST_UNSURE } from "../../lib/lost-answer";
@@ -94,13 +95,13 @@ export const noteWords = (n: Note): Words => (n.kind === "who" ? (n.act === "rea
 
 // a person who is not the one this screen was drawn for: BEFORE the write, so nothing was sent
 const BLOCKED: Record<Why, { what: Words; fix: Words }> = {
-  other: { what: words("A different person is signed in now, so nothing was sent."), fix: words("Yes: reload the page to see their screen.") },
-  moved: { what: words("The page was reset while you waited (you signed out and in again), so nothing was sent."), fix: words("Yes: reload the page.") },
-  out: { what: words("You are signed out, so nothing was sent."), fix: words("Yes: sign in again. It is not something in your settings.") },
-  unknown: { what: words("The server could not say who is signed in just now, so nothing was sent."), fix: words("No. It is not something in your settings; try again in a moment.") },
+  other: { what: words("A different person is signed in now, so this press sent nothing."), fix: words("Yes: reload the page to see their screen.") },
+  moved: { what: words("The page was reset while you waited (you signed out and in again), so this press sent nothing."), fix: words("Yes: reload the page.") },
+  out: { what: words("You are signed out, so this press sent nothing."), fix: words("Yes: sign in again. It is not something in your settings.") },
+  unknown: { what: words("The server could not say who is signed in just now, so this press sent nothing."), fix: words("No. It is not something in your settings; try again in a moment.") },
 };
-const BLOCKED_SAME = words("Your question is in the box and was sent to no one. Retry checks who is signed in and sends it.");
-const BLOCKED_OTHER = words("That question was sent to no one. The box holds something else now, so Retry is not offered; send it from the box when you want.");
+const BLOCKED_SAME = words("This press sent nothing and your question is in the box. Retry checks who is signed in and sends it.");
+const BLOCKED_OTHER = words("This press sent nothing. The box holds something else now, so Retry is not offered; send it from the box when you want.");
 
 const detailsOf = (s: AskState): string[] => {
   const t = clockOf();

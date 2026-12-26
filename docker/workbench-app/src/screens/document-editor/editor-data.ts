@@ -45,12 +45,18 @@ export async function isSamePerson(subject: string): Promise<boolean> {
 
 // Who the server says is signed in, against `subject`: "same", "other" (a different person), "out" (nobody: signed out) or "unknown"
 // (the read failed some other way). A signed-out answer is a 401 or an answer with no person in it.
+// The read has a limit (rwr-r4-home-chat): a whoami that never answers is "unknown" after it, its request aborted, so no button stays locked waiting for it.
+export const WHOAMI_LIMIT = { ms: 10000 };
 export async function signedState(subject: string): Promise<"same" | "other" | "out" | "unknown"> {
+  const ctl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const { data } = await api<any>("GET", "/workbench/workspace/whoami");
+    const limit = new Promise<never>((_, no) => { timer = setTimeout(() => { ctl.abort(); no(new Error("whoami: no answer within the limit")); }, WHOAMI_LIMIT.ms); });
+    const { data } = await Promise.race([api<any>("GET", "/workbench/workspace/whoami", undefined, { signal: ctl.signal }), limit]);
     if (typeof data?.subject_sub !== "string" || data.subject_sub === "") return "out";
     return data.subject_sub === subject ? "same" : "other";
   } catch (e) { return e instanceof ApiError && e.status === 401 ? "out" : "unknown"; }
+  finally { if (timer) clearTimeout(timer); }
 }
 
 export type Saved = { hash: string; listingOk: boolean };

@@ -5,12 +5,14 @@
 //   - the box belongs to the person: cleared only when it still holds exactly the words that landed; Retry of a refusal sends what the box holds or is not offered;
 //   - HOW it was lost has its own true line; a landing is only a NEW entry of kind user with these words.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { LOST_UNSURE, SETTLE_DELAYS } from "../src/lib/lost-answer";
 import { ASK_LIMIT_MS } from "../src/screens/chat/chat-data";
+import { WHOAMI_LIMIT } from "../src/screens/document-editor/editor-data";
+import { navigate } from "../src/lib/router";
 import { createChatFake, plant, type Who } from "../e2e/chat-fake.mjs";
 
 let fake = createChatFake();
@@ -28,7 +30,7 @@ const LOSE: Ov = (u, init) => (init?.method === "POST" && isChat(u) ? J({ error:
 const whoFails = (status = 500): Ov => (u) => (u === "/workbench/workspace/whoami" ? J({ error: "x" }, status) : null);
 const both = (a: Ov, b: Ov): Ov => (u, init) => a(u, init) ?? b(u, init);
 
-function seed() { fake = createChatFake(); ids = plant(fake); override = null; }
+function seed() { resetState(); fake = createChatFake(); ids = plant(fake); override = null; }
 function stub() {
   setFetcher(async (u, init) => {
     const method = (init?.method ?? "GET").toUpperCase();
@@ -65,7 +67,7 @@ beforeEach(() => {
   SETTLE_DELAYS.ms = [0, 5, 5];
   window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/");
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); SETTLE_DELAYS.ms = [0, 2500, 6000]; ASK_LIMIT_MS.ms = 150000; });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); SETTLE_DELAYS.ms = [0, 2500, 6000]; ASK_LIMIT_MS.ms = 150000; WHOAMI_LIMIT.ms = 10000; });
 
 describe("X1: a maybe survives a failing whoami and never offers to send", () => {
   for (const [name, ov] of [["whoami 500", whoFails(500)], ["whoami 401 (signed out)", whoFails(401)], ["another person", ((u) => (u === "/workbench/workspace/whoami" ? WHO("u-bob") : null)) as Ov]] as [string, Ov][]) {
@@ -80,7 +82,7 @@ describe("X1: a maybe survives a failing whoami and never offers to send", () =>
       fireEvent.click(retryBtn()!);
       await waitFor(() => expect(screen.getByTestId("ask-check-note").textContent).toMatch(/chat was not read/));
       expect(cardText()).toContain("may or may not have been saved");
-      expect(cardText()).not.toMatch(/sent to no one|nothing was sent|Retry/);
+      expect(cardText()).not.toMatch(/this press sent nothing|Retry/);
       expect(retryBtn()!.textContent).toBe("Check again");
       expect(nPosts()).toBe(1);
       fireEvent.click(retryBtn()!);
@@ -158,16 +160,16 @@ describe("X3: Retry of a refusal sends what the box holds, or is not offered", (
     await waitFor(() => expect(retryBtn()).toBeTruthy());
     expect(cardText()).toMatch(/still in the box/);
   });
-  it("a blocked send says 'sent to no one' only for the words it did not send, and Retry follows the box the same way", async () => {
+  it("a blocked send says this press sent nothing, and Retry follows the box the same way", async () => {
     await room();
     override = whoFails(500);
     send("first question");
     await screen.findByTestId("ask-failure");
-    expect(cardText()).toMatch(/sent to no one/);
+    expect(cardText()).toMatch(/This press sent nothing/);
     expect(nPosts()).toBe(0);
     type("another");
     await waitFor(() => expect(retryBtn()).toBeNull());
-    expect(cardText()).toMatch(/That question was sent to no one\. The box holds something else now/);
+    expect(cardText()).toMatch(/This press sent nothing\. The box holds something else now/);
   });
 });
 
@@ -220,7 +222,7 @@ describe("what counts as having landed (the two surviving mutants, and the ambig
   });
   it("an older identical question, also one another tab added after this page was opened, does not count as the landing", async () => {
     await room();
-    fake.addEntry(fake.rooms.get(ids.rLibrary), "user", "what fits?"); // after the page read the chat
+    fake.addEntry(fake.rooms.get(ids.rLibrary), "user", "what fits?").created = fake.iso(60000); // another tab, after the page read the chat, a minute before this click
     override = LOSE;
     send("what fits?");
     await screen.findByTestId("ask-failure");
@@ -318,15 +320,29 @@ describe("the write that opens a chat: the same mix-up looked for", () => {
 });
 
 // ---------- random sequences over the screen ----------
+const openRoomById = async (id: string) => {
+  // (a step that opens a chat is not one of the awaits under test: a pending "another person at the next read" is spent there, or cleared by the caller)
+  fireEvent.click(screen.queryAllByTestId("chat-row").find((x) => x.getAttribute("data-room") === id)!);
+  await waitFor(() => expect(window.location.search).toContain(id));
+  await screen.findByTestId("chat-open");
+};
 const rng = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
-describe("RANDOM SEQUENCES on the screen (fixed seeds): send, lose, land late, fail whoami, sign out and in, type, check, press Send again", () => {
+describe("RANDOM SEQUENCES on the screen (fixed seeds): send, lose, land late, fail whoami, sign out and in, type, check, press Send again, change chat, leave the screen, a hanging who-am-I, another person at any await", () => {
   for (const seedN of [101, 202, 303]) {
     it("seed " + seedN, async () => {
       const r = rng(seedN);
       const WORDS = ["what fits?", "other words", "third question"];
       let postMode: "ok" | "lost" | "apply" | "drop" | "html" | "off" = "ok";
-      let whoMode: "ok" | "500" | "401" | "bob" = "ok";
+      let whoMode: "ok" | "500" | "401" | "bob" | "hang" = "ok";
+      let flip: "who" | "post" | "read" | null = null; // another person at the next await of that kind, once
+      WHOAMI_LIMIT.ms = 60;
       const world: Ov = (u, init) => {
+        const method = init?.method ?? "GET";
+        const asBob = (kind: "who" | "post" | "read") => { if (flip !== kind) return false; flip = null; return true; };
+        if (u === "/workbench/workspace/whoami" && asBob("who")) return WHO("u-bob");
+        if (u === "/workbench/workspace/whoami" && whoMode === "hang") return new Promise<Response>(() => {});
+        if (method === "POST" && isChat(u) && asBob("post")) { const a = fake.handle("POST", u, JSON.parse(String(init!.body)), "bob"); return J(a.body, a.status); }
+        if (method === "GET" && u === "/workbench/rooms/" + ids.rLibrary && asBob("read")) return J({ error: "no such room" }, 404);
         if (u === "/workbench/workspace/whoami") return whoMode === "500" ? J({ error: "x" }, 500) : whoMode === "401" ? J({ error: "x" }, 401) : whoMode === "bob" ? WHO("u-bob") : null;
         if (init?.method === "POST" && isChat(u)) {
           if (postMode === "lost") return J({ error: "bad gateway" }, 502);
@@ -342,19 +358,30 @@ describe("RANDOM SEQUENCES on the screen (fixed seeds): send, lose, land late, f
       let presses = 0, draft = "", lastPressPosts = 0, lastBlocked = false, lastOutcome: "none" | "blocked" | "refused" | "posted" = "none", pressed = false;
       const sentWords = new Set<string>(); // every text the person pressed Send (or Retry) on: only these may leave the box by landing
       for (let i = 0; i < 150; i++) {
-        const k = [0, 0, 0, 1, 2, 3, 3, 3, 4, 5, 5, 5, 6, 7, 7, 8][Math.floor(r() * 16)]; // weighted: sends, lost modes, whoami flips and checks are the common steps
+        const k = [0, 0, 0, 1, 2, 3, 3, 3, 4, 5, 5, 5, 6, 7, 7, 8, 9, 9, 10, 11, 12, 12][Math.floor(r() * 22)]; // weighted: sends, lost modes, whoami flips and checks are the common steps
         const before = nPosts();
         const w = WORDS[Math.floor(r() * WORDS.length)];
         let what = ""; pressed = false;
-        if (k === 0) { what = "send " + w; whoMode = r() < 0.7 ? "ok" : (["500", "401", "bob"] as const)[Math.floor(r() * 3)]; postMode = (["ok", "lost", "apply", "drop", "html", "off"] as const)[Math.floor(r() * 6)]; lastBlocked = whoMode !== "ok"; type(w); draft = w; sentWords.add(w); presses++; pressed = true; press(); }
+        if (k === 0) { what = "send " + w; whoMode = r() < 0.7 ? "ok" : (["500", "401", "bob", "hang"] as const)[Math.floor(r() * 4)]; postMode = (["ok", "lost", "apply", "drop", "html", "off"] as const)[Math.floor(r() * 6)]; lastBlocked = whoMode !== "ok" || flip === "who"; type(w); draft = w; sentWords.add(w); presses++; pressed = true; press(); }
         else if (k === 1) { what = "mode"; postMode = (["ok", "lost", "apply", "drop", "html", "off"] as const)[Math.floor(r() * 6)]; }
         else if (k === 2) { what = "land late " + w; landLate(w); }
-        else if (k === 3) { what = "who"; whoMode = (["ok", "500", "401", "bob"] as const)[Math.floor(r() * 4)]; }
+        else if (k === 3) { what = "who"; whoMode = (["ok", "500", "401", "bob", "hang"] as const)[Math.floor(r() * 5)]; }
         else if (k === 4) { what = "type " + w; draft = w + (r() < 0.5 ? " more" : ""); type(draft); }
-        else if (k === 5) { what = "check"; if (card() && retryBtn() && /Check again/.test(retryBtn()!.textContent ?? "")) { lastBlocked = whoMode !== "ok"; fireEvent.click(retryBtn()!); } }
-        else if (k === 6) { what = "retry"; if (card() && retryBtn() && retryBtn()!.textContent === "Retry") { lastBlocked = whoMode !== "ok"; presses++; pressed = true; sentWords.add(box().value.trim()); fireEvent.click(retryBtn()!); } }
-        else if (k === 7) { what = "press send"; if (box().value.trim()) { lastBlocked = whoMode !== "ok"; presses++; pressed = true; sentWords.add(box().value.trim()); press(); } }
-        else { what = "sign out and in"; whoMode = "ok"; postMode = "ok"; resetState(); await screen.findByTestId("chat-list"); await waitFor(() => expect(screen.queryByTestId("chat-loading")).toBeNull()); fireEvent.click(screen.queryAllByTestId("chat-row").find((x) => x.getAttribute("data-room") === ids.rLibrary)!); await screen.findByTestId("chat-open"); draft = ""; }
+        else if (k === 5) { what = "check"; if (card() && retryBtn() && /Check again/.test(retryBtn()!.textContent ?? "")) { lastBlocked = whoMode !== "ok" || flip === "who"; fireEvent.click(retryBtn()!); } }
+        else if (k === 6) { what = "retry"; if (card() && retryBtn() && retryBtn()!.textContent === "Retry") { lastBlocked = whoMode !== "ok" || flip === "who"; presses++; pressed = true; sentWords.add(box().value.trim()); fireEvent.click(retryBtn()!); } }
+        else if (k === 7) { what = "press send"; if (box().value.trim()) { lastBlocked = whoMode !== "ok" || flip === "who"; presses++; pressed = true; sentWords.add(box().value.trim()); press(); } }
+        else if (k === 9 || k === 10) {
+          what = k === 9 ? "press send, change chat at once, come back" : "change chat and back";
+          if (k === 9 && box().value.trim() && !box().disabled) { lastBlocked = whoMode !== "ok" || flip === "who"; presses++; pressed = true; sentWords.add(box().value.trim()); press(); }
+          if (flip === "read") flip = null;
+          await openRoomById(screen.queryAllByTestId("chat-row").find((x) => x.getAttribute("data-room") !== ids.rLibrary)!.getAttribute("data-room")!);
+          expect(box().value, `seed ${seedN} step ${i}: chat A's words in chat B`).toBe("");
+          expect(card(), `seed ${seedN} step ${i}: chat A's card in chat B`).toBeNull();
+          await openRoomById(ids.rLibrary);
+        }
+        else if (k === 11) { what = "leave the screen and come back"; if (flip === "read") flip = null; await act(async () => { navigate("/ideas"); }); await screen.findByTestId("ideas"); await act(async () => { navigate("/chat?room=" + ids.rLibrary); }); await screen.findByTestId("chat-open"); }
+        else if (k === 12) { what = "another person at the next await"; flip = (["who", "post", "read"] as const)[Math.floor(r() * 3)]; }
+        else { what = "sign out and in"; whoMode = "ok"; postMode = "ok"; flip = null; resetState(); await screen.findByTestId("chat-list"); await waitFor(() => expect(screen.queryByTestId("chat-loading")).toBeNull()); fireEvent.click(screen.queryAllByTestId("chat-row").find((x) => x.getAttribute("data-room") === ids.rLibrary)!); await screen.findByTestId("chat-open"); draft = ""; }
         await settle();
         lastPressPosts = nPosts() - before;
         if (pressed) lastOutcome = lastPressPosts === 0 ? "blocked" : postMode === "off" ? "refused" : "posted"; // the outcome of the latest Send or Retry (a check changes nothing)
@@ -364,9 +391,9 @@ describe("RANDOM SEQUENCES on the screen (fixed seeds): send, lose, land late, f
         // the draft is never lost: the box holds what the person typed, unless those exact words landed
         const now = box().value;
         if (now !== draft) { expect(now === "" && draft.trim() !== "" && sentWords.has(draft.trim()), `${at}: box ${JSON.stringify(now)} draft ${JSON.stringify(draft)}`).toBe(true); draft = ""; }
-        if (card() && /sent to no one|nothing was sent/.test(t)) expect(lastOutcome === "blocked" && lastBlocked, `${at}: a card says nothing was sent but a POST went out: ${t.slice(0, 160)}`).toBe(true);
+        if (card() && /this press sent nothing/.test(t)) expect(lastOutcome === "blocked" && lastBlocked, `${at}: a card says nothing was sent but a POST went out: ${t.slice(0, 160)}`).toBe(true);
         if (card() && t.includes("may or may not")) expect(retryBtn()?.textContent ?? "Check again", at).toBe("Check again");
-        if (card() && t.includes("may or may not")) expect(t, at).not.toMatch(/sent to no one|not kept|nothing was sent/);
+        if (card() && t.includes("may or may not")) expect(t, at).not.toMatch(/this press sent nothing|not kept/i);
       }
     }, 240000);
   }
