@@ -19,7 +19,7 @@ if (process.env.FOCUS_DELAY) {
   const ms = Number(process.env.FOCUS_DELAY);
   HTMLElement.prototype.focus = function (this: HTMLElement, ...a: any[]) {
     const lim = Error.stackTraceLimit; Error.stackTraceLimit = 80; const st = new Error().stack ?? ""; Error.stackTraceLimit = lim;
-    if (/[\\/]src[\\/](screens|components|shell|lib|editor)[\\/]/.test(st) && !/dispatchEvent|executeDispatch|flushActQueue|actImplementation|ReactDOMTestUtils|act-compat|Object\.act|at act/.test(st)) {
+    if (/[\\/]src[\\/](screens|components|shell|lib)[\\/]/.test(st) && !/dispatchEvent|executeDispatch|flushActQueue|actImplementation|ReactDOMTestUtils|act-compat|Object\.act|at act/.test(st)) {
       setTimeout(() => { try { (realFocus as any).apply(this, a); } catch { /* the element is gone */ } }, ms);
       return;
     }
