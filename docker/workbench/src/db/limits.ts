@@ -46,18 +46,27 @@ const TAG = /^\s*\/\*\s*limit:([a-z]+)\s*\*\//;
 export function tagOf(sql: string): string | null {
   return TAG.exec(sql)?.[1] ?? null;
 }
-const LEAD = String.raw`^\s*(?:\/\*.*?\*\/\s*)?`;
-const COMMITS = new RegExp(LEAD + String.raw`(?:COMMIT|END)\b`, "is");
-const WRITES = new RegExp(LEAD + String.raw`(?:(?:INSERT|UPDATE|DELETE|MERGE)\b|WITH\b[^]*?\b(?:INSERT|UPDATE|DELETE|MERGE)\b)`, "is");
-// A SELECT that calls a function which WRITES commits by itself like an INSERT: the ones src/ calls on a person's save (read from the init SQL; settings, ideas, rooms, run views,
-// thread links, claims recompute). A read function (setting_get, owner_private_has_sources, library_text_matches_other_owner, source_blocking_dependence) is not in it.
+// Whitespace and any number of comments, /* */ or --, before the first word of a statement
+const LEAD = String.raw`^(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|--[^\n]*(?:\n|$))*`;
+const COMMITS = new RegExp(LEAD + String.raw`(?:COMMIT|END)\b`, "i");
+// a statement whose FIRST word writes (or does something that commits by itself), or a WITH that contains a writing word
+const WRITES = new RegExp(LEAD + String.raw`(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|CALL|DO|REFRESH|NOTIFY|CREATE|ALTER|DROP)\b|WITH\b[^]*?\b(?:INSERT|UPDATE|DELETE|MERGE)\b)`, "i");
+// EVERY SQL function of docker/init*.sql that writes, itself or through a function it calls (trigger functions aside), called by src/ or not. A statement that calls one commits by itself
+// like an INSERT, wherever the call stands: `SELECT f()`, `SELECT * FROM public.f()`, inside COALESCE, after a comment. db/writing_functions_test.ts WF1 derives this set from the init SQL
+// and fails on any difference. A name here that only runs inside transactions does no harm: inside one the pool waits for the COMMIT, not the statement.
 export const WRITING_FUNCTIONS = [
-  "user_setting_set", "user_setting_clear", "settings_limits_apply", "settings_limits_reset", "admin_setting_write", "admin_setting_clear", "idea_capture", "idea_edit", "idea_research", "idea_promote", "idea_room",
-  "idea_schedule_set", "idea_handback_run_private", "refinery_engage", "run_view_archive", "run_view_unarchive", "link_source_to_thread", "recompute_claims_for_source",
+  "admin_setting_clear", "admin_setting_write", "claim_rescore_one", "contract_record_query_hit", "credibility_apply_d15_trigger", "credibility_record_confirmation", "episode_cloud_tag",
+  "episode_cloud_untag", "find_or_create_claim", "find_or_create_source", "fold_held_source", "handback_claim", "handback_deliver", "handback_delivered", "handback_open", "idea_capture",
+  "idea_deliver_dossier", "idea_edit", "idea_handback_add_jobs", "idea_handback_decide", "idea_handback_run_private", "idea_handback_settle", "idea_handback_stamp", "idea_promote",
+  "idea_research", "idea_research_now", "idea_resurface", "idea_room", "idea_schedule_drain", "idea_schedule_set", "io_sweep", "link_claim_to_claim", "link_claim_to_source",
+  "link_source_to_thread", "post_research_notification", "private_report_claim_edge", "private_report_claim_file", "recompute_claim_confidence", "recompute_claims_for_source",
+  "refinery_engage", "research_idea_queue", "research_sources_deploy_rescore", "retract_claim", "run_view_archive", "run_view_unarchive", "sc_memo", "set_thread_source_status",
+  "settings_limits_apply", "settings_limits_reset", "source_classes_reclassify", "thought_edges_upsert", "upsert_thought", "user_setting_clear", "user_setting_set",
 ] as const;
-const WRITING_CALL = new RegExp(LEAD + String.raw`SELECT\s+(?:public\.)?(?:` + WRITING_FUNCTIONS.join("|") + String.raw`)\s*\(`, "is");
-// true when this statement's own implicit or explicit commit may be what the database holds: a COMMIT / END, or a write (by its first keyword, a WITH that contains one, or a
-// SELECT of a writing function) sent outside an explicit transaction. `inTx` is what the pool saw go by (BEGIN answered, no COMMIT / ROLLBACK since).
+// a CALL: the name (quoted or not), then an opening bracket. A schema or an opening quote before it needs no mention: only a longer NAME is excluded
+const WRITING_CALL = new RegExp(String.raw`(?<![A-Za-z0-9_$])(?:` + WRITING_FUNCTIONS.join("|") + String.raw`)"?\s*\(`, "i");
+// true when this statement's own implicit or explicit commit may be what the database holds: a COMMIT / END, or a write (by its first word, a WITH that contains one, or a call of a
+// writing function anywhere in it) sent outside an explicit transaction. `inTx` is what the pool saw go by (BEGIN answered, no COMMIT / ROLLBACK since).
 export function mayBeCommitting(sql: string, inTx: boolean): boolean {
   return COMMITS.test(sql) || (!inTx && (WRITES.test(sql) || WRITING_CALL.test(sql)));
 }

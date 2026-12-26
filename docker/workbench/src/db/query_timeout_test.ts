@@ -422,6 +422,8 @@ Deno.test("W5: mayBeCommitting: what waits long and what does not", () => {
     const s of [
       "INSERT INTO t VALUES (1)", "  update t set a = 1", "DELETE FROM t", "MERGE INTO t USING s ON true WHEN MATCHED THEN DELETE", "/*limit:bulk*/ DELETE FROM t",
       "WITH x AS (INSERT INTO t VALUES (1) RETURNING id) SELECT * FROM x", "WITH y AS (SELECT 1) UPDATE t SET a = 1", "COMMIT", "commit", "END", "/*limit:lock*/ COMMIT",
+      "-- why\nINSERT INTO t VALUES (1)", "/* a */ -- b\n  /* c */ DELETE FROM t", "-- why\nCOMMIT", "TRUNCATE t", "CALL p()", "DO $$ BEGIN END $$", "COPY t FROM STDIN", "REFRESH MATERIALIZED VIEW v", "NOTIFY c", "CREATE TEMP TABLE x (a int)", "DROP TABLE x",
+      "SELECT * FROM public.set_thread_source_status($1, $2, 'hidden')", "SELECT * FROM public.link_source_to_thread($1, $2)",
       "SELECT public.user_setting_set($1, $2, $3)", "  select public.idea_promote($1)", "/*limit:lock*/ SELECT idea_edit($1)",
     ]
   ) assert(mayBeCommitting(s, false), `outside a transaction: ${s}`);
