@@ -62,7 +62,7 @@ noteHistory.get("/", async (c) => {
   try {
     rel = readPath(c);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note history could not be read", "note-history") }, 400);
+    return c.json({ error: publicError(e, "the note history could not be read", "note-history", c.req.method) }, 400);
   }
   if (!(await vaultExists(rel))) return c.json({ error: "note not found" }, 404);
   const revisions = await vaultFileHistory(rel, 20);
@@ -81,7 +81,7 @@ noteCommit.post("/", async (c) => {
     try {
       rel = notePath(c);
     } catch (e) {
-      return c.json({ error: publicError(e, "the note history could not be read", "note-history") }, 400);
+      return c.json({ error: publicError(e, "the note history could not be read", "note-history", c.req.method) }, 400);
     }
     const res = await vaultCommitPath(rel, `notes: commit ${rel}`, authorOf(c));
     return c.json(res);
@@ -99,7 +99,7 @@ noteCommit.post("/revert", async (c) => {
   try {
     rel = notePath(c);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note history could not be read", "note-history") }, 400);
+    return c.json({ error: publicError(e, "the note history could not be read", "note-history", c.req.method) }, 400);
   }
   const hash = (c.req.query("hash") || "").toString();
   if (!hash) return c.json({ error: "hash is required" }, 400);
@@ -117,7 +117,7 @@ noteCommit.post("/discard", async (c) => {
   try {
     rel = notePath(c);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note history could not be read", "note-history") }, 400);
+    return c.json({ error: publicError(e, "the note history could not be read", "note-history", c.req.method) }, 400);
   }
   if (!(await vaultExists(rel))) return c.json({ error: "note not found" }, 404);
   await vaultDiscard(rel);

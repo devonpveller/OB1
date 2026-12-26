@@ -18,9 +18,18 @@ import { PostgresError } from "postgres";
 import { DbTimeoutError } from "./errors.ts";
 
 // The one sentence people get for it: the operator's approved wording of version 15 (workbench-app/src/lib/lost-answer.ts LOST_UNSURE).
-export const OUTCOME_UNKNOWN_TEXT = "The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved.";
+export const OUTCOME_UNKNOWN_TEXT =
+  "The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved.";
 
-const LOST_CONNECTION = new Set(["ConnectionError", "ConnectionReset", "ConnectionAborted", "BrokenPipe", "UnexpectedEof", "NotConnected", "TimedOut"]);
+const LOST_CONNECTION = new Set([
+  "ConnectionError",
+  "ConnectionReset",
+  "ConnectionAborted",
+  "BrokenPipe",
+  "UnexpectedEof",
+  "NotConnected",
+  "TimedOut",
+]);
 
 export function isOutcomeUnknown(e: unknown): boolean {
   if (e instanceof DbTimeoutError) return true;

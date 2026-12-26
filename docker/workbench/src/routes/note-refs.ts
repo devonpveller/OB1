@@ -41,7 +41,7 @@ noteRefs.get("/", async (c) => {
   try {
     rel = notePath(c);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note references could not be read", "note-refs") }, 400);
+    return c.json({ error: publicError(e, "the note references could not be read", "note-refs", c.req.method) }, 400);
   }
   if (!(await vaultExists(rel))) return c.json({ error: "note not found" }, 404);
   try {
@@ -61,7 +61,7 @@ noteRefs.post("/", async (c) => {
   try {
     rel = notePath(c);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note references could not be read", "note-refs") }, 400);
+    return c.json({ error: publicError(e, "the note references could not be read", "note-refs", c.req.method) }, 400);
   }
   const body = await c.req.json().catch(() => ({}));
   const sourceId = (body?.source_id ?? "").toString();
@@ -86,7 +86,7 @@ noteRefs.delete("/", async (c) => {
   try {
     rel = notePath(c);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note references could not be read", "note-refs") }, 400);
+    return c.json({ error: publicError(e, "the note references could not be read", "note-refs", c.req.method) }, 400);
   }
   const sourceId = (c.req.query("source_id") || "").toString();
   if (!(await vaultExists(rel))) return c.json({ error: "note not found" }, 404);
