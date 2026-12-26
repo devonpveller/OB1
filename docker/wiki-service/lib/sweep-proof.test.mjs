@@ -96,7 +96,7 @@ for (const n of [300, 600, 1000]) {
     const w = world(); naming(w, n);
     const r = await w.build(prover()).sweepOrphanEntityPages(NONE());
     assert.equal(r.deleted, n); assert.equal(w.count("person"), 0); assert.equal(w.rowsDeleted.length, n);
-    assert.equal(r.proven, n); assert.equal(r.held, undefined); assert.equal(w.notices.length, 0); assert.equal(heldEntry(w, "entity"), undefined);
+    assert.equal(r.held, undefined); assert.equal(w.notices.length, 0); assert.equal(heldEntry(w, "entity"), undefined);
     w.done();
   });
 }
@@ -143,7 +143,7 @@ test("a restored database with a third of the sources gone: those pages go, the 
   w.page("person", "citing", `[[content/source/${uuid(9001)}]]`);
   const have = [...KNOWN, ...Array.from({ length: 400 }, (_, i) => uuid(i + 201))];
   const r = await w.build(prover({ have })).sweepOrphanLeafPages();
-  assert.equal(r.deleted, 200); assert.equal(r.proven, 200); assert.equal(w.count("source"), 400); assert.equal(r.held.count, 400);
+  assert.equal(r.deleted, 200); assert.equal(w.count("source"), 400); assert.equal(r.held.count, 400);
   assert.deepEqual([...r.cites.get("content/person/citing")], [uuid(9001)]);
   w.done();
 });
@@ -168,7 +168,7 @@ test("a page that names only thoughts goes as on the base even while a hold is o
   for (let i = 0; i < 100; i++) w.page("person", `m${i}`, `# m\n\n[[content/thought/12]] [[content/source/${KNOWN[0]}]]\n`);
   const r = await w.build(prover()).sweepOrphanEntityPages(NONE());
   assert.equal(r.deleted, 100); assert.equal(r.held.count, 100); assert.equal(w.count("person"), 100);
-  assert.equal(r.proven, 100); assert.equal(spentOf(w), 0);
+  assert.equal(spentOf(w), 0);
   w.done();
 });
 
@@ -178,7 +178,7 @@ test("a malformed id in a page text names nothing: it neither blocks, holds nor 
   const asked = [];
   const p = async ({ sources }) => { asked.push(...sources); return prover()({ sources }); };
   const r = await w.build(p).sweepOrphanEntityPages(NONE());
-  assert.equal(r.deleted, 60); assert.equal(r.proven, 60); assert.ok(!asked.some((i) => /^a+$/.test(i)));
+  assert.equal(r.deleted, 60); assert.ok(!asked.some((i) => /^a+$/.test(i)));
   assert.equal(w.count("person"), 1, "the page that names no source has no proof: the guard holds it");
   w.done();
 });
@@ -223,11 +223,11 @@ test("the 24-hour count survives a restart; a corrupt or missing count is no mor
 test("released and proven deletions are not counted", async () => {
   const w = world(); w.pages("person", 400);
   await w.build().sweepOrphanEntityPages(NONE());
-  copyFileSync(held(w), join(w.out, ".sweep-release.json"));
+  await w.build().guard.tell({ final: true }); copyFileSync(held(w), join(w.out, ".sweep-release.json"));
   assert.equal((await w.build().sweepOrphanEntityPages(NONE())).deleted, 400);
   assert.equal(spentOf(w), 0, "nothing was spent by a release");
   naming(w, 300);
-  assert.equal((await w.build(prover()).sweepOrphanEntityPages(NONE())).proven, 300);
+  assert.equal((await w.build(prover()).sweepOrphanEntityPages(NONE())).deleted, 300);
   assert.equal(spentOf(w), 0, "nor by proof");
   w.done();
 });

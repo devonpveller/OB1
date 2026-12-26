@@ -3,7 +3,7 @@
 // the words of the compile result, and the wiring in wiki-service.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -130,17 +130,6 @@ test("a damaged state: bad entries are skipped, good ones kept; one that cannot 
   t.done();
 });
 
-test("a notice that waited says when its event was, with the numbers of that event", async () => {
-  let t0 = Date.parse("2026-12-20T10:00:00Z");
-  const t = guardIn({ now: () => t0 });
-  await t.g.check(ARGS());
-  t0 += 5 * 24 * 3600_000;
-  await t.g.check(ARGS({ candidates: names(90), total: 90 }));
-  await t.g.tell();
-  assert.equal(t.sent.length, 1); assert.match(t.sent[0].error, /80 of 80/); assert.match(t.sent[0].error, /event of 2026-12-20/);
-  t.done();
-});
-
 test("two deliveries at once post once (the start of the service and the first compile)", async () => {
   const t = guardIn({ notify: async (n) => { await new Promise((r) => setTimeout(r, 30)); t.sent.push(n); return true; } });
   await t.g.check(ARGS());
@@ -165,37 +154,102 @@ test("entries of the 24-hour count dated in the future are ignored", async () =>
   t.done();
 });
 
-function release(t, step, slugs, at = new Date().toISOString()) { writeFileSync(join(t.dir, RELEASE_FILE), JSON.stringify({ held: { [step]: { label: "x", slugs, at } } })); }
+const cp = (t) => copyFileSync(join(t.dir, STATE_FILE), join(t.dir, RELEASE_FILE)); // the person's command
+const compile = async (t, args) => { t.g.beginCompile(); await t.g.tell(); const r = await t.g.check(args); await t.g.tell({ final: true }); return r; };
+const E = (extra = {}) => ARGS({ total: 3000, basisEmpty: false, candidates: names(300), ...extra });
 
-test("a release covers exactly the pages it names, of its own step: the next step in the same compile is limited as before", async () => {
-  const t = guardIn(); t.g.beginCompile();
-  const A = ARGS({ basisEmpty: false, candidates: names(400), total: 4000 });
-  const B = ARGS({ step: "hubs", label: "notebook hubs", basisEmpty: false, candidates: names(600), total: 4000 });
-  release(t, "entity", names(400));
-  assert.equal((await t.g.check(A)).remove.length, 400);
-  const b = await t.g.check(B);
-  assert.deepEqual(b.remove, []); assert.ok(b.held, "no second step rides on the first release (the person may have to release twice)");
-  assert.equal((await t.g.check(ARGS({ step: "hubs", label: "notebook hubs", basisEmpty: false, candidates: names(6), total: 4000, prove: undefined }))).remove.length, 6, "a release of one page does not lift the limit of another step");
-  t.done();
-});
-
-test("an empty list is still held after a release: only the named pages go", async () => {
-  const t = guardIn(); t.g.beginCompile();
-  release(t, "entity", names(40));
-  const r = await t.g.check(ARGS({ candidates: names(100), total: 100, basisEmpty: true }));
-  assert.equal(r.remove.length, 40); assert.equal(r.held.count, 60); assert.equal(r.released, true);
-  t.done();
-});
-
-test("a release older than 7 days, for another step, or of garbage lets nothing through; used once (finish)", async () => {
+test("D1 A: a told hold of 300, the command, then an EMPTY list holds 3,000: only what was told goes; the new hold is told", async () => {
   const t = guardIn();
-  release(t, "entity", names(80), new Date(Date.now() - 8 * 24 * 3600_000).toISOString());
-  assert.deepEqual((await t.g.check(ARGS())).remove, []);
-  release(t, "hubs", names(80)); assert.deepEqual((await t.g.check(ARGS())).remove, []);
-  writeFileSync(join(t.dir, RELEASE_FILE), "garbage"); assert.deepEqual((await t.g.check(ARGS())).remove, []);
-  release(t, "entity", names(80)); assert.equal((await t.g.check(ARGS())).remove.length, 80);
-  await t.g.finish("entity"); assert.equal(existsSync(join(t.dir, RELEASE_FILE)), false);
+  await compile(t, E()); assert.equal(t.sent.length, 1); cp(t);
+  const r = await compile(t, E({ candidates: names(3000), basisEmpty: true }));
+  assert.equal(r.remove.length, 300, "the 300 the person was told of"); assert.deepEqual(r.remove, names(300)); assert.equal(r.held.count, 2700);
+  assert.equal(t.sent.length, 2, "the second hold is told: another reason, and a hold in the compile that used a release");
+  const r3 = await compile(t, E({ candidates: names(3000).slice(300), basisEmpty: true }));
+  assert.deepEqual(r3.remove, [], "the copy is older than the newest notice: it releases nothing"); assert.equal(t.sent.length, 2, "told once");
+  cp(t); // the person read the second notice and runs the command
+  assert.equal((await compile(t, E({ candidates: names(3000).slice(300), basisEmpty: true }))).remove.length, 2700);
   t.done();
+});
+
+test("D1 B: a release is used and more is held in that compile: told", async () => {
+  const t = guardIn();
+  await compile(t, E()); cp(t);
+  const r = await compile(t, E({ candidates: names(1000) }));
+  assert.equal(r.remove.length, 300); assert.equal(r.held.count, 700); assert.equal(t.sent.length, 2); assert.match(t.sent[1].error, /700 of 3000/);
+  t.done();
+});
+
+test("something held in the compile that used a release is told, even a few pages of the same reason", async () => {
+  const t = guardIn({ now: () => 1_000_000_000_000 });
+  writeFileSync(join(t.dir, STATE_FILE), JSON.stringify({ spent: { entity: [[1_000_000_000_000 - 60_000, 240]] } })); // 240 of 250 already removed today
+  await compile(t, E({ candidates: names(30) })); assert.equal(t.sent.length, 1); cp(t);
+  const r = await compile(t, E({ candidates: names(50) }));
+  assert.equal(r.remove.length, 30); assert.equal(r.held.count, 20); assert.equal(t.sent.length, 2, "20 more pages, the same reason, but a release was used in that compile");
+  t.done();
+});
+
+test("a hold that grows by more than the limit, or changes its reason, is told again; a few pages of drift, and the same hold, are not", async () => {
+  const t = guardIn();
+  await compile(t, E()); assert.equal(t.sent.length, 1);
+  for (let i = 0; i < 5; i++) await compile(t, E({ candidates: [...names(300).slice(i * 10), ...names(i * 10, 300 + i * 10)].slice(0, 300) }));
+  assert.equal(t.sent.length, 1, "daily drift of a few pages and the same hold, compile after compile: once");
+  await compile(t, E({ candidates: names(600) })); assert.equal(t.sent.length, 2, "300 more is more than the limit of 250");
+  await compile(t, E({ candidates: names(600), basisEmpty: true })); assert.equal(t.sent.length, 3, "another reason");
+  t.done();
+});
+
+test("a second notice that waits (the door refuses): the command releases only what the first notice told", async () => {
+  let up = true; const t = guardIn({ notify: async () => up });
+  await compile(t, E()); cp(t);
+  up = false; await compile(t, E({ candidates: names(3000), basisEmpty: true }));
+  const pend = state(t).pending["held:entity"]; assert.ok(pend, "the second notice waits");
+  up = true;
+  const r = await compile(t, E({ candidates: names(3000).slice(300), basisEmpty: true }));
+  assert.deepEqual(r.remove, [], "the first notice's pages are already gone; the 2,700 were never told: nothing is released");
+  t.done();
+});
+
+test("the hold changes between the notice and the command: only the told pages that are still held go; the new ones are judged as usual", async () => {
+  const t = guardIn();
+  await compile(t, E()); // x0..x299 told
+  const drift = [...names(250), ...names(50, 5000)]; // 50 gone back, 50 new
+  await compile(t, E({ candidates: drift })); cp(t);
+  const r = await compile(t, E({ candidates: drift }));
+  assert.deepEqual(r.remove.sort(), [...names(250), ...names(50, 5000)].sort(), "250 told + the 50 new ones, which are within the limit and so ordinary");
+  t.done();
+});
+
+test("a notice that was delayed tells what it said, not the hold of the day it arrives", async () => {
+  let up = false; const t = guardIn({ notify: async () => up });
+  await compile(t, E({ basisEmpty: true })); // 300 held, the door is down: the notice waits
+  const grown = names(400); // the hold grows by 100 meanwhile: too little for a new notice
+  await compile(t, E({ candidates: grown, basisEmpty: true })); assert.equal(Object.keys(state(t).pending).length, 1);
+  up = true; await t.g.tell({ final: true }); assert.deepEqual(state(t).held.entity.told.slugs, names(300), "the names of the notice");
+  cp(t);
+  const r = await compile(t, E({ candidates: grown, basisEmpty: true }));
+  assert.equal(r.remove.length, 300, "the 100 new ones were never told and an empty list holds them"); assert.equal(r.held.count, 100);
+  t.done();
+});
+
+test("the command run twice, or after it was used: the told pages are used up, whatever the file says", async () => {
+  const t = guardIn();
+  await compile(t, E()); cp(t); cp(t);
+  assert.equal((await compile(t, E())).remove.length, 300);
+  const again = await compile(t, E({ candidates: names(300), total: 300, basisEmpty: true })); // the same names are dropped again
+  assert.deepEqual(again.remove, [], "used once: they are held and told afresh");
+  assert.equal(t.sent.length, 2);
+  t.done();
+});
+
+test("a copy older than the newest notice releases nothing; a copy of nothing told, of another step, or garbage, releases nothing", async () => {
+  const t = guardIn();
+  await compile(t, E()); cp(t); // copy of notice 1
+  await compile(t, E({ candidates: names(300), basisEmpty: true })); // another reason: notice 2
+  assert.deepEqual((await compile(t, E({ candidates: names(300), basisEmpty: true }))).remove, []);
+  writeFileSync(join(t.dir, RELEASE_FILE), "garbage"); assert.deepEqual((await compile(t, E())).remove, []);
+  const t2 = guardIn(); await t2.g.check(E()); cp(t2); // nothing was told yet: the notice only waits
+  assert.deepEqual((await t2.g.check(E())).remove, []);
+  t.done(); t2.done();
 });
 
 test("wiring: the privacy paths never import the guard; the compile result carries the held clean-ups; the sweeps use the guard", () => {

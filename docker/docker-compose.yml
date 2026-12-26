@@ -1412,8 +1412,8 @@ services:
       # The longest any one child may run (minutes): a fuse for pages, the limit for the graph step.
       WIKI_COMPILE_TIMEOUT_MIN: ${WIKI_COMPILE_TIMEOUT_MIN:-240}
       WIKI_SYNTH_TIMEOUT_MIN: ${WIKI_SYNTH_TIMEOUT_MIN:-120}
-      # rw-wiki-sweep-guard: the most of one kind of page (entity pages, notebook hubs, source and thought pages) one compile's
-      # clean-up may delete; more is held back with a notice (wiki-service/README.md). Never applies to privacy withdrawals.
+      # rw-wiki-sweep-guard: the most of one kind of page (entity pages, notebook hubs, source pages) one clean-up may delete in
+      # 24 hours; more is held back and the person is told (wiki-service/README.md). Never applies to privacy withdrawals.
       WIKI_SWEEP_MAX_PAGES: ${WIKI_SWEEP_MAX_PAGES:-250}
       # Optional notebook/project scoping (req 10). Empty = whole brain.
       # Set to a notebook name to compile only in-scope sources + thoughts

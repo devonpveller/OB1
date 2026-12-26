@@ -1070,7 +1070,7 @@ async function compile(reason) {
       const missing = [...new Set(raw.flatMap((e) => e.erased))];
       const gone = missing.length ? (await proveIds({ sources: missing })).sources : new Set();
       const { list, unproven } = applyProof(raw, gone);
-      const sg = await sweepGuard.check({ step: "standing", label: "pages that name a source the list lacks", candidates: unproven, total: unproven.length, reason: "the lookup could not show that the source is gone", alwaysHold: true });
+      const sg = await sweepGuard.check({ step: "standing", label: "pages that name sources it cannot find", candidates: unproven, total: unproven.length, reason: "the lookup could not show that those sources are gone", alwaysHold: true });
       standingHeld = sg.held || null;
       const j = judgeStanding(list, st.standing);
       // NO RECORD, NO DELETE: the pages withdrawn on proof are recorded first (the notice for many comes from the record); if the
