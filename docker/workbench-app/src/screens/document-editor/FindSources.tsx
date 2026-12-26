@@ -270,9 +270,7 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
       )}
       {!asked && !found && !search.busy && <p className="meta fs-line" data-testid="find-idle">Nothing has been searched here yet. Type what you are looking for and press Search.</p>}
       {found && moved && !search.failed && <p className="meta fs-line" role="status" data-testid="find-for">These results are for “{found.term}”, not for what is in the box now. Press Search to look for that.</p>}
-      {found && found.topics === "used" && shown?.rows.some((r) => r.topics.length > 0) && <p className="meta fs-line" data-testid="find-aim">Sources that name one of this document’s topics come first.</p>}
-      {found && found.topics === "none" && <p className="meta fs-line" data-testid="find-aim">This document has no topics yet, so the results are not ordered by topic.</p>}
-      {found && found.topics === "unread" && <p className="meta fs-line" data-testid="find-aim">This document’s topics could not be read, so the results are not ordered by topic.</p>}
+      {found && found.topics === "unread" && <p className="meta fs-line" data-testid="find-aim">This document’s topics could not be read, so only your words were searched.</p>}
       {found && found.unanswered > 0 && <p className="meta fs-line" role="status" data-testid="find-partial">{found.unanswered} of {found.searches} topic searches did not answer, so a source or its topic may be missing. Search again to try them again.</p>}
       {found && shown && (
         <>

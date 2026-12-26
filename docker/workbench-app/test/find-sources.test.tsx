@@ -454,14 +454,15 @@ describe("the search: sizes, topics, failures", () => {
     expect(screen.getByTestId(`find-meta-${idn(3)}`).textContent).toBe("source · Workstation hardware, Power supplies");
     expect(screen.getByTestId(`find-meta-${idn(2)}`).textContent).toBe("source · Power supplies");
     expect(screen.getByTestId(`find-meta-${idn(1)}`).textContent).toBe("source");
-    expect(screen.getByTestId("find-aim").textContent).toMatch(/come first/);
+    expect(screen.queryByTestId("find-aim")).toBeNull(); // no line about the order: the anchor allows only the words, what waits, and a cut-off or partial search
     expect(candidateCalls.sort()).toEqual(["Power supplies", "Workstation hardware", "vrm"]);
   });
   it("a document with no topics, and one whose topics cannot be read, are searched by the typed words alone and say so", async () => {
     lists = { vrm: [cand(1)] };
     mount();
     await search("vrm");
-    await waitFor(() => expect(screen.getByTestId("find-aim").textContent).toMatch(/has no topics yet/));
+    await waitFor(() => expect(rows()).toEqual([idn(1)]));
+    expect(screen.queryByTestId("find-aim")).toBeNull();
     cleanup(); resetKept(); hubsMode = "fail"; kept = fakeServer(); candidateCalls = [];
     mount();
     await search("vrm");
