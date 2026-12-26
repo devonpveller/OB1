@@ -39,6 +39,9 @@ param(
   [int]$InflightCycles = 8,
   [int]$SilentSeconds = 60,
   [int]$StartDownSeconds = 30,
+  [int]$InflightBoundMs = 25000,   # rw-db-query-timeout: 12500 = the 10 s statement limit, the 1.5 s the client waits for the server, and a second
+  [int]$FrozenCycles = 3,
+  [int]$FrozenSeconds = 450,       # the long frozen run: sockets counted over at least 7 minutes
   [int]$OutageSeconds = 60,
   [int]$HangSeconds = 130,
   [int]$SpeedRuns = 3,
@@ -183,7 +186,7 @@ try {
   if ($script:rc -ne 0) { throw 'image' }
 
   Say '[3] the lab database and workbench'
-  $dbLimits = if ($Phases -contains 'uploads') { @('--cpus', '3', '--memory', '4g') } else { @() }
+  $dbLimits = if ($Phases -contains 'uploads') { @('--cpus', '3', '--memory', '4g') } else { @('--cpus', '2', '--memory', '3g') }   # rw-db-query-timeout: a limit on every lab container
   $o = Dk run -d --name $db --label $labelKv @dbLimits --network $net --network-alias openbrain-db -e "POSTGRES_PASSWORD=$pw" -e POSTGRES_DB=openbrain -v "${stage}:/docker-entrypoint-initdb.d:ro" $PgImage
   if ($script:rc -ne 0) { Fail "db did not start: $o"; throw 'db' }
   $script:made.containers += $db
@@ -204,6 +207,7 @@ try {
     if ($AbBaseSrc) { $wbArgs += @('-v', "${AbBaseSrc}:/base/src:ro") }
   }
   foreach ($ov in $Overlay) { $kv = $ov -split '=', 2; $wbArgs += @('-v', "$($kv[0]):/app/src/$($kv[1]):ro") }
+  if ($Phases -notcontains 'uploads') { $wbArgs = @($wbArgs[0..1] + @('--cpus', '2', '--memory', '2g') + $wbArgs[2..($wbArgs.Count - 1)]) }   # rw-db-query-timeout
   $wbArgs += @($wbTag, 'deno', 'run', '--allow-net', '--allow-env', '--allow-read', '--allow-write', '--allow-run', 'src/main.ts')
   $startDown = $Phases -contains 'startdown'
   if ($startDown) {
@@ -277,7 +281,7 @@ try {
   $infMs = [Math]::Max([int]$inflight.n.ms, [int]$inflight.s.ms)
   Say "    in flight (+$(Secs $sw)s): $(Probe-Line $inflight)"
   # a query() with no read limit that lands while the database is shutting down can wait until the database's socket closes (seen: up to the end of docker stop, ~16 s); it must not wait for good
-  Check ($infMs -lt 25000 -and $inflight.n.s -ne -1) "the in-flight request answered (success or clean failure) in ${infMs} ms, i.e. when the database's sockets closed, not never (< 25000 ms)"
+  Check ($infMs -lt $InflightBoundMs -and $inflight.n.s -ne -1) "the in-flight request answered (success or clean failure) in ${infMs} ms, i.e. when the database's sockets closed, not never (< $InflightBoundMs ms)"
   $null = $pr.WaitForExit(60000)
   $t0 = Now; $sawFalse = $false
   for ($i = 0; $i -lt 12; $i++) { $p = Probe; if ($p.db -eq $false) { $sawFalse = $true; Say "    [outage +$(Secs $t0)s] $(Probe-Line $p)"; break }; Start-Sleep -Milliseconds 700 }
@@ -338,13 +342,103 @@ try {
       $res = [pscustomobject]@{ hung = @($inflight.h, $inflight.n, $inflight.s | Where-Object { $_.s -eq 0 }).Count; maxMs = [Math]::Max([Math]::Max([int]$inflight.h.ms, [int]$inflight.n.ms), [int]$inflight.s.ms) }
       $ms += [int]$res.maxMs
       Say "    cycle ${cy}: $(Probe-Line $inflight)"
-      Check ($res.hung -eq 0 -and $res.maxMs -lt 25000) "in-flight cycle $cy answered in $($res.maxMs) ms (< 25000, not hung)"
+      Check ($res.hung -eq 0 -and $res.maxMs -lt $InflightBoundMs) "in-flight cycle $cy answered in $($res.maxMs) ms (< $InflightBoundMs, not hung)"
       $null = $pr.WaitForExit(60000)
       $null = Dk start $db
       $null = Wait-DbReady
       $null = Measure-Recovery "inflight cycle $cy"
     }
     Say "    in-flight times (ms): $($ms -join ', ')"
+  }
+
+  if ($Phases -contains 'frozen') {
+    # rw-db-query-timeout. The database PROCESS is frozen (docker pause): sockets stay open, nothing is ever answered. The pool holds warm connections,
+    # so a statement is SENT on an open socket and waits: the case the connect bound cannot reach. Every request must be answered within the statement
+    # limit (-InflightBoundMs), a write must leave 0 or 1 rows (never 2, never a partial one), and the pool must be normal afterwards.
+    function Req([string]$kind, [string]$nm, [int]$cap = 40000) {
+      $o = Lab-Docker (($cap / 1000) + 25) @('exec', $wbc, 'env', "PROBE_CAP_MS=$cap", "KIND=$kind", "NAME=$nm", 'deno', 'run', '--allow-net', '--allow-env', '/ct/query-timeout-probe.js')
+      try { return ($o | ConvertFrom-Json) } catch { return [pscustomobject]@{ s = -1; ms = 0; b = "probe failed: $o" } }
+    }
+    function Rows([string]$nm) { [int](Dk exec $db psql -U postgres -d openbrain -X -A -t -c "select count(*) from public.threads where name = '$nm'").Trim() }
+    function Sockets { $o = Lab-Docker 30 @('exec', $wbc, 'sh', '-c', "awk '(`$4==`"01`" || `$4==`"02`") && `$3 ~ /:1538`$/' /proc/net/tcp | wc -l"); try { [int]($o | Out-String).Trim() } catch { -1 } }
+    Say "[I] the database is frozen (docker pause) with warm connections in the pool: $FrozenCycles cycles of one read and one write"
+    for ($cy = 1; $cy -le $FrozenCycles; $cy++) {
+      $null = Probe   # warm: at least one idle connection exists
+      $nm = "qt-w-$cy-$(Rand 4)"
+      $null = Dk pause $db
+      $rd = Req 'read' $nm
+      $wr = Req 'write' $nm
+      Say "    cycle ${cy}: read $($rd.s)/$($rd.ms) ms  write $($wr.s)/$($wr.ms) ms [$(($wr.b -replace '\s+', ' '))]"
+      Check ($rd.s -gt 0 -and $rd.ms -lt $InflightBoundMs) "frozen cycle $cy : the read was answered (status $($rd.s)) in $($rd.ms) ms (< $InflightBoundMs)"
+      Check ($wr.s -gt 0 -and $wr.ms -lt $InflightBoundMs) "frozen cycle $cy : the write was answered (status $($wr.s)) in $($wr.ms) ms (< $InflightBoundMs)"
+      Check ($wr.s -ne 201) "frozen cycle $cy : the caller was NOT told the write succeeded (status $($wr.s))"
+      $null = Dk unpause $db
+      $null = Wait-DbReady
+      Start-Sleep -Seconds 3   # a frozen server executes what it already received, then notices the closed sockets
+      $n = Rows $nm
+      Say "    cycle ${cy}: rows named $nm after the thaw: $n  (0 = not applied, 1 = applied whole; the caller was told 'may or may not')"
+      Check ($n -le 1) "frozen cycle $cy : the write is applied whole or not at all, never twice or in part ($n rows)"
+      $wr2 = Req 'write' "$nm-again"
+      Check ($wr2.s -eq 201) "frozen cycle $cy : after the thaw a NEW write works at once (status $($wr2.s)): nothing retried the old one, the pool is normal"
+      $null = Measure-Recovery "frozen cycle $cy"
+    }
+    if ($FrozenSeconds -gt 0) {
+      Say "[J] the database is frozen for $FrozenSeconds s with a request every second; sockets from the workbench to the database are counted every 30 s (a login that is never answered costs about one more socket per 20 s: not worse than that)"
+      $null = Probe
+      $null = Dk pause $db
+      $t0 = Now; $samples = @(); $nreq = 0; $worst = 0; $hungN = 0; $nextSample = 0
+      while ((Secs $t0) -lt $FrozenSeconds) {
+        $r = Req ($(if ($nreq % 2) { 'write' } else { 'read' })) "qt-long-$nreq" 30000
+        $nreq++; $worst = [Math]::Max($worst, [int]$r.ms); if ($r.s -le 0) { $hungN++ }
+        if ((Secs $t0) -ge $nextSample) { $samples += (Sockets); $nextSample += 30 }
+        Start-Sleep -Seconds 1
+      }
+      Say "    $nreq requests, hung $hungN, slowest $worst ms; sockets every 30 s: $($samples -join ' ')"
+      Check ($hungN -eq 0 -and $worst -lt $InflightBoundMs) "long freeze: every request answered, none hung, slowest $worst ms (< $InflightBoundMs)"
+      $maxS = ($samples | Measure-Object -Maximum).Maximum
+      $allowed = 8 + 3 + [Math]::Ceiling($FrozenSeconds / 20) + 2
+      Check ($maxS -le $allowed) "long freeze: at most $maxS sockets to the database at once over $FrozenSeconds s (allowed $allowed = the first wave 8 + 3 + one per 20 s + 2)"
+      $null = Dk unpause $db
+      $null = Wait-DbReady
+      $null = Measure-Recovery 'long freeze'
+    }
+  }
+
+  if ($Phases -contains 'frozenwrites') {
+    # rw-db-query-timeout (test 1, D3): a WRITE cut at the statement and at COMMIT on a WARM connection of a frozen database, not while connecting. The script
+    # (contract-test/query-timeout-frozen-writes.ts, through the real pool) holds one transaction open after BEGIN and an answered INSERT, the runner pauses the
+    # database, then releases the script: W1 sends an autocommit INSERT, W2 sends COMMIT. Both must fail with DbTimeoutError (outcome unknown) after about
+    # limit + grace (11.5 s), never with the pool's connect error (10 s); after the thaw each row exists 0 or 1 times, never 2.
+    function Rows([string]$nm) { [int](Dk exec $db psql -U postgres -d openbrain -X -A -t -c "select count(*) from public.threads where name = '$nm'").Trim() }
+    Say "[K] writes cut at the statement and at COMMIT on warm connections of a frozen database: $FrozenCycles cycles"
+    for ($cy = 1; $cy -le $FrozenCycles; $cy++) {
+      $nm = "fw$cy$(Rand 3)"
+      $outf = Join-Path $env:TEMP "$Pfx-fw-$cy.out"; $errf = Join-Path $env:TEMP "$Pfx-fw-$cy.err"
+      $null = Lab-Docker 20 @('exec', $wbc, 'rm', '-f', '/tmp/go')
+      $pr2 = Start-Process -FilePath docker -ArgumentList @('exec', '-e', "NAME=$nm", $wbc, 'deno', 'run', '--config', '/app/deno.json', '--allow-all', '/ct/query-timeout-frozen-writes.ts') -PassThru -WindowStyle Hidden -RedirectStandardOutput $outf -RedirectStandardError $errf
+      $t1 = Now; $ready = $false
+      while ((Secs $t1) -lt 60) { $o = if (Test-Path $outf) { Get-Content -Raw $outf } else { '' }; if ($o -match 'READY W2' -and $o -match 'READY W1') { $ready = $true; break }; Start-Sleep -Milliseconds 300 }
+      Check $ready "cycle ${cy}: warm connections and an open transaction (BEGIN + INSERT answered) are in place before the freeze"
+      $null = Dk pause $db
+      $null = Lab-Docker 20 @('exec', $wbc, 'touch', '/tmp/go')
+      $null = $pr2.WaitForExit(120000)
+      $lines = @(Get-Content $outf | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json })
+      foreach ($l in $lines) { Say "    cycle ${cy}: $($l.case): $($l.error) outcome=$($l.outcome) after $($l.ms) ms" }
+      foreach ($c in @('W1 statement', 'W2 commit')) {
+        $l = $lines | Where-Object { $_.case -eq $c }
+        Check ($null -ne $l -and $l.error -eq 'DbTimeoutError' -and $l.outcome -eq 'unknown') "cycle ${cy}: $c is cut as a DbTimeoutError, outcome unknown (not a connect error)"
+        Check ($null -ne $l -and $l.ms -ge 11000 -and $l.ms -le $InflightBoundMs) "cycle ${cy}: $c ends at the statement's limit plus the client's wait ($($l.ms) ms, between 11000 and $InflightBoundMs)"
+      }
+      $null = Dk unpause $db
+      $null = Wait-DbReady
+      Start-Sleep -Seconds 3   # a frozen server executes what it already received, then notices the closed sockets
+      foreach ($w in @('w1', 'w2')) {
+        $n = Rows "$nm-$w"
+        Say "    cycle ${cy}: rows named $nm-$w after the thaw: $n  (0 = not applied, 1 = applied whole)"
+        Check ($n -le 1) "cycle ${cy}: $w is applied whole or not at all, never twice ($n rows)"
+      }
+      $null = Measure-Recovery "frozenwrites cycle $cy"
+    }
   }
 
   if ($Phases -contains 'silent') {

@@ -36,7 +36,7 @@ export async function advanceJob(id: string, to: string, from: string[]): Promis
   return rows.length > 0;
 }
 export async function failJob(id: string, error: string): Promise<void> {
-  await query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1 AND status <> 'cancelled'`, [id, error]);
+  await query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1 AND status NOT IN ('cancelled', 'done', 'held')`, [id, error]);
 }
 export async function getPayload(id: string): Promise<{ filename: string; bytes: Uint8Array } | null> {
   // read in the upload store's worker: deno-postgres decodes a bytea on the reading thread, ~3 s for 32 MiB
@@ -91,7 +91,7 @@ export async function ingestSource(opts: {
 
   return await withTransaction(async (c) => {
     const fc = await c.queryObject<{ id: string; was_duplicate: boolean }>(
-      `SELECT * FROM public.find_or_create_source($1,$2,NULL,$3,$4,$5,NULL,$6::vector,$7::jsonb)`,
+      `/*limit:scan*/ SELECT * FROM public.find_or_create_source($1,$2,NULL,$3,$4,$5,NULL,$6::vector,$7::jsonb)`,
       [
         opts.url ?? null, opts.markdown, opts.title, opts.contentType,
         opts.notebook ?? null, toVector(srcEmbedding), JSON.stringify(opts.metadata ?? {}),

@@ -11,6 +11,7 @@
 import { isConnectionBroken, type PoolOptions, type ResilientPool } from "../db/resilient_pool.ts";
 import type { PoolClient } from "postgres";
 import { type Conn, protectedPool } from "../db/pool_params.ts";
+import { UPLOAD_QUERY_TIMEOUT_MS } from "../db/limits.ts";
 import { reasonText } from "../db/reason.ts";
 
 export type StoreRequest = {
@@ -62,6 +63,7 @@ export function uploadPool(): ResilientPool | null {
 export const uploadPoolOptions: PoolOptions = {};
 function poolFor(conn: Conn): ResilientPool {
   return pool ??= protectedPool(conn, 2, {
+    queryTimeoutMs: UPLOAD_QUERY_TIMEOUT_MS, // rw-db-query-timeout: a payload insert may take far longer than the general 10 s
     ...(Deno.env.get("DB_POOL_TRACE") === "1" ? { trace: (m: string) => console.log(`[upload-store pool ${new Date().toISOString()}] ${m}`) } : {}),
     ...uploadPoolOptions,
   });

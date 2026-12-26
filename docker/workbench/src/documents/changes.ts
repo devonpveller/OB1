@@ -342,7 +342,7 @@ export async function createChange(deps: DocDeps, input: CreateInput, who: Ident
     const id = await guarded(() =>
       deps.db.tx(async (t) => {
         // the bound and the insert are ONE step: the lock serialises the creates of one (owner, document)
-        await t.query(`SELECT pg_advisory_xact_lock(hashtextextended($1 || '|' || $2, 790))`, [who.sub, rel]);
+        await t.query(`/*limit:lock*/ SELECT pg_advisory_xact_lock(hashtextextended($1 || '|' || $2, 790))`, [who.sub, rel]);
         const open = (await t.query<{ n: number }>(
           `SELECT count(*)::int AS n FROM public.document_changes WHERE owner_sub = $1 AND path = $2 AND state = 'open'`, [who.sub, rel],
         ))[0].n;
@@ -565,7 +565,7 @@ export async function mergeChange(deps: DocDeps, who: Identity, id: string) {
         const cites = await citesLeaving(t, rel, current, res.text);
         let queued = 0;
         if (cites.length) {
-          await t.query(`SELECT pg_advisory_xact_lock(hashtextextended($1 || '|' || $2, 630))`, [who.sub, rel]);
+          await t.query(`/*limit:lock*/ SELECT pg_advisory_xact_lock(hashtextextended($1 || '|' || $2, 630))`, [who.sub, rel]);
           const n = (await t.query<{ n: number }>(
             `SELECT count(*)::int AS n FROM public.document_pending_refs WHERE owner_sub = $1 AND path = $2`, [who.sub, rel],
           ))[0].n;

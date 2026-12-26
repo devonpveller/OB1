@@ -16,6 +16,7 @@
 // supersedes the 10-28 "held is a quality gate, not privacy" ruling): no other user lists, reads, cites
 // or overwrites it, and an id that is not theirs answers exactly like one that does not exist.
 import type { Db } from "../contracts/db.ts";
+import { isOutcomeUnknown, OUTCOME_UNKNOWN_TEXT } from "../db/outcome.ts";
 import type { RefineryDeps } from "../documents/refinery.ts";
 import * as refinery from "../documents/refinery.ts";
 import { DocError } from "../documents/repo.ts";
@@ -48,6 +49,8 @@ export interface AddDeps {
 
 // What a failed add records - a fixed text per cause (another service's words never land in the row).
 export const FAILURE_TEXT: Record<string, string> = {
+  // rw-db-query-timeout (review 1): a database write that was not answered may have been applied
+  outcome_unknown: OUTCOME_UNKNOWN_TEXT,
   refused_target: "the link was refused: not a public web address",
   unsupported_type: "not a web page, PDF or YouTube video",
   type_mismatch: "the link is not the content type chosen for it",
@@ -115,7 +118,7 @@ export async function runAdd(deps: AddDeps, jobId: string): Promise<void> {
   ))[0];
   if (!job || job.status !== "queued") return;
   const fail = async (code: string) => {
-    await db.query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1 AND status <> 'cancelled'`,
+    await db.query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1 AND status NOT IN ('cancelled', 'done', 'held')`,
       [jobId, FAILURE_TEXT[code] ?? FAILURE_TEXT.hold_failed]);
   };
   try {
@@ -165,10 +168,10 @@ export async function runAdd(deps: AddDeps, jobId: string): Promise<void> {
     if (e instanceof IntakeFetchError) return void await fail(e.code);
     if (e instanceof DocError || e instanceof NotFound || e instanceof Conflict) {
       // the refinery's own fixed text (no such refinery, archived, tombstoned URL, ...)
-      await db.query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1 AND status <> 'cancelled'`, [jobId, (e as Error).message.slice(0, 300)]);
+      await db.query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1 AND status NOT IN ('cancelled', 'done', 'held')`, [jobId, (e as Error).message.slice(0, 300)]);
       return;
     }
     console.error(`[intake] add ${jobId} failed:`, String((e as Error)?.message ?? e).slice(0, 500));
-    await fail("hold_failed");
+    await fail(isOutcomeUnknown(e) ? "outcome_unknown" : "hold_failed");
   }
 }

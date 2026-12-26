@@ -7,6 +7,8 @@ import { assert, assertEquals, assertRejects, assertStringIncludes } from "jsr:@
 import { checkAll, checkLine, LEFT_OUT, MAX_BATCH_LINES, MAX_LINE_CHARS, splitLines } from "./lines.ts";
 import { type Existing, planLinks, SKIPPED, totalsOf } from "./plan.ts";
 import { BatchRefused, FILE_REASONS, importBatchService, MAX_BATCH_FILES, NO_SUCH_BATCH } from "./service.ts";
+import { DbTimeoutError } from "../db/errors.ts";
+import { OUTCOME_UNKNOWN_TEXT } from "../db/outcome.ts";
 import { type BatchRunDeps, everyoneGate, FAIL, runBatchJob } from "./runner.ts";
 import { DECISION_TEXT, unavailableFileScorer } from "./file_score.ts";
 import { WHO_SEES_ASK } from "./repo.ts";
@@ -219,7 +221,12 @@ function world(row: Row, tombstone = false): World & { db: Db } {
       if ((args[2] as string[]).includes(w.job.status)) { w.job.status = String(args[1]); return [{ id: "J1" }]; }
       return [];
     }
-    if (/SET status = 'failed'/.test(sql)) { if (w.job.status !== "cancelled") { w.job.status = "failed"; w.job.error = String(args[1]); } return []; }
+    if (/SET status = 'failed'/.test(sql)) {
+      // the guard of the real statement: never over a cancelled job, and (rw-db-query-timeout, review 1) never over one that landed ('done')
+      const keep = w.job.status === "cancelled" || (/NOT IN \('cancelled', 'done'\)/.test(sql) && w.job.status === "done");
+      if (!keep) { w.job.status = "failed"; w.job.error = String(args[1]); }
+      return [];
+    }
     if (/contract_registry_view/.test(sql)) return [{ registry: "admission_paths", key: "intake", version: 1, label: "intake", definition: {}, retired_at: null, superseded_by: null }];
     if (/contract_tombstone_for/.test(sql)) return w.tombstone ? [{ id: "T1", reason_type: "x", eraser_kind: "user", url: row.url }] : [];
     if (/contract_url_key\(\$1\) AS k/.test(sql)) return [{ k: keyOf(String(args[0])) }];
@@ -473,4 +480,24 @@ Deno.test("the intake add pipeline hands a batch job on to the batch runner (a r
   await runAdd({ db: g.db, rdeps: {} as never, fetch: null, extract: () => Promise.reject(new Error("no")), runBatchJob: (id) => { ran.push(id); return Promise.resolve(); } }, "J8");
   assertEquals(ran, ["J9"]);
   assert(g.calls.length >= 2, "an ordinary add reads its own job");
+});
+
+// rw-db-query-timeout (review 1, follow-up 1): a write whose answer never came may have been applied
+Deno.test("runner, everyone: an ingest the database did not answer is NOT 'could not be added': it says the outcome is unknown; a plain failure still says it", async () => {
+  const w = world({ who_sees: "everyone", url: "https://example.org/high", filename: null });
+  const r = deps(w, { ingest: () => Promise.reject(new DbTimeoutError(10_000, null)) }, clears);
+  await runBatchJob(r.d, "J1");
+  assertEquals([w.job.status, w.job.error], ["failed", OUTCOME_UNKNOWN_TEXT]);
+  const w2 = world({ who_sees: "everyone", url: "https://example.org/high", filename: null });
+  const r2 = deps(w2, { ingest: () => Promise.reject(new Error("boom")) }, clears);
+  await runBatchJob(r2.d, "J1");
+  assertEquals([w2.job.status, w2.job.error], ["failed", FAIL.failed]);
+});
+
+Deno.test("runner, everyone: a job that LANDED ('done', the COMMIT was applied) is never turned into 'failed' by the error that followed", async () => {
+  const w = world({ who_sees: "everyone", url: "https://example.org/high", filename: null });
+  // the shared write lands (markLanded sets the job 'done') and the COMMIT's answer is lost: the error reaches the runner's catch after the job landed
+  const r = deps(w, { ingest: () => { w.job.status = "done"; return Promise.reject(new DbTimeoutError(10_000, null)); } }, clears);
+  await runBatchJob(r.d, "J1");
+  assertEquals([w.job.status, w.job.error], ["done", null]);
 });

@@ -63,7 +63,7 @@ export function runStore(db: Db): RunStore {
   return {
     async record(r) {
       const rows = await db.query<{ id: string }>(
-        `INSERT INTO public.export_runs (owner_sub, actor_sub, path, format, style, status, blocking_findings, warnings, checks,
+        `/*limit:bulk*/ INSERT INTO public.export_runs (owner_sub, actor_sub, path, format, style, status, blocking_findings, warnings, checks,
                                          filename, mime, sha256, bytes, file, doc_version, doc_commit, doc_blob)
          VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id::text AS id`,
         [r.owner_sub, r.actor_sub, r.path, r.format, r.style, r.status, JSON.stringify(r.blocking_findings), JSON.stringify(r.warnings),
@@ -87,7 +87,7 @@ export function runStore(db: Db): RunStore {
     async file(owner, id) {
       if (!UUID.test(id)) return null;
       const rows = await db.query<{ filename: string; mime: string; file: Uint8Array | null }>(
-        `SELECT filename, mime, file FROM public.export_runs WHERE id = $1::uuid AND owner_sub = $2 AND status = 'passed'`, [id, owner],
+        `/*limit:bulk*/ SELECT filename, mime, file FROM public.export_runs WHERE id = $1::uuid AND owner_sub = $2 AND status = 'passed'`, [id, owner],
       );
       const f = rows[0];
       return f?.file ? { filename: f.filename, mime: f.mime, file: f.file } : null;

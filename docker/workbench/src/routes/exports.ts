@@ -25,7 +25,7 @@ export function exportsRouter(runs: RunStore, whoOf: (c: Context) => Promise<{ s
       try {
         path = safeRelPath(raw);
       } catch (e) {
-        return c.json({ error: publicError(e, "path is not a valid vault path", "exports") }, 400);
+        return c.json({ error: publicError(e, "path is not a valid vault path", "exports", c.req.method) }, 400);
       }
     }
     // round 2 (tester D7): a limit is a whole number 1..200, else 400 (1.5 reached SQL as LIMIT 1.5: 500)

@@ -125,7 +125,7 @@ export async function runJob(deps: ExportDeps, sub: string, id: string): Promise
     const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", zip))].map((x) => x.toString(16).padStart(2, "0")).join("");
     const days = ttlDays();
     await deps.db.tx(async (t) => {
-      await t.query(`INSERT INTO public.data_export_files (job_id, bytes, sha256) VALUES ($1, $2, $3)`, [id, zip, sha]);
+      await t.query(`/*limit:bulk*/ INSERT INTO public.data_export_files (job_id, bytes, sha256) VALUES ($1, $2, $3)`, [id, zip, sha]);
       await t.query(
         `UPDATE public.data_export_jobs SET state = 'ready', ready_at = now(), expires_at = now() + make_interval(days => $3), size_bytes = $4, entries = $5, problem = NULL
           WHERE id = $1 AND owner_sub = $2`, [id, sub, days, zip.length, entries]);
@@ -138,7 +138,9 @@ export async function runJob(deps: ExportDeps, sub: string, id: string): Promise
   } catch (e) {
     const phrase = e instanceof TooLarge ? "the export is too large; ask for a smaller scope" : "the export could not be made; ask for it again";
     deps.log(`data export ${id} failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
-    await deps.db.query(`UPDATE public.data_export_jobs SET state = 'failed', problem = $3 WHERE id = $1 AND owner_sub = $2`, [id, sub, phrase]);
+    // rw-db-query-timeout (review 1, follow-up 1): never over a job that became 'ready' (the transaction's COMMIT may have been applied without its answer, or the
+    // notification failed after it): the expiry sweep looks for 'ready' and deletes the stored file only then
+    await deps.db.query(`UPDATE public.data_export_jobs SET state = 'failed', problem = $3 WHERE id = $1 AND owner_sub = $2 AND state <> 'ready'`, [id, sub, phrase]);
   }
 }
 class TooLarge extends Error {}
@@ -159,7 +161,7 @@ export async function getJob(db: Db, who: { sub: string }, id: string): Promise<
 export async function fileOf(db: Db, who: { sub: string }, id: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; sha256: string } | null> {
   await sweep(db);
   const r = await db.query<{ bytes: Uint8Array<ArrayBuffer>; sha256: string }>(
-    `SELECT f.bytes, f.sha256 FROM public.data_export_files f JOIN public.data_export_jobs j ON j.id = f.job_id
+    `/*limit:bulk*/ SELECT f.bytes, f.sha256 FROM public.data_export_files f JOIN public.data_export_jobs j ON j.id = f.job_id
       WHERE j.id = $1 AND j.owner_sub = $2 AND j.state = 'ready' AND j.expires_at > now()`, [id, who.sub]);
   return r[0] ?? null;
 }

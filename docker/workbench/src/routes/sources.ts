@@ -208,7 +208,7 @@ sources.post("/:id/replace-from-upload", async (c) => {
     if (!res) return c.json({ error: "not found" }, 404);
     return c.json({ source: res.source, extracted_title: ex.title ?? null, from: file.name });
   } catch (e) {
-    return c.json({ error: publicError(e, "the upload could not be extracted or saved", "sources") }, 500);
+    return c.json({ error: publicError(e, "the upload could not be extracted or saved", "sources", c.req.method) }, 500);
   }
 });
 
@@ -222,7 +222,7 @@ sources.post("/:id/refetch", async (c) => {
     return c.json(res);
   } catch (e) {
     if (isGateError(e)) return c.json(gateErrorBody(e), e.httpStatus as 422 | 502 | 503);
-    return c.json({ error: publicError(e, "the source could not be re-fetched", "sources") }, 400);
+    return c.json({ error: publicError(e, "the source could not be re-fetched", "sources", c.req.method) }, 400);
   }
 });
 

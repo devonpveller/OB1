@@ -69,7 +69,7 @@ async function resolveLinks(rawLinks: string[], authorSub?: string | null): Prom
   // No key or no writer = none own (only exact and legacy apply).
   const key = config.noteOwnerKey;
   const rows = await query<{ raw: string; slug: string }>(
-    `SELECT t.raw, w.slug
+    `/*limit:scan*/ SELECT t.raw, w.slug
        FROM unnest($1::text[], $2::text[]) AS t(raw, pat)
        JOIN wiki_pages w ON w.slug = t.raw OR w.slug LIKE '%/' || t.pat OR w.slug LIKE 'content/notebooks/%/' || t.pat || '-________'
       ORDER BY t.raw, length(w.slug) ASC`,

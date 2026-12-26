@@ -139,7 +139,7 @@ async function sharedCounts(db: Db, sub: string, id: string): Promise<{ c: Pick<
 async function copies(db: Db, sub: string, it: Item): Promise<number> {
   if (it.kind === "none" || it.kind === "withdrawn") return 0;
   return (await db.query<{ n: number }>(
-    `SELECT ((SELECT count(*) FROM public.library_private_items p WHERE p.owner_sub = $1 AND p.id::text <> $4
+    `/*limit:scan*/ SELECT ((SELECT count(*) FROM public.library_private_items p WHERE p.owner_sub = $1 AND p.id::text <> $4
                 AND (($2::text IS NOT NULL AND p.url_key = $2) OR ($3::text IS NOT NULL AND p.content_hash = $3)))
            + (SELECT count(*) FROM public.held_sources h JOIN public.ideas i ON i.id = h.refinery_id
                WHERE i.owner_sub = $1 AND h.id::text <> $4

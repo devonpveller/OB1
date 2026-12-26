@@ -85,7 +85,7 @@ notes.post("/folders", async (c) => {
     const res = await repo.createFolder(path, authorOf(c));
     return c.json(res, res.created ? 201 : 200);
   } catch (e) {
-    return c.json({ error: publicError(e, "the folder could not be created", "notes") }, 400);
+    return c.json({ error: publicError(e, "the folder could not be created", "notes", c.req.method) }, 400);
   }
 });
 
@@ -103,7 +103,7 @@ notes.post("/move", async (c) => {
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note could not be moved", "notes") }, 400);
+    return c.json({ error: publicError(e, "the note could not be moved", "notes", c.req.method) }, 400);
   }
 });
 
@@ -119,7 +119,7 @@ notes.delete("/folders", async (c) => {
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
-    return c.json({ error: publicError(e, "the folder could not be trashed", "notes") }, 400);
+    return c.json({ error: publicError(e, "the folder could not be trashed", "notes", c.req.method) }, 400);
   }
 });
 
@@ -129,7 +129,7 @@ notes.post("/empty-trash", async (c) => {
   try {
     return c.json(await repo.emptyTrash(authorOf(c)));
   } catch (e) {
-    return c.json({ error: publicError(e, "the trash could not be emptied", "notes") }, 400);
+    return c.json({ error: publicError(e, "the trash could not be emptied", "notes", c.req.method) }, 400);
   }
 });
 
@@ -144,7 +144,7 @@ notes.post("/folders/restore", async (c) => {
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
-    return c.json({ error: publicError(e, "the folder could not be restored", "notes") }, 400);
+    return c.json({ error: publicError(e, "the folder could not be restored", "notes", c.req.method) }, 400);
   }
 });
 
@@ -156,7 +156,7 @@ notes.delete("/:notePath{.+}", async (c) => {
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note could not be trashed", "notes") }, 400);
+    return c.json({ error: publicError(e, "the note could not be trashed", "notes", c.req.method) }, 400);
   }
 });
 
@@ -167,7 +167,7 @@ notes.post("/:notePath{.+}/restore", async (c) => {
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note could not be restored", "notes") }, 400);
+    return c.json({ error: publicError(e, "the note could not be restored", "notes", c.req.method) }, 400);
   }
 });
 
@@ -182,7 +182,7 @@ notes.post("/:notePath{.+}/recover", async (c) => {
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note could not be recovered", "notes") }, 400);
+    return c.json({ error: publicError(e, "the note could not be recovered", "notes", c.req.method) }, 400);
   }
 });
 
@@ -193,7 +193,7 @@ notes.get("/:notePath{.+}", async (c) => {
     if (!res) return c.json({ error: "not found" }, 404);
     return c.json(res);
   } catch (e) {
-    return c.json({ error: publicError(e, "the note could not be read", "notes") }, 400);
+    return c.json({ error: publicError(e, "the note could not be read", "notes", c.req.method) }, 400);
   }
 });
 
@@ -225,6 +225,6 @@ notes.put("/:notePath{.+}", async (c) => {
   } catch (e) {
     // rw-note-door-guard: the save door's own answer (422 quotes a private report / 503 unanswered), never a 200
     if (e instanceof repo.StructuredNoteRefused) return c.json({ error: e.message }, e.status);
-    return c.json({ error: publicError(e, "the note could not be written", "notes") }, 400);
+    return c.json({ error: publicError(e, "the note could not be written", "notes", c.req.method) }, 400);
   }
 });

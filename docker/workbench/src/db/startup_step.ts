@@ -20,6 +20,7 @@
 // (how long, how many tries). Never a password: the reason goes through reasonOf() (reason.ts). Stopping the container works at once: nothing here holds
 // a signal handler, so SIGTERM ends the process whatever the loop is doing.
 import { PostgresError } from "postgres";
+import { isConnectionBroken } from "./resilient_pool.ts";
 
 export interface StepOptions {
   everyMs?: number;
@@ -29,15 +30,19 @@ export interface StepOptions {
   now?: () => number;
   reason?: (e: unknown) => string;
   retryable?: (e: unknown) => boolean;
+  maxCancelled?: number; // rw-db-query-timeout: how many times a statement the database CANCELLED (57014) is tried again (default 5)
 }
 
-// true unless the server answered the statement with an ERROR of its own
-export function isOutage(e: unknown): boolean {
-  if (e instanceof PostgresError) {
-    const f = e.fields as { severity?: string };
-    return f.severity === "FATAL" || f.severity === "PANIC";
-  }
-  return true;
+// true unless the server answered the statement with an ERROR of its own. ONE definition, shared with the pool (resilient_pool.ts isConnectionBroken): a
+// DbTimeoutError (the database did not answer within the statement's limit; rw-db-query-timeout) is not a PostgresError, so it is an outage here too.
+export const isOutage = isConnectionBroken;
+
+// rw-db-query-timeout: the database cancelled the statement because it ran past its time limit (statement_timeout, SQLSTATE 57014, an answered ERROR). A start-up step
+// that meets a lock held by another process (the sweep of interrupted jobs against a migration) used to wait for ever and say nothing; now it is cancelled after the
+// limit. That is not a fault of the statement: the step is tried again a few times, each time with a line in the log, and only then thrown (logged and skipped, as an
+// answered ERROR always was).
+export function isCancelled(e: unknown): boolean {
+  return e instanceof PostgresError && (e.fields as { code?: string }).code === "57014";
 }
 
 export async function untilDone<T>(name: string, step: () => Promise<T>, opts: StepOptions = {}): Promise<T> {
@@ -47,7 +52,10 @@ export async function untilDone<T>(name: string, step: () => Promise<T>, opts: S
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = opts.now ?? (() => performance.now());
   const reason = opts.reason ?? ((e: unknown) => String((e as Error)?.message ?? e).slice(0, 200));
-  const retryable = opts.retryable ?? isOutage;
+  const retryable = opts.retryable ?? ((e: unknown) => isOutage(e) || isCancelled(e));
+  const maxCancelled = opts.maxCancelled ?? 5;
+  let cancelled = 0;
+  const startedAt = now();
   let tries = 0;
   let t0 = 0;
   let lastLine = 0;
@@ -59,6 +67,14 @@ export async function untilDone<T>(name: string, step: () => Promise<T>, opts: S
       return v;
     } catch (e) {
       if (!retryable(e)) throw e;
+      if (isCancelled(e)) {
+        if (++cancelled > maxCancelled) {
+          // still cancelled after the tries: logged and skipped by the caller, as before - but SAY it (test 1, S1): the service now starts without this step
+          log(`[workbench] ${name}: the database cancelled it ${maxCancelled} times in ${Math.round((now() - startedAt) / 1000)} s (a lock held by another process, or load); giving up: the service starts WITHOUT it (what that leaves undone is in the line that follows)`);
+          throw e;
+        }
+        log(`[workbench] ${name}: the database cancelled a statement that ran past its time limit (a lock held by another process, or load); waiting, try ${cancelled} of ${maxCancelled}; nothing is served until it has run or been given up`);
+      }
       if (tries === 1) {
         t0 = now();
         lastLine = t0;

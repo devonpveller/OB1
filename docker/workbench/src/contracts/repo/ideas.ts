@@ -203,7 +203,7 @@ export async function userSources(db: Db, refineryId: string, viewerIn: IdeaView
   const mine = (jobCol: string) => `(${jobCol} IS NULL OR EXISTS (SELECT 1 FROM public.research_jobs j
       WHERE j.id = ${jobCol} AND NOT ${FOREIGN_JOB("j", "$2", "$3", admin)}))`;
   const via = ids.length ? await db.query<{ from_id: string; trail_id: string; url: string; source_id: string | null; at: string }>(
-    `SELECT COALESCE(l.source_id, a.found_via)::text AS from_id, a.id::text AS trail_id, a.url, a.source_id::text AS source_id, a.created_at AS at
+    `/*limit:scan*/ SELECT COALESCE(l.source_id, a.found_via)::text AS from_id, a.id::text AS trail_id, a.url, a.source_id::text AS source_id, a.created_at AS at
        FROM public.research_admission_trail a
        LEFT JOIN public.research_admission_trail l ON l.id = a.found_via
       WHERE a.kind = 'admitted' AND (a.found_via::text = ANY($1::text[]) OR l.source_id::text = ANY($1::text[]))
@@ -303,7 +303,7 @@ async function keptClaimRefs(db: Db, refs: string[], claimOwner: string | null):
   const uniq = [...new Set(refs)];
   if (!uniq.length) return new Set();
   const rows = await db.query<{ id: string }>(
-    `SELECT c.id::text AS id FROM public.claims c WHERE c.id::text = ANY($1::text[]) AND ${claimVisibleTo("c", null)}`,
+    `/*limit:scan*/ SELECT c.id::text AS id FROM public.claims c WHERE c.id::text = ANY($1::text[]) AND ${claimVisibleTo("c", null)}`,
     [uniq],
   );
   return new Set(rows.map((r) => r.id));

@@ -73,7 +73,7 @@ const node = (r: NodeRaw): ReportNode => ({
 });
 
 // $1 owner, $2 limit
-export const REPORTS_SQL = `
+export const REPORTS_SQL = `/*limit:scan*/ 
   WITH ${VISIBLE_REPORTS_CTE},
   page AS (SELECT r.* FROM rep r ORDER BY r.at DESC, r.id LIMIT $2)
   SELECT page.id::text AS id, page.private, page.title, page.day::text AS day,
@@ -88,7 +88,7 @@ export async function reportNodes(db: Db, _who: Identity, owner: string | null, 
 }
 
 // $1 owner, $2 the report id
-export const CARD_SQL = `
+export const CARD_SQL = `/*limit:scan*/ 
   WITH ${VISIBLE_REPORTS_CTE}
   SELECT r.id::text AS id, r.private, r.title, r.day::text AS day, r.question, r.idea_id::text AS idea_id,
          ${SOURCES_OF("r")} AS sources, ${CLAIMS_OF("r")} AS claims,
@@ -142,7 +142,7 @@ async function startedFrom(db: Db, who: Identity, runId: string): Promise<Starte
 }
 
 // $1 owner, $2 the ids (uuid[]), $3 the per-id cap
-export const LINKED_SQL = `
+export const LINKED_SQL = `/*limit:scan*/ 
   WITH ${VISIBLE_REPORTS_CTE},
   src AS (SELECT s.id FROM public.sources s
            WHERE s.id = ANY($2::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE("s")}),

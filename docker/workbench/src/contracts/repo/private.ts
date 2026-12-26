@@ -69,7 +69,7 @@ const num = <T>(k: keyof T) => (rows: T[]): T[] => rows.map((r) => ({ ...r, [k]:
 export function claims(db: Db, sub: string, o: { id?: string | null; q?: string | null; kind?: string; source?: string | null; before?: Cursor | null; limit: number }) {
   return guarded(() =>
     db.query<PrivateClaimRow>(
-      `SELECT id::text, kind, text, status, epistemic_tag, confidence::float8 AS confidence, contradicted, created_at, created_at::text AS cursor_at,
+      `/*limit:scan*/ SELECT id::text, kind, text, status, epistemic_tag, confidence::float8 AS confidence, contradicted, created_at, created_at::text AS cursor_at,
               private_sources, private_parents, shared_sources
          FROM public.owner_private_claims($1, $2::uuid, $3, $4, $5::uuid, $6::timestamptz, $7::uuid, $8)`,
       [sub, o.id ?? null, o.q ?? null, o.kind ?? "all", o.source ?? null, o.before?.at ?? null, o.before?.id ?? null, o.limit],
@@ -80,7 +80,7 @@ export function claims(db: Db, sub: string, o: { id?: string | null; q?: string 
 export function textHits(db: Db, sub: string, q: string, kind: string, limit: number) {
   return guarded(() =>
     db.query<PrivateHitRow>(
-      `SELECT source_id::text, title, kind, created_at, idx, snippet, rank::float8 AS score
+      `/*limit:scan*/ SELECT source_id::text, title, kind, created_at, idx, snippet, rank::float8 AS score
          FROM public.owner_private_source_text($1, $2, $3, $4)`,
       [sub, q, kind, limit],
     ).then(num<PrivateHitRow>("score"))
@@ -90,7 +90,7 @@ export function textHits(db: Db, sub: string, q: string, kind: string, limit: nu
 export function knnHits(db: Db, sub: string, vec: number[], kind: string, limit: number) {
   return guarded(() =>
     db.query<PrivateHitRow>(
-      `SELECT source_id::text, title, kind, created_at, idx, snippet, (1 - distance)::float8 AS score
+      `/*limit:scan*/ SELECT source_id::text, title, kind, created_at, idx, snippet, (1 - distance)::float8 AS score
          FROM public.owner_private_source_knn($1, $2::vector, $3, $4)`,
       [sub, `[${vec.join(",")}]`, kind, limit],
     ).then(num<PrivateHitRow>("score"))
@@ -101,7 +101,7 @@ export function knnHits(db: Db, sub: string, vec: number[], kind: string, limit:
 export function sourcesList(db: Db, sub: string, kind: string, before: Cursor | null, limit: number) {
   return guarded(() =>
     db.query<PrivateSourceListRow>(
-      `SELECT source_id::text AS id, title, kind, created_at, created_at::text AS cursor_at, snippet
+      `/*limit:scan*/ SELECT source_id::text AS id, title, kind, created_at, created_at::text AS cursor_at, snippet
          FROM public.private_sources_list_of($1, $2, $3::timestamptz, $4::uuid, $5)`,
       [sub, kind, before?.at ?? null, before?.id ?? null, limit],
     )
@@ -116,7 +116,7 @@ export async function hasSources(db: Db, sub: string): Promise<boolean> {
 export function jobs(db: Db, sub: string, before: Cursor | null, limit: number) {
   return guarded(() =>
     db.query<PrivateJobRow>(
-      `SELECT job_id::text AS id, root_job_id::text, created_at, created_at::text AS cursor_at, state, query
+      `/*limit:scan*/ SELECT job_id::text AS id, root_job_id::text, created_at, created_at::text AS cursor_at, state, query
          FROM public.owner_private_jobs($1, $2::timestamptz, $3::uuid, $4)`,
       [sub, before?.at ?? null, before?.id ?? null, limit],
     )

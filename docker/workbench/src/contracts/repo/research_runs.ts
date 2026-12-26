@@ -56,7 +56,7 @@ export function countsOf(rows: RunRow[]): RunCounts {
 const NOT_ADMIN = { sub: "", key: "" } as Who;
 
 // The caller's own root runs. $1 = the subject, $2 = the ownerless owner (null when there is none), $3 = a job id or null, $4 = the limit, $5 = the caller's directory key.
-export const OWN_RUNS_SQL = `
+export const OWN_RUNS_SQL = `/*limit:scan*/ 
   SELECT j.id::text AS id, j.status, ${OWN_QUERY("j", "$1", NOT_ADMIN, "$1")} AS question, j.boundary ->> 'topic' AS topic, j.created_at, j.finished_at,
          (SELECT count(*) FROM public.research_jobs c WHERE c.root_job_id = j.id)::int AS branches,
          (SELECT count(*) FROM public.research_jobs c WHERE c.root_job_id = j.id AND c.status IN ('queued', 'running'))::int AS open_branches,

@@ -76,8 +76,8 @@ const SCOPED_DEPENDENCE = `
 // not blocking, not in claims_by_edge_type - the answer is what it would be if that work did not exist. rw-held-record-residuals
 // (F5b): a document_link from a document whose owner cannot see a HELD target is not a connection either. `who` null is the
 // INTERNAL view (the write gates decide on it; never returned). The ref and detail of a kept row are the real ones.
-const INTERNAL_DEPENDENCE = `SELECT d.kind, d.ref, d.detail FROM (SELECT s.*, row_number() OVER () AS n FROM (${SCOPED_DEPENDENCE}) s) d ORDER BY d.n`;
-const scopedDependence = (adminSees: boolean) => `
+const INTERNAL_DEPENDENCE = `/*limit:scan*/ SELECT d.kind, d.ref, d.detail FROM (SELECT s.*, row_number() OVER () AS n FROM (${SCOPED_DEPENDENCE}) s) d ORDER BY d.n`;
+const scopedDependence = (adminSees: boolean) => `/*limit:scan*/ 
   WITH ${HIDDEN_RUN_SETS_CTE("$3", "$4", adminSees)}
   SELECT d.kind, d.ref, d.detail
     FROM (SELECT s.*, row_number() OVER () AS n FROM (${SCOPED_DEPENDENCE}) s) d
@@ -158,7 +158,7 @@ export async function dependence(db: Db, reg: RegistryReader, id: string, f: Met
 
 // When the last blocking connection goes, a suppressed source becomes unlinked (D5 stage 3).
 async function settleUnlinked(db: Db, id: string, actor: string | null): Promise<{ lifecycle: string; blocking: number }> {
-  const b = (await db.query<{ n: number }>(`SELECT public.source_blocking_dependence($1) AS n`, [id]))[0].n;
+  const b = (await db.query<{ n: number }>(`/*limit:scan*/ SELECT public.source_blocking_dependence($1) AS n`, [id]))[0].n;
   const cur = (await lockSource(db, id))!;
   if (cur.lifecycle === "suppressed" && b === 0) {
     await db.query(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [id]);
@@ -186,7 +186,7 @@ export async function suppress(db: Db, id: string, reason: string, by: string | 
     if (!s) throw new NotFound("source not found");
     if (s.lifecycle !== "active") throw new Conflict(`source is ${s.lifecycle}, not active`, { lifecycle: s.lifecycle });
     const ctx = (await t.query<{ ctx: Record<string, unknown> }>(
-      `SELECT jsonb_build_object(
+      `/*limit:scan*/ SELECT jsonb_build_object(
           'title', s.title, 'url', s.url, 'suppressed_by', $2::text, 'suppressed_at', now(),
           'notebooks', (SELECT count(*) FROM public.thread_sources ts WHERE ts.source_id = s.id AND ts.status = 'confirmed'),
           'citing_pages', (SELECT count(*) FROM public.source_dependence(s.id) d WHERE d.kind = 'citing_page'),

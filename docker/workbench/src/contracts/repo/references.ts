@@ -305,7 +305,7 @@ async function holderState(db: Db, kind: string, ref: string): Promise<StateRow 
 }
 
 async function lockHolder(db: Db, kind: string, ref: string) {
-  await db.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`reference-holder:${kind}:${ref}`]);
+  await db.query(`/*limit:lock*/ SELECT pg_advisory_xact_lock(hashtext($1))`, [`reference-holder:${kind}:${ref}`]);
 }
 
 // GET /holders/{kind}/references - body-less: ids, pins and order, never selectors or text.

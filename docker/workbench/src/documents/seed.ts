@@ -26,6 +26,7 @@ import { commitLocked, createDocument, DocError } from "./repo.ts";
 import { HOLDER_KIND } from "./paths.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { vaultDelete, vaultRead, vaultWrite } from "../util/vault.ts";
+import { isOutcomeUnknown, OUTCOME_UNKNOWN_TEXT } from "../db/outcome.ts";
 import { audit } from "../identity/store.ts";
 
 const DOSSIER_OPENING = 600;
@@ -71,16 +72,30 @@ export async function seedFromIdea(db: Db, reg: RegistryReader, ideaId: string, 
   const made: { path?: string } = {};
   try {
     return await db.tx(async (t) => {
-      await t.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`idea-seed:${ideaId}`]);
+      await t.query(`/*limit:lock*/ SELECT pg_advisory_xact_lock(hashtext($1))`, [`idea-seed:${ideaId}`]);
       return await seedUnderClaim(t, reg, ideaId, who, opts, made);
     });
   } catch (e) {
-    if (made.path) {
-      await vaultDelete(made.path).catch(() => {});
-      await commitLocked(made.path, `documents: seed of ${made.path} rolled back`, who.name).catch(() => {});
-    }
-    throw e;
+    return await settleFailedSeed(e, made, who.name);
   }
+}
+
+// What a failed seed leaves behind. rw-db-query-timeout (review 1, B2): a transaction whose COMMIT was not answered may have been applied: the idea is then tied to this
+// document, and deleting its file would leave a listing and a promotion with no file. The file is KEPT (if the transaction was rolled back after all, the reconcile lists it
+// as the person's own document) and the answer says the outcome is unknown. Every answered error is certain: the file is taken out again, as before.
+export async function settleFailedSeed(
+  e: unknown, made: { path?: string }, name: string,
+  steps: { del: (p: string) => Promise<unknown>; commit: (p: string, msg: string, name: string) => Promise<unknown> } = { del: vaultDelete, commit: commitLocked as never },
+): Promise<never> {
+  if (isOutcomeUnknown(e)) {
+    console.error("[documents] the seed's transaction was not answered; the file is kept, the outcome is unknown:", (e as Error).message);
+    throw new DocError(OUTCOME_UNKNOWN_TEXT, 503);
+  }
+  if (made.path) {
+    await steps.del(made.path).catch(() => {});
+    await steps.commit(made.path, `documents: seed of ${made.path} rolled back`, name).catch(() => {});
+  }
+  throw e;
 }
 
 async function seedUnderClaim(

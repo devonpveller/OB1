@@ -69,7 +69,7 @@ try {
   const n = await untilDone("the start-up sweep of interrupted jobs", () => sweepStaleJobs(docDeps.db), { reason: reasonOf });
   if (n) console.log(`[intake] ${n} job(s) interrupted by the restart marked failed`);
 } catch (e) {
-  console.error("[intake] the start-up sweep failed:", (e as Error).message);
+  console.error("[intake] the start-up sweep failed:", (e as Error).message, "- the service starts without it: an import that was interrupted by the restart stays \"embedding\" (no Retry or Cancel is offered for it) until the next restart");
 }
 
 // rwr-cleanup-scan: the nightly cleanup scan, off hours, once a night, PROPOSALS only. Shipped inert: WORKBENCH_CLEANUP_SCAN=on starts it.
@@ -92,7 +92,7 @@ try {
   const n = await untilDone("the start-up recovery of interrupted uploads", () => uploads.recoverOnStart(), { reason: reasonOf });
   if (n) console.log(`[uploads] ${n} finish(es) interrupted by the restart reopened`);
 } catch (e) {
-  console.error("[uploads] the start-up recovery failed:", (e as Error).message);
+  console.error("[uploads] the start-up recovery failed:", (e as Error).message, "- the service starts without it: an upload whose finish was interrupted by the restart stays \"finishing\" until the next restart");
 }
 {
   const sweepUploads = async () => {

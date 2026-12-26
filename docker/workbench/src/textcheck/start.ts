@@ -1,6 +1,7 @@
 // What a start's answer means (rw-research-text-check). The research service said yes, said no, or gave no clear answer - and
 // then the run may exist. Asking for the same research again is answered with the run that is there (research-service/start-ref.ts:
 // while it waits or works, or `once_for_s` from its start); its answers say so, and an older service says nothing.
+import { DbTimeoutError } from "../db/errors.ts";
 export class StartUnknown extends Error {
   constructor() { super("no clear answer to the start"); }
   readonly status = 502 as const;
@@ -38,5 +39,9 @@ export const acceptedOf = (j: Record<string, unknown>): Omit<Accepted, "job_id">
 
 /** A write that must follow an accepted start: once more when it fails. */
 export async function twice<T>(work: () => Promise<T>): Promise<T> {
-  try { return await work(); } catch { return await work(); }
+  // rw-db-query-timeout: a statement the database did not answer (DbTimeoutError: held, outcome unknown) is not sent again. A LOST CONNECTION (a database restart) is: the first
+  // send never reached it and the second recovers (review 1, test 5 D1). Safe because every caller's write is the same when done again: documents/refinery.ts queueResearch
+  // (INSERT research_prompts ... ON CONFLICT (job_id) DO NOTHING; UPDATE research_jobs SET refinery_id ... WHERE refinery_id IS NULL) and contracts/repo/gaps.ts researchGaps
+  // (UPDATE document_gaps SET job_id ... WHERE ... AND job_id IS NULL).
+  try { return await work(); } catch (e) { if (e instanceof DbTimeoutError) throw e; return await work(); }
 }

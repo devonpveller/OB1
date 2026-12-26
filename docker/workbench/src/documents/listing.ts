@@ -126,7 +126,7 @@ export async function syncListing(
 ) {
   const doc = parseDocument(md, rel);
   return await db.tx(async (t) => {
-    await t.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`user-document:${rel}`]);
+    await t.query(`/*limit:lock*/ SELECT pg_advisory_xact_lock(hashtext($1))`, [`user-document:${rel}`]);
     const links = await syncHolders(t, reg, rel, doc, by, { sub: who.sub });
     const row = (await t.query<{ id: string; refinery_id: string | null }>(
       `INSERT INTO public.user_document_listings (path, title, outbound_links, updated_at, owner_sub, actor_sub)
