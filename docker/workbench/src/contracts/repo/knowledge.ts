@@ -7,7 +7,7 @@ import type { Db } from "../db.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
-import { adminSeesOwnerless, FOREIGN_JOB, hiddenSessionIds, PRIVATE_RUN_OF_OTHER } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_JOB, HANDED_BACK_BY_OTHER, hiddenSessionIds, PRIVATE_RUN_OF_OTHER } from "../../documents/ownership.ts";
 import { type Caller, derivedUnlinked, type DerivedUnlinked, maskSevered } from "./derived_unlinked.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 import { hiddenSourceIds } from "./sources.ts";
@@ -672,48 +672,73 @@ interface LeadRow {
   at: string;
 }
 
+// a uuid as PostgreSQL writes it (lower case, hyphens): the only spelling `id::text` equals
+const UUID_TEXT = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 const NUM = (e: string) => `CASE WHEN jsonb_typeof(${e}) = 'number' THEN (${e} #>> '{}')::float8 END`;
 
 // The leads (P8a-1): P3a's admission trail entries that are leads or on a found_via path, and P4a's per-source
 // events of research sessions (every judged hit). Each branch is bounded by the limit on its own; a job another
 // user owns is skipped where it is read (FOREIGN_JOB); an entry whose job row is gone is skipped (fail closed).
 // Scoped to a source: entries about it (its id, or its URL's key) and the leads it was found via.
+// rw-leads-one-source: no join or IN list compares a uuid column as text. Joined that way, no index could be used and the planner looped
+// over 20,000 session events x 20,000 trail entries (past the time limit). The ids of one source are keys of one jsonb object (a lookup
+// per event whatever the planner estimates), and an event's entry is read by primary key, only for the events the answer keeps.
+// The job rule costs about a millisecond a job (it calls functions), so it must be asked only for the rows the answer can take: each
+// branch is ordered newest first BEFORE it is filtered, and `OFFSET 0` keeps the EXISTS a per-row question. Without both, the planner
+// answered it for every research job first (2,600 jobs: 1.7 s a branch).
+// The CASE is the same rule as NOT (FOREIGN_JOB OR PRIVATE_RUN_OF_OTHER), NULL included: FOREIGN_JOB carries PRIVATE_RESEARCH_OF_OTHER,
+// so only the hand-back arm of the second is left to ask. Inside a CASE it is asked in the order written: another person's prompt is found
+// by an index before any function is called (as plain ANDs the planner ran the functions first, for every job of a caller who sees few).
 export async function leads(db: Db, sourceId: string | null, limit: number, who: Who, claimOwner: string | null = null, seeHidden = false) {
   const admin = adminSeesOwnerless(who);
   const notForeign = (jobCol: string) => `(${jobCol} IS NULL OR EXISTS (SELECT 1 FROM public.research_jobs j
-      WHERE j.id = ${jobCol} AND NOT (${FOREIGN_JOB("j", "$3", "$4", admin)} OR ${PRIVATE_RUN_OF_OTHER("j", "$3", "$4")})))`;
+      WHERE j.id = ${jobCol} AND CASE WHEN NOT ${FOREIGN_JOB("j", "$3", "$4", admin)} THEN NOT ${HANDED_BACK_BY_OTHER("j", "$3")} ELSE false END OFFSET 0))`;
   const rows = await bounded(db, (t) =>
     t.query<LeadRow>(
       `WITH scope AS (
          SELECT public.contract_url_key(s.url) AS k FROM public.sources s WHERE s.id = $1::uuid AND s.url IS NOT NULL
          UNION SELECT t.url_key FROM public.source_tombstones t WHERE t.source_id = $1::uuid
-       ), vias AS (
-         SELECT a.found_via::text AS id FROM public.research_admission_trail a
+       ), vias AS MATERIALIZED (
+         SELECT a.found_via AS id FROM public.research_admission_trail a
           WHERE a.found_via IS NOT NULL AND (a.source_id = $1::uuid OR a.url_key IN (SELECT k FROM scope))
+       ), wanted AS MATERIALIZED (
+         -- scoped: the trail ids a session event of this source can carry, as the keys of one object
+         SELECT COALESCE(jsonb_object_agg(x.id, true), '{}'::jsonb) AS ids FROM (
+           SELECT a2.id::text AS id FROM public.research_admission_trail a2 WHERE a2.source_id = $1::uuid OR a2.url_key IN (SELECT k FROM scope)
+           UNION SELECT v.id::text FROM vias v) x
+       ), adm_newest AS MATERIALIZED (
+         SELECT a.* FROM public.research_admission_trail a
+          WHERE (a.kind IN ('lead', 'lead_path', 'lead_dropped') OR a.found_via IS NOT NULL)
+            AND ($1::uuid IS NULL OR a.source_id = $1::uuid OR a.url_key IN (SELECT k FROM scope) OR a.id IN (SELECT id FROM vias))
+          ORDER BY a.created_at DESC
        ), adm AS (
          SELECT a.id::text AS id, 'admission'::text AS origin, a.kind AS stage, a.url, a.source_id, a.found_via::text AS found_via,
                 a.path, a.score, a.floor, a.family, a.reasons, a.job_id, a.created_at AS at
-           FROM public.research_admission_trail a
-          WHERE (a.kind IN ('lead', 'lead_path', 'lead_dropped') OR a.found_via IS NOT NULL)
-            AND ($1::uuid IS NULL OR a.source_id = $1::uuid OR a.url_key IN (SELECT k FROM scope) OR a.id::text IN (SELECT id FROM vias))
-            AND ${notForeign("a.job_id")}
-          ORDER BY a.created_at DESC LIMIT $2
+           FROM adm_newest a
+          WHERE ${notForeign("a.job_id")}
+          LIMIT $2
+       ), ev_newest AS MATERIALIZED (
+         SELECT e.id, e.trail, e.payload, e.job_id, e.created_at
+           FROM public.research_job_events e
+          WHERE e.type = 'source'
+            -- scoped: through the admission trail's indexed source id / URL key (a session event carries its entry's id)
+            AND ($1::uuid IS NULL OR (SELECT ids FROM wanted) ? (e.trail ->> 'id'))
+          ORDER BY e.id DESC
+       ), met AS MATERIALIZED (
+         SELECT e.* FROM ev_newest e WHERE ${notForeign("e.job_id")} LIMIT $2
        ), ses AS (
          SELECT COALESCE(e.trail ->> 'id', 'event:' || e.id) AS id, 'session'::text AS origin,
                 COALESCE(e.trail ->> 'kind', e.payload ->> 'outcome', '') AS stage,
                 COALESCE(e.trail ->> 'url', e.payload ->> 'url', '') AS url,
-                ar.source_id, e.trail ->> 'found_via' AS found_via,
+                -- the entry's source, by its primary key; only an id written as the database writes a uuid names an entry (any other is none)
+                (SELECT ar.source_id FROM public.research_admission_trail ar
+                  WHERE ar.id = CASE WHEN e.trail ->> 'id' ~ '${UUID_TEXT}' THEN (e.trail ->> 'id')::uuid END) AS source_id,
+                e.trail ->> 'found_via' AS found_via,
                 CASE WHEN jsonb_typeof(e.trail -> 'path') = 'array' THEN e.trail -> 'path' ELSE '[]'::jsonb END AS path,
                 ${NUM("e.trail -> 'score'")} AS score, ${NUM("e.trail -> 'floor'")} AS floor, e.trail ->> 'family' AS family,
                 e.trail -> 'reasons' AS reasons, e.job_id, e.created_at AS at
-           FROM public.research_job_events e
-           LEFT JOIN public.research_admission_trail ar ON ar.id::text = e.trail ->> 'id'
-          WHERE e.type = 'source' AND ${notForeign("e.job_id")}
-            -- scoped: through the admission trail's indexed source id / URL key (a session event carries its entry's id)
-            AND ($1::uuid IS NULL OR (e.trail ->> 'id') IN (
-                   SELECT a2.id::text FROM public.research_admission_trail a2 WHERE a2.source_id = $1::uuid OR a2.url_key IN (SELECT k FROM scope)
-                   UNION SELECT id FROM vias))
-          ORDER BY e.id DESC LIMIT $2
+           FROM met e
+          ORDER BY e.id DESC
        )
        SELECT y.*, CASE WHEN y.source_id IS NOT NULL THEN ${LIFECYCLE_OF("y.source_id")} END AS lifecycle,
               -- rw-hidden-source-reads: the lead's URL is a hidden or erased source's link when a tombstone or a hidden source holds it

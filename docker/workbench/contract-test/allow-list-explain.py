@@ -63,7 +63,7 @@ P = {
     "contracts/repo/insights.ts:199": [T(U)], "contracts/repo/insights_b.ts:112": [T(U), ("timestamptz", q("2026-01-01"))], "contracts/repo/insights_b.ts:132": [T(U)],
     "contracts/repo/knowledge.ts:373": [("text[]", arr(SRCS)), T(U)],
     "contracts/repo/knowledge.ts:468": [T("database"), ("int", "20"), ("boolean", "false")],
-    "contracts/repo/knowledge.ts:754": [("text[]", arr(SRCS)), ("text[]", arr(URLS))],
+    "contracts/repo/knowledge.ts:779": [("text[]", arr(SRCS)), ("text[]", arr(URLS))],
     "contracts/repo/library.ts:43": [("int", "3650"), ("int", "50")], "contracts/repo/library.ts:52": [("int", "3650")],
     "contracts/repo/library.ts:141": [("uuid[]", arr(SRCS)), ("uuid[]", arr(CLAIMS)), T("x"), T("x"), T("x"), T(U)],
     "contracts/repo/library.ts:248": [("int", "50")],
