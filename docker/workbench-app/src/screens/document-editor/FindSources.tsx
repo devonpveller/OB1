@@ -13,16 +13,18 @@
 //   * Every failure is the shared FailureCard (what happened, can you fix it, what happens next, Retry where a retry is safe, Show details).
 //   * The star and Save are the shared SaveButtons (compact), one pair per row.
 // Nothing is kept in the browser, put in the page title or the address.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { ApiError } from "../../lib/api";
 import { MAX_LEN, useKeptQuery } from "../../lib/kept-query";
 import { outcomeOf, readBack, untilKnown, withLimit, WRITE_LIMIT } from "../../lib/lost-answer";
 import { getLockedDocument, stateEpoch, subscribeState } from "../../lib/state";
-import { FailureCard, words, type Words } from "../../components/failure";
+import { FailureCard, words } from "../../components/failure";
 import { SaveButtons } from "../../components/saved/SaveButtons";
 import { Link } from "../../shell/Link";
 import type { DrawerTarget } from "./SourceDrawer";
 import { signedState } from "./editor-data";
+import { ToolHeadSlot } from "./InThisDoc";
 import { addPendingRow, conflictKind, readHolders, readPending } from "./refs-data";
 import { FIND_READ_MS, FindFailed, MIN_LETTERS, runFind, visibleRows, type Found, type FoundRow } from "./find-data";
 import "./find.css";
@@ -33,23 +35,28 @@ type Fail = "other" | "out" | "who" | "unchecked" | "full" | "gone" | "refused" 
 type Said = { n: number; how: "added" | "waiting" | "cited" | "lost"; title: string };
 type Search = { busy: boolean; failed: null | "cited" | "search"; found: Found | null };
 
-// what each failure of Add says (the card's words are fixed sentences: a title or a server's text never goes in them)
-const FAIL: Record<Fail, { what: Words; next: Words; noFix: Words; retry: boolean }> = {
-  other: { what: words("Not added: this page could not confirm that you are still the person who opened this document."), noFix: words("No. Reopen the document as yourself, then add it again."), next: words("Nothing was added or changed."), retry: false },
-  out: { what: words("Not added: you are signed out."), noFix: words("Yes: sign in again, then add it again from this list."), next: words("Nothing was added or changed."), retry: false },
-  who: { what: words("Not added: this page could not check who is signed in."), noFix: words("Not by you: this is on the server. Trying again in a moment may work."), next: words("Nothing was added or changed. Retry asks again."), retry: true },
-  unchecked: { what: words("Not added: what this document already cites could not be read, so it could not be checked that it is not cited."), noFix: words("Not by you: this is on the server. Trying again in a moment may work."), next: words("Nothing was added or changed. Retry reads it again."), retry: true },
-  full: { what: words("Not added: the To place list of this document is full."), noFix: words("Yes: place or remove some cites in References, then add it again."), next: words("Nothing was added. The source stays in this list."), retry: false },
-  gone: { what: words("Not added: that source is not available any more."), noFix: words("No. The source was removed or hidden."), next: words("Nothing was added. Search again to refresh the list."), retry: false },
-  refused: { what: words("Not added: the server did not accept it."), noFix: words("No. This is on the server, not in your settings."), next: words("Nothing was added or changed. Retry asks once more."), retry: true },
-  notTaken: { what: words("Not added: the answer did not come back, and the To place list does not show it."), noFix: words("Not by you: this is on the server. Trying again may work."), next: words("Nothing was added. Retry reads the list again first, so it is never added twice."), retry: true },
-  unsure: { what: words("The answer did not come back, and the To place list could not be read, so this may or may not have been added."), noFix: words("Not by you: this is on the server."), next: words("Open References and look in To place. Retry reads the list again first, so it is never added twice."), retry: true },
-};
-const SEARCH_FAIL = {
-  cited: { what: words("The search was not shown: what this document already cites could not be read, so a result could be a source it already cites."), next: words("Nothing was changed. Your words are kept. Retry searches again.") },
-  search: { what: words("The search did not answer."), next: words("Nothing was changed. Your words are kept. Retry searches again.") },
-};
-
+// what each failure of Add says. The card's sentences are literals right here (words("...")): a title or a server's text never goes in them.
+type CardProps = { details?: string[]; onRetry: () => Promise<unknown>; testid: string };
+function RowFailure({ kind, details, onRetry, testid }: CardProps & { kind: Fail }) {
+  const d = details && details.length ? details : undefined;
+  switch (kind) {
+    case "other": return <FailureCard what={words("Not added: this page could not confirm that you are still the person who opened this document.")} fixable={false} noFixLine={words("No. Reopen the document as yourself, then add it again.")} next={words("Nothing was added or changed.")} details={d} testid={testid} />;
+    case "out": return <FailureCard what={words("Not added: you are signed out.")} fixable={false} noFixLine={words("Yes: sign in again, then add it again from this list.")} next={words("Nothing was added or changed.")} details={d} testid={testid} />;
+    case "who": return <FailureCard what={words("Not added: this page could not check who is signed in.")} fixable={false} noFixLine={words("Not by you: this is on the server. Trying again in a moment may work.")} next={words("Nothing was added or changed. Retry asks again.")} details={d} onRetry={onRetry} testid={testid} />;
+    case "unchecked": return <FailureCard what={words("Not added: what this document already cites could not be read, so it could not be checked that it is not cited.")} fixable={false} noFixLine={words("Not by you: this is on the server. Trying again in a moment may work.")} next={words("Nothing was added or changed. Retry reads it again.")} details={d} onRetry={onRetry} testid={testid} />;
+    case "full": return <FailureCard what={words("Not added: the To place list of this document is full.")} fixable={false} noFixLine={words("Yes: place or remove some cites in References, then add it again.")} next={words("Nothing was added. The source stays in this list.")} details={d} testid={testid} />;
+    case "gone": return <FailureCard what={words("Not added: that source is not available any more.")} fixable={false} noFixLine={words("No. The source was removed or hidden.")} next={words("Nothing was added. Search again to refresh the list.")} details={d} testid={testid} />;
+    case "refused": return <FailureCard what={words("Not added: the server did not accept it.")} fixable={false} noFixLine={words("No. This is on the server, not in your settings.")} next={words("Nothing was added or changed. Retry asks once more.")} details={d} onRetry={onRetry} testid={testid} />;
+    case "notTaken": return <FailureCard what={words("Not added: the answer did not come back, and the To place list does not show it.")} fixable={false} noFixLine={words("Not by you: this is on the server. Trying again may work.")} next={words("Nothing was added. Retry reads the list again first, so it is never added twice.")} details={d} onRetry={onRetry} testid={testid} />;
+    case "unsure": return <FailureCard what={words("The answer did not come back, and the To place list could not be read, so this may or may not have been added.")} fixable={false} noFixLine={words("Not by you: this is on the server.")} next={words("Open References and look in To place. Retry reads the list again first, so it is never added twice.")} details={d} onRetry={onRetry} testid={testid} />;
+  }
+}
+function SearchFailure({ why, onRetry }: { why: "cited" | "search"; onRetry: () => Promise<unknown> }) {
+  const nf = words("Not by you: this is on the server. Trying again in a moment may work.");
+  return why === "cited"
+    ? <FailureCard what={words("The search was not shown: what this document already cites could not be read, so a result could be a source it already cites.")} next={words("Nothing was changed. Your words are kept. Retry searches again.")} fixable={false} noFixLine={nf} onRetry={onRetry} testid="find-failure-card" />
+    : <FailureCard what={words("The search did not answer.")} next={words("Nothing was changed. Your words are kept. Retry searches again.")} fixable={false} noFixLine={nf} onRetry={onRetry} testid="find-failure-card" />;
+}
 // the clock-and-phrase line the card's Show details allows (components/failure/failure-data.ts); never the server's own text
 const clock = () => new Date().toTimeString().slice(0, 8);
 function detailsOf(e: unknown): string[] {
@@ -85,6 +92,9 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
   const lock = useRef(false);   // set in the click itself: a second click never starts a second write
   const run = useRef(0);        // the search whose answer may still be used
   const saidRef = useRef<HTMLParagraphElement | null>(null);
+  const slot = useContext(ToolHeadSlot);
+  const cancel = useRef<AbortController | null>(null); // the search in flight: a newer one, or closing the tool, aborts it
+  useEffect(() => () => { cancel.current?.abort(); }, []);
 
   // the tool opens on the kept query: its search runs again (once the account's kept queries have been read)
   useEffect(() => {
@@ -95,10 +105,12 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
 
   const doSearch = useCallback(async (term: string): Promise<void> => {
     const mine = ++run.current;
+    cancel.current?.abort();
+    const ctl = (cancel.current = new AbortController());
     const epoch = stateEpoch();
     setSearch((s) => ({ ...s, busy: true, failed: null }));
     try {
-      const found = await runFind(path, term);
+      const found = await runFind(path, term, ctl.signal);
       if (mine !== run.current || !live.current || epoch !== stateEpoch()) return;
       setSearch({ busy: false, failed: null, found });
     } catch (e) {
@@ -196,25 +208,30 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
     return `${t} is already cited in this document, so nothing was added.`;
   };
 
-  return (
-    <div className="fs" data-testid="find-tab">
+  const controls = (
+    <div className="fs fs-ctl">
       <form className="fs-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <input type="text" className="fs-q" data-testid="find-q" aria-label="Search this document’s topics" placeholder="Search this document’s topics" value={kept.text}
           maxLength={MAX_LEN} autoComplete="off" spellCheck={false} onChange={(e) => kept.setText(e.target.value)} />
-        <button type="submit" className="btn sm pri" data-testid="find-go">Search</button>
+        <button type="submit" className="btn sm ambs" data-testid="find-go">Search</button>
       </form>
       <div className="fs-acts">
         {lockedHere
-          ? <Link className="btn sm" to="/library/for-document" data-testid="find-library">Open in the Library (For my document)</Link>
+          ? <Link className="btn sm amb" to="/library/for-document" data-testid="find-library">Open in the Library (For my document)</Link>
           : <p className="meta fs-line" data-testid="find-library-lock">Lock this document (top right) to open it in the Library: For my document follows the document you have locked.</p>}
       </div>
+    </div>
+  );
+
+  return (
+    <div className="fs" data-testid="find-tab">
+      {slot === undefined ? controls : slot ? createPortal(controls, slot) : null}
       {hint && <p className="meta fs-line" role="status" data-testid="find-hint">{hint}</p>}
       {said && <p className="meta fs-line" role="status" tabIndex={-1} ref={saidRef} data-testid="find-said">{sayText(said)}</p>}
       {search.busy && <p className="meta fs-line" role="status" data-testid="find-busy">Searching...</p>}
       {search.failed && (
         <div data-testid="find-failed">
-          <FailureCard what={SEARCH_FAIL[search.failed].what} next={SEARCH_FAIL[search.failed].next} fixable={false}
-            noFixLine={words("Not by you: this is on the server. Trying again in a moment may work.")} onRetry={() => doSearch(asked?.q ?? "")} testid="find-failure-card" />
+          <SearchFailure why={search.failed} onRetry={() => doSearch(asked?.q ?? "")} />
           {found && staleTerm && <p className="meta fs-line" data-testid="find-stale">The list below is from your last search that answered: “{found.term}”.</p>}
         </div>
       )}
@@ -241,13 +258,12 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
                       {r.tags.length > 0 && <span className="meta" data-testid={`find-tags-${r.id}`}>{r.tags.join(" · ")}</span>}
                     </span>
                     <span className="fs-btns">
-                      <button type="button" className="btn sm pri" data-testid={`find-add-${r.id}`} disabled={adding !== null} aria-busy={adding === r.id} onClick={() => void add(r)}>Add to references</button>
+                      <button type="button" className="btn xs ambs" data-testid={`find-add-${r.id}`} disabled={adding !== null} aria-busy={adding === r.id} onClick={() => void add(r)}>Add to references</button>
                       <SaveButtons item={{ kind: "source", id: r.id }} subject={subject} what="this source" compact />
                     </span>
                     {fails[r.id] && (
                       <div className="fs-fail" data-testid={`find-fail-${r.id}`}>
-                        <FailureCard what={FAIL[fails[r.id].kind].what} next={FAIL[fails[r.id].kind].next} fixable={false} noFixLine={FAIL[fails[r.id].kind].noFix}
-                          details={fails[r.id].details.length ? fails[r.id].details : undefined} onRetry={FAIL[fails[r.id].kind].retry ? () => add(r) : undefined} testid="find-row-card" />
+                        <RowFailure kind={fails[r.id].kind} details={fails[r.id].details} onRetry={() => add(r)} testid="find-row-card" />
                       </div>
                     )}
                   </li>

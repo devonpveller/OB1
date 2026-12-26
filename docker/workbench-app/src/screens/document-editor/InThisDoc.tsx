@@ -5,7 +5,11 @@
 // The list is the WAI-ARIA tabs pattern, vertical: one tab stop, Up / Down (and Left / Right) / Home / End move between tools.
 // The chosen tool is kept in the address of THIS document (?tool=), per document: it survives a reload and is never stored in the
 // browser (no title, no storage); an unknown value falls back to References.
-import { useEffect, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
+import { createContext, useEffect, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
+
+// The open tool's header has a slot under the blurb for the tool's own controls (the canvas draws Find sources' box and button there, inside the header block). A tool
+// that has controls draws them into it with a portal: undefined = no tool list around (the tool draws them itself), null = the slot is not drawn yet, an element = draw there.
+export const ToolHeadSlot = createContext<HTMLElement | null | undefined>(undefined);
 
 export type TabId = "references" | "find" | "coverage" | "topics" | "history" | "details" | "export";
 // `will` is the blurb under the title (the canvas's own words); `word` is what follows the number on the list ("3 queued")
@@ -49,6 +53,7 @@ export function InThisDoc({ tabs = DOC_TABS, panels, badges, goto }: { tabs?: Ta
   const [on, setOnRaw] = useState<TabId>(() => fromAddress(tabs));
   const setOn = (t: TabId) => { setOnRaw(t); toAddress(t, tabs[0].id); };
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!goto) return;
     goto.current = (t) => { if (tabs.some((x) => x.id === t)) { setOn(t); setTimeout(() => refs.current[t]?.focus(), 0); } };
@@ -88,9 +93,10 @@ export function InThisDoc({ tabs = DOC_TABS, panels, badges, goto }: { tabs?: Ta
         <header className="doc-tool-head" data-testid="dhead">
           <div className="doc-tool-title"><h2>{cur.label}</h2><span className="doc-tools-lab doc-tool-tag">this document</span></div>
           <p className="meta" data-testid="dhead-blurb">{cur.will}</p>
+          <div className="doc-tool-head-slot" data-testid="dhead-slot" ref={setSlot} />
         </header>
         <div role="tabpanel" id={`dp-${cur.id}`} aria-labelledby={`dt-${cur.id}`} tabIndex={0} className="doc-panel" data-testid={`dpanel-${cur.id}`}>
-          {panels?.[cur.id] ?? cur.panel ?? <p className="meta">Nothing to show here yet.</p>}
+          <ToolHeadSlot.Provider value={slot}>{panels?.[cur.id] ?? cur.panel ?? <p className="meta">Nothing to show here yet.</p>}</ToolHeadSlot.Provider>
         </div>
       </div>
     </aside>

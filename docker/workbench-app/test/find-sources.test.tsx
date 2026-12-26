@@ -466,6 +466,45 @@ describe("the search: sizes, topics, failures", () => {
     expect(rows()).toEqual([idn(1)]);
     expect(candidateCalls).toEqual(["vrm"]);
   });
+  it("one search makes at most 1 + 5 reads of the search route and never more than 3 in flight; a newer search aborts the older one's requests", async () => {
+    hubs = Array.from({ length: 8 }, (_, i) => `Topic ${i}`);
+    lists = { vrm: [cand(1)], again: [cand(2)] };
+    // every search read waits for a release, and records its signal
+    const held: { q: string; signal: AbortSignal; release: () => void }[] = [];
+    let flight = 0, most = 0;
+    setFetcher(async (u, init) => {
+      const path = u.split("?")[0];
+      if (path === "/workbench/documents/candidates") {
+        const q = decodeURIComponent((u.split("q=")[1] ?? "").split("&")[0]);
+        flight++; most = Math.max(most, flight);
+        await new Promise<void>((go, no) => {
+          const sig = init!.signal as AbortSignal;
+          held.push({ q, signal: sig, release: go });
+          sig.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")));
+        }).finally(() => { flight--; });
+        return j({ query: q, refinery_id: null, candidates: lists![q] ?? [] });
+      }
+      if (path === "/workbench/contract/documents/coverage") return j({ path: CPU, computed_at: "x", sessions: [], hubs: hubs.map((t, i) => ({ centre: { slug: `t${i}`, title: t }, seeds: [], links: [], thin: false, contested: false, sources: 1, why: [] })) });
+      if (path === "/workbench/workspace/whoami") return j({ subject_sub: SUB, actor_sub: SUB, name: "A" });
+      if (path === "/workbench/settings") { const r = await kept.handle(u, init); return r ?? j({ settings: [] }); }
+      const s = await kept.handle(u, init);
+      if (s) return s;
+      const r = fake.handle("alice", init?.method ?? "GET", u, init?.body ? JSON.parse(String(init.body)) : {});
+      return r ? j(r.body, r.status) : j({ error: "no" }, 404);
+    });
+    mount();
+    await search("vrm");
+    await waitFor(() => expect(held.length).toBe(3)); // the first three are in flight, the other three wait for a lane
+    expect(most).toBe(3);
+    const first = [...held];
+    await search("again");                              // a newer search: the older one's open requests are aborted
+    await waitFor(() => expect(first.every((h) => h.signal.aborted)).toBe(true));
+    for (let i = 0; i < 20; i++) { held.filter((h) => !h.signal.aborted).forEach((h) => h.release()); await new Promise((r) => setTimeout(r, 10)); }
+    await waitFor(() => expect(rows()).toEqual([idn(2)]));
+    expect(most).toBeLessThanOrEqual(3);
+    expect(held.filter((h) => h.q === "vrm").length).toBeLessThanOrEqual(3); // the aborted search never started its other reads
+    expect(held.length).toBeLessThanOrEqual(3 + 6);   // 1 + 5 at most for the newer one, and the three the older one had open
+  });
   it("only the first topic names are searched", async () => {
     hubs = Array.from({ length: TOPIC_SEARCHES + 4 }, (_, i) => `Topic ${i}`);
     lists = { vrm: [cand(1)] };

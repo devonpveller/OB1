@@ -372,6 +372,10 @@ a.row:hover { background: var(--bg); }
 .doc-tool-title h2 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .doc-tool-tag { margin-left: auto; flex: none; font-size: 11px; }
 .doc-tool-head p { margin: 0; overflow-wrap: anywhere; }
+.doc-tool-head-slot { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.doc-tool-head-slot:empty { display: none; }
+/* a tool with its own controls in the header draws its two rows (box, buttons) in place of the canvas's always-present empty buttons row */
+.doc-tool-head:has(.doc-tool-head-slot:not(:empty))::after { display: none; }
 .doc-panel { padding: 12px 16px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 /* the References tab (rwr-doc-refs): every rule that holds text lets it wrap, so nothing overflows the panel at 400 px */
 .refs { display: flex; flex-direction: column; gap: 12px; min-width: 0; }

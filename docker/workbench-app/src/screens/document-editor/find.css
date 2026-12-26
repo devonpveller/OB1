@@ -1,23 +1,32 @@
 /* The Find sources tool (rwr-doc-find-tool, canvas Document.dc.html tool "search"). Every rule applies only inside .fs; colours come from the shared
-   tokens (light and dark). Controls (the box, the Library button, the line that says what happened) sit ABOVE the list, which scrolls inside its own area
-   (R1). Nothing is wider than the side panel: text wraps anywhere, rows wrap, so nothing overflows at 400 px. */
+   tokens (light and dark). The box and the Library button are drawn in the tool's header block (ToolHeadSlot), as the canvas does; the list is below and
+   scrolls inside its own area (R1). Nothing is wider than the side panel: text wraps anywhere, rows wrap, so nothing overflows at 400 px.
+   Sizes are the canvas's: .sm 30 px / 12 px, .xs 26 px / 11 px, the box 32 px / 13 px, a row (.item) padding 8 10, gap 8, 1 px hairline, radius 8. */
 .fs { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .fs * { min-width: 0; }
 .fs .fs-form { display: flex; gap: 6px; }
-.fs .fs-q { flex: 1 1 auto; height: 32px; padding: 0 10px; border: 1px solid var(--tool-hair); border-radius: 8px; background: var(--panel); color: var(--fg); font: inherit; font-size: 13px; }
+.fs .fs-q { flex: 1 1 auto; height: 34px; padding: 0 10px; border: 1px solid var(--amber-line); border-radius: 8px; background: var(--panel); color: var(--fg); font: inherit; font-size: 13px; }
 .fs .fs-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .fs .fs-line { margin: 0; overflow-wrap: anywhere; }
 .fs .fs-line:focus { outline: none; }
-.fs .fs-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; padding-top: 4px; }
-.fs .fs-lab { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
-.fs .fs-scroll { max-height: min(60vh, 560px); overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 7px; padding-right: 2px; }
+.fs .fs-head { display: flex; align-items: baseline; gap: 8px; padding-top: 4px; }
+.fs .fs-lab { margin: 0; font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.fs .fs-scroll { max-height: min(60vh, 560px); overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 7px; }
 .fs .fs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
-.fs .fs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
-.fs .fs-who { flex: 1 1 11rem; display: flex; flex-direction: column; gap: 2px; }
-.fs .fs-title { font-weight: 500; text-align: left; overflow-wrap: anywhere; white-space: normal; min-height: 24px; background: none; border: 0; padding: 0; color: var(--fg); cursor: pointer; text-decoration: none; }
+.fs .fs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.fs .fs-who { flex: 1 1 0; display: flex; flex-direction: column; }
+.fs .fs-title { border-radius: 0; font-weight: 500; font-size: 14px; text-align: left; overflow-wrap: anywhere; white-space: normal; background: none; border: 0; padding: 0; color: var(--fg); cursor: pointer; text-decoration: none; line-height: 1.45; }
 .fs .fs-title:hover { text-decoration: underline; background: none; }
-.fs .fs-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fs .fs-btns { display: contents; }
 .fs .fs-fail { flex: 1 1 100%; }
-.fs .btn.sm { height: 30px; padding: 0 10px; white-space: normal; }
+.fs .btn { gap: 6px; line-height: normal; }
+.fs .btn.sm { height: 30px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+.fs a.btn { line-height: 1.45; }
+.fs .btn.xs { height: 26px; padding: 0 8px; font-size: 11px; white-space: nowrap; cursor: pointer; line-height: 1.45; }
+.fs .btn.amb { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-text); }
+/* the canvas's #b06a00 with white text is 4.3:1, under the 4.5:1 axe asks of small text: 8% darker, 4.9:1 */
+.fs .btn.ambs { background: color-mix(in srgb, var(--amber) 92%, black); border-color: color-mix(in srgb, var(--amber) 92%, black); color: var(--on-accent); }
+.fs .btn.ambs:hover { background: var(--amber-text); border-color: var(--amber-text); }
 .fs .docs-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; }
-.fs .svb .btn.svb-c { white-space: nowrap; }
+.fs .svb { display: contents; }
+.fs .svb .btn.svb-c { height: 26px; min-height: 26px; padding: 0 8px; font-size: 11px; white-space: nowrap; line-height: 1.45; }
