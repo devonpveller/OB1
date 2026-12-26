@@ -3,7 +3,7 @@
 // must say what a fresh read shows: landed, not landed, something else (another person acted first), or "may or may not" when the read fails too. A real refusal says what
 // it said before. The fake is the same one review.test.tsx uses (e2e/changes-fake.mjs, a port of the server's routes).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, act as flushEffects } from "@testing-library/react";
 import { Review } from "../src/screens/review/Review";
 import { ToastProvider } from "../src/shell/Toast";
 import { parseRoute } from "../src/lib/router";
@@ -312,6 +312,7 @@ describe("keyboard and focus on Read it again", () => {
     release();
     await waitFor(() => expect(said()).toMatch(/now merged as v3/));
     await new Promise((r) => setTimeout(r, 100));
+    await flushEffects(async () => {}); // rw-app-gate-under-load: a NEGATIVE focus check ("it stays") cannot wait for the focus; act() runs every pending effect, so a late focus move would have happened by now
     expect(document.activeElement).toBe(link);
   });
   it("the focus is still on the button when the answer comes: it moves to the sentence", async () => {
@@ -340,6 +341,7 @@ describe("keyboard and focus on Read it again", () => {
     release(); holdRead = null;
     await waitFor(() => expect(err()).toBe("Not merged. Nothing was changed."));
     await new Promise((r) => setTimeout(r, 100));
+    await flushEffects(async () => {}); // rw-app-gate-under-load: a NEGATIVE focus check ("it stays") cannot wait for the focus; act() runs every pending effect, so a late focus move would have happened by now
     expect(document.activeElement).toBe(link);
   });
   it("a second press while it reads does nothing (aria-disabled, not disabled: the focus stays)", async () => {

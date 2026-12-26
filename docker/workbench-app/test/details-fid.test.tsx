@@ -1004,6 +1004,7 @@ describe("opening Details reads each thing once (not again when the Coverage too
     w.mode.runs = "ok";
     fireEvent.click(btn);
     await waitFor(() => expect(has("dtl-runs-failed")).toBe(false));
+    await waitFor(() => expect(document.activeElement?.id).toBe("dtl-h-active")); // rw-app-gate-under-load: the focus moves in an effect that runs after the commit waitFor saw: wait for the focus itself
     await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
     expect(document.activeElement?.id).toBe("dtl-h-active");
   });
@@ -1032,6 +1033,7 @@ describe("9: focus stays on something sensible after Retry, Try again and Read a
     w.mode.snaps = "ok";
     fireEvent.click(btn);
     await waitFor(() => expect(has("dtl-snaps-failed")).toBe(false));
+    await waitFor(() => expect(document.activeElement?.id).toBe("dtl-h-content")); // rw-app-gate-under-load: the focus moves in an effect that runs after the commit waitFor saw: wait for the focus itself
     await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
     expect(inDetails()).toBe(true);
     expect(document.activeElement?.id).toBe("dtl-h-content");
@@ -1044,6 +1046,7 @@ describe("9: focus stays on something sensible after Retry, Try again and Read a
     btn.focus();
     fireEvent.click(btn);
     await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
+    await waitFor(() => expect(inDetails()).toBe(true)); // rw-app-gate-under-load: the focus is inside the panel again (it is restored in an effect after the card is redrawn)
     expect(inDetails()).toBe(true);
   });
   it("Try again on an 'as of the last read' note that works: focus goes to the section heading", async () => {
@@ -1057,6 +1060,7 @@ describe("9: focus stays on something sensible after Retry, Try again and Read a
     w.mode.versions = "ok";
     fireEvent.click(btn);
     await waitFor(() => expect(has("dtl-versions-stale")).toBe(false));
+    await waitFor(() => expect(inDetails()).toBe(true)); // rw-app-gate-under-load: the focus moves in an effect that runs after the commit waitFor saw: wait for the focus itself
     await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
     expect(inDetails()).toBe(true);
   });

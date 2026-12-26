@@ -673,7 +673,7 @@ describe("keys and focus", () => {
     const b = document.createElement("button"); document.body.appendChild(b); b.focus();
     const r = mount();
     await ready();
-    expect(document.activeElement?.tagName).toBe("H2");
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("H2")); // rw-app-gate-under-load: the focus moves in an effect that runs after the commit waitFor saw: wait for the focus itself
     r.unmount();
     expect(document.activeElement).toBe(b);
     b.remove();
