@@ -119,4 +119,10 @@ reviewed-upstream: defeb8a02c439af9c8c73b6c4f3ac8387e028ae2
 # the intake schema, roles or paths listed above. Accepted by the V4 integrator and confirmed by an independent reviewer
 # (reviews/v4-int-gate-edits-review1.md, plan store); operator sign-off pending.
 reviewed-upstream: 33c07f4774ff8b7fc672fd6f2d72ab04c9874e9a
+# rw-db-query-timeout in the V16 integration (2026-12-26): 2 hits from merge 15f3d32d: query-timing-measure.ts names the
+# string "intake.chunkRows(50)" (a label of a timed JS call, IR.chunkRows) and src/db/outcome_test.ts reads a local variable
+# `intake.match(...)` (the text of a source file called intake). Both are JS names in the fork's own work/rw-db-query-timeout
+# (877787b5), not the intake schema, role, service or path listed above; nothing of the list above changes. Accepted by the V16
+# integrator; independent testers follow.
+reviewed-upstream: 877787b5be0b917a5b8f6b9218b5a652dc55541d
 ```
