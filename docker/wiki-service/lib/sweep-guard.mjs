@@ -7,7 +7,8 @@
  * compile.) A clean-up now asks this gate first, with the pages it is about to delete (`candidates`), how many pages of that
  * kind exist (`total`), and whether the list it keeps by is empty (`basisEmpty`). The gate holds it back when
  *   - the list is empty while pages exist (the answer is not trusted, however few pages there are), or
- *   - it would delete more than `share` of the pages of that kind, but never fewer than FLOOR pages are held for the share.
+ *   - it would delete more than max(FLOOR, min(10% of that kind, maxPages)) pages: at most `maxPages` (WIKI_SWEEP_MAX_PAGES, 250),
+ *     and a small kind may always lose FLOOR (50).
  * A held clean-up deletes NOTHING (all or none), says so in the compile result (the caller), and puts ONE notice out until the
  * hold ends. Both facts live in two small files in the wiki's content folder, so a restart changes nothing:
  *   .sweep-held.json     what is held now, per step: how many, of how many, why, a fingerprint of the pages, and whether the
@@ -23,21 +24,23 @@ import { readFile, writeFile, rename, rm } from "node:fs/promises";
 
 export const HELD_FILE = ".sweep-held.json";
 export const RELEASE_FILE = ".sweep-release.json";
-export const DEFAULT_SHARE = 0.1; // of the pages of one kind, per compile (see the README: live figures)
+export const SHARE = 0.1; // of the pages of one kind, per compile (fixed)
+export const DEFAULT_MAX_PAGES = 250; // the one setting: the most pages one clean-up may delete in one compile (see the README: live figures)
 export const FLOOR = 50; // a wiki this small can always delete this many
 
-export function shareOf(setting) {
+export function maxPagesOf(setting) {
   const n = Number(setting);
-  return Number.isFinite(n) && n > 0 && n <= 1 ? n : DEFAULT_SHARE;
+  return Number.isInteger(n) && n > 0 ? n : DEFAULT_MAX_PAGES;
 }
+export const limitOf = (total, maxPages) => Math.max(FLOOR, Math.min(Math.floor(total * SHARE), maxPagesOf(maxPages)));
 
 export const fingerprintOf = (names) => createHash("sha256").update([...names].sort().join("\n")).digest("hex").slice(0, 16);
 
 // The verdict alone (pure). candidates: how many pages the clean-up would delete.
-export function judge({ count, total, basisEmpty, share }) {
+export function judge({ count, total, basisEmpty, maxPages }) {
   if (!count) return { hold: false };
   if (basisEmpty) return { hold: true, why: "empty" };
-  const limit = Math.max(FLOOR, Math.floor(total * shareOf(share)));
+  const limit = limitOf(total, maxPages);
   if (count > limit) return { hold: true, why: "many", limit };
   return { hold: false };
 }
@@ -52,7 +55,7 @@ async function writeJson(file, obj) {
   await rename(tmp, file);
 }
 
-export function createSweepGuard({ dir, notify, forget, share, log = console.error }) {
+export function createSweepGuard({ dir, notify, forget, maxPages, log = console.error }) {
   const heldFile = `${dir}/${HELD_FILE}`;
   const releaseFile = `${dir}/${RELEASE_FILE}`;
   const subject = (label) => `wiki clean-up held back: ${label}`;
@@ -73,12 +76,12 @@ export function createSweepGuard({ dir, notify, forget, share, log = console.err
     // -> { allow: true, released?: true } | { allow: false, held: { step, label, count, total, reason, fingerprint } }
     async check({ step, label, candidates, total, basisEmpty, reason }) {
       const count = candidates.length;
-      const v = judge({ count, total, basisEmpty, share });
+      const v = judge({ count, total, basisEmpty, maxPages });
       if (!v.hold) { await clear(step, label); return { allow: true }; }
       const fingerprint = fingerprintOf(candidates);
       const rel = (await readJson(releaseFile))[step];
       if (rel && rel.fingerprint === fingerprint) return { allow: true, released: true };
-      const why = v.why === "empty" ? reason : `that is more than ${Math.round(shareOf(share) * 100)}% of them`;
+      const why = v.why === "empty" ? reason : `that is more than the limit of ${v.limit}`;
       const h = await readJson(heldFile);
       const was = h[step];
       const entry = { label, count, total, reason: why, fingerprint, at: new Date().toISOString(), notified: !!was?.notified };

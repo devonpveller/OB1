@@ -12,7 +12,7 @@ const SRC = join(HERE, "..");
 const G = "lib/sweep-guard.mjs", S = "lib/orphan-sweeps.mjs", W = "wiki-service.mjs", H = "lib/hidden-leaves.mjs";
 // id: [what, file, old text, new text]
 export const MUTANTS = {
-  M1: ["the guard removed (every clean-up goes through)", G, "      const v = judge({ count, total, basisEmpty, share });\n      if (!v.hold)", "      const v = { hold: false };\n      if (!v.hold)"],
+  M1: ["the guard removed (every clean-up goes through)", G, "      const v = judge({ count, total, basisEmpty, maxPages });\n      if (!v.hold)", "      const v = { hold: false };\n      if (!v.hold)"],
   M2: ["the guard on empty lists only (no limit on the number)", G, 'if (count > limit) return { hold: true, why: "many", limit };', "if (false) return { hold: true, why: \"many\", limit };"],
   M3: ["the guard on the limit only (an empty list is trusted)", G, '  if (basisEmpty) return { hold: true, why: "empty" };\n', ""],
   M4: ["the guard also holds back privacy withdrawals", H,
@@ -30,7 +30,10 @@ export const MUTANTS = {
   M14: ["the leaf sweep skips the guard", S, "  if (!gate.allow) return { kept: keptThoughts.size + keptSources.size, deleted: 0, cites, held: gate.held };\n", ""],
   M15: ["the entity sweep's list is the empty-basis rule only on the entity list (link lists ignored)", S, "basisEmpty: kept.size === 0,", "basisEmpty: linkData.entities.length === 0,"],
   M16: ["the planned manifest is written from an empty answer", W, "writePlannedManifest(sweepEntities.held?.empty ? null : linkData)", "writePlannedManifest(linkData)"],
-  M17: ["the setting is not read (the default always)", W, "share: ENV.WIKI_SWEEP_MAX_SHARE,", "share: undefined,"],
+  M17: ["the setting is not read (the default always)", W, "maxPages: ENV.WIKI_SWEEP_MAX_PAGES,", "maxPages: undefined,"],
+  M18: ["the cap is a floor (min becomes max)", G, "Math.max(FLOOR, Math.min(Math.floor(total * SHARE), maxPagesOf(maxPages)))", "Math.max(FLOOR, Math.max(Math.floor(total * SHARE), maxPagesOf(maxPages)))"],
+  M19: ["the cap is ignored (only the 10%)", G, "Math.min(Math.floor(total * SHARE), maxPagesOf(maxPages))", "Math.floor(total * SHARE)"],
+  M20: ["the floor of 50 is gone", G, "Math.max(FLOOR, Math.min(", "Math.max(0, Math.min("],
 };
 
 function run(dir) {

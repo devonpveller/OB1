@@ -6,24 +6,27 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { judge, shareOf, fingerprintOf, createSweepGuard, heldMessages, DEFAULT_SHARE, FLOOR, HELD_FILE, RELEASE_FILE } from "./sweep-guard.mjs";
+import { judge, fingerprintOf, createSweepGuard, heldMessages, DEFAULT_MAX_PAGES, maxPagesOf, limitOf, FLOOR, HELD_FILE, RELEASE_FILE } from "./sweep-guard.mjs";
 
-test("judge: nothing to delete is never held; an empty basis always is; the share and the floor", () => {
+test("judge: nothing to delete is never held; an empty basis always is; 10% between the floor of 50 and the cap of 250", () => {
   assert.equal(judge({ count: 0, total: 0, basisEmpty: true }).hold, false);
   assert.equal(judge({ count: 1, total: 1, basisEmpty: true }).why, "empty");
-  assert.equal(judge({ count: FLOOR, total: FLOOR, basisEmpty: false }).hold, false, "a wiki this small may delete all it has (basis not empty)");
-  assert.equal(judge({ count: 100, total: 1000, basisEmpty: false }).hold, false);
-  assert.equal(judge({ count: 101, total: 1000, basisEmpty: false }).hold, true);
-  assert.equal(judge({ count: 7200, total: 72000, basisEmpty: false }).hold, false);
-  assert.equal(judge({ count: 7201, total: 72000, basisEmpty: false }).hold, true);
-  assert.equal(judge({ count: 259, total: 2588, basisEmpty: false }).hold, true, "live entity pages 2,588: 258 may go");
-  assert.equal(judge({ count: 258, total: 2588, basisEmpty: false }).hold, false);
+  assert.equal(judge({ count: 20, total: 20, basisEmpty: false }).hold, false, "a small wiki may delete all it has (basis not empty)");
+  const at = (total) => limitOf(total);
+  assert.deepEqual([at(10), at(200), at(500), at(501), at(1000), at(2500), at(2510), at(60000)], [50, 50, 50, 50, 100, 250, 250, 250]);
+  for (const [total, lim] of [[200, 50], [1000, 100], [60000, 250], [14057, 250]]) {
+    assert.equal(judge({ count: lim, total, basisEmpty: false }).hold, false, `${lim} of ${total}`);
+    const v = judge({ count: lim + 1, total, basisEmpty: false });
+    assert.equal(v.hold, true, `${lim + 1} of ${total}`); assert.equal(v.limit, lim);
+  }
 });
 
-test("the setting: a share above 0 up to 1, anything else is the default", () => {
-  assert.equal(shareOf(undefined), DEFAULT_SHARE);
-  for (const bad of ["", "0", "-1", "2", "x", NaN, null]) assert.equal(shareOf(bad), DEFAULT_SHARE, String(bad));
-  assert.equal(shareOf("0.25"), 0.25); assert.equal(shareOf(1), 1);
+test("the setting is the cap: a whole number above 0, anything else is the default 250", () => {
+  assert.equal(DEFAULT_MAX_PAGES, 250);
+  assert.equal(maxPagesOf(undefined), 250);
+  for (const bad of ["", "0", "-1", "x", "1.5", NaN, null, 0, -3]) assert.equal(maxPagesOf(bad), 250, String(bad));
+  assert.equal(maxPagesOf("400"), 400); assert.equal(maxPagesOf(10), 10);
+  assert.equal(limitOf(60000, 400), 400); assert.equal(limitOf(60000, 10), 50, "the floor still holds");
 });
 
 test("the fingerprint is the set, not the order; another set is another fingerprint", () => {
@@ -80,7 +83,7 @@ test("wiring: the privacy paths never import the guard; the compile result carri
   assert.doesNotMatch(read("hidden-leaves.mjs"), /sweep-guard/, "privacy withdrawals never wait for the guard");
   const ws = read("../wiki-service.mjs");
   assert.match(ws, /\.\.\.heldMessages\(\[sweepEntities\.held, sweepNotebooks\.held, sweepLeaves\.held\]\)/, "a held clean-up fails the compile result");
-  assert.match(ws, /notify, forgetNotice: forgetNotification, share: ENV\.WIKI_SWEEP_MAX_SHARE/, "the notice path and the setting reach the sweeps");
+  assert.match(ws, /notify, forgetNotice: forgetNotification, maxPages: ENV\.WIKI_SWEEP_MAX_PAGES/, "the notice path and the setting reach the sweeps");
   assert.match(ws, /writePlannedManifest\(sweepEntities\.held\?\.empty \? null : linkData\)/);
   const sw = read("orphan-sweeps.mjs");
   for (const step of ["entity", "hubs", "leaves"]) assert.match(sw, new RegExp(`guard\\.check\\(\\{\\s*step: "${step}"`), `${step} asks the guard`);

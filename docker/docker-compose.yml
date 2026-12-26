@@ -1414,7 +1414,7 @@ services:
       WIKI_SYNTH_TIMEOUT_MIN: ${WIKI_SYNTH_TIMEOUT_MIN:-120}
       # rw-wiki-sweep-guard: the most of one kind of page (entity pages, notebook hubs, source and thought pages) one compile's
       # clean-up may delete; more is held back with a notice (wiki-service/README.md). Never applies to privacy withdrawals.
-      WIKI_SWEEP_MAX_SHARE: ${WIKI_SWEEP_MAX_SHARE:-0.1}
+      WIKI_SWEEP_MAX_PAGES: ${WIKI_SWEEP_MAX_PAGES:-250}
       # Optional notebook/project scoping (req 10). Empty = whole brain.
       # Set to a notebook name to compile only in-scope sources + thoughts
       # (thoughts tagged metadata.notebook=<name>).

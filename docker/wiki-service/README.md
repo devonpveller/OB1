@@ -19,7 +19,7 @@ An answer that was empty, or short, used to read as "keep nothing" and every pag
 100 per compile). Every one of these clean-ups now asks `lib/sweep-guard.mjs` first and is **held back, whole**, when
 
 * the list it keeps by is empty while pages of that kind exist (an empty answer is not trusted, however few pages there are), or
-* it would remove more than `WIKI_SWEEP_MAX_SHARE` of the pages of that kind (at least 50 pages may always go).
+* it would remove more than max(50, min(10% of the pages of that kind, `WIKI_SWEEP_MAX_PAGES`)) pages, so never more than 250 by default and always at least 50.
 
 Held back means: nothing of it is deleted (file or row), the compile result is **not ok** and names the step and the count
 (`/status`, `error`), and **one** notice goes out through the research notification sink
@@ -32,11 +32,19 @@ and the deletes of notes a person removed in git.
 
 ### The setting
 
-`WIKI_SWEEP_MAX_SHARE` (default `0.1`, a share above 0 up to 1; anything else is the default). Also in `docker/docker-compose.yml`
-and, commented, in `docker/.env.example`. 10% of the live size on 2026-12-26 (2,588 entity pages, 74,918 page files, about 72,000
-of them source and thought pages) is 258 entity pages and about 7,200 leaves per compile: far above a day's normal merges and
-renames, and what a wrong answer costs is 258 pages written again (three compiles of the backfill at 100 per compile), not the
-wiki. A wiki of up to 500 pages is held by the share only above 50 pages.
+`WIKI_SWEEP_MAX_PAGES` (default `250`; a whole number above 0, anything else is the default). Also in `docker/docker-compose.yml` and,
+commented, in `docker/.env.example`. The 10% and the floor of 50 are fixed. "That kind" is what the step cleans, counted as files on disk:
+
+| step | pages of the kind (live, wiki_pages by folder, 2026-12-26) |
+|---|---|
+| `entity` | the entity pages: the type folders `tool` 16,780, `person` 15,420, `organization` 14,648, `project` 9,382, `place` 4,334, about 60,000 (not `source`, `thought`, `notebooks`, `topic`, `notebook`) |
+| `leaves` | `source` 14,057 (and `thought`, if any) |
+| `hubs` | the hub of each notebook (`notebooks/<slug>/<slug>.md`), a few hundred at most; the folder's 337 rows include AI notes, which are never cleaned |
+
+The ordinary clean-ups of the last two weeks removed 2 to 57 pages (entity pages 2 and 48, leaves 2 to 57). So the limit is 250 for
+the entity pages and the leaves (10% would be 6,000 and 1,400), and 50 for the hubs: a clean-up of that size is a different event,
+and a wrong answer costs at most 250 pages written again (about three compiles of the backfill at 100 per compile). PostgREST's
+`max-rows` is not set in `docker/docker-compose.yml` or `docker/.env.example`, so the reads are not capped there.
 
 ### Letting a held clean-up through (the one step)
 

@@ -19,7 +19,7 @@
  *   COMPILE_ON_BOOT (=true)
  *   WIKI_WATCH_ENABLED (=true) WIKI_WATCH_INTERVAL_MIN (=3)
  *   WIKI_BATCH_MIN_LINKED (=1)  WIKI_MAX_SOURCES (=5)  PORT (=8000)
- *   WIKI_SWEEP_MAX_SHARE (=0.1)  the most of one kind of page a compile's clean-up may delete before it is held back (lib/sweep-guard.mjs)
+ *   WIKI_SWEEP_MAX_PAGES (=250)  the most pages of one kind a compile's clean-up may delete before it is held back (lib/sweep-guard.mjs)
  *   TZ (log and commit times in local time)
  */
 import { createServer } from "node:http";
@@ -652,8 +652,8 @@ const { sweepOrphanEntityPages, sweepOrphanNotebookPages, sweepOrphanLeafPages }
   // the active notebooks' slugs: read in pages (a flat limit= clipped silently); the sweep reads them only as a whole
   fetchActiveThreadSlugs: async () => (await obFetchAll("threads?select=slug&status=eq.active&slug=not.is.null&order=slug.asc")).map((r) => r.slug),
   deleteWikiPages, deleteWikiPagesUnder, pendingWithdrawnPages,
-  // rw-wiki-sweep-guard: a clean-up that looks wrong is held back and noticed once (lib/sweep-guard.mjs; WIKI_SWEEP_MAX_SHARE)
-  notify, forgetNotice: forgetNotification, share: ENV.WIKI_SWEEP_MAX_SHARE,
+  // rw-wiki-sweep-guard: a clean-up that looks wrong is held back and noticed once (lib/sweep-guard.mjs; WIKI_SWEEP_MAX_PAGES)
+  notify, forgetNotice: forgetNotification, maxPages: ENV.WIKI_SWEEP_MAX_PAGES,
   log: (...a) => console.log(...a), error: (...a) => console.error(...a),
 });
 

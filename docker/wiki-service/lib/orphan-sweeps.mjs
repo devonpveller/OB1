@@ -12,10 +12,10 @@ import { createSweepGuard } from "./sweep-guard.mjs";
 export function createOrphanSweeps({
   outDir: WIKI_OUT_DIR, notesDir: NOTES_DIR, minLinked: BATCH_MIN_LINKED, slugifyEntity,
   fetchActiveThreadSlugs, deleteWikiPages, deleteWikiPagesUnder, pendingWithdrawnPages,
-  notify, forgetNotice, share, log = console.log, error = console.error,
+  notify, forgetNotice, maxPages, log = console.log, error = console.error,
 }) {
   // the one gate of every bulk clean-up below (sweep-guard.mjs); the privacy withdrawals never use it
-  const guard = createSweepGuard({ dir: WIKI_OUT_DIR, notify, forget: forgetNotice, share, log: error });
+  const guard = createSweepGuard({ dir: WIKI_OUT_DIR, notify, forget: forgetNotice, maxPages, log: error });
 // ── Orphan sweep ────────────────────────────────────────────────────────────
 // slugifyEntity / slugifyNotebook are imported from the shared canonical
 // module (top of file). Only used when an entity has no pinned wiki_slug yet.

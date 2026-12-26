@@ -14,7 +14,7 @@ const slugify = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-")
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const NONE = () => ({ entities: [], counts: new Map() });
 
-function world({ share, threads = [], pending = [] } = {}) {
+function world({ maxPages, threads = [], pending = [] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "sweep-guard-"));
   const out = join(dir, "content");
   mkdirSync(out, { recursive: true });
@@ -27,7 +27,7 @@ function world({ share, threads = [], pending = [] } = {}) {
     pendingWithdrawnPages: async () => w.pending,
     notify: async (n) => { w.notices.push(n); return true; },
     forgetNotice: (k) => { w.forgotten.push(k); },
-    share, log: (m) => w.logs.push(String(m)), error: (m) => w.logs.push(String(m)),
+    maxPages, log: (m) => w.logs.push(String(m)), error: (m) => w.logs.push(String(m)),
   });
   w.build = () => createOrphanSweeps(w.deps());
   w.page = (type, name, text = "# page\n") => { mkdirSync(join(out, type), { recursive: true }); writeFileSync(join(out, type, `${slugify(name)}.md`), text); };
@@ -91,26 +91,27 @@ test("ordinary clean-up is unchanged: a deleted, a merged and a renamed entity l
   w.done();
 });
 
-test("the limit: more than 10% of a big wiki (partial answer) is held; under it goes; a small wiki deletes what it has", async () => {
-  const big = world(); big.pages("person", 1000);
-  const r = await big.build().sweepOrphanEntityPages(link(1000, { linked: 800 })); // 200 candidates
-  assert.equal(r.deleted, 0); assert.equal(big.count("person"), 1000); assert.equal(r.held.count, 200); assert.equal(r.held.total, 1000);
-  big.done();
-  const ok = world(); ok.pages("person", 1000);
-  const r2 = await ok.build().sweepOrphanEntityPages(link(1000, { linked: 901 })); // 99 candidates
-  assert.equal(r2.deleted, 99); assert.equal(ok.count("person"), 901); ok.done();
-  const small = world(); small.pages("person", 20);
-  const r3 = await small.build().sweepOrphanEntityPages(link(20, { linked: 8 })); // 12 of 20, kept is not empty
-  assert.equal(r3.deleted, 12); assert.equal(small.count("person"), 8); small.done();
+test("the limit: 10% of a middle-sized wiki, the cap of 250 on a big one, 50 on a small one; each at its border", async () => {
+  const run = async (pages, linked, opts) => { const w = world(opts); w.pages("person", pages); const r = await w.build().sweepOrphanEntityPages(link(pages, { linked })); const o = { deleted: r.deleted, held: r.held, left: w.count("person"), reason: r.held?.reason }; w.done(); return o; };
+  // 1000 pages: 10% = 100 (below the cap)
+  assert.equal((await run(1000, 900)).deleted, 100);
+  assert.equal((await run(1000, 899)).held.count, 101);
+  // 5000 pages: 10% = 500, the cap of 250 is the limit
+  assert.equal((await run(5000, 4750)).deleted, 250);
+  const over = await run(5000, 4749);
+  assert.equal(over.deleted, 0); assert.equal(over.left, 5000); assert.equal(over.held.count, 251); assert.match(over.reason, /more than the limit of 250/);
+  // 200 pages: 10% = 20, the floor of 50 is the limit
+  assert.equal((await run(200, 150)).deleted, 50);
+  assert.equal((await run(200, 149)).held.count, 51);
+  // a small wiki deletes the few pages it has when the answer is not empty
+  assert.equal((await run(20, 8)).deleted, 12);
 });
 
-test("the one setting moves the limit; an unreadable setting is the default", async () => {
-  const w = world({ share: 0.5 }); w.pages("person", 1000);
-  const r = await w.build().sweepOrphanEntityPages(link(1000, { linked: 800 }));
-  assert.equal(r.deleted, 200); w.done();
-  const bad = world({ share: "nonsense" }); bad.pages("person", 1000);
-  const r2 = await bad.build().sweepOrphanEntityPages(link(1000, { linked: 800 }));
-  assert.equal(r2.deleted, 0); assert.ok(r2.held); bad.done();
+test("the one setting is the cap; an invalid, zero or negative one is the default of 250", async () => {
+  const run = async (opts) => { const w = world(opts); w.pages("person", 5000); const r = await w.build().sweepOrphanEntityPages(link(5000, { linked: 4600 })); w.done(); return r.deleted; }; // 400 candidates
+  assert.equal(await run({ maxPages: 400 }), 400);
+  assert.equal(await run({ maxPages: "399" }), 0);
+  for (const bad of ["nonsense", 0, "0", -5, "1.5", ""]) assert.equal(await run({ maxPages: bad }), 0, String(bad));
 });
 
 test("first compile on an empty vault, and a compile with nothing to remove: no hold, no notice, no state file", async () => {
