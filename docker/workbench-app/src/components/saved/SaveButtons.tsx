@@ -70,7 +70,10 @@ function Buttons({ item, subject, compact }: SaveButtonsProps & { subject: strin
   const press = async (how: SavedKind) => {
     if (!saved || busy) return;
     setBusy(how); setProblem(null); setSaid(null);
-    if (!(await isSamePerson(subject))) { if (live.current) { setBusy(null); setProblem(MSG.changed); } return; }
+    const began = stateEpoch(); // the page's state epoch: a person who arrived (or left) while who-am-I was asked gets nothing written
+    const same = await isSamePerson(subject);
+    if (began !== stateEpoch()) return;
+    if (!same) { if (live.current) { setBusy(null); setProblem(MSG.changed); } return; }
     const have = saved[how];
     if (have) {
       const r = await unsaveItem(have);

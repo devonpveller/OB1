@@ -167,7 +167,7 @@ describe("D2: the queue is read up to 200 and the list says when it is cut", () 
     expect(screen.queryByTestId("toplace-cut")).toBeNull();
     searchFor("unrated");
     // rwr-doc-find-tool: a source waiting at row 120 is left out of the list and counted (moved from 'shown as waiting')
-    await waitFor(() => expect(screen.getByTestId("find-waiting").textContent).toMatch(/1 more source already waits in To place/));
+    await waitFor(() => expect(screen.getByTestId("find-none").textContent).toBe("The one source that matches “unrated” is waiting in To place.")); // the only match waits: said so (rwr-doc-find-tool round 3)
     expect(screen.queryByTestId(`find-row-${S_BARE}`)).toBeNull();
     expect(screen.queryByTestId(`find-add-${S_BARE}`)).toBeNull();
   });

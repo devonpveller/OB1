@@ -36,6 +36,8 @@ export function fakeServer() {
     seen.push({ method, url, body, who });
     if (down) return json(down, { error: "down" });
     const u = new URL(url, "http://x");
+    // who is signed in (rwr-doc-find-tool): the hook asks before every write; the real server always answers it
+    if (u.pathname === "/workbench/workspace/whoami" && method === "GET") return json(200, { subject_sub: `u-${who}`, actor_sub: `u-${who}`, name: who });
     if (u.pathname === "/workbench/settings" && method === "GET") {
       return json(200, { admin: false, settings: KEPT_BOXES.map((b) => ({ key: keptKey(b), value: acting ? null : mine().get(keptKey(b))?.value ?? null, version: acting ? 0 : mine().get(keptKey(b))?.version ?? 0 })) });
     }

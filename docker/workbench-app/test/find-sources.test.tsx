@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { FindSources } from "../src/screens/document-editor/FindSources";
-import { visibleRows, mergeRows, topicNamesOf, FIND_READ_MS, TOPIC_SEARCHES, type Found } from "../src/screens/document-editor/find-data";
+import { visibleRows, mergeRows, topicNamesOf, wholeWords, FIND_READ_MS, TOPIC_SEARCHES, type Found } from "../src/screens/document-editor/find-data";
 import { DOC_TABS } from "../src/screens/document-editor/InThisDoc";
 import { ToastProvider } from "../src/shell/Toast";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
@@ -44,6 +44,7 @@ let lockedPath: string | null = null;
 let saved: { id: string; item_kind: string; item_id: string; kind: string }[] = [];
 let ofItemInFlight = 0, ofItemMax = 0;
 let savedPostStatus = 201;
+let citedExtra: string[] = [];                                     // ids the cited list holds as well
 
 function stub() {
   calls = []; candidateCalls = [];
@@ -81,6 +82,7 @@ function stub() {
       if (lists) { const q = candidateCalls[candidateCalls.length - 1]; return j({ query: q, refinery_id: null, candidates: lists[q] ?? [] }); }
     }
     if (holdersFail && path === "/workbench/documents/references") return j({ error: "boom" }, 500);
+    if (citedExtra.length && path === "/workbench/documents/references" && method === "GET") return j({ references: citedExtra.map((id, i) => ({ origin: "added", seq: i, reference_id: `r${i}`, source_id: id, pinned_revision: 1, scope: "source", title: "" })), listed: [] });
     if (pendingGetFail && method === "GET" && path === "/workbench/contract/documents/pending-refs") return j({ error: "boom" }, 500);
     if (method === "POST" && path === "/workbench/contract/documents/pending-refs") {
       if (postMode === "never") return never();
@@ -124,7 +126,7 @@ const savedFrom = { settle: [...SETTLE_DELAYS.ms], write: WRITE_LIMIT.ms, read: 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); setKeptActAs(false); resetKept(); fake.reset(); kept = fakeServer();
   lists = null; hubs = []; hubsMode = "ok"; whoMode = "same"; whoGate = null; postMode = "ok"; postLanded = false; pendingGetFail = false; holdersFail = false; searchFail = "no";
-  lockedPath = null; saved = []; ofItemInFlight = 0; ofItemMax = 0; savedPostStatus = 201; opened.length = 0; queuedTotals.length = 0;
+  lockedPath = null; citedExtra = []; saved = []; ofItemInFlight = 0; ofItemMax = 0; savedPostStatus = 201; opened.length = 0; queuedTotals.length = 0;
   window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/");
   stub();
 });
@@ -443,7 +445,8 @@ describe("the search: sizes, topics, failures", () => {
   });
   it("sources in the document's topics come first and name them; the typed words alone decide what is listed", async () => {
     hubs = ["Workstation hardware", "Power supplies"];
-    lists = { vrm: [cand(1, "VRM A"), cand(2, "VRM B"), cand(3, "VRM C")], "Workstation hardware": [cand(3), cand(9)], "Power supplies": [cand(3), cand(2)] };
+    const three = cand(3, "VRM C: Workstation hardware and Power supplies"), two = cand(2, "VRM B for power supplies");
+    lists = { vrm: [cand(1, "VRM A"), two, three], "Workstation hardware": [three, cand(9)], "Power supplies": [three, two] };
     mount();
     await search("vrm");
     await waitFor(() => expect(rows().length).toBe(3));
@@ -606,17 +609,189 @@ describe("the star and Save on each row", () => {
 });
 
 describe("pure helpers", () => {
-  const found = (over: Partial<Found> = {}): Found => ({ term: "x", rows: [{ id: "A1", title: "a", snippet: "", kind: "source", topics: [], tags: [] }, { id: "B2", title: "b", snippet: "", kind: "report", topics: ["T"], tags: [] }], cited: new Set(), queued: new Set(), queuedKnown: true, topics: "used", searches: 1, unanswered: 0, ...over });
+  const found = (over: Partial<Found> = {}): Found => ({ term: "x", rows: [{ id: "A1", title: "a", snippet: "", kind: "source", topics: [], tags: [] }, { id: "B2", title: "b", snippet: "", kind: "report", topics: ["T"], tags: [] }], cited: new Set(), queued: new Set(), queuedKnown: true, topics: "used", searches: 1, unanswered: 0, capped: false, ...over });
   it("visibleRows leaves out the cited, the waiting and the added, and counts the waiting only when the queue was read", () => {
-    expect(visibleRows(found({ cited: new Set(["a1"]) }), new Set()).rows.map((r) => r.id)).toEqual(["B2"]);
-    expect(visibleRows(found({ queued: new Set(["b2"]) }), new Set())).toMatchObject({ waiting: 1 });
-    expect(visibleRows(found({ queued: new Set(["b2"]), queuedKnown: false }), new Set())).toMatchObject({ waiting: 0 });
-    expect(visibleRows(found(), new Set(["a1", "b2"])).rows).toEqual([]);
+    expect(visibleRows(found({ cited: new Set(["a1"]) }), new Map()).rows.map((r) => r.id)).toEqual(["B2"]);
+    expect(visibleRows(found({ queued: new Set(["b2"]) }), new Map())).toMatchObject({ waiting: 1 });
+    expect(visibleRows(found({ queued: new Set(["b2"]), queuedKnown: false }), new Map())).toMatchObject({ waiting: 0 });
+    expect(visibleRows(found(), new Map([["a1", "cited"], ["b2", "waiting"]])).rows).toEqual([]);
   });
+  const hit = (id: string, title = id, kind = "source", snippet = "") => ({ kind, id, title, snippet, tags: [] });
   it("mergeRows keeps sources and reports only, each once, the ones in a topic first", () => {
-    const c = (id: string, kind = "source") => ({ kind, id, title: id, snippet: "", tags: [] });
-    const r = mergeRows([c("a"), c("a"), c("b"), c("p", "page"), c("d", "document"), c("e", "report")], [{ topic: "T1", list: [c("e"), c("zzz")] }, { topic: "T2", list: [c("e"), c("b")] }]);
+    const e = hit("e", "word T1 and T2", "report"), b = hit("b", "word T2");
+    const r = mergeRows("word", [hit("a"), hit("a"), b, hit("p", "p", "page"), hit("d", "d", "document"), e], [{ topic: "T1", list: [e, hit("zzz")] }, { topic: "T2", list: [e, b] }]);
     expect(r.map((x) => [x.id, x.topics])).toEqual([["b", ["T2"]], ["e", ["T1", "T2"]], ["a", []]]);
+  });
+  it("a topic search's hit that shows the typed words is a proven match and is added; one that does not show them is not", () => {
+    const r = mergeRows("vrm", [hit("a", "VRM a")], [{ topic: "Cooling", list: [hit("b", "Cooling of the VRM"), hit("c", "Cooling fans"), hit("d", "Cooling", "source", "about vrm heat")] }]);
+    expect(r.map((x) => [x.id, x.topics])).toEqual([["b", ["Cooling"]], ["d", ["Cooling"]], ["a", []]]);
+  });
+  it("a topic is named only when its name stands as whole words in what the server sent", () => {
+    expect(wholeWords("Sourdough: maintain your starter", "AI")).toBe(false);
+    expect(wholeWords("AI, and the rest", "ai")).toBe(true);
+    expect(wholeWords("the (AI) lab", "AI")).toBe(true);
+    expect(wholeWords("AIM high", "AI")).toBe(false);
+    expect(wholeWords("aiméd", "aim")).toBe(false);
+    expect(wholeWords("C++ notes", "C++")).toBe(true);
+    expect(wholeWords("ends with AI", "AI", true)).toBe(false); // the text was cut there: it may go on
+    const long = "x".repeat(296) + " and AI".slice(-4);       // a 300 character snippet ending in " AI"
+    const cut = hit("s", "maintain", "source", long.padStart(300, "y"));
+    expect(mergeRows("maintain", [cut], [{ topic: "AI", list: [cut] }])[0].topics).toEqual([]);
+  });
+});
+
+const boxValue = () => (screen.getByTestId("find-q") as HTMLInputElement).value;
+const none = () => screen.getByTestId("find-none").textContent;
+const kepts = () => waitFor(() => expect(kept.puts("find").length).toBeGreaterThan(0)); // the typing pause has passed: the words were kept
+const whoAsks = () => calls.filter((c) => c.url === "/workbench/workspace/whoami").length;
+
+describe("round 3: the list speaks only about the words that were sent", () => {
+  it("a typing pause keeps the words and searches nothing", async () => {
+    lists = { vr: [], "vrm thermals": [cand(1, "VRM thermals under load")] };
+    mount(); await settle();
+    type("vr"); await kepts(); await settle();
+    expect(candidateCalls).toEqual([]);
+    expect(screen.queryByTestId("find-count")).toBeNull();
+    expect(screen.queryByTestId("find-none")).toBeNull();
+    expect(screen.getByTestId("find-idle").textContent).toMatch(/Nothing has been searched here yet/);
+  }, 10000);
+  it("when the box has changed since, the list says which words it belongs to", async () => {
+    lists = { vr: [] };
+    mount(); await search("vr");
+    await waitFor(() => expect(none()).toBe("No source matches “vr”."));
+    expect(screen.queryByTestId("find-for")).toBeNull();
+    type("vrm thermals");
+    expect(screen.getByTestId("find-for").textContent).toMatch(/These results are for “vr”/);
+    expect(none()).toBe("No source matches “vr”.");
+    await waitFor(() => expect(kept.stored("find")?.slots[CPU]?.q).toBe("vrm thermals"));
+    expect(candidateCalls).toEqual(["vr"]);
+  }, 10000);
+  it("a kept query is restored and searched once; typing afterwards searches nothing", async () => {
+    mount(); await search("ALPHA"); reload(); candidateCalls = [];
+    mount(); await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    const before = kept.puts("find").length;
+    type("Memory"); await waitFor(() => expect(kept.puts("find").length).toBeGreaterThan(before)); await settle();
+    expect(candidateCalls).toEqual(["ALPHA"]);
+  }, 10000);
+});
+
+describe("round 3: 'no source matches' only when that is known", () => {
+  it("the only match, added: it waits in To place, also on a fresh search", async () => {
+    mount(); await search("unrated");
+    await waitFor(() => expect(rows()).toEqual([S_BARE]));
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    await waitFor(() => expect(screen.queryByTestId("find-row")).toBeNull());
+    expect(none()).toBe("The one source that matches “unrated” is waiting in To place.");
+    await go();
+    await waitFor(() => expect(none()).toBe("The one source that matches “unrated” is waiting in To place."));
+    expect(screen.queryByTestId("find-waiting")).toBeNull();
+  });
+  it("matches that are all cited are said to be cited", async () => {
+    lists = { vrm: [cand(1), cand(2)] };
+    citedExtra = [idn(1), idn(2)];
+    mount(); await search("vrm");
+    await waitFor(() => expect(none()).toBe("All 2 sources that match “vrm” are cited in this document already."));
+  });
+  it("at the search's cap with nothing left: the first 25 are cited, more precise words, never 'no source matches'", async () => {
+    const all = Array.from({ length: 25 }, (_, i) => cand(i + 1));
+    lists = { vrm: all }; citedExtra = all.map((c) => c.id);
+    mount(); await search("vrm");
+    await waitFor(() => expect(none()).toBe("The first 25 matches for “vrm” are all cited in this document already, and the search shows no more than those. Use more precise words."));
+  });
+  it("at the cap with rows left: the list says there may be more; below the cap it does not", async () => {
+    lists = { many: Array.from({ length: 25 }, (_, i) => cand(i + 1)), few: Array.from({ length: 24 }, (_, i) => cand(i + 1)) };
+    mount(); await search("many");
+    await waitFor(() => expect(screen.getByTestId("find-capped").textContent).toMatch(/at most 25 matches/));
+    await search("few");
+    await waitFor(() => expect(rows().length).toBe(24));
+    expect(screen.queryByTestId("find-capped")).toBeNull();
+  });
+  it("a topic that is only inside another word is not named ('AI' in 'maintain')", async () => {
+    hubs = ["AI"];
+    const s = cand(1, "Sourdough: maintain your starter");
+    lists = { starter: [s], AI: [s] };
+    mount(); await search("starter");
+    await waitFor(() => expect(rows()).toEqual([idn(1)]));
+    expect(screen.getByTestId(`find-meta-${idn(1)}`).textContent).toBe("source");
+    expect(screen.queryByTestId("find-aim")).toBeNull();
+  });
+});
+
+describe("round 3: another person signs in, and none of the first one's words is sent", () => {
+  const listed = async () => { mount(); await search("ALPHA"); await waitFor(() => expect(rows().length).toBeGreaterThan(0)); calls.length = 0; candidateCalls = []; };
+  const wordsSent = () => calls.filter((c) => c.method !== "GET" || c.url.includes("/candidates"));
+  const dropped = async () => {
+    await waitFor(() => expect(boxValue()).toBe(""));
+    expect(screen.queryByTestId("find-row")).toBeNull();
+    expect(screen.queryByTestId("find-count")).toBeNull();
+  };
+  it("the typing pause: nothing is written, the box and the list are dropped", async () => {
+    await listed(); whoMode = "other";
+    type("ALICE-DRAFT");
+    await dropped();
+    expect(wordsSent()).toEqual([]);
+    expect(JSON.stringify(calls)).not.toContain("ALICE-DRAFT");
+  }, 10000);
+  it("Search: nothing is written or searched, and the box and the list are dropped", async () => {
+    await listed(); whoMode = "other";
+    type("ALICE-DRAFT");
+    fireEvent.click(screen.getByTestId("find-go"));
+    await dropped();
+    await settle();
+    expect(JSON.stringify(calls)).not.toContain("ALICE-DRAFT");
+    expect(wordsSent()).toEqual([]);
+  });
+  // the same words again are already kept, so no kept write stands between: only the search's own question stops them
+  it("Search again with the words already kept: they are not searched, and everything is dropped", async () => {
+    await listed(); whoMode = "other";
+    fireEvent.click(screen.getByTestId("find-go"));
+    await dropped();
+    await settle();
+    expect(candidateCalls).toEqual([]);
+    expect(wordsSent()).toEqual([]);
+  });
+  it("closing the tool with a word still resting: nothing is written", async () => {
+    await listed(); whoMode = "other";
+    type("ALICE-DRAFT");
+    cleanup(); await settle();
+    await waitFor(() => expect(whoAsks()).toBeGreaterThan(0));
+    await settle();
+    expect(wordsSent()).toEqual([]);
+  });
+  it("who is signed in cannot be read: the search is not made and says so; the words stay", async () => {
+    await listed(); whoMode = "fail";
+    await search("Memory");
+    const card = await screen.findByTestId("find-failure-card");
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(/could not check who is signed in/);
+    expect(boxValue()).toBe("Memory");
+    expect(wordsSent()).toEqual([]);
+    whoMode = "same";
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(candidateCalls).toContain("Memory"));
+  });
+});
+
+describe("round 3: star and Save, and closing the tool", () => {
+  it("Save: the page's state changes while who-am-I is asked: nothing is written", async () => {
+    mount(); await search("unrated");
+    await waitFor(() => expect((screen.getByTestId("save-fav") as HTMLButtonElement).disabled).toBe(false));
+    let release!: () => void;
+    whoGate = new Promise<void>((r) => { release = r; }); whoMode = "gate";
+    const before = whoAsks();
+    fireEvent.click(screen.getByTestId("save-fav"));
+    await waitFor(() => expect(whoAsks()).toBeGreaterThan(before));
+    act(() => { resetState(); });
+    await act(async () => { release(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(calls.filter((c) => c.method === "POST" && c.url === "/workbench/contract/saved")).toEqual([]);
+  });
+  it("closing the tool aborts the search: no further read of the search route starts", async () => {
+    hubs = Array.from({ length: 5 }, (_, i) => `Topic ${i}`);
+    searchFail = "never"; FIND_READ_MS.ms = 400;
+    mount(); await search("ALPHA");
+    await waitFor(() => expect(candidateCalls.length).toBe(3));
+    cleanup();
+    await new Promise((r) => setTimeout(r, 700)); // past the read limit: an unaborted search would have started its other three reads by now
+    expect(candidateCalls.length).toBe(3);
   });
 });
 

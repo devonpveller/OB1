@@ -15,7 +15,7 @@ const chg = createChangesFake({ docs: fake.base }); // the document screen reads
 let mode = "alice";
 let log = [];
 let account = { alice: new Map(), bob: new Map() };
-const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
+const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent", "ui.kept_query.find"];
 
 http.createServer((req, res) => {
   const json = (o, s = 200) => { res.writeHead(s, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(o)); };

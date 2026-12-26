@@ -2,6 +2,9 @@
 // its last query, the button "Open in the Library (For my document)", then the results that are "not cited yet", each with Add to references, a star
 // and Save. It is its own tool (it was the bottom section of References).
 //
+//   * A search starts on Search or Enter, and once for a restored kept query; every sentence about the list speaks of the words that were SENT, and says so when
+//     the box has changed since. "No source matches" only when the typed search returned nothing (at its cap of 25 it says there may be more).
+//   * Another person signed in (the page may not know yet): the server is asked before the words leave; the box, the pending keep and the list are dropped.
 //   * The query is kept for me, per OPEN document, on the server (lib/kept-query.ts, the box "find", key ui.kept_query.find): the box shows it when the
 //     tool opens and the search runs again. Results are never kept. When the database has no such key yet the write is answered 404: the query is used
 //     and not kept, and nothing is shown about it.
@@ -16,7 +19,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { ApiError } from "../../lib/api";
-import { MAX_LEN, useKeptQuery } from "../../lib/kept-query";
+import { MAX_LEN, resetKept, syncKeptSubject, useKeptQuery, whoIsThere } from "../../lib/kept-query";
 import { outcomeOf, readBack, untilKnown, withLimit, WRITE_LIMIT } from "../../lib/lost-answer";
 import { getLockedDocument, stateEpoch, subscribeState } from "../../lib/state";
 import { FailureCard, words } from "../../components/failure";
@@ -26,14 +29,15 @@ import type { DrawerTarget } from "./SourceDrawer";
 import { signedState } from "./editor-data";
 import { ToolHeadSlot } from "./InThisDoc";
 import { addPendingRow, conflictKind, readHolders, readPending } from "./refs-data";
-import { FIND_READ_MS, FindFailed, MIN_LETTERS, runFind, visibleRows, type Found, type FoundRow } from "./find-data";
+import { CANDIDATE_CAP, FIND_READ_MS, FindFailed, MIN_LETTERS, runFind, visibleRows, type Found, type FoundRow, type Gone } from "./find-data";
 import "./find.css";
 
 export const GUARD_MS = { ms: 8000 }; // who is signed in: asked at most this long (its request is aborted)
 
 type Fail = "other" | "out" | "who" | "unchecked" | "full" | "gone" | "refused" | "notTaken" | "unsure";
 type Said = { n: number; how: "added" | "waiting" | "cited" | "lost"; title: string };
-type Search = { busy: boolean; failed: null | "cited" | "search"; found: Found | null };
+type Search = { busy: boolean; failed: null | "cited" | "search" | "who"; found: Found | null };
+const NOTHING: Search = { busy: false, failed: null, found: null };
 
 // what each failure of Add says. The card's sentences are literals right here (words("...")): a title or a server's text never goes in them.
 type CardProps = { details?: string[]; onRetry: () => Promise<unknown>; testid: string };
@@ -51,8 +55,9 @@ function RowFailure({ kind, details, onRetry, testid }: CardProps & { kind: Fail
     case "unsure": return <FailureCard what={words("The answer did not come back, and the To place list could not be read, so this may or may not have been added.")} fixable={false} noFixLine={words("Not by you: this is on the server.")} next={words("Open References and look in To place. Retry reads the list again first, so it is never added twice.")} details={d} onRetry={onRetry} testid={testid} />;
   }
 }
-function SearchFailure({ why, onRetry }: { why: "cited" | "search"; onRetry: () => Promise<unknown> }) {
+function SearchFailure({ why, onRetry }: { why: "cited" | "search" | "who"; onRetry: () => Promise<unknown> }) {
   const nf = words("Not by you: this is on the server. Trying again in a moment may work.");
+  if (why === "who") return <FailureCard what={words("The search was not made: this page could not check who is signed in.")} next={words("Your words were not sent. Retry asks again.")} fixable={false} noFixLine={nf} onRetry={onRetry} testid="find-failure-card" />;
   return why === "cited"
     ? <FailureCard what={words("The search was not shown: what this document already cites could not be read, so a result could be a source it already cites.")} next={words("Nothing was changed. Your words are kept. Retry searches again.")} fixable={false} noFixLine={nf} onRetry={onRetry} testid="find-failure-card" />
     : <FailureCard what={words("The search did not answer.")} next={words("Nothing was changed. Your words are kept. Retry searches again.")} fixable={false} noFixLine={nf} onRetry={onRetry} testid="find-failure-card" />;
@@ -67,6 +72,17 @@ function detailsOf(e: unknown): string[] {
 }
 const kindWord = (r: FoundRow) => (r.kind === "report" ? "research report" : "source");
 
+// Why the list is empty, only as far as it is known. "No source matches" needs a typed search that returned nothing; at the search's cap, uncited matches may exist.
+function noneLine(f: Found, s: { waiting: number; cited: number }): string {
+  const q = `“${f.term}”`;
+  const went = s.waiting === 0 ? "cited in this document already" : s.cited === 0 ? "waiting in To place already" : "cited in this document or waiting in To place already";
+  if (f.capped) return `The first ${CANDIDATE_CAP} matches for ${q} are all ${went}, and the search shows no more than those. Use more precise words.`;
+  const n = s.waiting + s.cited;
+  if (n === 0) return `No source matches ${q}.`;
+  if (n === 1) return `The one source that matches ${q} is ${s.waiting ? "waiting in To place" : "already cited in this document"}.`;
+  return `All ${n} sources that match ${q} are ${went}.`;
+}
+
 export type FindSourcesProps = {
   path: string;                       // the open document: its path is the slot the query is kept in
   subject: string;                    // who opened it
@@ -75,6 +91,7 @@ export type FindSourcesProps = {
 };
 
 export function FindSources({ path, subject, openSource, onQueued }: FindSourcesProps) {
+  syncKeptSubject(subject); // whose words the box holds: asked of the server again before any of them is sent
   const kept = useKeptQuery("find", { slot: path });
   const lockedHere = useSyncExternalStore(subscribeState, getLockedDocument)?.id === path;
   const live = useRef(true);
@@ -84,8 +101,8 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
 
   const [asked, setAsked] = useState<{ q: string; n: number } | null>(null);
   const [hint, setHint] = useState("");
-  const [search, setSearch] = useState<Search>({ busy: false, failed: null, found: null });
-  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const [search, setSearch] = useState<Search>(NOTHING);
+  const [gone, setGone] = useState<ReadonlyMap<string, Gone>>(new Map());
   const [said, setSaid] = useState<Said | null>(null);
   const [fails, setFails] = useState<Record<string, { kind: Fail; details: string[] }>>({});
   const [adding, setAdding] = useState<string | null>(null);
@@ -96,12 +113,24 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
   const cancel = useRef<AbortController | null>(null); // the search in flight: a newer one, or closing the tool, aborts it
   useEffect(() => () => { cancel.current?.abort(); }, []);
 
-  // the tool opens on the kept query: its search runs again (once the account's kept queries have been read)
+  // A search starts on Search or Enter, and ONCE when the tool opens on a kept query: never from a typing pause (the pause only keeps the words).
+  const restored = useRef(false); // the kept query has had its one chance (restored, or the person typed first)
   useEffect(() => {
-    if (asked !== null || !kept.ready) return;
+    if (restored.current || !kept.ready) return;
+    restored.current = true;
     const q = kept.query.trim();
     if (Array.from(q).length >= MIN_LETTERS) setAsked({ q, n: 0 });
-  }, [asked, kept.ready, kept.query]);
+  }, [kept.ready, kept.query]);
+  // every kept copy was dropped (another person, sign-out): what this tool holds of the old words goes with it, before anything else is sent
+  const born = useRef(kept.generation);
+  useEffect(() => {
+    if (born.current === kept.generation) return;
+    born.current = kept.generation;
+    restored.current = true;
+    run.current++;
+    cancel.current?.abort();
+    setAsked(null); setSearch(NOTHING); setSaid(null); setFails({}); setGone(new Map()); setHint("");
+  }, [kept.generation]);
 
   const doSearch = useCallback(async (term: string): Promise<void> => {
     const mine = ++run.current;
@@ -110,7 +139,7 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
     const epoch = stateEpoch();
     setSearch((s) => ({ ...s, busy: true, failed: null }));
     try {
-      const found = await runFind(path, term, ctl.signal);
+      const found = await runFind(path, term, ctl.signal, () => whoIsThere(subject));
       if (mine !== run.current || !live.current || epoch !== stateEpoch()) return;
       setSearch({ busy: false, failed: null, found });
     } catch (e) {
@@ -118,12 +147,14 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
       // a missing answer never overwrites what is known: the last list that did answer stays
       // (except when what the document cites cannot be read: then the old list could hold a source cited since, so it is held back)
       const why = e instanceof FindFailed ? e.why : "search";
+      if (why === "person") { resetKept(); return; } // another person: the box, the pending keep and the list are dropped (the effect on the generation)
       setSearch((s) => ({ busy: false, failed: why, found: why === "cited" ? null : s.found }));
     }
-  }, [path]);
+  }, [path, subject]);
   useEffect(() => { if (asked) void doSearch(asked.q); }, [asked, doSearch]);
 
   const submit = () => {
+    restored.current = true;
     const term = kept.text.trim();
     kept.submit();
     if (Array.from(term).length < MIN_LETTERS) { setHint("Type at least two letters to look for sources."); return; }
@@ -138,7 +169,7 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
     if (r.ok && live.current) onQueuedRef.current?.(r.value.total);
   };
   const leave = (row: FoundRow, how: Said["how"]) => {
-    setGone((g) => new Set(g).add(row.id.toLowerCase()));
+    setGone((g) => new Map(g).set(row.id.toLowerCase(), how === "cited" ? "cited" : "waiting"));
     setFails((f) => { const { [row.id]: _x, ...rest } = f; return rest; });
     tell(how, row.title);
     void refreshCount();
@@ -200,6 +231,8 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
   const found = search.found;
   const shown = found ? visibleRows(found, gone) : null;
   const staleTerm = found && asked && found.term !== asked.q.trim();
+  // the box no longer holds the words this list belongs to
+  const moved = !!found && kept.text.trim() !== found.term;
   const sayText = (s: Said) => {
     const t = `“${s.title}”`;
     if (s.how === "added") return `Added ${t} to References. It waits in To place until you place it where it belongs.`;
@@ -212,7 +245,7 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
     <div className="fs fs-ctl">
       <form className="fs-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <input type="text" className="fs-q" data-testid="find-q" aria-label="Search this document’s topics" placeholder="Search this document’s topics" value={kept.text}
-          maxLength={MAX_LEN} autoComplete="off" spellCheck={false} onChange={(e) => kept.setText(e.target.value)} />
+          maxLength={MAX_LEN} autoComplete="off" spellCheck={false} onChange={(e) => { restored.current = true; setHint(""); kept.setText(e.target.value); }} />
         <button type="submit" className="btn sm ambs" data-testid="find-go">Search</button>
       </form>
       <div className="fs-acts">
@@ -235,18 +268,21 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
           {found && staleTerm && <p className="meta fs-line" data-testid="find-stale">The list below is from your last search that answered: “{found.term}”.</p>}
         </div>
       )}
-      {found && found.topics === "used" && <p className="meta fs-line" data-testid="find-aim">Sources in this document’s topics come first and name the topic.</p>}
+      {!asked && !found && !search.busy && <p className="meta fs-line" data-testid="find-idle">Nothing has been searched here yet. Type what you are looking for and press Search.</p>}
+      {found && moved && !search.failed && <p className="meta fs-line" role="status" data-testid="find-for">These results are for “{found.term}”, not for what is in the box now. Press Search to look for that.</p>}
+      {found && found.topics === "used" && shown?.rows.some((r) => r.topics.length > 0) && <p className="meta fs-line" data-testid="find-aim">Sources that name one of this document’s topics come first.</p>}
       {found && found.topics === "none" && <p className="meta fs-line" data-testid="find-aim">This document has no topics yet, so the results are not ordered by topic.</p>}
       {found && found.topics === "unread" && <p className="meta fs-line" data-testid="find-aim">This document’s topics could not be read, so the results are not ordered by topic.</p>}
-      {found && found.unanswered > 0 && <p className="meta fs-line" role="status" data-testid="find-partial">{found.unanswered} of {found.searches} topic searches did not answer, so some sources may not show their topic. Search again to try them again.</p>}
+      {found && found.unanswered > 0 && <p className="meta fs-line" role="status" data-testid="find-partial">{found.unanswered} of {found.searches} topic searches did not answer, so a source or its topic may be missing. Search again to try them again.</p>}
       {found && shown && (
         <>
           <div className="fs-head">
             <h3 className="fs-lab" data-testid="find-count">{shown.rows.length} {shown.rows.length === 1 ? "result" : "results"}</h3>
             <span className="meta">not cited yet</span>
           </div>
-          {shown.waiting > 0 && <p className="meta fs-line" data-testid="find-waiting">{shown.waiting} more {shown.waiting === 1 ? "source" : "sources"} already {shown.waiting === 1 ? "waits" : "wait"} in To place, so {shown.waiting === 1 ? "it is" : "they are"} left out.</p>}
-          {shown.rows.length === 0 && <p className="meta fs-line" data-testid="find-none">No source matches that which this document does not already cite.</p>}
+          {shown.rows.length > 0 && shown.waiting > 0 && <p className="meta fs-line" data-testid="find-waiting">{shown.waiting} more {shown.waiting === 1 ? "source" : "sources"} already {shown.waiting === 1 ? "waits" : "wait"} in To place, so {shown.waiting === 1 ? "it is" : "they are"} left out.</p>}
+          {shown.rows.length > 0 && found.capped && <p className="meta fs-line" data-testid="find-capped">The search returns at most {CANDIDATE_CAP} matches, so there may be more. More precise words narrow it.</p>}
+          {shown.rows.length === 0 && <p className="meta fs-line" data-testid="find-none">{noneLine(found, shown)}</p>}
                     {shown.rows.length > 0 && (
             <div className="fs-scroll" data-testid="find-scroll" tabIndex={0} role="region" aria-label="Results">
               <ul className="fs-list" data-testid="find-results">

@@ -16,6 +16,7 @@
 //     query longer than 80 characters is stored cut to 80.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, ApiError } from "./api";
+import { readBack } from "./lost-answer";
 import { forgetSettingsRead, readSettings } from "./settings-read";
 import { pageSubject, subjectOpts } from "./page-subject";
 import { getLockedDocument, onStateReset, stateEpoch, subscribeState } from "./state";
@@ -50,6 +51,17 @@ interface BoxData {
   pending: number; // writes queued or running
   chain: Promise<unknown>;
   used: string[]; // slots in the order this page used them, newest last (what is dropped first when there are more than MAX_SLOTS)
+}
+
+// ── who is there (rwr-doc-find-tool round 3) ──
+// A kept query is typed text of ONE person. The shell notices a new person on a 30 s timer, so before any request that carries the words this asks the server who is
+// signed in NOW. Not the person the page is for: nothing is sent. "other": every box's copy, draft and pending keep is dropped too.
+export const WHO_MS = { ms: 8000 };
+export async function whoIsThere(owner: string): Promise<"same" | "other" | "unknown"> {
+  const r = await readBack((signal) => api<{ subject_sub?: unknown }>("GET", "/workbench/workspace/whoami", undefined, { signal }), WHO_MS.ms);
+  const sub = r.ok ? r.value.data?.subject_sub : undefined;
+  if (typeof sub !== "string" || sub === "") return "unknown"; // not answered, or signed out: nothing is sent, nothing is dropped (sign-out has its own way)
+  return sub === owner ? "same" : "other";
 }
 
 // ── what may be kept (mirrors the registry so a bad value fails before a request) ──
@@ -230,6 +242,7 @@ function push(box: KeptBox, slot: string): Promise<boolean> {
   // the person this write is for: the page's generation, its state epoch AND the subject it was read for, all re-checked before EACH write
   const myStateEpoch = stateEpoch(), mySubject = knownSubject;
   const still = () => my === gen && myStateEpoch === stateEpoch() && (mySubject === null || mySubject === knownSubject); // a subject first learned meanwhile is the same page, not another person
+  const owner = pageSubject() ?? mySubject; // whose words these are (null: a page that knows nobody, as before)
   const d = dataOf(box);
   d.pending++;
   const run = async (): Promise<boolean> => {
@@ -238,6 +251,13 @@ function push(box: KeptBox, slot: string): Promise<boolean> {
       if (!still()) return false;
       const url = `/workbench/settings/${encodeURIComponent(keptKey(box))}`;
       for (let attempt = 0; attempt < 2; attempt++) {
+        // the server is asked who is signed in before EACH write: a page that has not yet noticed a new person sends none of the first one's words
+        if (owner !== null) {
+          const there = await whoIsThere(owner);
+          if (!still()) return false;
+          if (there === "other") { resetKept(); return false; }
+          if (there !== "same") return false;
+        }
         try {
           const { data } = await api<{ version?: number }>("PUT", url, { value: wire(d, slot), version: d.version }, subjectOpts());
           if (!still()) return false;
@@ -343,6 +363,7 @@ export interface KeptOptions<T> {
 export interface Kept<T> {
   slot: string; // "general" or the locked document's path (an identifier; never shown as text)
   ready: boolean; // the kept query has been read from the account
+  generation: number; // changes when every kept copy is dropped (another person, sign-out): a screen holding results of the old words drops them
   text: string; // what the box shows now
   setText: (t: string) => void; // typing: shown at once, kept after it rests
   submit: () => void; // Enter: keep it now
@@ -442,7 +463,12 @@ export function useKeptQuery<T = never>(box: KeptBox, opts: KeptOptions<T> = {})
     const my = gen;
     let live = true;
     setState({ key: rkey, busy: true, failed: false });
-    f(query).then(
+    const owner = pageSubject() ?? knownSubject;
+    (owner === null ? f(query) : whoIsThere(owner).then((there) => {
+      if (there === "other" && my === gen) resetKept();
+      if (there !== "same" || my !== gen) throw new Error("not sent");
+      return f(query);
+    })).then(
       (v) => {
         if (!live || my !== gen) return;
         cacheResult(rkey, v);
@@ -457,7 +483,7 @@ export function useKeptQuery<T = never>(box: KeptBox, opts: KeptOptions<T> = {})
   const busy = state.key === rkey ? state.busy : !!opts.fetcher && query.trim() !== "";
 
   return {
-    slot, ready, text, setText, submit, clear, pickRecent, recent: kept.recent, scope: kept.s ?? null, setScope, query,
+    slot, ready, generation: epoch, text, setText, submit, clear, pickRecent, recent: kept.recent, scope: kept.s ?? null, setScope, query,
     cleared: text === "" && kept.q === "",
     results: query.trim() === "" ? undefined : shown,
     stale: busy && shown !== undefined,

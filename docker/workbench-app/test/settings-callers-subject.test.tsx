@@ -154,7 +154,8 @@ describe("kept queries (lib/kept-query.ts)", () => {
     reqs = [];
     const before = structuredClone(store.get("u-bob|ui.kept_query.library"));
     expect(await keepQuery("library", "general", "alice typed this")).toBe(false);
-    expect(reqs.filter((r) => r.method === "PUT").map((r) => r.status)).toEqual([412]);
+    // rwr-doc-find-tool round 3: the hook asks who is signed in before a write, so bob's session gets no write at all (before: sent, and refused 412)
+    expect(reqs.filter((r) => r.method === "PUT")).toEqual([]);
     expect(store.get("u-bob|ui.kept_query.library")).toEqual(before);
   });
 });

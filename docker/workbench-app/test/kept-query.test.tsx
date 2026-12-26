@@ -15,6 +15,7 @@ import {
 import { KeptBox as KeptBoxView } from "../src/components/kept/KeptBox";
 import { fakeServer, problem } from "./kept-fake";
 import { isKeptActAs, setKeptActAs } from "../src/lib/kept-query";
+import { setPageSubject } from "../src/lib/page-subject";
 
 let server = fakeServer();
 const settle = async () => { await act(async () => { await Promise.all(KEPT_BOXES.map((b) => keptSettled(b))); await new Promise((r) => setTimeout(r, 0)); }); };
@@ -427,5 +428,43 @@ describe("the guards the tester pinned (fix round 1: MT1 and MT2)", () => {
     expect(document.body.innerHTML).not.toContain("ALICE-RESULT");
     await act(async () => { resolveBob(["BOB-RESULT"]); await new Promise((r) => setTimeout(r, 5)); });
     expect(document.body.innerHTML).toContain("BOB-RESULT");
+  });
+});
+
+// rwr-doc-find-tool round 3: a kept query is one person's typed text. Before each write the hook asks the server who is signed in; a page that has not yet
+// noticed a new person sends none of the first one's words, in any of the boxes.
+describe("another person signed in before the page noticed", () => {
+  const sent: { method: string; url: string }[] = [];
+  let who: string | null = "u-bob";
+  const wire = () => {
+    sent.length = 0;
+    setFetcher(async (u, init) => {
+      sent.push({ method: init?.method ?? "GET", url: u });
+      if (u === "/workbench/workspace/whoami") return who === null ? new Response("{}", { status: 500 }) : new Response(JSON.stringify({ subject_sub: who }), { status: 200 });
+      return new Response(JSON.stringify({ version: 1 }), { status: 200 });
+    });
+  };
+  afterEach(() => { setPageSubject(null); });
+  it.each(KEPT_BOXES.map((b) => [b] as const))("%s: nothing is written and the copy is dropped", async (box) => {
+    resetKept(); setPageSubject("u-alice"); who = "u-bob"; wire();
+    expect(await keepQuery(box, "general", "alice words")).toBe(false);
+    expect(sent.filter((r) => r.method !== "GET")).toEqual([]);
+    expect(keptOf(box, "general").q).toBe("");
+  });
+  it("who is signed in cannot be read: nothing is written, the page keeps what was typed", async () => {
+    resetKept(); setPageSubject("u-alice"); who = null; wire();
+    expect(await keepQuery("documents", "general", "alice words")).toBe(false);
+    expect(sent.filter((r) => r.method !== "GET")).toEqual([]);
+    expect(keptOf("documents", "general").q).toBe("alice words");
+  });
+  it("the session changes between the question and the write: the server's 412 is taken as not saved", async () => {
+    resetKept(); setPageSubject("u-alice");
+    setFetcher(async (u) => u === "/workbench/workspace/whoami" ? new Response(JSON.stringify({ subject_sub: "u-alice" }), { status: 200 }) : new Response(JSON.stringify({ error: "subject_changed" }), { status: 412 }));
+    expect(await keepQuery("documents", "general", "alice words")).toBe(false);
+  });
+  it("the same person: written once, after the question", async () => {
+    resetKept(); setPageSubject("u-alice"); who = "u-alice"; wire();
+    expect(await keepQuery("documents", "general", "alice words")).toBe(true);
+    expect(sent.map((r) => r.method)).toEqual(["GET", "PUT"]);
   });
 });

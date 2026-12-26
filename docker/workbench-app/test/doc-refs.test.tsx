@@ -233,7 +233,7 @@ describe("acceptance 3: Find sources never lists a source the document already c
     await toFind();
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: "memory" } });
     fireEvent.click(screen.getByTestId("find-go"));
-    await waitFor(() => expect(screen.getByTestId("find-waiting").textContent).toMatch(/1 more source already waits in To place/));
+    await waitFor(() => expect(screen.getByTestId("find-none").textContent).toBe("The one source that matches “memory” is waiting in To place.")); // the only match waits: said so (rwr-doc-find-tool round 3)
     expect(screen.queryByTestId(`find-row-${S_NEW}`)).toBeNull();
     expect(screen.queryByTestId(`find-add-${S_NEW}`)).toBeNull();
   });

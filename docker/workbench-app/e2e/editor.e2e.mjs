@@ -384,7 +384,7 @@ for (const w of [1440, 400]) {
       ["blurb", "[data-testid=dhead-blurb]", { fontSize: "12px", color: MUTED, marginTop: "0px", marginBottom: "0px", lineHeight: [17.35, 17.45], fontFamily: /IBM Plex Sans/, letterSpacing: "normal", fontWeight: "400" }],
     ];
     const bar = JSON.parse(await ev(`(()=>{const out={};for(const [n,s] of ${JSON.stringify(BAR.map((b) => [b[0], b[1]]))}){const e=document.querySelector(s);if(!e){out[n]=null;continue;}const cs=getComputedStyle(e),r=e.getBoundingClientRect(),o={width:r.width,height:r.height};for(const k of ${JSON.stringify([...new Set(BAR.flatMap((b) => Object.keys(b[2])))])})o[k]=k in o?o[k]:cs[k];out[n]=o;}
-      const rows=[...document.querySelectorAll('.doc-tools-list .tool')].map((e)=>e.getBoundingClientRect()),h=document.querySelector('[data-testid=dhead]'),cs=getComputedStyle(h),kids=[...h.children].map((e)=>e.getBoundingClientRect().height),lw=document.querySelector('.doc-tools-list-wrap').getBoundingClientRect(),hr=h.getBoundingClientRect(),mr=document.querySelector('.doc-tools-main').getBoundingClientRect(),ar=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect();
+      const rows=[...document.querySelectorAll('.doc-tools-list .tool')].map((e)=>e.getBoundingClientRect()),h=document.querySelector('[data-testid=dhead]'),cs=getComputedStyle(h),kids=[...h.children].filter((e)=>getComputedStyle(e).display!=='none').map((e)=>e.getBoundingClientRect().height),lw=document.querySelector('.doc-tools-list-wrap').getBoundingClientRect(),hr=h.getBoundingClientRect(),mr=document.querySelector('.doc-tools-main').getBoundingClientRect(),ar=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect();
       out.__counts=['references','coverage','history'].map((id)=>{const t=document.querySelector('[data-testid=dtab-'+id+']'),c=t.querySelector('.count'),tr=t.getBoundingClientRect(),cr=c.getBoundingClientRect(),lh=parseFloat(getComputedStyle(t).lineHeight),clh=parseFloat(getComputedStyle(c).lineHeight);return {id,h:tr.height,ch:cr.height,cw:cr.width,tw:tr.width,lh,clh,text:c.textContent};});
       out.__gaps=rows.slice(1).map((r,i)=>Math.round((r.top-rows[i].bottom)*10)/10);
       out.__headBox=Math.round((hr.height-(parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom)+parseFloat(cs.borderBottomWidth)+kids.reduce((a,b)=>a+b,0)+parseFloat(cs.rowGap)*kids.length))*10)/10; // the canvas's empty buttons row (Document.dc.html:185-187) is a zero-height flex item that still adds one gap: gaps = items (title row, blurb, [input row], the empty row) - 1 = kids.length
@@ -414,7 +414,21 @@ for (const w of [1440, 400]) {
       await click(`[data-testid=dtab-${ID[t]}]`); await sleep(120);
       heads[t] = JSON.parse(await ev(`(()=>{const h=document.querySelector('[data-testid=dhead]'),hr=h.getBoundingClientRect(),ar=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect(),row=h.querySelector('.doc-tool-title').getBoundingClientRect().height,bl=document.querySelector('[data-testid=dhead-blurb]').getBoundingClientRect().height,tp=document.querySelector('[role=tabpanel]').getBoundingClientRect().top,lh=parseFloat(getComputedStyle(document.querySelector('[data-testid=dhead-blurb]')).lineHeight);return JSON.stringify({h:hr.height,row,bl,lh,bodyTop:tp-ar.top,headBottom:hr.bottom-ar.top});})()`));
     }
+    // Find sources is the one tool here with controls in its header (canvas Document.dc.html tool "search": the box row, then the buttons row), in place of the empty buttons row.
+    // This document is not the locked one, so a two or three line sentence stands where the canvas draws the Library button (a named difference): measured, and whole lines.
+    const findHead = async () => { await click("[data-testid=dtab-find]"); await sleep(150); return JSON.parse(await ev(`(()=>{const h=document.querySelector('[data-testid=dhead]'),r=(q)=>h.querySelector(q)?.getBoundingClientRect().height,line=h.querySelector('[data-testid=find-library-lock]');return JSON.stringify({h:h.getBoundingClientRect().height,row:r('.doc-tool-title'),bl:r('[data-testid=dhead-blurb]'),box:r('.fs-form'),acts:r('.fs-acts'),button:r('[data-testid=find-library]')??null,lines:line?line.getBoundingClientRect().height/parseFloat(getComputedStyle(line).lineHeight):null});})()`)); };
+    const unlocked = await findHead();
+    await click("[data-testid=doc-lock]"); await until(`!!document.querySelector('[data-testid=find-library]')`);
+    const locked = await findHead();
+    await click("[data-testid=doc-lock]"); await until(`!!document.querySelector('[data-testid=find-library-lock]')`);
+    for (const [name, m] of [["unlocked", unlocked], ["locked", locked]]) {
+      const want = 14 + m.row + 8 + m.bl + 8 + m.box + 8 + m.acts + 12 + 1;
+      if (Math.abs(m.h - want) > 0.6 || Math.abs(m.box - 34) > 0.6) bad.push(`Find sources (${name}): header ${m.h} px, its rows add to ${Math.round(want * 100) / 100}; box row ${m.box} (canvas 34)`);
+    }
+    if (Math.abs(locked.button - 30) > 0.6 || Math.abs(locked.h - 171.53) > 0.7) bad.push(`Find sources header with the Library button: ${locked.h} px, button ${locked.button} (canvas 171.53 and 30)`);
+    if (unlocked.button !== null || Math.abs(unlocked.lines - Math.round(unlocked.lines)) > 0.03) bad.push(`Find sources unlocked: ${JSON.stringify(unlocked)}`);
     for (const [t, m] of Object.entries(heads)) {
+      if (t === "Find sources") { if (Math.abs(m.bodyTop - m.headBottom) > 0.6) bad.push(`${t}: the body starts ${m.bodyTop} px below the aside top, the header ends at ${m.headBottom}`); continue; }
       const want = 14 + m.row + 8 + m.bl + 8 + 12 + 1;
       if (Math.abs(m.h - want) > 0.6) bad.push(`${t}: header ${m.h} px, the canvas's is ${Math.round(want * 100) / 100} (14 + title row ${m.row} + 8 + blurb ${m.bl} + 8 for the empty buttons row + 12 + 1)`);
       if (Math.abs(m.bodyTop - m.headBottom) > 0.6) bad.push(`${t}: the body starts ${m.bodyTop} px below the aside top, the header ends at ${m.headBottom}`);
