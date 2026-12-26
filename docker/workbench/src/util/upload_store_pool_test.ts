@@ -164,6 +164,12 @@ Deno.test({ name: "U5: /health's `uploads` follows real use: false after a save 
   db.s.cutNew = false; db.s.fail = true; // now the database ANSWERS, with an error (a refused statement)
   await within(WAIT, store.insertJobWithPayload(JOB, [], "b.bin", new Uint8Array(10)).then(() => "stored", (e: Error) => e.message));
   assertEquals(store.uploadsHealth(), true, "a statement the database refused was reached: not `cannot reach`");
+  db.s.fail = false;
+  // a READ says the same as a save: its error reply carries `unreachable` too
+  db.cut(); db.s.cutNew = true;
+  const read = await within(WAIT, store.readPayload("11111111-1111-4111-8111-111111111111").then(() => "read", (e: Error) => e.message));
+  assert(read !== "read" && read !== "NO ANSWER", String(read));
+  assertEquals(store.uploadsHealth(), false, "a read that could not reach the database");
   } finally { freshState(); }
 } });
 

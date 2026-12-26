@@ -25,7 +25,7 @@
 import { Pool, PostgresError, type PoolClient } from "postgres";
 import { DbTimeoutError } from "./errors.ts";
 import { encodeByteArgs } from "./bytes_arg.ts";
-import { LIMITS, limitOf, CLIENT_GRACE_MS, QUERY_TIMEOUT_MS, tagOf } from "./limits.ts";
+import { LIMITS, limitOf, CLIENT_GRACE_MS, mayBeCommitting, QUERY_TIMEOUT_MS, tagOf, WRITE_ANSWER_MS } from "./limits.ts";
 
 export interface InnerPool {
   connect(): Promise<PoolClient>;
@@ -70,16 +70,18 @@ export interface PoolOptions {
   queryLimits?: Readonly<Record<string, number>>;
   queryTimeoutMs?: number;
   clientGraceMs?: number;
+  writeAnswerMs?: number; // the client deadline of a COMMIT / a write outside a transaction (limits.ts WRITE_ANSWER_MS)
   trace?: (message: string) => void;
 }
 
 type Gen = { id: number; pool: InnerPool; clients: Set<PoolClient>; busy: Set<PoolClient>; retired: boolean };
-type ClientState = { gen: Gen; broken: boolean; held: boolean; serverMs: number | undefined };
+type ClientState = { gen: Gen; broken: boolean; held: boolean; serverMs: number | undefined; inTx: boolean };
 type Waiter = { grant: () => void; timer: ReturnType<typeof setTimeout> };
 
 // statements that end or tune a transaction: no SET is sent before them (a SET inside an aborted transaction fails)
 const NO_SET = /^\s*(\/\*.*?\*\/\s*)?(SET|RESET|COMMIT|ROLLBACK|ABORT|END|SAVEPOINT|RELEASE)\b/is;
 const ENDS_TX = /^\s*(\/\*.*?\*\/\s*)?(COMMIT|ROLLBACK|ABORT|END)\b/is;
+const BEGINS_TX = /^\s*(\/\*.*?\*\/\s*)?(BEGIN|START\s+TRANSACTION)\b/is;
 function textOf(q: unknown): string {
   if (typeof q === "string") return q;
   if (Array.isArray(q)) return String(q[0] ?? "");
@@ -103,6 +105,7 @@ export class ResilientPool {
   #limits: Readonly<Record<string, number>>;
   #queryMs: number;
   #grace: number;
+  #writeMs: number;
 
   constructor(factory: PoolFactory, size = 8, opts: PoolOptions = {}) {
     this.#factory = factory;
@@ -114,6 +117,7 @@ export class ResilientPool {
     this.#limits = opts.queryLimits ?? LIMITS;
     this.#queryMs = opts.queryTimeoutMs ?? QUERY_TIMEOUT_MS;
     this.#grace = opts.clientGraceMs ?? CLIENT_GRACE_MS;
+    this.#writeMs = opts.writeAnswerMs ?? WRITE_ANSWER_MS;
     this.#gen = this.#newGen();
   }
 
@@ -274,7 +278,7 @@ export class ResilientPool {
     // serverMs: the statement_timeout the server session has now. A new connection starts at the default (pool.ts passes it as a start-up option);
     // undefined = not known, sent again before the next statement.
     const dfltServer = this.#queryMs;
-    const st: ClientState = { gen: this.#gen, broken: false, held: false, serverMs: dfltServer };
+    const st: ClientState = { gen: this.#gen, broken: false, held: false, serverMs: dfltServer, inTx: false };
     this.#state.set(c, st);
     // deno-lint-ignore no-explicit-any
     const anyc = c as any;
@@ -296,7 +300,8 @@ export class ResilientPool {
         // still running when its socket closes is atomic, whole or not at all, and the pool cannot tell which: outcome "unknown".
         // The bound is one plain figure per limit: limit + grace (11.5 s for the default). Our own thread must not hold the event loop for seconds while a socket
         // waits to be read (test 2, S2): the one thing that did, the driver's encoding of a big byte argument, is done here, fast, BEFORE the timer is armed (bytes_arg.ts).
-        const bound = limit + this.#grace;
+        // rw-db-query-timeout (v16 landing B1): something that may already be committing waits longer for its ANSWER (limits.ts WRITE_ANSWER_MS); the server limit is unchanged
+        const bound = mayBeCommitting(text, st.inTx) ? Math.max(limit + this.#grace, this.#writeMs) : limit + this.#grace;
         const deadline = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             st.serverMs = dfltServer;
@@ -308,6 +313,8 @@ export class ResilientPool {
         const work = (async () => {
           await this.#ensureServerLimit(orig, st, text, limit);
           const r = await orig(...a);
+          if (BEGINS_TX.test(text)) st.inTx = true;
+          if (ENDS_TX.test(text)) st.inTx = false;
           // a rollback undoes a session SET made inside the transaction it ends
           if (ENDS_TX.test(text) && st.serverMs !== dfltServer) st.serverMs = undefined;
           return r;
@@ -317,6 +324,7 @@ export class ResilientPool {
           return await Promise.race([work, deadline]);
         } catch (e) {
           if (isConnectionBroken(e)) st.broken = true;
+          if (ENDS_TX.test(text)) st.inTx = false;
           if (ENDS_TX.test(text) && st.serverMs !== dfltServer) st.serverMs = undefined;
           this.#t(`query failed after ${performance.now() - q0} ms (gen ${st.gen.id}, broken=${st.broken}): ${String(e).slice(0, 80)}`);
           throw e;

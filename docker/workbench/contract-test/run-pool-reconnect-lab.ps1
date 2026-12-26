@@ -40,6 +40,7 @@ param(
   [int]$SilentSeconds = 60,
   [int]$StartDownSeconds = 30,
   [int]$InflightBoundMs = 25000,   # rw-db-query-timeout: 12500 = the 10 s statement limit, the 1.5 s the client waits for the server, and a second
+  [int]$WriteBoundMs = 27000,      # rw-db-query-timeout (v16 landing B1): a WRITE or COMMIT on a frozen database is answered after limits.ts WRITE_ANSWER_MS (25 s), not at 11.5 s: reads keep -InflightBoundMs
   [int]$FrozenCycles = 3,
   [int]$FrozenSeconds = 450,       # the long frozen run: sockets counted over at least 7 minutes
   [int]$OutageSeconds = 60,
@@ -370,7 +371,7 @@ try {
       $wr = Req 'write' $nm
       Say "    cycle ${cy}: read $($rd.s)/$($rd.ms) ms  write $($wr.s)/$($wr.ms) ms [$(($wr.b -replace '\s+', ' '))]"
       Check ($rd.s -gt 0 -and $rd.ms -lt $InflightBoundMs) "frozen cycle $cy : the read was answered (status $($rd.s)) in $($rd.ms) ms (< $InflightBoundMs)"
-      Check ($wr.s -gt 0 -and $wr.ms -lt $InflightBoundMs) "frozen cycle $cy : the write was answered (status $($wr.s)) in $($wr.ms) ms (< $InflightBoundMs)"
+      Check ($wr.s -gt 0 -and $wr.ms -lt $WriteBoundMs) "frozen cycle $cy : the write was answered (status $($wr.s)) in $($wr.ms) ms (< $WriteBoundMs)"
       Check ($wr.s -ne 201) "frozen cycle $cy : the caller was NOT told the write succeeded (status $($wr.s))"
       $null = Dk unpause $db
       $null = Wait-DbReady
@@ -394,7 +395,7 @@ try {
         Start-Sleep -Seconds 1
       }
       Say "    $nreq requests, hung $hungN, slowest $worst ms; sockets every 30 s: $($samples -join ' ')"
-      Check ($hungN -eq 0 -and $worst -lt $InflightBoundMs) "long freeze: every request answered, none hung, slowest $worst ms (< $InflightBoundMs)"
+      Check ($hungN -eq 0 -and $worst -lt $WriteBoundMs) "long freeze: every request answered, none hung, slowest $worst ms (< $WriteBoundMs; a write waits for its answer up to 25 s, a read 11.5 s)"
       $maxS = ($samples | Measure-Object -Maximum).Maximum
       $allowed = 8 + 3 + [Math]::Ceiling($FrozenSeconds / 20) + 2
       Check ($maxS -le $allowed) "long freeze: at most $maxS sockets to the database at once over $FrozenSeconds s (allowed $allowed = the first wave 8 + 3 + one per 20 s + 2)"
@@ -408,7 +409,7 @@ try {
     # rw-db-query-timeout (test 1, D3): a WRITE cut at the statement and at COMMIT on a WARM connection of a frozen database, not while connecting. The script
     # (contract-test/query-timeout-frozen-writes.ts, through the real pool) holds one transaction open after BEGIN and an answered INSERT, the runner pauses the
     # database, then releases the script: W1 sends an autocommit INSERT, W2 sends COMMIT. Both must fail with DbTimeoutError (outcome unknown) after about
-    # limit + grace (11.5 s), never with the pool's connect error (10 s); after the thaw each row exists 0 or 1 times, never 2.
+    # WRITE_ANSWER_MS (25 s; the 11.5 s of limit + grace before the v16 landing test B1), never with the pool's connect error (10 s); after the thaw each row exists 0 or 1 times, never 2.
     function Rows([string]$nm) { [int](Dk exec $db psql -U postgres -d openbrain -X -A -t -c "select count(*) from public.threads where name = '$nm'").Trim() }
     Say "[K] writes cut at the statement and at COMMIT on warm connections of a frozen database: $FrozenCycles cycles"
     for ($cy = 1; $cy -le $FrozenCycles; $cy++) {
@@ -427,7 +428,7 @@ try {
       foreach ($c in @('W1 statement', 'W2 commit')) {
         $l = $lines | Where-Object { $_.case -eq $c }
         Check ($null -ne $l -and $l.error -eq 'DbTimeoutError' -and $l.outcome -eq 'unknown') "cycle ${cy}: $c is cut as a DbTimeoutError, outcome unknown (not a connect error)"
-        Check ($null -ne $l -and $l.ms -ge 11000 -and $l.ms -le $InflightBoundMs) "cycle ${cy}: $c ends at the statement's limit plus the client's wait ($($l.ms) ms, between 11000 and $InflightBoundMs)"
+        Check ($null -ne $l -and $l.ms -ge 24500 -and $l.ms -le $WriteBoundMs) "cycle ${cy}: $c ends at the write wait of limits.ts WRITE_ANSWER_MS, 25 s ($($l.ms) ms, between 24500 and $WriteBoundMs; before the write wait it was 11000 to 12500 ms)"
       }
       $null = Dk unpause $db
       $null = Wait-DbReady
