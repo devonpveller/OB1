@@ -8,7 +8,8 @@
 // order of the `ref-<key>` entries it printed. pandoc runs as a SEPARATE PROCESS over files (D9), with a
 // clean environment and a wall clock, exactly as for the export; nothing is read back into pandoc.
 import { renderSafeCsl } from "./csl.ts";
-import { NO_NETWORK, type RefItem, type StyleDef, verifiedStyle } from "./render.ts";
+import { NO_NETWORK } from "./pandoc_run.ts";
+import { type RefItem, type StyleDef, verifiedStyle } from "./render.ts";
 
 export async function bibliographyOrder(refs: RefItem[], style: StyleDef, cslDir: string, timeoutMs = 30_000): Promise<RefItem[]> {
   if (refs.length < 2) return refs;

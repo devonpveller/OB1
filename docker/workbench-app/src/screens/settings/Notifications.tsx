@@ -8,7 +8,7 @@
 // await (rwr-settings-guards-r2), so an earlier person's save is never sent for the next person and never writes into, or shows in, the next person's list.
 import { useSaveState } from "./save-state";
 import { useCallback, useId, useRef, useState } from "react";
-import { guardedWrite, NOT_CONFIRMED, saveSetting, show, TAG_LABEL, type Setting, type Who } from "./settings-data";
+import { afterLost, guardedWrite, LOST_UNSURE, NOT_CONFIRMED, saveSetting, show, TAG_LABEL, type Setting, type Who } from "./settings-data";
 
 type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
 
@@ -29,7 +29,8 @@ function Row({ row, onRow, onStale, who }: { row: Setting; onRow: (r: Setting) =
     busyRef.current = true;
     setStatus({ kind: "saving" });
     // judged for the person who clicked: whoami before the write, the turn, state epoch and subject again after it
-    const g = await guardedWrite(who(), who, () => saveSetting(row, next, who().subject));
+    const w0 = who();
+    const g = await guardedWrite(w0, who, () => saveSetting(row, next, w0.subject));
     busyRef.current = false;
     if (g.kind === "other") { setStatus({ kind: "idle" }); onStale(); return; } // the person changed: nothing of it is shown or merged, and the page reads again
     if (g.kind === "unknown") { setStatus({ kind: "error", message: NOT_CONFIRMED }); return; }
@@ -40,6 +41,14 @@ function Row({ row, onRow, onStale, who }: { row: Setting; onRow: (r: Setting) =
     } else if (r.status === 409) {
       setStatus({ kind: "error", message: "Changed on another browser. Showing the latest value." });
       onStale();
+    } else if (r.lost) {
+      // the answer was lost: read the row again, then say what it shows (settings-data afterLost)
+      const t = await afterLost(row, { value: next }, w0, who);
+      if (t.kind === "other") { setStatus({ kind: "idle" }); onStale(); }
+      else if (t.kind === "saved") { onRow(t.row); setStatus({ kind: "saved" }); }
+      else if (t.kind === "stale") { setStatus({ kind: "error", message: "Changed on another browser. Showing the latest value." }); onStale(); }
+      else if (t.kind === "refused") setStatus({ kind: "error", message: `Not saved: ${r.message}` });
+      else setStatus({ kind: "error", message: LOST_UNSURE });
     } else {
       setStatus({ kind: "error", message: `Not saved: ${r.message}` });
     }

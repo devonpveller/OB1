@@ -6,7 +6,7 @@
 // (remove_jsonschema_errors) fetches the CSL schema from GitHub at run time; instead the items
 // here are BUILT from an allow-list of CSL variables, so nothing outside the schema is emitted.
 
-import { defang, noColonRuns } from "./schemes.ts";
+import { defang, guardAcrossTags } from "./schemes.ts";
 import { REAL_TAG } from "./credentials.ts";
 
 export type CslItem = Record<string, unknown> & { type: string; title: string };
@@ -73,9 +73,9 @@ export function cleanMarkup(s: string): string {
     if (n === t) break;
     t = n;
   }
-  return noColonRuns(defang(t));
+  return guardAcrossTags(defang(t));
 }
-export const plainText = (s: string) => noColonRuns(defang(s.replace(COMMENT, "").replace(REAL_TAG, "")));
+export const plainText = (s: string) => guardAcrossTags(defang(s.replace(COMMENT, "").replace(REAL_TAG, "")));
 
 // The CSL variables citeproc renders as rich text; every other string is plain.
 export const MARKUP_FIELDS = new Set(["title", "container-title", "collection-title", "original-title", "title-short", "container-title-short"]);

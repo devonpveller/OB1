@@ -10,12 +10,17 @@
 import { judgeSecret } from "./credentials.ts";
 
 self.onmessage = async (e: MessageEvent) => {
-  const { op, text, secrets, left } = e.data as { op?: "offence"; text: string; secrets: string[]; left: number | null };
+  const { op, text, path, secrets, left } = e.data as { op?: "offence" | "tree"; text: string; path?: string; secrets: string[]; left: number | null };
   const deadline = left === null ? Infinity : performance.now() + left;
   try {
     if (op === "offence") {
       const { markdownOffence } = await import("./markdown.ts");
       self.postMessage({ offence: markdownOffence(text) });
+      return;
+    }
+    if (op === "tree") { // rw-md-fence-linebreaks: the MD output as pandoc's own reader parsed it
+      const { treeOffence } = await import("./pandoc_tree.ts");
+      self.postMessage({ offence: treeOffence(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Deno.readFileSync(path!)))) });
       return;
     }
     self.postMessage({ verdict: judgeSecret(text, secrets, deadline) });

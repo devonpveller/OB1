@@ -10,33 +10,74 @@ import { config } from "../config.ts";
 import type { ReadRequest, StoreReply, StoreRequest } from "./upload_store_worker.ts";
 
 // What the tests read to know a save really ran in a Worker (the reply carries the worker's own thread marker).
-export const storeStats = { workerSaves: 0, lastInWorker: false };
+export const storeStats = { workerSaves: 0, lastInWorker: false, replaced: 0 };
 
+// rw-upload-pool-reconnect: how long a request may take from the moment the worker STARTS on it. The worker handles one request at a time, so a statement
+// that never answers (a database that stays silent on an open connection: the driver has no statement time-out, rw-db-query-timeout) would hold every
+// later upload and read behind it for ever, and nothing ever replaced the worker. When the limit passes, that request fails with a clean error and the
+// worker is TERMINATED and replaced (the open connection is closed with it, so the database rolls the transaction back: no job row without its bytes);
+// the requests queued behind it fail with the same error and the next one starts a fresh worker. A save is allowed `baseMs` plus `perMiBMs` for each MiB
+// (the body cap is 32 MiB; a 32 MiB save takes about 3 s when the database answers); a read `readMs`. Long on purpose: a pause
+// of the database of a minute is waited out, and only a database that has gone silent for good costs a restart of the worker.
+export const storeLimits = { baseMs: 60_000, perMiBMs: 3_000, readMs: 120_000, useAgeMs: 60_000 };
+const MiB = 1024 * 1024;
+
+// The worker and the timers go through these so the tests can drive them: a fake worker, and a clock that moves only when the test says (a save slower than a second
+// must not be cut, and the test must not wait 60 s to show it). Nothing sets them in production.
+export const storeHooks = {
+  make: (url: string): Worker => new Worker(url, { type: "module" }),
+  after: (fn: () => void, ms: number): unknown => setTimeout(fn, ms),
+  clear: (t: unknown): void => clearTimeout(t as ReturnType<typeof setTimeout>),
+  now: (): number => performance.now(),
+};
+
+type Pending = { ok: (r: StoreReply) => void; fail: (e: Error) => void; limitMs: number; timer?: unknown };
 let worker: Worker | null = null;
 let seq = 0;
-const waiting = new Map<number, { ok: (r: StoreReply) => void; fail: (e: Error) => void }>();
+const waiting = new Map<number, Pending>();
 
 function dead(why: string) {
   worker = null;
-  for (const [, w] of waiting) w.fail(new Error(why));
+  for (const [, w] of waiting) {
+    storeHooks.clear(w.timer);
+    w.fail(new Error(why));
+  }
   waiting.clear();
 }
 
 function start(): Worker {
   if (worker) return worker;
-  const w = new Worker(new URL("./upload_store_worker.ts", import.meta.url).href, { type: "module" });
+  const w = storeHooks.make(new URL("./upload_store_worker.ts", import.meta.url).href);
   w.onmessage = (ev: MessageEvent<StoreReply>) => {
+    if (w !== worker) return; // a worker that was replaced says nothing more
     const p = waiting.get(ev.data.id);
     if (!p) return;
+    if (ev.data.started) {
+      // the worker took it off its queue: the clock starts here, not while it waited behind another upload
+      storeHooks.clear(p.timer);
+      p.timer = storeHooks.after(() => {
+        if (waiting.get(ev.data.id) !== p) return;
+        storeStats.replaced++;
+        lastUse(false); // a request that the database did not answer in its limit: out of reach
+        console.error(`[upload-store] no answer within ${Math.round(p.limitMs / 1000)} s: the worker is replaced`);
+        w.terminate();
+        dead(`the upload store did not answer within ${Math.round(p.limitMs / 1000)} s and was restarted: send the file again`);
+      }, p.limitMs);
+      return;
+    }
     waiting.delete(ev.data.id);
-    if (ev.data.error !== undefined) p.fail(new Error(ev.data.error));
-    else {
+    storeHooks.clear(p.timer);
+    if (ev.data.error !== undefined) {
+      if (ev.data.unreachable !== undefined) lastUse(ev.data.unreachable ? false : true); // the database answered and refused: it was reached
+      p.fail(new Error(ev.data.error));
+    } else {
+      lastUse(true);
       storeStats.workerSaves++;
       storeStats.lastInWorker = ev.data.inWorker === true;
       p.ok(ev.data);
     }
   };
-  w.onerror = (ev) => { ev.preventDefault?.(); dead(`the upload store worker failed: ${ev.message}`); };
+  w.onerror = (ev) => { ev.preventDefault?.(); lastUse(false); dead(`the upload store worker failed: ${ev.message}`); };
   w.postMessage({ conn: { hostname: config.db.host, port: config.db.port, database: config.db.database, user: config.db.user, password: config.db.password } });
   worker = w;
   return w;
@@ -53,7 +94,7 @@ export function insertJobWithPayload<T extends { id: string }>(
   const w = start();
   const id = ++seq;
   return new Promise<T>((ok, fail) => {
-    waiting.set(id, { ok: (r) => ok((r.row ?? {}) as T), fail });
+    waiting.set(id, { ok: (r) => ok((r.row ?? {}) as T), fail, limitMs: storeLimits.baseMs + storeLimits.perMiBMs * (bytes.length / MiB) });
     // a COPY of the bytes: the caller still needs its own (the pipeline reads them after the save)
     const copy = bytes.slice();
     const req: StoreRequest = { id, jobSql, jobArgs, filename, bytes: copy };
@@ -72,10 +113,26 @@ export function readPayload(jobId: string): Promise<{ filename: string; bytes: U
   const w = start();
   const id = ++seq;
   return new Promise((ok, fail) => {
-    waiting.set(id, { ok: (r) => ok(r.payload ? { filename: r.payload.filename, bytes: new Uint8Array(r.payload.buf) } : null), fail });
+    waiting.set(id, { ok: (r) => ok(r.payload ? { filename: r.payload.filename, bytes: new Uint8Array(r.payload.buf) } : null), fail, limitMs: storeLimits.readMs });
     const req: ReadRequest = { id, read: jobId };
     try { w.postMessage(req); } catch (e) { waiting.delete(id); fail(e as Error); }
   });
+}
+
+// What /health says about the upload store, PASSIVELY: how its last REAL use of the database ended, and when. Nothing here asks the database anything, opens a connection, starts a
+// worker or waits: it is a note made by a save or a read that happened anyway. `false` = the last use could not reach the database and is not older than `useAgeMs` (60 s);
+// `true` = the last use reached it (a save or read that worked, or one the database answered and refused: a constraint, a permission) and is not older than that; `null` = nobody has used
+// the upload store lately, so it is not known (with no uploads going on this is what /health says: `db` is what tells about the database itself).
+const use = { reached: null as boolean | null, at: 0 };
+function lastUse(reached: boolean) {
+  use.reached = reached;
+  use.at = storeHooks.now();
+}
+// tests: forget the last use
+export function forgetUploadsHealth() { use.reached = null; use.at = 0; }
+export function uploadsHealth(): boolean | null {
+  if (use.reached === null || storeHooks.now() - use.at > storeLimits.useAgeMs) return null;
+  return use.reached;
 }
 
 export function closeUploadStore(): void {

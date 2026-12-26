@@ -70,7 +70,7 @@ POST /research/jobs/:id/cancel   body? { "reason": "..." }
   -> 200 { status: <terminal>, note: "already terminal" } | 404
 
 GET  /research/jobs/:id/stream   -> SSE: one `data:` event per poll until terminal
-GET  /health                     -> { ok, db, model }   (`ok` is DB-only)
+GET  /health                     -> { ok, db, model, reports, answers }   (`ok` is DB-only)
 ```
 
 ### The intake fetch (research-workbench P5a, rw-p5a-intake)
@@ -134,6 +134,63 @@ for `categories=general,science` - the category the scholarly engines answer (se
   starting `model_down:`). `model.reason` is a fixed code (`upstream_unresolvable`,
   `upstream_refused`, `queue_unreachable`, `gateway_unreachable`,
   `model_unreachable`), never gateway text.
+
+### A finished research always ends with a readable report, or says it could not be written (rw-report-never-empty)
+
+The rule everything below is built on, so that a run never ends worse than on the base follows from the structure
+(`report-text.ts` `askWithExtraTries`):
+
+1. **Errors are the base's business.** The FIRST answer of a step (the topic, article or preliminary findings, the second
+   synthesis, the report) is the call the base made, made the same way. If it is an error (500, 503, 429, 400, 401, an input too long,
+   a cut or unreadable body, a model outage, a time-out) it leaves untouched: no try of ours, at any step. The report step swallows it
+   as it always did ("report rendering skipped") and the run finishes without a report, as on the base, but now SAYS so: the notice below,
+   the record with the reason, the count. The findings steps raise it, as on the base.
+2. **A retry is a pure extra.** Only an EMPTY first answer is asked again, at most twice more (the last at the `:nothink` alias,
+   which on this gateway's model since 2026-12-21 is the LOWEST reasoning effort, `reasoning_effort: low`, not none: its
+   reasoning cannot be switched off, and the plain id runs at its default `xhigh`; inference/README.md and the llama-swap config
+   document no other switch). The outcome the base would have had is held first (the report: the notice and the findings; the
+   preliminary findings and the second synthesis: what the run goes on with). Whatever happens in a retry (an error, an outage, too
+   slow, no time) ends the retries and returns the held outcome; nothing of it reaches the job layer: the retry is marked `extra`, so
+   an outage it meets is told to NOBODY (no latch, no probe, no pause of its run, no failing of another run's call): the next
+   ordinary call finds out by itself, as on the base. Only a person's stop goes through.
+3. **No retries for a caller that set a deadline** (the digest reads the findings; a report retry can only cost it). Without
+   one, the retries of a STEP share one clock, `REPORT_RETRY_BUDGET_MS` (15 minutes per step; a run has three such steps at most, so up
+   to 45 minutes in all), each held to what is left, and a retry starts only if a try as long as the first fits.
+
+"Empty" is drawn once, in `llm.ts` `hasReadableText`: after the reasoning is taken out (think and thinking blocks; text before a bare
+closing tag only if readable text follows it), a letter or a digit in any script must remain. Invisible characters, a lone rule, an
+empty code fence, a lone `#`, a bare `</think>`, a reasoning-only answer, one cut off by the length limit with nothing written, and a
+200 with an error object or stop reason `error` are empty; a refusal, a repeated prompt, a cut sentence and a good report followed by
+a stray tag are text. JSON calls keep `{}` and `[]` as real answers.
+
+If no REPORT text comes the run still finishes with its findings, and the report text is the notice, then the findings:
+
+    **The readable report could not be written. The findings follow.**
+
+The same text reaches the chat message, `result.prose`, the stored report (`sources.metadata.prose_synthesis`) and the workbench.
+If the MAIN findings step stays empty after its tries the run ends `error` (and the chat is told it FAILED): `the model wrote no text for
+the findings after N tries (reason); the pages gathered were kept as the run's sources, but no findings, claims or report were
+written`; counted in `/health` `reports.findings_missing`. `result.report_trace` holds the record (state `missing`,
+`written_after_retry` or `rewritten`, the reason of the last empty answer, `stopped: no_time_left`, the stop reason, each try, the added
+time); absent when the first answer had text. `GET /health` shows `reports` and `answers` (empty answers by reason, every answer by
+stop reason).
+
+Writing the report again for a finished run, from its stored findings and with no search: `rewrite-report.ts`, run by the operator
+inside the container (`docker exec openbrain-research deno run --allow-net --allow-env rewrite-report.ts <job-id> [--apply]`; without
+`--apply` it only previews). It refuses a run that has a report of any length, and its writes carry that condition themselves (exit 2
+also when a report arrived in between). It asks and files under the question the run itself used (a steered branch's includes the
+origin question: `tree.ts` `steeredQuery`), and withholds from the shared copy, with the same function the filing uses, that
+question's words and, for a steered branch, the words of every question and every topic its tree has on record (the run asked with the
+topic of the moment it started, which is one of them). The filed copy is written only if no run that FILED later shares it and it is not hidden; otherwise the step says so
+and leaves it. The words are joined into one text (a short topic blanks nothing by itself), and there is no "question not on record" case. It prints sizes and states, never the report.
+
+**Settings.** The 15-minute retry budget is FIXED at 15 minutes per step: the variable `REPORT_RETRY_BUDGET_MS` exists in the code but the compose file does not set
+it, so changing it needs a compose edit (and a redeploy). No other new setting.
+
+**The injection screen while the model answers empty.** An empty answer is a screen error, no longer "clean". Ordinary pages and repo files are read as before (the
+lane fails open; the guard text in the prompt still applies); uploaded files were already "not clean" on an empty answer; community pages (forums) are refused
+(reason `detect-error-fail-closed`) where an empty answer used to count as clean. If the model answers empty for hours, forum pages are left out of the runs of those
+hours and other pages are still read.
 
 ### Job trees (research-workbench P4a)
 

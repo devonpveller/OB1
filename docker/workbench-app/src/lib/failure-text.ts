@@ -5,6 +5,7 @@
 // One rule for every Settings write and read (settings-data, lib/appearance, lib/state) and the picker's search, so a new path cannot print a
 // body by forgetting it.
 import { ApiError } from "./api";
+import { outcomeOf } from "./lost-answer";
 
 export const SERVER_TROUBLE = "the server could not complete this";
 export const UNREACHABLE = "could not reach the server";
@@ -31,7 +32,7 @@ export function failureText(e: unknown): { status: number; message: string } {
   if (e instanceof ApiError) {
     if (ownWords(e)) return { status: e.status, message: e.message };
     if (e.status === 403) return { status: 403, message: NOT_ALLOWED };
-    return { status: e.status, message: e.status >= 400 && e.status < 500 ? NOT_ACCEPTED : SERVER_TROUBLE };
+    return { status: e.status, message: e.status >= 400 && e.status < 500 && outcomeOf(e) === "refused" ? NOT_ACCEPTED : SERVER_TROUBLE }; // 408 and 499 are lost answers (lib/lost-answer.ts), not refusals
   }
   if (e instanceof UnreadableAnswer) return { status: 200, message: UNREADABLE };
   return { status: 0, message: UNREACHABLE };

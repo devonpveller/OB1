@@ -6,6 +6,7 @@
 //   GET  /__store              the stored values ("<sub>|<key>" -> { value, version })
 //   POST /__plant/<sub>/<key>  plant a raw stored value (JSON body) the routes would refuse
 import http from "node:http";
+import { withLoss } from "./lost-switches.mjs"; // rw-lost-answers-honest: /__lose, /__readdown (an answer that is lost, reads that are down, a late landing, a second person)
 import { createFake } from "./appearance-fake.mjs";
 
 const fake = createFake();
@@ -13,7 +14,7 @@ const SUB = { alice: "u-alice", bob: "u-bob" };
 const NAME = { alice: "Alice Lab", bob: "Bob Builder" };
 let mode = "alice";
 
-http.createServer((req, res) => {
+http.createServer(withLoss((req, res) => {
   const json = (o, s = 200) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   if (req.url === "/__wire") return json(fake.wire);
   if (req.url === "/__store") return json(Object.fromEntries(fake.store));
@@ -41,4 +42,4 @@ http.createServer((req, res) => {
     return;
   }
   json({ error: "not found" }, 404);
-}).listen(9000, () => console.log("stub up"));
+})).listen(Number(process.env.STUB_PORT || 9000), () => console.log("stub up"));

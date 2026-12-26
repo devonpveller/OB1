@@ -615,24 +615,35 @@ GPL source offer.
   `+RTS -N1 -M2g`, a CPU limit (prlimit) and a wall clock (`EXPORT_PANDOC_TIMEOUT_MS`, 60 s) after
   which it is killed with its children.
 - **Every output is verified before it is served** (`src/export/verify.ts`, `pdf_read.ts`): the MD
-  re-parsed (no unsafe target, raw node, attribute block, fenced div with attributes, raw TeX), the
+  re-parsed (no unsafe target, raw node, attribute block, fenced div with attributes, raw TeX)
+  and then read back by pandoc (next point), the
   DOCX unzipped (external relationships and HYPERLINK fields http(s)/mailto, no fetching field), the
   PDF parsed (URI actions http(s)/mailto, no other action, no .notdef box drawn), and every format's
   text searched for unsafe-scheme strings and the configured key or mailto (tags stripped,
   invisible characters removed): 503 `output-verification` or `credential`, never a 200. Only the
   writers this verifies (pdf through Typst, docx, markdown, plain) can be registered formats
   (503 `format` otherwise).
+- **What a served MD promises** (rw-md-fence-linebreaks, `pandoc_read.ts`, `pandoc_tree.ts`): the bytes to be
+  served are read by four of pandoc 3.11's readers, `markdown`, `commonmark_x`, `commonmark` and `gfm`, and none
+  of them finds raw HTML or another raw block, an attribute outside a short list, or a link or image target the
+  export does not allow. A reader that fails, is late or answers something unreadable refuses the export (503
+  `output-verification` or `verification-budget`). The whole reading has 45 s per export (`READ_LIMIT_MS`),
+  beside the credential check's 15 s. Not promised: other pandoc dialects (`markdown_strict`,
+  `markdown_phpextra`, `markdown_github`) and other tools; that a page made from the file loads no remote
+  http(s) image; what a program that draws formulas (MathJax, KaTeX) makes of a formula's commands.
 - **The credential check's cost is bounded per process** (rw-p6a-followups, `src/export/judge_pool.ts`):
   every text an output's check judges (the MD and TXT included) is judged in a worker, never on the
   request thread; one export's check runs at a time (`VERIFY_SLOTS` 1) over one pool of at most
   `VERIFY_WORKERS` (min(8, cores - 1)) workers, and an export waits for its turn without spending its
-  15 s budget (`verification-busy` 503 after `VERIFY_WAIT_MS`, 300 s). Peak memory of one 400 KB note's
+  15 s budget (`verification-busy` 503 after `VERIFY_WAIT_MS`, 300 s). An MD export takes a turn
+  even when no key or mailto is configured, because pandoc's reading runs in it; the other formats then take none.
+  Peak memory of one 400 KB note's
   check: +1.17 GB for the DOCX, +1.02 GB for the PDF; concurrent exports of it peak at about the same.
   A 422 reference field that could not be judged is withheld as "could not be judged", not as carrying
   the credential. The runtime image carries no `*_test.ts` and no test oracle (`credentials_oracle.ts`);
   the test stage runs them and the build gates on it.
 - **D9**: pandoc runs as a separate process over files (markdown, a JSON metadata file, a CSL-JSON
-  bibliography file and the verified style in, the document out), Typst as its child; no Lua/JSON filter, no AST round trip. The citekey grammar and
+  bibliography file and the verified style in, the document out), Typst as its child; no Lua/JSON filter, no AST round trip (a finished MD export is read back by pandoc's own `markdown`, `commonmark_x`, `commonmark` and `gfm` readers and their parsed form checked before it is served: `pandoc_read.ts`, `pandoc_tree.ts`; it goes one way, out). The citekey grammar and
   CSL clean-up are ported from manubot 859dd15 (BSD-2-Clause-Patent), not run. WeasyPrint, the
   former PDF engine, is gone from the runtime image; it lives only in the image's `parity` stage,
   which renders the parity fixture through both engines (`src/export/parity_fixture.ts`).

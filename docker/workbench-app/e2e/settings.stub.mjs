@@ -8,6 +8,7 @@
 //   GET  /__store                    the stored values
 //   POST /__acct/<variant>           what GET /auth/me does: ok | off (sign-in off) | header | out (signed out) | e401 | e403 | e500 | hang (never answers) | bad (a 200 that is not JSON) | shape (JSON of the wrong shape) | other (answers about someone else) | slow (3 s) | impersonating
 import http from "node:http";
+import { withLoss } from "./lost-switches.mjs"; // rw-lost-answers-honest: /__lose, /__readdown (an answer that is lost, reads that are down, a late landing, a second person)
 import { withSlot811, limitsProblem, STRICTNESS, RETIRED } from "./settings-fake.mjs"; // the registry TEXT and refusal WORDS of slot 811 (test/settings-fake-drift.test.ts pins them to the SQL)
 import { authMe } from "./auth-me-fake.mjs"; // GET /auth/me as routes/auth.ts answers it (test/settings-privacy-drift.test.ts pins the fields)
 import { createFake } from "./voices-fake.mjs"; // the Cast routes, from the SAME fake the Cast screen's tests use (test/voices-drift.test.ts holds it to the real server)
@@ -75,7 +76,7 @@ const CAST_WHO = { alice: "alice", bob: "bob", admin: "nobody" };
   cast.seed.format("u-alice", { name: "Daily digest", team_id: t2, kind: "briefing" });
 }
 
-http.createServer((req, res) => {
+http.createServer(withLoss((req, res) => {
   const json = (o, s = 200) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   if (req.url === "/__log") return json(log);
   if (req.url === "/__wire") return json(wire);
@@ -194,4 +195,4 @@ http.createServer((req, res) => {
   if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });
   if (p === "/workbench/contract/cleanup/reopen-candidates") return json({ candidates: [] });
   json({ error: "not found" }, 404);
-}).listen(Number(process.env.STUB_PORT || 9000), () => console.log("stub up")); // STUB_PORT: a host run for a side-by-side screenshot
+})).listen(Number(process.env.STUB_PORT || 9000), () => console.log("stub up")); // STUB_PORT: a host run for a side-by-side screenshot

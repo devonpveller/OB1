@@ -9,6 +9,7 @@
 // A route that does not exist is NOT invented: the chat records which SOURCES an answer cited, not which claims; the claims listed are the
 // ones placed in the cited passages (see used-model.ts). A route that said "the claims this answer used" would replace that derivation.
 import { api, ApiError } from "../../lib/api";
+import { outcomeOf } from "../../lib/lost-answer";
 import { PENDING_URL } from "../library/library-data";
 import { addGap, cleanText, GAP_MAX, chars } from "../document-editor/coverage-data";
 import { saveItem } from "../saved/saved-data";
@@ -63,7 +64,7 @@ export async function readClaimsBatch(ids: readonly string[], isStale: () => boo
 // KNOWS it did not take it: 403 forbidden, 400 and 422 refused, any other 4xx "failed"); a 5xx, a dropped connection or an answer the page cannot read is
 // "maybe" (the server may have kept it: a route can fail after its write, and the page cannot tell). `by` names the statuses an action reads in its own way.
 export function outOfError(e: unknown, by: Readonly<Record<number, Out>> = {}): Out {
-  if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+  if (e instanceof ApiError && outcomeOf(e) === "refused") {
     if (e.status in by) return by[e.status];
     if (e.status === 403) return { ok: false, why: "forbidden" };
     if (e.status === 400 || e.status === 422) return { ok: false, why: "refused" };
@@ -101,7 +102,7 @@ export async function writeCoverage(path: string, r: UsedRow): Promise<Out> {
 export async function writeSave(r: UsedRow): Promise<Out> {
   const o = await saveItem({ kind: r.kind, id: r.id }, "reading");
   if (o.kind === "saved") return OK; // the server keeps one row per item and kind: saving twice is the same row
-  if (o.kind === "failed") return o.status !== undefined && o.status >= 400 && o.status < 500 ? outOfError(new ApiError(o.status, {})) : { ok: false, why: "maybe" };
+  if (o.kind === "failed") return o.status !== undefined && outcomeOf(new ApiError(o.status, {})) === "refused" ? outOfError(new ApiError(o.status, {})) : { ok: false, why: "maybe" };
   return { ok: false, why: o.kind };
 }
 // ── Flag it: ONE function (flagOnce) is the only way to flag, for the bar, the row and Retry ──

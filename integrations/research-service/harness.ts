@@ -22,7 +22,7 @@ import {
   loadCredibilityModel, reportCredibility, type ReportCredibility, type ScholarlyRecord, type ScoredClaim,
   weightFor, communityOf,
 } from "./credibility.ts";
-import { derivedQuestion, scrubList, withoutPromptSpans, withoutPromptSpansKeepLines } from "./prompt-private.ts";
+import { derivedQuestion, scrubList, withoutPromptSpansKeepLines } from "./prompt-private.ts";
 import { assess, type AdmissionContext, type Assessment, finalScore, subjectTokens, type TrailEntry, trailEntry } from "./admission.ts";
 import { linkedDois, type ScholarlyResolver } from "./scholarly.ts";
 import { type CuratorFilingOptions, deliverToCurator, type FiledRecord } from "./curator-filed.ts";
@@ -42,7 +42,9 @@ import {
   type NeedState, type NeedStatus, type NotFiled, type SearchRecord,
 } from "./report.ts";
 
+import { isEmptyAnswerError } from "./llm.ts";
 import { runLimits, type RunLimits } from "./limits.ts";
+import { askWithExtraTries, NoFindingsError, REPORT_MAX_TRIES, REPORT_RETRY_BUDGET_MS, reportMissingText, type ReportTrace, withheldCopy } from "./report-text.ts";
 
 // Tunables (env-read; reading env does not start a server).
 const env = (k: string, d: string) => Deno.env.get(k) ?? d;
@@ -111,6 +113,8 @@ const SOURCE_SLICE_CHARS = parseInt(env("SOURCE_SLICE_CHARS", "4000"), 10);
 // Interactive (owui) topic research may run longer than the shared default: a
 // correct answer is worth minutes. Digest/article/notebook paths are unaffected —
 // this is applied only on the default topic-research path for origin "owui".
+// rw-report-never-empty: the retries of a step that needs text (the report, the findings) together run no longer than this
+const REPORT_RETRY_BUDGET = parseInt(env("REPORT_RETRY_BUDGET_MS", String(REPORT_RETRY_BUDGET_MS)), 10);
 const MAX_WALL_MS_OWUI = parseInt(env("MAX_WALL_MS_OWUI", String(MAX_WALL_MS)), 10);
 // rwr-settings-defaults: the env values above are the FALLBACK. runResearch lays the admin's stored limits (set from the workbench's
 // Settings, read through public.setting_get(NULL, key)) over them at the start of every run, see limits.ts.
@@ -164,7 +168,7 @@ export type AdmissionClient = (req: {
 }) => Promise<{ outcome: string; admits: boolean; reason: string; source_id: string | null }>;
 export interface Deps {
   embed(text: string): Promise<number[]>;
-  chat(system: string, user: string, opts?: { json?: boolean; nothink?: boolean }): Promise<string>;
+  chat(system: string, user: string, opts?: { json?: boolean; nothink?: boolean; timeoutMs?: number; extra?: boolean }): Promise<string>;
   /** rw-p5a-intake: `opts.categories` = the SearXNG categories a contract class routes the search to
    *  (contract.ts CLASS_SEARCH_CATEGORIES; absent = the gateway's default). */
   searchWeb(query: string, k: number, opts?: { categories?: string[] }): Promise<SearchHit[]>;
@@ -495,6 +499,9 @@ export function filedUrl(url: string, finalUrl: string | null | undefined, isCom
   return finalUrl && finalUrl !== url && isCommunity(finalUrl) && !isCommunity(url) ? finalUrl : url;
 }
 export interface RunOptions {
+  /** rw-report-never-empty: epoch ms of the caller's own deadline (the digest's per-job one). A caller that set one gets NO retries of an
+   *  empty answer (report-text.ts). Absent = no caller deadline. */
+  deadlineAtMs?: number;
   threadId?: string | null;
   origin?: string;
   confidenceFloor?: number;
@@ -562,6 +569,10 @@ export interface RunResult {
   /** Human-facing report rendering of `synthesis` (same [Source N] citations),
    *  structured by the classified report template (templates.ts). */
   prose: string;
+  /** rw-report-never-empty: the record of a report that was not written on the first call (`written_after_retry`) or not at all
+   *  (`missing`: the first answer was empty or an error, and `prose` then starts with the notice, then the findings). Absent when
+   *  the first answer had text. */
+  reportTrace?: ReportTrace | null;
   /** Which report template rendered `prose` (templates.ts id; "" if skipped). */
   reportType: string;
   needs: string[];
@@ -632,7 +643,9 @@ export interface RunResult {
 export type Progress = (phase: string, message: string, counters?: Record<string, number>) => Promise<void>;
 
 async function jsonChat(deps: Deps, sys: string, user: string): Promise<Record<string, unknown>> {
-  const raw = await deps.chat(sys, user, { json: true, nothink: true });
+  let raw = "";
+  // an empty answer is no answer: the planner's callers always took {} for it (their defaults), and still do
+  try { raw = await deps.chat(sys, user, { json: true, nothink: true }); } catch (e) { if (!isEmptyAnswerError(e)) throw e; }
   try { return JSON.parse(raw); } catch { return {}; }
 }
 
@@ -1613,13 +1626,34 @@ export async function runResearch(
   let pool: Page[] = staged;
   let reuseUrls = new Set<string>();
 
+  // rw-report-never-empty (report-text.ts): the FIRST answer of a step is the base's own call: an error of it leaves untouched. Only
+  // an EMPTY first answer is asked again (a pure extra, held outcome returned whatever happens in it), and never for a caller that
+  // set a deadline of its own (the digest reads the findings; a retry can only cost it).
+  const extraTries = opts.deadlineAtMs === undefined;
+  const ask = (sys: string, user: string) => (o?: { nothink?: boolean; timeoutMs?: number; extra?: true }) =>
+    o ? deps.chat(sys, user, o) : deps.chat(sys, user);
+  /** The findings steps. Still empty after the tries: the MAIN step ends the run in error (a run without findings is not a finished
+   *  research); an optional step goes on without its part, as the base does. */
+  const needText = async (what: string, sys: string, user: string, optional = false): Promise<string> => {
+    const w = await askWithExtraTries(ask(sys, user), { extra: extraTries, findingsChars: user.length, budgetMs: REPORT_RETRY_BUDGET });
+    if (w.trace) {
+      await progress("synthesize", w.text ? `${what}: the model gave no text at first; written on try ${w.trace.tries.length} of ${REPORT_MAX_TRIES}`
+        : `${what} could not be written: no text after ${w.trace.tries.length} ${w.trace.tries.length === 1 ? "try" : "tries"} (${w.trace.reason})`,
+        { text_retries: w.trace.tries.length - 1 });
+      if (!w.text && !optional) {
+        throw new NoFindingsError(what, w.trace, dryRun ? "a dry run: nothing was stored" : "the pages gathered were kept as the run's sources, but no findings, claims or report were written");
+      }
+    }
+    return w.text;
+  };
+
   /**
    * The topic-path synthesis, as a closure because the gap-closing pass runs it
    * a SECOND time over the merged pool. Everything it reads - `staged`, the
    * reuse sources, the claim list - is recomputed from the current state, so
    * the second call sees the pages the pass added and nothing else changes.
    */
-  const synthesizeTopic = async (): Promise<string> => {
+  const synthesizeTopic = async (optional = false): Promise<string> => {
     // Fold the REUSED claims' grounding sources into the citable pool (after the
     // freshly-staged ones, deduped by url). This lets the synthesizer cite reused
     // facts [Source N] instead of emitting uncited [SOURCED] lines - and, since
@@ -1650,20 +1684,21 @@ export async function runResearch(
     const sourceList = pool
       .map((p, i) => sourceLine(p, i, i < staged.length ? SOURCE_SLICE_CHARS : 900))
       .join("\n\n");
-    return (await deps.chat(
+    return await needText("the findings",
       `${INJECTION_GUARD}\n\n${SYNTH_SYS}`,
       `QUESTION: ${query}\n\nKNOWN CLAIMS (already grounded - when you assert one, cite the [Source N] shown next to it):\n${claimList}\n\nSOURCES:\n${sourceList || "(none gathered)"}`,
-    )).trim();
+      optional,
+    );
   };
 
   let rawSynthesis: string;
   if (articleMode) {
     // Pass 1 — ground the article itself (the article is the only staged source
     // here; OB known claims resolve gaps where they can).
-    const articleSynth = (await deps.chat(
+    const articleSynth = await needText("the findings",
       `${INJECTION_GUARD}\n\n${ARTICLE_SYNTH_SYS}`,
       `QUESTION: ${query}\n\nKNOWN CLAIMS (already-grounded Open Brain knowledge — supporting context; use to RESOLVE gaps where possible):\n${claimList}\n\nARTICLE:\n${staged.map((p, i) => sourceLine(p, i, ARTICLE_SOURCE_CHARS)).join("\n\n")}`,
-    )).trim();
+    );
 
     // Pass 2 — bounded PRELIMINARY research on the gaps the article + OB left open.
     let prelimSynth = "";
@@ -1729,10 +1764,11 @@ export async function runResearch(
         }
         if (staged.length > base) {
           const gapSources = staged.slice(base).map((p, i) => sourceLine(p, base + i)).join("\n\n");
-          prelimSynth = (await deps.chat(
-            `${INJECTION_GUARD}\n\n${PRELIM_GAP_SYNTH_SYS}`,
-            `OPEN GAPS (from the article):\n${gapLines.map((g, i) => `${i + 1}. ${g}`).join("\n")}\n\nPRELIMINARY SOURCES (the article is [Source 1], already covered):\n${gapSources}`,
-          )).trim();
+          prelimSynth = await needText("the preliminary findings",
+              `${INJECTION_GUARD}\n\n${PRELIM_GAP_SYNTH_SYS}`,
+              `OPEN GAPS (from the article):\n${gapLines.map((g, i) => `${i + 1}. ${g}`).join("\n")}\n\nPRELIMINARY SOURCES (the article is [Source 1], already covered):\n${gapSources}`,
+            true, // optional: the article's own findings stand without it
+          );
           if (!dryRun && sessionId) {
             await mapLimit(staged.slice(base), FETCH_CONCURRENCY, async (p) => {
               try { const emb = await deps.embed(`${p.title}\n\n${p.content}`.slice(0, EMBEDDING_MAX_CHARS)); await stageSource(client, sessionId, p, emb); } catch { /* best-effort */ }
@@ -1898,9 +1934,18 @@ export async function runResearch(
         gapRound = null;                       // never twice, whatever happens below
         const added = await run(targets);
         if (added.length) {
-          rawSynthesis = await synthesizeTopic();
-          ({ synthesis, cited } = await harden(rawSynthesis));
-          needsStatus = reconcileNeedsStatus(needsStatus, synthesis);
+          // a second synthesis that comes back without text must not replace the first one, which has text
+          const firstPool = pool, firstReuseUrls = reuseUrls;
+          const again = await synthesizeTopic(true);
+          if (!again.trim() && synthesis.trim()) {
+            // the kept findings and their verdicts count [Source N] in the FIRST pool; synthesizeTopic has rebuilt it with the pass's pages in front of the reused sources
+            pool = firstPool; reuseUrls = firstReuseUrls;
+            await progress("synthesize", "the findings could not be written again after the gap-closing pass; the first findings stand", { findings_kept: 1 });
+          } else {
+            rawSynthesis = again;
+            ({ synthesis, cited } = await harden(rawSynthesis));
+            needsStatus = reconcileNeedsStatus(needsStatus, synthesis);
+          }
         }
         const answeredAfter = needsStatus.filter((n) => n.status === "answered").length;
         gapPass = { added: added.length, answeredBefore, answeredAfter, total: needsStatus.length };
@@ -2113,6 +2158,7 @@ export async function runResearch(
   const partialNeeds = needsStatus.filter((n) => n.status === "partial").length;
   let prose = "";
   let reportType = "";
+  let reportTrace: ReportTrace | null = null;
   if (synthesis.trim()) {
     try {
       // PARTLY-answered needs count toward the threshold now (report.ts). The
@@ -2127,9 +2173,22 @@ export async function runResearch(
       await progress("synthesize",
         `report template: ${choice.template.name}${choice.purpose ? ` (purpose: ${choice.purpose})` : ""}` +
         `${classify ? "" : " (evidence too thin to classify)"}`);
-      prose = (await deps.chat(renderSys(choice.template), `QUESTION: ${query}\n\nGROUNDED ANSWER:\n${synthesis}`)).trim();
+      // rw-report-never-empty: an ERROR of the first call goes to the catch below as it always did; only an EMPTY first answer is asked
+      // again (at most twice, the last time at the lowest reasoning effort), with the WHOLE findings, and never held up by it
+      const w = await askWithExtraTries(ask(renderSys(choice.template), `QUESTION: ${query}\n\nGROUNDED ANSWER:\n${synthesis}`),
+        { extra: extraTries, findingsChars: synthesis.length, budgetMs: REPORT_RETRY_BUDGET });
+      prose = w.text;
+      reportTrace = w.trace;
+      if (w.trace?.state === "written_after_retry") {
+        await progress("synthesize", `the report came on try ${w.trace.tries.length} of ${REPORT_MAX_TRIES}`,
+          { report_retries: w.trace.tries.length - 1 });
+      }
     } catch (e) {
       await progress("synthesize", `report rendering skipped: ${(e as Error).message}`);
+      // The base ends the run as finished WITHOUT a report here, saying nothing. The outcome stays the base's (no retry, no other change;
+      // a stop or an outage that got here still ends the run at the job layer); but a finished run without a report says so at the top.
+      reportTrace = { state: "missing", reason: "gateway_error", stopped: null, finish: null, findings_chars: synthesis.length, added_ms: 0,
+        tries: [{ n: 1, nothink: false, outcome: "error", reason: "gateway_error", chars: 0, ms: 0 }] };
     }
   }
   // Phase 4.1 — the footer states how much of the QUESTION was answered. It is
@@ -2210,6 +2269,15 @@ export async function runResearch(
         { prose_ungrounded: leaks });
     }
   }
+  // rw-report-never-empty: no text came. The run still finishes with its findings, and the first line of its report says
+  // so. Set AFTER the checks above, which judge a report a model wrote: the notice and the findings are not one.
+  if (!prose && synthesis.trim() && reportTrace?.state === "missing") {
+    prose = reportMissingText(synthesis);
+    reportType = "";
+    await progress("synthesize",
+      `the readable report could not be written (${reportTrace.reason}${reportTrace.finish ? `, stop reason ${reportTrace.finish}` : ""}${reportTrace.stopped ? `; no further try: ${reportTrace.stopped}` : ""}); the findings follow`,
+      { report_missing: 1 });
+  }
   const entailRec = entailment as EntailmentRecord | null;
   const entailFooter = entailRec ? { lines: entailRec.lines, demoted: entailRec.demoted } : null;
   // rw-p3a-figure-filed: the footer is a function of the figure, so it can be re-stated once the
@@ -2259,7 +2327,7 @@ export async function runResearch(
       // P3a - the claim kind the weight table read for this run, stamped on every claim it files.
       claim_kind: claimKind.kind,
       credibility_model: model.modelVersion,
-      prose: withoutPromptSpans(prose, query), // human-readable rendering (curator → sources.metadata)
+      prose: withheldCopy(prose, query), // human-readable rendering (curator → sources.metadata)
       report_type: reportType || undefined, // template id (curator → sources.metadata → wiki)
       needs: scrubList(needs, query),    // the decomposed sub-questions (breadcrumbs)
       followup_queries: scrubList(followupQueries, query), // refined/deepen queries across rounds (breadcrumbs)
@@ -2298,7 +2366,8 @@ export async function runResearch(
           // only a prose the curator stamped (index.ts: prose_synthesis is written only when present)
           await client.queryObject(
             `UPDATE public.sources SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb WHERE id = $1::uuid AND metadata ? 'prose_synthesis'`,
-            [synthesisId, JSON.stringify({ prose_synthesis: prose })],
+            // the same withholding as the first filing (the question's own words): a re-stated footer must not undo it
+            [synthesisId, JSON.stringify({ prose_synthesis: withheldCopy(prose, query) })],
           );
         } catch (e) {
           await progress("persist", `the stored report footer was not re-stated: ${(e as Error).message}`, { footer_restated: 0 });
@@ -2361,6 +2430,7 @@ export async function runResearch(
     metrics, curator, backstop,
     gapPass, proseUngrounded, renderFidelity,
     outcome: "complete",
+    ...(reportTrace ? { reportTrace } : {}),
     needsStatus,
     searchRecord,
     ungroundedNumbers,
