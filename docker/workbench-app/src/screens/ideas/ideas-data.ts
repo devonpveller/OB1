@@ -3,6 +3,7 @@
 // title, a URL or the console. A 404 for any idea id is ONE answer here ("not available"), whether the idea is missing,
 // someone else's or not an id at all.
 import { api, ApiError } from "../../lib/api";
+import { UnreadableAnswer } from "../../lib/failure-text";
 
 export const LIST_LIMIT = 200;
 // the capture's limit: ideas/repo.ts MAX_SUMMARY (pinned by test/ideas-capture-drift.test.ts)
@@ -41,9 +42,9 @@ const arr = (x: unknown): any[] => (Array.isArray(x) ? x : []);
 const obj = (x: unknown): Record<string, any> => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, any>) : {});
 
 // A 200 that is not the expected JSON (a login page, a wrong shape) is a FAILED read, never an empty list.
-export async function readIdeas(): Promise<IdeaRow[]> {
-  const { data } = await api("GET", "/workbench/contract/ideas?limit=" + LIST_LIMIT);
-  if (!data || typeof data !== "object" || !Array.isArray((data as any).ideas)) throw new Error("unexpected answer: no ideas");
+export async function readIdeas(signal?: AbortSignal): Promise<IdeaRow[]> {
+  const { data } = await api("GET", "/workbench/contract/ideas?limit=" + LIST_LIMIT, undefined, signal ? { signal } : {});
+  if (!data || typeof data !== "object" || !Array.isArray((data as any).ideas)) throw new UnreadableAnswer("no ideas");
   return (data as any).ideas.map((i: any) => ({
     id: str(i?.id), title: str(i?.title), status: str(i?.status), summary: str(i?.summary), revision: Number(i?.current_revision) || 1,
     updated: str(i?.updated_at), lastSession: str(i?.last_session_at), resurfaced: !!i?.resurfaced_at,

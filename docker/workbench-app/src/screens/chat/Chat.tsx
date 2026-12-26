@@ -18,8 +18,14 @@ import { titles } from "../../lib/recent";
 import { itemUrl, searchMyDocuments } from "../library/library-data";
 import { readIdeas, type IdeaRow } from "../ideas/ideas-data";
 import { readRuns, type RunRow } from "../research/runs-data";
+import { words } from "../../components/failure";
+import { GuardedFailure, useRetryFocus, whyNotRead, type Blocked } from "../../components/failure/GuardedFailure";
+import { readDetails, readKindOf, readWithin, type ReadKind } from "../../components/failure/read-failure";
+import { isLost, LOST_UNSURE, WRITE_LIMIT } from "../../lib/lost-answer";
+import { UnreadableAnswer } from "../../lib/failure-text";
+import { AskFailure, type AskProblem } from "./AskFailure";
 import {
-  ask, backTo, canSee, docFact, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
+  ask, backTo, canSee, checkAsked, docFact, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
   readSourceTitle, Refused, saveRevision, NoPoint, steer, steerPoint, steerProblem, type Cite, type Entry, type IdeaDocState, type Kind, type Room, type RoomRow,
 } from "./chat-data";
 import { UsedPanel, rowDomId } from "./UsedPanel";
@@ -27,18 +33,10 @@ import { isSharedCite, sourceKey, type StateOf } from "./used-model";
 import { chipLabel, readSourceStates, type ChipState } from "../library/library-data";
 import "./chat.css";
 
-type Load<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: T };
+type Load<T> = { state: "loading" } | { state: "failed"; kind: ReadKind; details: string[] } | { state: "ok"; data: T };
+// a chat that did not open: a READ that failed (Retry reads again), or opening it (a write that is safe to repeat) that got no usable answer
+type OpenFailed = { state: "failed"; kind: ReadKind; details: string[]; again: () => Promise<void>; lost: boolean; blocked: Blocked | null };
 type Say = { entry: string; text: string; tone: "ok" | "err" } | null;
-
-const ASK_WHY: Record<string, string> = {
-  refused: "This chat is not available to you.",
-  off: "Chat is not switched on on this server, so nothing was asked.",
-  "not-local": "This chat reads private items and the chat model is not local, so it was refused and nothing was sent.",
-  archived: "This idea is archived, so it takes no new questions. Reopen it from the Ideas screen first.",
-  unavailable: "The chat model did not answer. Your question was not kept. Try again.",
-  bad: "That question could not be sent. Check it is not empty or too long.",
-  failed: "The question could not be sent just now. Try again.",
-};
 
 export function Chat({ subject, whoAnswered, onRetry = () => window.location.reload() }: { subject: string | null; whoAnswered: boolean; onRetry?: () => void }) {
   // the page's state was reset (a sign-out and back in as the SAME person raises the epoch): the screen starts afresh, as it does for a new person, so nothing
@@ -66,6 +64,8 @@ export function Chat({ subject, whoAnswered, onRetry = () => window.location.rel
 }
 
 const params = () => new URLSearchParams(window.location.search);
+// The Retry of an open stays locked until it answers: whoami, then the write (cut at WRITE_LIMIT), so the card's own 30 s unlock is longer here
+const OPEN_LOCK_MS = 90000;
 
 function ChatScreen({ switched, subject }: { switched: boolean; subject: string }) {
   useRoute(); // the address (?room=) is the state: a popstate re-renders this screen even when it is mounted without the shell
@@ -74,7 +74,7 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
   if (!clean.current && window.location.search === "") clean.current = true;
   const [list, setList] = useState<Load<RoomRow[]>>({ state: "loading" });
   const [names, setNames] = useState<Record<string, { title: string; gone: boolean }>>({});
-  const [open, setOpen] = useState<{ state: "none" } | { state: "loading" } | { state: "refused" } | { state: "failed" } | { state: "ok"; room: Room }>({ state: "none" });
+  const [open, setOpen] = useState<{ state: "none" } | { state: "loading" } | { state: "refused" } | OpenFailed | { state: "ok"; room: Room }>({ state: "none" });
   const [changing, setChanging] = useState(false);
   const live = useRef(true);
   const epoch = useRef(stateEpoch());
@@ -83,13 +83,14 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
   const roomId = clean.current ? params().get("room") : null;
   const about = clean.current ? params().get("about") : null;
 
-  const loadList = useCallback(() => {
-    readRooms().then(
-      (rows) => { if (!stale()) setList({ state: "ok", data: rows }); },
-      () => { if (!stale()) setList((l) => (l.state === "ok" ? l : { state: "failed" })); },
-    );
+  // A list that fails never replaces a list already known (a refresh after an ask keeps what is on the screen). One that never answers is cancelled at the
+  // read limit, and the card says so.
+  const loadList = useCallback((): Promise<void> => readWithin((sig) => readRooms(sig)).then(
+    (rows) => { if (!stale()) setList({ state: "ok", data: rows }); },
+    (e) => { if (!stale()) setList((l) => (l.state === "ok" ? l : { state: "failed", kind: readKindOf(e), details: readDetails(e) })); },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  ), []);
+  const listFocus = useRetryFocus(list.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="chat-row"]') ?? document.querySelector<HTMLElement>('[data-testid="new-chat"]'));
   useEffect(() => { live.current = true; loadList(); return () => { live.current = false; }; }, [loadList]);
 
   // each chat in the list says what it is about: the kind at once (it is in the list), the title once the chat has been read
@@ -113,46 +114,62 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowsKey]);
 
+  // What went wrong when a chat did not open, as the card's state. A READ that failed is a read (Retry reads again); opening a chat on a subject is a WRITE
+  // that the server answers with the one chat already there when it was opened before, so repeating it never makes a second one: a lost answer to it is
+  // said with the shared words, and Retry opens it again (find-or-create).
+  const failedOpen = (e: unknown, again: () => Promise<void>, wrote: boolean): OpenFailed =>
+    ({ state: "failed", kind: readKindOf(e), details: readDetails(e), again, lost: wrote && (isLost(e) || e instanceof UnreadableAnswer), blocked: null });
+
+  // opening or reusing the caller's chat on a subject. BEFORE the write the person is checked (the server's own answer, signedState) and the page's epoch must
+  // not have moved; either failing sends nothing and says so. The write is cut at WRITE_LIMIT (its request is aborted).
+  const opening = useRef(false); // one open at a time, from the first click to the answer
+  const openOn = async (kind: Kind, id: string | null, quiet: boolean): Promise<void> => {
+    if (opening.current) return;
+    opening.current = true;
+    try { await openOnce(kind, id, quiet); } finally { opening.current = false; }
+  };
+  const openOnce = async (kind: Kind, id: string | null, quiet: boolean): Promise<void> => {
+    if (!quiet) setOpen({ state: "loading" });
+    const again = () => openOn(kind, id, true);
+    const why = await whyNotRead(subject, epoch.current);
+    if (stale()) return;
+    if (why) { setOpen({ state: "failed", kind: "refused", details: [], again, lost: false, blocked: why }); return; }
+    try {
+      const rid = await readWithin((sig) => openRoom(kind, id, sig), WRITE_LIMIT.ms);
+      if (stale()) return;
+      if (params().get("about")) replaceUrl("/chat?room=" + encodeURIComponent(rid)); else navigate("/chat?room=" + encodeURIComponent(rid));
+      void loadList();
+    } catch (e) {
+      if (!stale()) setOpen(e instanceof Refused ? { state: "refused" } : failedOpen(e, again, true));
+    }
+  };
+
   // ?about=<kind>:<id> (or "library") opens the caller's chat on that subject, then the address names the chat
   useEffect(() => {
     if (!about) return;
     const [k, ...rest] = about.split(":");
     const id = rest.join(":");
     if (!isKind(k) || (k !== "library" && !id)) { setOpen({ state: "refused" }); return; }
-    setOpen({ state: "loading" });
-    openRoom(k, k === "library" ? null : id).then(
-      (rid) => { if (!stale()) { replaceUrl("/chat?room=" + encodeURIComponent(rid)); loadList(); } },
-      (e) => { if (!stale()) setOpen({ state: e instanceof Refused ? "refused" : "failed" }); },
-    );
+    void openOn(k, k === "library" ? null : id, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [about]);
 
-  const loadRoom = useCallback((id: string) => {
-    setOpen({ state: "loading" });
-    readRoom(id).then(
+  const loadRoom = useCallback((id: string, quiet = false): Promise<void> => {
+    if (!quiet) setOpen({ state: "loading" });
+    return readWithin((sig) => readRoom(id, sig)).then(
       (room) => { if (!stale() && params().get("room") === id) { setOpen({ state: "ok", room }); setNames((n) => ({ ...n, [id]: { title: room.subject.title, gone: room.subject.gone } })); } },
-      (e) => { if (!stale() && params().get("room") === id) setOpen({ state: e instanceof Refused ? "refused" : "failed" }); },
+      (e) => { if (!stale() && params().get("room") === id) setOpen(e instanceof Refused ? { state: "refused" } : failedOpen(e, () => loadRoom(id, true), false)); },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     if (!roomId) { if (!about) setOpen({ state: "none" }); return; }
-    loadRoom(roomId);
+    void loadRoom(roomId);
   }, [roomId, about, loadRoom, search]);
 
   const go = (id: string) => { setChanging(false); navigate("/chat?room=" + encodeURIComponent(id)); };
-  const start = async (kind: Kind, id: string | null) => {
-    setChanging(false);
-    setOpen({ state: "loading" });
-    try {
-      const rid = await openRoom(kind, id);
-      if (stale()) return;
-      loadList();
-      navigate("/chat?room=" + encodeURIComponent(rid));
-    } catch (e) {
-      if (!stale()) setOpen({ state: e instanceof Refused ? "refused" : "failed" });
-    }
-  };
+  const start = async (kind: Kind, id: string | null) => { setChanging(false); await openOn(kind, id, false); };
+  const openFocus = useRetryFocus(open.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="chat-row"][aria-current]') ?? document.querySelector<HTMLElement>('[data-testid="compose-text"]') ?? document.querySelector<HTMLElement>('[data-testid="new-chat"]'));
 
   return (
     <div className="screen chat" data-testid="chat">
@@ -162,7 +179,11 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
           <button type="button" className="btn chat-new" data-testid="new-chat" onClick={() => setChanging((c) => !c)} aria-expanded={changing}>+ New chat</button>
           <span className="meta chat-help">Every chat is about something. The label says what.</span>
           {list.state === "loading" && <p className="meta" role="status" data-testid="chat-loading">Loading...</p>}
-          {list.state === "failed" && <p className="meta" data-testid="chat-list-failed">Could not read your chats. <button type="button" onClick={() => { setList({ state: "loading" }); loadList(); }}>Try again</button></p>}
+          {list.state === "failed" && (
+            <div data-testid="chat-list-failed" ref={listFocus.box}>
+              <GuardedFailure subject={subject} what={words("Your chats could not be read.")} kind={list.kind} details={list.details} read={() => { listFocus.mark(); return loadList(); }} />
+            </div>
+          )}
           {list.state === "ok" && rows.length === 0 && <p className="empty" data-testid="chat-empty">You have no chats yet. Start one with New chat.</p>}
           {rows.length > 0 && (
             <ul className="plain" data-testid="chat-rows">
@@ -182,11 +203,24 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
         </aside>
 
         <section className="chat-main" aria-label="The open chat">
-          {changing && <AboutPicker key="about" onStart={start} onCancel={() => setChanging(false)} />}
+          {changing && <AboutPicker key="about" subject={subject} onStart={start} onCancel={() => setChanging(false)} />}
           {open.state === "none" && !changing && <p className="empty" data-testid="chat-none">Pick a chat on the left, or start a new one.</p>}
           {open.state === "loading" && <p className="meta" role="status" data-testid="chat-open-loading">Opening the chat...</p>}
           {open.state === "refused" && <p className="card refused" role="alert" data-testid="chat-refused">This chat is not available to you. It may have been removed, or it is not one you can open.</p>}
-          {open.state === "failed" && <p className="meta" data-testid="chat-open-failed">Could not open the chat. <button type="button" onClick={() => roomId && loadRoom(roomId)}>Try again</button></p>}
+          {open.state === "failed" && (
+            <div data-testid="chat-open-failed" ref={openFocus.box}>
+              {open.blocked
+                ? <GuardedFailure subject={subject} what={words("The chat was not opened: the person signed in could not be confirmed.")} kind="refused" details={[]}
+                    fix={words("No. It is not something in your settings; reload the page if a different person is signed in.")}
+                    next={words("Nothing was sent and nothing was opened. Retry checks who is signed in and opens it.")} read={() => { openFocus.mark(); return open.again(); }} retryTimeoutMs={OPEN_LOCK_MS} />
+                : open.lost
+                  ? <GuardedFailure subject={subject} what={words(LOST_UNSURE)} kind={open.kind} details={open.details}
+                      fix={words("No. The connection dropped or the server was busy; it is not something in your settings.")}
+                      next={words("Retry opens the chat on the same thing again. If it was opened the first time, Retry finds that one, so nothing is doubled.")}
+                      read={() => { openFocus.mark(); return open.again(); }} retryTimeoutMs={OPEN_LOCK_MS} />
+                  : <GuardedFailure subject={subject} what={words("The chat could not be opened.")} kind={open.kind} details={open.details} read={() => { openFocus.mark(); return open.again(); }} retryTimeoutMs={OPEN_LOCK_MS} />}
+            </div>
+          )}
           {open.state === "ok" && <OpenChat key={open.room.id} room={open.room} subject={subject} onChange={() => setChanging(true)} onAsked={loadList} onStart={start} />}
         </section>
       </div>
@@ -198,37 +232,62 @@ const KIND_CLASS: Record<Kind, string> = { idea: "k-idea", session: "k-run", doc
 const THIS_ONE: Partial<Record<Kind, string>> = { document: " (this document)", idea: " (this idea)", source: " (this source)" };
 
 // ── change what it is about / start a chat ──
-function AboutPicker({ onStart, onCancel }: { onStart: (k: Kind, id: string | null) => void; onCancel: () => void }) {
+function AboutPicker({ subject, onStart, onCancel }: { subject: string; onStart: (k: Kind, id: string | null) => void; onCancel: () => void }) {
   const [which, setWhich] = useState<"" | "document" | "source" | "idea" | "run">("");
   const [ideas, setIdeas] = useState<Load<IdeaRow[]>>({ state: "loading" });
   const [runs, setRuns] = useState<Load<RunRow[]>>({ state: "loading" });
-  const [problem, setProblem] = useState("");
+  // a document that could not be opened for a chat: kept so Retry can look it up again
+  const [docFail, setDocFail] = useState<PickerItem | null>(null);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  // each list is read with a time limit; a failure keeps its kind and its lines for the card, and Retry reads again WITHOUT blanking the card
+  const loadIdeas = (): Promise<void> => readWithin((sig) => readIdeas(sig)).then(
+    (d) => { if (live.current) setIdeas({ state: "ok", data: d }); },
+    (e) => { if (live.current) setIdeas({ state: "failed", kind: readKindOf(e), details: readDetails(e) }); });
+  const loadRuns = (): Promise<void> => readWithin((sig) => readRuns(sig)).then(
+    (d) => { if (live.current) setRuns({ state: "ok", data: d.runs }); },
+    (e) => { if (live.current) setRuns({ state: "failed", kind: readKindOf(e), details: readDetails(e) }); });
   useEffect(() => {
-    if (which === "idea") readIdeas().then((d) => setIdeas({ state: "ok", data: d }), () => setIdeas({ state: "failed" }));
-    if (which === "run") readRuns().then((d) => setRuns({ state: "ok", data: d.runs }), () => setRuns({ state: "failed" }));
+    if (which === "idea") { setIdeas({ state: "loading" }); void loadIdeas(); }
+    if (which === "run") { setRuns({ state: "loading" }); void loadRuns(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [which]);
-  const pickDoc = async (i: PickerItem) => {
+  const ideasFocus = useRetryFocus(ideas.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="about-idea"]'));
+  const runsFocus = useRetryFocus(runs.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="about-run"]'));
+  const pickDoc = async (i: PickerItem): Promise<void> => {
     const id = await documentId(i.id);
-    if (!id) { setProblem("That document could not be opened for a chat."); setWhich(""); return; }
+    if (!live.current) return;
+    if (!id) { setDocFail(i); setWhich(""); return; }
+    setDocFail(null);
     onStart("document", id);
   };
+  const docFocus = useRetryFocus(docFail !== null, () => document.querySelector<HTMLElement>('[data-testid="about-document"]'));
   return (
     <section className="card about" aria-label="What the chat is about" data-testid="about">
       <h2>What should the chat be about?</h2>
       <p className="meta">This opens a different chat. The one you have stays in your list.</p>
       <div className="about-kinds" role="group" aria-label="Subjects">
         <button type="button" data-testid="about-library" onClick={() => onStart("library", null)}>The library</button>
-        <button type="button" data-testid="about-document" aria-pressed={which === "document"} onClick={() => setWhich("document")}>A document</button>
-        <button type="button" data-testid="about-idea" aria-pressed={which === "idea"} onClick={() => setWhich("idea")}>An idea</button>
-        <button type="button" data-testid="about-run" aria-pressed={which === "run"} onClick={() => setWhich("run")}>A research run</button>
-        <button type="button" data-testid="about-source" aria-pressed={which === "source"} onClick={() => setWhich("source")}>A source</button>
+        <button type="button" data-testid="about-document" aria-pressed={which === "document"} onClick={() => { setDocFail(null); setWhich("document"); }}>A document</button>
+        <button type="button" data-testid="about-idea" aria-pressed={which === "idea"} onClick={() => { setDocFail(null); setWhich("idea"); }}>An idea</button>
+        <button type="button" data-testid="about-run" aria-pressed={which === "run"} onClick={() => { setDocFail(null); setWhich("run"); }}>A research run</button>
+        <button type="button" data-testid="about-source" aria-pressed={which === "source"} onClick={() => { setDocFail(null); setWhich("source"); }}>A source</button>
         <button type="button" onClick={onCancel}>Cancel</button>
       </div>
-      {problem && <p className="err" role="alert">{problem}</p>}
-      {which === "idea" && (ideas.state === "loading" ? <p className="meta" role="status">Loading...</p> : ideas.state === "failed" ? <p className="err">Could not read your ideas.</p>
+      {docFail && (
+        <div data-testid="about-doc-failed" ref={docFocus.box}>
+          <GuardedFailure subject={subject} what={words("That document could not be opened for a chat.")} kind="server" details={[]}
+            fix={words("No. It may have been moved or removed, or the server did not answer; it is not something in your settings.")}
+            next={words("Nothing was changed and no chat was opened. Retry looks the document up again; if it is gone, choose another one.")}
+            read={() => { docFocus.mark(); return pickDoc(docFail); }} />
+        </div>
+      )}
+      {which === "idea" && (ideas.state === "loading" ? <p className="meta" role="status">Loading...</p> : ideas.state === "failed"
+        ? <div data-testid="about-ideas-failed" ref={ideasFocus.box}><GuardedFailure subject={subject} what={words("Your ideas could not be read.")} kind={ideas.kind} details={ideas.details} read={() => { ideasFocus.mark(); return loadIdeas(); }} /></div>
         : ideas.data.length === 0 ? <p className="empty">You have no ideas yet.</p>
           : <ul className="plain" data-testid="about-ideas">{ideas.data.map((i) => <li key={i.id}><button type="button" className="chat-row conv" data-testid="about-idea-row" onClick={() => onStart("idea", i.id)}><span className="chat-title">{i.title}</span></button></li>)}</ul>)}
-      {which === "run" && (runs.state === "loading" ? <p className="meta" role="status">Loading...</p> : runs.state === "failed" ? <p className="err">Could not read your research runs.</p>
+      {which === "run" && (runs.state === "loading" ? <p className="meta" role="status">Loading...</p> : runs.state === "failed"
+        ? <div data-testid="about-runs-failed" ref={runsFocus.box}><GuardedFailure subject={subject} what={words("Your research runs could not be read.")} kind={runs.kind} details={runs.details} read={() => { runsFocus.mark(); return loadRuns(); }} /></div>
         : runs.data.length === 0 ? <p className="empty">You have no research runs yet.</p>
           : <ul className="plain" data-testid="about-runs">{runs.data.map((r) => <li key={r.id}><button type="button" className="chat-row conv" data-testid="about-run-row" onClick={() => onStart("session", r.id)}><span className="chat-title">{r.question || "A research run"}</span></button></li>)}</ul>)}
       {which === "document" && (
@@ -310,7 +369,7 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
   const [mode, setMode] = useState<Mode>("ask");
   const [asked, setAsked] = useState("");       // the search the Search results mode is showing
   const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<AskProblem | null>(null);
   const [say, setSay] = useState<Say>(null);
   const [confirm, setConfirm] = useState<string | null>(null); // the entry whose "Save as a revision" is awaiting its yes
   const [busy, setBusy] = useState(false);
@@ -365,17 +424,53 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
   // Use this: steer is drawn on the choice chat only (canvas Chat.dc.html, "Research choice"); a research-run chat has no steer here
   const runId = room.kind === "choice" ? (room.goesTo.id ?? s.id) : null;
 
+  // The ask is a WRITE (the question and the answer are written together). BEFORE it: the person signed in is still the one this screen was drawn for
+  // (the server's own answer, signedState) and the page's epoch has not moved; either failing sends nothing and keeps the typed question. The button is
+  // locked from the first click to the last answer (`asking`, set at once, so a second click in the same tick sends nothing).
+  // AFTER it: a known refusal says what the route said; a LOST answer (lib/lost-answer.ts) is read back (checkAsked): if the question is in the chat now it
+  // is shown as if it had answered; if not, the card says "may or may not" (never "not kept": a write can land seconds after a read still shows the old chat)
+  // and Retry becomes "Check again", which reads the chat again and sends NOTHING. The typed question stays in the box until it is known to be in the chat.
+  const asking = useRef(false);
+  const lastQ = useRef("");
+  const finishAsk = (entriesNow: Entry[]) => { setEntries(entriesNow); setText(""); setProblem(null); onAsked(); };
+  const askOnce = async (q: string): Promise<void> => {
+    if (asking.current) return;
+    asking.current = true;
+    setSending(true); setProblem(null); setSay(null);
+    lastQ.current = q;
+    try {
+      const why = await whyNotRead(subject, epoch.current);
+      if (stale()) return;
+      if (why) { setProblem({ why: "blocked", status: 0, blocked: why }); return; }
+      const known = entries.map((e) => e.id);
+      const out = await ask(room.id, q);
+      if (stale()) return;
+      if (out.ok) { finishAsk([...entries, ...out.entries]); return; }
+      if (out.why !== "lost") { setProblem({ why: out.why, status: out.status }); return; }
+      const seen = await checkAsked(room.id, q, known);
+      if (stale()) return;
+      if (seen.kind === "landed") finishAsk(seen.entries);
+      else setProblem({ why: "lost", status: out.status });
+    } finally { asking.current = false; if (live.current) setSending(false); }
+  };
+  // "Check again" after a lost answer: reads the chat and sends nothing
+  const checkAgain = async (): Promise<void> => {
+    if (asking.current) return;
+    asking.current = true;
+    try {
+      const why = await whyNotRead(subject, epoch.current);
+      if (stale()) return;
+      if (why) { setProblem({ why: "blocked", status: 0, blocked: why }); return; }
+      const seen = await checkAsked(room.id, lastQ.current, entries.map((e) => e.id));
+      if (stale()) return;
+      if (seen.kind === "landed") finishAsk(seen.entries);
+    } finally { asking.current = false; }
+  };
   const send = async () => {
     const q = text.trim();
     if (!q) return;
     if (mode === "search") { setAsked(q); return; }
-    if (sending) return;
-    setSending(true); setProblem(""); setSay(null);
-    const out = await ask(room.id, q);
-    if (stale()) return;
-    setSending(false);
-    if (out.ok) { setEntries((l) => [...l, ...out.entries]); setText(""); onAsked(); }
-    else setProblem(ASK_WHY[out.why] ?? ASK_WHY.failed);
+    await askOnce(q);
   };
 
   // rw-research-text-check: the answer is looked at before it becomes a steer; the window opens only when something private is found
@@ -491,7 +586,9 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
                   : s.gone ? "What this chat was about is gone, so new questions are refused."
                     : "The model answers from what this chat can see and cites it."}
             </p>
-            <div role="status" aria-live="polite">{problem && <p className="err" data-testid="compose-problem">{problem}</p>}</div>
+            <div role="status" aria-live="polite" data-testid="compose-problem-box">{problem && (
+              <div data-testid="compose-problem"><AskFailure p={problem} ideaId={room.kind === "idea" ? s.id : null} retry={{ send: () => askOnce(lastQ.current), check: checkAgain }} /></div>
+            )}</div>
           </form>
         </section>
 

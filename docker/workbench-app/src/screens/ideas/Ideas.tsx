@@ -18,6 +18,8 @@ import { hrefOfPath } from "../documents/docs-data";
 import { PodAbout } from "../../components/about";
 import { isSamePerson, signedState } from "../document-editor/editor-data";
 import { FailureCard, words } from "../../components/failure";
+import { GuardedFailure } from "../../components/failure/GuardedFailure";
+import { ReadTimeout, readDetails, readKindOf, type ReadKind } from "../../components/failure/read-failure";
 import { CapturePanel, type CaptureAnswer } from "./Capture";
 import {
   archive, captureIdea, createDocument, GROUPS, groupOf, isArchived, NotAvailable, readIdea, readIdeas, readResearch, reopen, researchNow, researchView,
@@ -41,7 +43,8 @@ export function Ideas({ subject, whoAnswered, onRetry = () => window.location.re
   return <IdeasScreen key={known} subject={known} />;
 }
 
-type ListState = { state: "loading" } | { state: "failed" } | { state: "ok"; rows: IdeaRow[] };
+type ListState = { state: "loading" } | { state: "failed"; kind: ReadKind; details: string[] } | { state: "ok"; rows: IdeaRow[] };
+export const IDEAS_READ_MS = 20000; // a list read that has not answered by then is cancelled, and the card says so
 
 function IdeasScreen({ subject }: { subject: string }) {
   const [list, setList] = useState<ListState>({ state: "loading" });
@@ -53,11 +56,29 @@ function IdeasScreen({ subject }: { subject: string }) {
   const captureBtn = useRef<HTMLButtonElement>(null);
   const saving = useRef(false); // a write is on the wire: Cancel, Escape and the button do not close the panel until it answers
   const focusCapture = useRef(false); // when the panel closes the cursor goes back to its button
-  const reload = useCallback((): Promise<void> => readIdeas().then(
-    (rows) => { if (live.current) setList({ state: "ok", rows }); },
-    () => { if (live.current) setList((l) => (l.state === "ok" ? l : { state: "failed" })); },
-  ), []);
+  // A read that fails never replaces a list already known (a re-read after a capture that fails leaves the list as it was). One that never answers is
+  // cancelled at IDEAS_READ_MS (its request is aborted, so it holds no connection) and says so.
+  const reload = useCallback((): Promise<void> => {
+    const c = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<never>((_, no) => { timer = setTimeout(() => { c.abort(); no(new ReadTimeout(IDEAS_READ_MS)); }, IDEAS_READ_MS); });
+    return Promise.race([readIdeas(c.signal), limit]).then(
+      (rows) => { if (live.current) setList({ state: "ok", rows }); },
+      (e) => { if (live.current) setList((l) => (l.state === "ok" ? l : { state: "failed", kind: readKindOf(e), details: readDetails(e) })); },
+    ).finally(() => { if (timer) clearTimeout(timer); });
+  }, []);
   useEffect(() => { live.current = true; void reload(); return () => { live.current = false; }; }, [reload]);
+  // Retry worked: the failure card (and the button the keyboard was on) is gone, so the keyboard goes to the first idea, or to Capture when there is none
+  const retryFocus = useRef(false);
+  const failBox = useRef<HTMLDivElement>(null);
+  const retryList = () => { retryFocus.current = !!failBox.current && (failBox.current.contains(document.activeElement) || document.activeElement === document.body); return reload(); };
+  useEffect(() => {
+    if (list.state === "failed") retryFocus.current = false;
+    if (list.state === "ok" && retryFocus.current) {
+      retryFocus.current = false;
+      (document.querySelector<HTMLElement>('[data-testid="ideas-list"] button') ?? captureBtn.current)?.focus();
+    }
+  }, [list]);
   useEffect(() => { if (focusCapture.current && !capturing) { focusCapture.current = false; captureBtn.current?.focus(); } });
   const closeCapture = () => { focusCapture.current = true; setCapturing(false); };
 
@@ -107,11 +128,8 @@ function IdeasScreen({ subject }: { subject: string }) {
       {capturing && <CapturePanel onSave={capture} onClose={closeCapture} />}
       {list.state === "loading" && <p className="meta" role="status" data-testid="ideas-loading">Loading your ideas...</p>}
       {list.state === "failed" && (
-        <div data-testid="ideas-failed">
-          <FailureCard what={words("Your ideas could not be read.")} fixable={false} retryLabel={words("Try again")}
-            next={words("Nothing was changed. The server is not answering right now; try again in a moment, and an admin can see why if it keeps failing.")}
-            details={[]}
-            onRetry={async () => { setList({ state: "loading" }); await reload(); }} />
+        <div data-testid="ideas-failed" ref={failBox}>
+          <GuardedFailure subject={subject} what={words("Your ideas could not be read.")} kind={list.kind} details={list.details} read={retryList} />
         </div>
       )}
       {list.state === "ok" && rows.length === 0 && (

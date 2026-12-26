@@ -1,10 +1,12 @@
 // Screen 1, Home (rwr-home): the ask box, then what you were doing and what is new. Every card is drawn only
 // from the signed-in subject's own documents, sessions, episodes and ideas and the shared library, read through
 // lib/api.ts; the title of each card opens its screen. Nothing here is stored in the browser.
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "../../shell/Link";
 import { PickerResults } from "../../components/picker";
 import { SaveButtons } from "../../components/saved/SaveButtons";
+import { GuardedFailure } from "../../components/failure/GuardedFailure";
+import { words, type Words } from "../../components/failure";
 import { titles } from "../../lib/recent";
 import { itemUrl } from "../library/library-data";
 import {
@@ -14,16 +16,44 @@ import {
 
 type Empty = { text: string; to: string; action: string } | null;
 
-function Card({ id, title, to, more, action, state, retry, empty, children }: {
-  id: string; title: string; to: string; more?: ReactNode; action?: ReactNode; state: CardState<unknown>; retry: () => void; empty?: Empty; children?: ReactNode;
+// What each card says when its read fails: its own literal sentence (the cause is the shared kind table, components/failure/read-failure.ts).
+const FAILED: Record<string, Words> = {
+  docs: words("Your documents could not be read."),
+  research: words("Your research could not be read."),
+  podcasts: words("Your podcast episodes could not be read."),
+  ideas: words("Your ideas could not be read."),
+  library: words("What is new in the library could not be read."),
+  claims: words("The claims that wait for a second source could not be read."),
+};
+
+// A card that failed shows the shared failure card INSIDE itself; the other cards are not touched. Retry reads this card's own read only. When the
+// retry works the card's failure is gone with the button the keyboard was on, so the keyboard goes to the title of its card (`back`).
+function Failed({ id, subject, state, retry, back = "h2 a" }: { id: string; subject: string; state: Extract<CardState<unknown>, { state: "failed" }>; retry: () => Promise<void>; back?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const want = useRef<HTMLElement | null>(null); // the card's section, set when Retry was pressed with the keyboard on this card
+  useEffect(() => () => {
+    const sec = want.current;
+    want.current = null;
+    if (!sec) return;
+    const to = sec.querySelector<HTMLElement>(back);
+    if (to && (document.activeElement === null || document.activeElement === document.body)) to.focus();
+  }, [back]);
+  const again = () => { want.current = box.current && (box.current.contains(document.activeElement) || document.activeElement === document.body) ? box.current.closest("section") : null; return retry(); };
+  return (
+    <div data-testid={"failed-" + id} ref={box}>
+      <GuardedFailure subject={subject} what={FAILED[id]} kind={state.kind} details={state.details} read={again} />
+    </div>
+  );
+}
+
+function Card({ id, title, to, more, action, state, retry, subject, empty, children }: {
+  id: string; title: string; to: string; more?: ReactNode; action?: ReactNode; state: CardState<unknown>; retry: () => Promise<void>; subject: string; empty?: Empty; children?: ReactNode;
 }) {
   return (
     <section className="card home-card" data-testid={"card-" + id} aria-labelledby={"h-" + id}>
       <div className="ch"><h2 id={"h-" + id}><Link to={to} data-testid={"title-" + id}>{title}</Link></h2>{more && <span className="more">{more}</span>}{action}</div>
       {state.state === "loading" && <p className="meta" role="status" data-testid={"loading-" + id}>Loading...</p>}
-      {state.state === "failed" && (
-        <p className="meta" data-testid={"failed-" + id}>Could not load this card. <button type="button" onClick={retry}>Try again</button></p>
-      )}
+      {state.state === "failed" && <Failed id={id} subject={subject} state={state} retry={retry} />}
       {state.state === "ok" && empty && (
         <p className="empty" data-testid={"empty-" + id}>{empty.text} <Link to={empty.to}>{empty.action}</Link></p>
       )}
@@ -135,7 +165,7 @@ function HomeCards({ subject }: { subject: string }) {
     <div className="screen home" data-testid="home">
       <AskBox subject={subject} />
       <div className="grid3">
-        <Card id="docs" title="Continue writing" to="/documents" more={<Link to="/documents">All documents</Link>} state={docs} retry={rDocs}
+        <Card id="docs" title="Continue writing" to="/documents" more={<Link to="/documents">All documents</Link>} state={docs} retry={rDocs} subject={subject}
           action={<Link to="/documents" className="btn small">+ New document</Link>}
           empty={d && d.length === 0 ? { text: "You have no documents yet.", to: "/documents", action: "New document" } : null}>
           {d?.slice(0, SHOW).map((x) => (
@@ -143,7 +173,7 @@ function HomeCards({ subject }: { subject: string }) {
               meta={["edited " + ago(x.updated), x.refs ? x.refs + (x.refs === 1 ? " reference" : " references") : ""].filter(Boolean).join(" · ")} />
           ))}
         </Card>
-        <Card id="research" title="Research" to="/research" more={<Link to="/research">See the tree</Link>} state={ses} retry={rSes}
+        <Card id="research" title="Research" to="/research" more={<Link to="/research">See the tree</Link>} state={ses} retry={rSes} subject={subject}
           empty={s && s.rows.length === 0 && !s.capped ? { text: "No research running or finished lately.", to: "/research/start", action: "Start research" } : null}>
           {s && s.capped && s.rows.length === 0 && <p className="empty" data-testid="capped-research">None of the newest {SESSIONS_LIMIT} sessions is yours. <Link to="/research">Open Research</Link></p>}
           {s?.rows.slice(0, SHOW).map((x) => {
@@ -153,7 +183,7 @@ function HomeCards({ subject }: { subject: string }) {
             return <Row key={x.id} id="session" to="/research" title={x.query} meta={meta} pill={label} kind={kind} />;
           })}
         </Card>
-        <Card id="podcasts" title="Podcasts" to="/podcasts" more={<Link to="/podcasts">+ New episode</Link>} state={pod} retry={rPod}
+        <Card id="podcasts" title="Podcasts" to="/podcasts" more={<Link to="/podcasts">+ New episode</Link>} state={pod} retry={rPod} subject={subject}
           empty={p && p.length === 0 ? { text: "No episodes yet.", to: "/podcasts", action: "New episode" } : null}>
           {p?.slice(0, SHOW).map((x) => (
             <Row key={x.id} id={x.kind} to="/podcasts" title={x.title} meta={[x.detail, ago(x.at)].filter(Boolean).join(" · ")} pill={x.label} kind={x.label === "ready" ? "done" : "wait"} />
@@ -161,7 +191,7 @@ function HomeCards({ subject }: { subject: string }) {
         </Card>
       </div>
       <div className="grid2">
-        <Card id="ideas" title="Ideas" to="/ideas" more={<Link to="/ideas">All ideas</Link>} state={ide} retry={rIde}
+        <Card id="ideas" title="Ideas" to="/ideas" more={<Link to="/ideas">All ideas</Link>} state={ide} retry={rIde} subject={subject}
           empty={i && i.length === 0 ? { text: "No ideas captured yet.", to: "/ideas", action: "Capture an idea" } : null}>
           {i?.slice(0, SHOW).map((x) => (
             <Row key={x.id} id="idea" to="/ideas" title={x.title} meta={"updated " + ago(x.at)} pill={x.status} />
@@ -170,7 +200,7 @@ function HomeCards({ subject }: { subject: string }) {
         <section className="card home-card" data-testid="card-library" aria-labelledby="h-library">
           <div className="ch"><h2 id="h-library"><Link to="/library" data-testid="title-library">New in the library this week</Link></h2></div>
           {neu.state === "loading" && <p className="meta" role="status">Loading...</p>}
-          {neu.state === "failed" && <p className="meta" data-testid="failed-library">Could not load this card. <button type="button" onClick={rNeu}>Try again</button></p>}
+          {neu.state === "failed" && <Failed id="library" subject={subject} state={neu} retry={rNeu} />}
           {n && n.sourcesTotal === 0 && n.claimsTotal === 0 && <p className="empty" data-testid="empty-library">Nothing new in the library this week. <Link to="/library">Open the library</Link></p>}
           {n && (n.sourcesTotal > 0 || n.claimsTotal > 0) && (
             <div className="row static" data-testid="new-counts">
@@ -184,7 +214,7 @@ function HomeCards({ subject }: { subject: string }) {
           )}
           <div className="ch sub"><h3><Link to="/library" data-testid="title-claims">Claims waiting for a second source</Link></h3></div>
           {cla.state === "loading" && <p className="meta" role="status">Loading...</p>}
-          {cla.state === "failed" && <p className="meta" data-testid="failed-claims">Could not load this. <button type="button" onClick={rCla}>Try again</button></p>}
+          {cla.state === "failed" && <Failed id="claims" subject={subject} state={cla} retry={rCla} back="h3 a" />}
           {c && c.total === 0 && <p className="empty" data-testid="empty-claims">No claim waits for a second source. <Link to="/library">Open the library</Link></p>}
           {c && c.total > 0 && (
             <div className="row static" data-testid="claims-waiting">

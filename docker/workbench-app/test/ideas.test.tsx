@@ -87,7 +87,7 @@ describe("the list, by state", () => {
     fake.hook("fail-list", { on: true });
     window.history.pushState({}, "", "/ideas");
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
     await screen.findByTestId("ideas-failed");
     cleanup();
     setFetcher(async (u, init) => {

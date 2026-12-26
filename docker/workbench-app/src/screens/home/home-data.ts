@@ -5,8 +5,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { docHref } from "../documents/docs-data";
+import { UnreadableAnswer } from "../../lib/failure-text";
+import { ReadTimeout, readDetails, readKindOf, type ReadKind } from "../../components/failure/read-failure";
 
-export type CardState<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: T };
+// a failed card keeps what failed (kind, the lines for Show details) so the card can say it in words (components/failure/read-failure.ts)
+export type CardState<T> = { state: "loading" } | { state: "failed"; kind: ReadKind; details: string[] } | { state: "ok"; data: T };
 
 export const SHOW = 5; // rows a card lists; the card title opens the screen with the rest
 export const WEEK_MS = 7 * 24 * 3600 * 1000;
@@ -24,7 +27,7 @@ const arr = (x: unknown): any[] => (Array.isArray(x) ? x : []);
 // The list a read must hold. A 200 that is not the expected JSON (a login page, a wrong shape) is a FAILURE of
 // the card, never an empty list: api() turns unparsable text into {text}, which has no such key.
 const listOf = (data: any, key: string): any[] => {
-  if (!data || typeof data !== "object" || !Array.isArray(data[key])) throw new Error("unexpected answer: no " + key);
+  if (!data || typeof data !== "object" || !Array.isArray(data[key])) throw new UnreadableAnswer("no " + key);
   return data[key];
 };
 const time = (s: unknown) => { const t = Date.parse(String(s ?? "")); return Number.isFinite(t) ? t : 0; };
@@ -36,8 +39,8 @@ export const isActiveDocPath = (path: string): boolean =>
   !path.split("/").slice(0, -1).some((seg) => seg === ".trash" || seg === ".archive");
 
 // contract/documents lists the signed-in subject's own documents (title, path, updated, outbound links).
-export async function readDocuments(): Promise<DocRow[]> {
-  const { data } = await api("GET", "/workbench/contract/documents?limit=100");
+export async function readDocuments(signal?: AbortSignal): Promise<DocRow[]> {
+  const { data } = await api("GET", "/workbench/contract/documents?limit=100", undefined, { signal });
   return listOf(data, "documents")
     .filter((d) => isActiveDocPath(String(d.path ?? "")))
     // the row link is built HERE, from the listing's opaque id: never the path, the owner's folder key or the title
@@ -48,8 +51,8 @@ export async function readDocuments(): Promise<DocRow[]> {
 // contract/sessions (state=recent: open sessions + those finished in the last day). The read returns every
 // user's sessions (research is shared). Each card carries `mine` (the viewer owns it); Home shows only those,
 // so nothing of anyone else's appears, not even a count, and an admin sees only their own.
-export async function readSessions(): Promise<SessionsRead> {
-  const { data } = await api("GET", "/workbench/contract/sessions?state=recent&limit=" + SESSIONS_LIMIT);
+export async function readSessions(signal?: AbortSignal): Promise<SessionsRead> {
+  const { data } = await api("GET", "/workbench/contract/sessions?state=recent&limit=" + SESSIONS_LIMIT, undefined, { signal });
   const all = listOf(data, "sessions");
   const rows: SessionRow[] = all
     .filter((s) => s?.mine === true) // the server's owner flag: an admin acting on someone else's or a service job is not "mine"
@@ -64,10 +67,10 @@ export async function readSessions(): Promise<SessionsRead> {
 
 // contract/podcasts (the caller's own episodes and the shared renders) + contract/podcasts/requests (the
 // caller's own requests). A request that is already an episode is not listed twice.
-export async function readPodcasts(now = Date.now()): Promise<PodcastRow[]> {
+export async function readPodcasts(signal?: AbortSignal, now = Date.now()): Promise<PodcastRow[]> {
   const [eps, reqs] = await Promise.all([
-    api("GET", "/workbench/contract/podcasts?limit=20"),
-    api("GET", "/workbench/contract/podcasts/requests?limit=20"),
+    api("GET", "/workbench/contract/podcasts?limit=20", undefined, { signal }),
+    api("GET", "/workbench/contract/podcasts/requests?limit=20", undefined, { signal }),
   ]);
   const episodes = listOf(eps.data, "podcasts");
   const have = new Set(episodes.map((e) => String(e.id)));
@@ -87,8 +90,8 @@ export async function readPodcasts(now = Date.now()): Promise<PodcastRow[]> {
 }
 
 // contract/ideas: the caller's own ideas, newest first.
-export async function readIdeas(): Promise<IdeaRow[]> {
-  const { data } = await api("GET", "/workbench/contract/ideas?limit=20");
+export async function readIdeas(signal?: AbortSignal): Promise<IdeaRow[]> {
+  const { data } = await api("GET", "/workbench/contract/ideas?limit=20", undefined, { signal });
   return listOf(data, "ideas").map((i) => ({ id: String(i.id), title: String(i.title ?? ""), status: String(i.status ?? ""), at: String(i.updated_at ?? "") }));
 }
 
@@ -98,17 +101,17 @@ export async function readIdeas(): Promise<IdeaRow[]> {
 // exactly one active source, counted by the server over EVERY claim. Both are shared-library material only. A
 // total that is not a number is a failed read (the cards then say so), never an empty line.
 const intOf = (x: unknown, what: string): number => {
-  if (typeof x !== "number" || !Number.isInteger(x) || x < 0) throw new Error("unexpected answer: " + what);
+  if (typeof x !== "number" || !Number.isInteger(x) || x < 0) throw new UnreadableAnswer(what);
   return x;
 };
-export async function readNewInLibrary(): Promise<NewInLibrary> {
-  const { data } = await api("GET", "/workbench/contract/library/recent?days=7&limit=" + SHOW);
+export async function readNewInLibrary(signal?: AbortSignal): Promise<NewInLibrary> {
+  const { data } = await api("GET", "/workbench/contract/library/recent?days=7&limit=" + SHOW, undefined, { signal });
   const sources = listOf(data, "sources").map((s) => ({ id: String(s.id), title: String(s.title ?? "") }));
   return { sources, sourcesTotal: intOf(data.sources_total, "sources_total"), claimsTotal: intOf(data.claims_total, "claims_total") };
 }
 
-export async function readClaimsWaiting(): Promise<ClaimsWaiting> {
-  const { data } = await api("GET", "/workbench/contract/library/waiting-claims?limit=" + SHOW);
+export async function readClaimsWaiting(signal?: AbortSignal): Promise<ClaimsWaiting> {
+  const { data } = await api("GET", "/workbench/contract/library/waiting-claims?limit=" + SHOW, undefined, { signal });
   const claims = listOf(data, "claims");
   return { total: intOf(data.total, "total"), samples: claims.slice(0, 3).map((c) => ({ id: String(c.id), text: String(c.text ?? "") })) };
 }
@@ -117,20 +120,32 @@ export async function readClaimsWaiting(): Promise<ClaimsWaiting> {
 // results view (components/picker), the one caller of the search route.
 export const ASK_LIMIT = 10;
 
-// One read per card, its own state, a retry.
+// One read per card, its own state, a retry. A read that has not answered in READ_TIMEOUT_MS is cancelled (its request is aborted, so it holds no
+// connection) and the card says so. A card that failed keeps showing its failure while Retry reads again (the button says "Retrying..."): it is
+// never blanked to "Loading..." and back, so the other cards and the focus stay where they are. A read that answers after the card is gone
+// (another person, another screen) changes nothing.
 export const READ_TIMEOUT_MS = 20000;
-const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> =>
-  new Promise<T>((res, rej) => { const t = setTimeout(() => rej(new Error("timeout")), ms); p.then((v) => { clearTimeout(t); res(v); }, (e) => { clearTimeout(t); rej(e); }); });
-
-export function useCard<T>(read: () => Promise<T>): [CardState<T>, () => void] {
+export function useCard<T>(read: (signal: AbortSignal) => Promise<T>): [CardState<T>, () => Promise<void>] {
   const [s, setS] = useState<CardState<T>>({ state: "loading" });
   const live = useRef(true);
-  const run = useCallback(() => {
-    setS({ state: "loading" });
-    withTimeout(read(), READ_TIMEOUT_MS).then((data) => { if (live.current) setS({ state: "ok", data }); }, () => { if (live.current) setS({ state: "failed" }); });
+  const turn = useRef(0); // only the newest read may change the card
+  const ctl = useRef<AbortController | null>(null);
+  const run = useCallback((fromFailure: boolean): Promise<void> => {
+    const mine = ++turn.current;
+    ctl.current?.abort();
+    const c = new AbortController();
+    ctl.current = c;
+    if (!fromFailure) setS({ state: "loading" });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<never>((_, no) => { timer = setTimeout(() => { c.abort(); no(new ReadTimeout(READ_TIMEOUT_MS)); }, READ_TIMEOUT_MS); });
+    return Promise.race([read(c.signal), limit]).then(
+      (data) => { if (live.current && mine === turn.current) setS({ state: "ok", data }); },
+      (e) => { if (live.current && mine === turn.current) setS({ state: "failed", kind: readKindOf(e), details: readDetails(e) }); },
+    ).finally(() => { if (timer) clearTimeout(timer); });
   }, [read]);
-  useEffect(() => { live.current = true; run(); return () => { live.current = false; }; }, [run]);
-  return [s, run];
+  useEffect(() => { live.current = true; void run(false); return () => { live.current = false; ctl.current?.abort(); }; }, [run]);
+  const retry = useCallback(() => run(true), [run]);
+  return [s, retry];
 }
 
 // "2 h ago", "yesterday", "3 days ago"

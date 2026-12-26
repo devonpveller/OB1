@@ -284,11 +284,11 @@ describe("a failing read blanks one card, never the screen", () => {
   it("podcasts fail: the card says so and retries; the others still load", async () => {
     failing = ["/contract/podcasts/requests"];
     await renderHome();
-    await waitFor(() => expect(screen.getByTestId("failed-podcasts").textContent).toMatch(/Could not load this card/));
+    await waitFor(() => expect(screen.getByTestId("failed-podcasts").textContent).toMatch(/Your podcast episodes could not be read/));
     expect(rowTitles("docs")).toHaveLength(3);
     expect(rowTitles("ideas")).toHaveLength(1);
     failing = [];
-    fireEvent.click(within(screen.getByTestId("failed-podcasts")).getByText("Try again"));
+    fireEvent.click(within(screen.getByTestId("failed-podcasts")).getByText("Retry"));
     await waitFor(() => expect(rowTitles("podcasts")).toHaveLength(2));
   });
   it("the claims read fails: no invented number", async () => {
@@ -438,7 +438,7 @@ describe("round 3 (tester attempt 1)", () => {
     await waitFor(() => expect(screen.getByTestId("failed-ideas")).toBeTruthy());
     expect(rowTitles("docs")).toHaveLength(3);
     hanging = [];
-    fireEvent.click(within(screen.getByTestId("failed-ideas")).getByText("Try again"));
+    fireEvent.click(within(screen.getByTestId("failed-ideas")).getByText("Retry"));
     await waitFor(() => expect(rowTitles("ideas")).toHaveLength(1));
   });
   it("F7: a running session with open branches does not repeat the count", async () => {

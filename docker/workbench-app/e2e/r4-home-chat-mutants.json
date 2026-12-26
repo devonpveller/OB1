@@ -1,0 +1,110 @@
+{
+  "_howto": "rwr-r4-home-chat mutants. Each edits ONE file of src/ (find -> replace, find must occur exactly once), runs the named vitest files and must make at least one case go RED. node e2e/run-r4-home-chat-mutants.mjs [id ...] (from OB1/docker/workbench-app; restores every file, also on a crash; each run has a hard time limit, a hang is never a pass).",
+  "tests": "test/home-failures.test.tsx test/ideas-failures.test.tsx test/chat-failures.test.tsx test/read-failure.test.ts",
+  "mutants": [
+    {
+      "id": "M-person",
+      "why": "Retry no longer asks who is signed in (the person check)",
+      "file": "src/components/failure/GuardedFailure.tsx",
+      "find": "  return st === \"same\" ? null : st;",
+      "replace": "  return null;",
+      "expect": "different person"
+    },
+    {
+      "id": "M-epoch",
+      "why": "Retry no longer checks that the page's epoch has not moved",
+      "file": "src/components/failure/GuardedFailure.tsx",
+      "find": "  if (stateEpoch() !== epoch) return \"moved\";\n",
+      "replace": "",
+      "expect": "page was reset"
+    },
+    {
+      "id": "M-ask-person",
+      "why": "the ask is sent without asking who is signed in",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "      if (why) { setProblem({ why: \"blocked\", status: 0, blocked: why }); return; }\n      const known = entries.map",
+      "replace": "      const known = entries.map",
+      "expect": "BEFORE the write"
+    },
+    {
+      "id": "M-open-person",
+      "why": "opening a chat is written without asking who is signed in",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "    if (why) { setOpen({ state: \"failed\", kind: \"refused\", details: [], again, lost: false, blocked: why }); return; }\n",
+      "replace": "",
+      "expect": "BEFORE the write"
+    },
+    {
+      "id": "M-trap",
+      "why": "a bare 503 is read as 'chat is not switched on' (the forwarder answers 503 too)",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "if (e.status === 503 && OFF_CODES.includes(code))",
+      "replace": "if (e.status === 503)",
+      "expect": "THE TRAP"
+    },
+    {
+      "id": "M-trap-502",
+      "why": "a lost answer is worded as 'the chat model did not answer ... not kept'",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "    return { ok: false, why: \"lost\", status: e.status };\n  } finally",
+      "replace": "    return { ok: false, why: \"unavailable\", status: e.status };\n  } finally",
+      "expect": "THE TRAP"
+    },
+    {
+      "id": "M-no-readback",
+      "why": "a lost answer is not read back: the page says 'may or may not' even when the question is in the chat",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "      if (seen.kind === \"landed\") finishAsk(seen.entries);\n      else setProblem({ why: \"lost\", status: out.status });",
+      "replace": "      setProblem({ why: \"lost\", status: out.status });",
+      "expect": "applied but lost"
+    },
+    {
+      "id": "M-ask-no-limit",
+      "why": "an ask has no time limit",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "}, ASK_LIMIT_MS.ms);",
+      "replace": "}, 1e9);",
+      "expect": "never answers"
+    },
+    {
+      "id": "M-card-blanked",
+      "why": "Retry blanks the card to Loading and back",
+      "file": "src/screens/home/home-data.ts",
+      "find": "const retry = useCallback(() => run(true), [run]);",
+      "replace": "const retry = useCallback(() => run(false), [run]);",
+      "expect": "stays while Retry"
+    },
+    {
+      "id": "M-read-no-abort",
+      "why": "a card read that times out is not aborted (it keeps its connection)",
+      "file": "src/screens/home/home-data.ts",
+      "find": "timer = setTimeout(() => { c.abort(); no(new ReadTimeout(READ_TIMEOUT_MS)); }, READ_TIMEOUT_MS);",
+      "replace": "timer = setTimeout(() => { no(new ReadTimeout(READ_TIMEOUT_MS)); }, READ_TIMEOUT_MS);",
+      "expect": "aborted"
+    },
+    {
+      "id": "M-list-overwritten",
+      "why": "a failed refresh replaces a chat list already known",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "(l) => (l.state === \"ok\" ? l : { state: \"failed\", kind: readKindOf(e), details: readDetails(e) })",
+      "replace": "() => ({ state: \"failed\", kind: readKindOf(e), details: readDetails(e) })",
+      "expect": "never replaces a list"
+    },
+    {
+      "id": "M-focus",
+      "why": "the keyboard is not handed on when a Home card's Retry works",
+      "file": "src/screens/home/Home.tsx",
+      "find": "to.focus();",
+      "replace": ";",
+      "expect": "keyboard goes to the card's title"
+    },
+    {
+      "id": "M-same-words",
+      "why": "a question asked before counts as the new one when reading back",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "!seen.has(e.id) && e.body.trim() === question.trim()",
+      "replace": "e.body.trim() === question.trim()",
+      "expect": "same words asked before"
+    }
+  ]
+}

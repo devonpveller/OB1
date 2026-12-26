@@ -38,12 +38,16 @@ export function FailureCard(p: FailureCardProps) {
   const attempt = useRef(0); // an answer or timer from an earlier attempt never unlocks a later one
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const labelId = useId();
+  const retryBtn = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false); // the button had the keyboard when it was pressed: it gets it back when it unlocks (a disabled button drops focus)
   const det = p.details === undefined ? null : safeDetails(p.details);
+  useEffect(() => { if (!retrying && refocus.current) { refocus.current = false; retryBtn.current?.focus(); } }, [retrying]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); attempt.current++; }, []);
 
   const retry = () => {
     if (fired.current || !p.onRetry) return;
     fired.current = true;
+    refocus.current = !!retryBtn.current && document.activeElement === retryBtn.current;
     const mine = ++attempt.current;
     setRetrying(true);
     setTimedOut(false);
@@ -79,7 +83,7 @@ export function FailureCard(p: FailureCardProps) {
       {yes && <p className="fc-line meta" data-testid="fc-after">{plainText(p.next)}</p>}
       <p className="fc-acts">
         {p.onRetry && (
-          <button type="button" className="fc-retry" data-testid="fc-retry" onClick={retry} disabled={retrying} aria-busy={retrying}>
+          <button type="button" className="fc-retry" data-testid="fc-retry" ref={retryBtn} onClick={retry} disabled={retrying} aria-busy={retrying}>
             {retrying ? "Retrying..." : plainText(p.retryLabel, 40) || "Retry"}
           </button>
         )}

@@ -11,6 +11,8 @@
 // A refusal is ONE thing here: a 404 (missing, someone else's, or refused for this identity: the server answers them the same) and a
 // 403 are both "refused", never an empty chat; the wording is the app's own, never the server's text.
 import { api, ApiError } from "../../lib/api";
+import { UnreadableAnswer } from "../../lib/failure-text";
+import { outcomeOf, readBack, untilKnown } from "../../lib/lost-answer";
 import { readRun } from "../research/runs-data";
 import type { Review } from "../../components/textcheck/check-data";
 import { outOfDate, type Refused as NotStarted, type Repeated, repeatedOf } from "../../components/textcheck/known";
@@ -44,7 +46,7 @@ export type Room = {
 
 function roomRowOf(r: any): RoomRow {
   const s = obj(r?.subject);
-  if (!str(r?.id) || !isKind(s.kind)) throw new Error("unexpected answer: room");
+  if (!str(r?.id) || !isKind(s.kind)) throw new UnreadableAnswer("room");
   const g = obj(r.citations_go_to);
   return {
     id: r.id, kind: s.kind, subjectId: str(s.id), goesTo: { kind: str(g.kind) || "none", id: typeof g.id === "string" ? g.id : null },
@@ -52,9 +54,9 @@ function roomRowOf(r: any): RoomRow {
   };
 }
 
-export async function readRooms(): Promise<RoomRow[]> {
-  const { data } = await api("GET", "/workbench/rooms");
-  if (!data || !Array.isArray((data as any).rooms)) throw new Error("unexpected answer: no rooms");
+export async function readRooms(signal?: AbortSignal): Promise<RoomRow[]> {
+  const { data } = await api("GET", "/workbench/rooms", undefined, signal ? { signal } : {});
+  if (!data || !Array.isArray((data as any).rooms)) throw new UnreadableAnswer("no rooms");
   return (data as any).rooms.map(roomRowOf);
 }
 
@@ -78,7 +80,7 @@ export function parseCites(ctx: unknown): Cite[] {
 
 function entryOf(e: any): Entry {
   const kind = e?.kind === "user" || e?.kind === "assistant" || e?.kind === "dossier" ? e.kind : null;
-  if (!kind || !str(e?.id)) throw new Error("unexpected answer: entry");
+  if (!kind || !str(e?.id)) throw new UnreadableAnswer("entry");
   const local = obj(e.meta).local;
   return { id: e.id, seq: Number(e.seq) || 0, kind, body: str(e.body), cites: parseCites(e.context), local: typeof local === "string" ? local : null, at: str(e.created_at) };
 }
@@ -87,16 +89,16 @@ function entryOf(e: any): Entry {
 export class Refused extends Error {}
 export const isRefusal = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 403);
 
-export async function readRoom(id: string): Promise<Room> {
+export async function readRoom(id: string, signal?: AbortSignal): Promise<Room> {
   let data: any;
   try {
-    data = (await api("GET", "/workbench/rooms/" + enc(id))).data;
+    data = (await api("GET", "/workbench/rooms/" + enc(id), undefined, signal ? { signal } : {})).data;
   } catch (e) {
     if (isRefusal(e)) throw new Refused();
     throw e;
   }
   const r = obj(data?.room), s = obj(data?.subject);
-  if (!str(r.id) || !isKind(s.kind) || !Array.isArray(data?.entries)) throw new Error("unexpected answer: room");
+  if (!str(r.id) || !isKind(s.kind) || !Array.isArray(data?.entries)) throw new UnreadableAnswer("room");
   const g = obj(r.citations_go_to);
   const st = obj(data.chat).state;
   return {
@@ -107,11 +109,11 @@ export async function readRoom(id: string): Promise<Room> {
 }
 
 // open (or reuse) the caller's chat on a subject; a refusal is the same one answer as everywhere
-export async function openRoom(kind: Kind, id: string | null): Promise<string> {
+export async function openRoom(kind: Kind, id: string | null, signal?: AbortSignal): Promise<string> {
   try {
-    const { data } = await api("POST", "/workbench/rooms", { subject_kind: kind, subject_id: id ?? "" });
+    const { data } = await api("POST", "/workbench/rooms", { subject_kind: kind, subject_id: id ?? "" }, signal ? { signal } : {});
     const rid = str(obj((data as any)?.room).id);
-    if (!rid) throw new Error("unexpected answer: room");
+    if (!rid) throw new UnreadableAnswer("room");
     return rid;
   } catch (e) {
     if (isRefusal(e) || (e instanceof ApiError && e.status === 400)) throw new Refused();
@@ -119,24 +121,59 @@ export async function openRoom(kind: Kind, id: string | null): Promise<string> {
   }
 }
 
+// How an ask ends. The workbench's OWN refusals are known: it did not take the question (nothing was asked of the model, nothing was written), so the
+// screen can say "not kept". Everything else is a LOST answer (lib/lost-answer.ts: a dropped connection, a time-out, a 502 / 503 / 504 from the forwarder
+// or a 5xx the route had no code for, a body that is not entries): the question and the answer are written together, so it may be in the chat now.
+// `why` for a known refusal is picked from the route's own codes (routes/rooms.ts, rooms/chat.ts ChatRefused), never from the status alone: a bare 503
+// is not "chat is off" (the forwarder answers 503 too).
+export type AskWhy = "refused" | "off" | "not-local" | "archived" | "unavailable" | "context" | "bad" | "rejected" | "signed-out";
 export type AskOutcome =
   | { ok: true; entries: Entry[] }
-  | { ok: false; why: "refused" | "off" | "not-local" | "archived" | "unavailable" | "bad" | "failed" };
-export async function ask(roomId: string, text: string): Promise<AskOutcome> {
+  | { ok: false; why: AskWhy; status: number }
+  | { ok: false; why: "lost"; status: number };
+export const ASK_LIMIT_MS = { ms: 150000 }; // the server's own model limit is 120 s; an ask unanswered after this is given up (its request is aborted)
+const OFF_CODES = ["chat-off", "chat-misrouted", "chat-key-shared"];
+export async function ask(roomId: string, text: string, signal?: AbortSignal): Promise<AskOutcome> {
+  const ctl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // the limit is a race as well as an abort: whatever sits behind the door, the ask is given up at the limit (an aborted request holds no connection)
+  const limit = new Promise<never>((_, no) => { timer = setTimeout(() => { ctl.abort(); no(new Error("no answer within the limit")); }, ASK_LIMIT_MS.ms); });
+  const stop = () => ctl.abort();
+  signal?.addEventListener("abort", stop);
   try {
-    const { data } = await api("POST", "/workbench/rooms/" + enc(roomId) + "/chat", { text });
-    if (!Array.isArray((data as any)?.entries)) return { ok: false, why: "failed" };
-    return { ok: true, entries: (data as any).entries.map(entryOf) };
+    const { data } = await Promise.race([api("POST", "/workbench/rooms/" + enc(roomId) + "/chat", { text }, { signal: ctl.signal }), limit]);
+    if (!Array.isArray((data as any)?.entries)) return { ok: false, why: "lost", status: 200 };
+    try { return { ok: true, entries: (data as any).entries.map(entryOf) }; } catch { return { ok: false, why: "lost", status: 200 }; }
   } catch (e) {
-    if (!(e instanceof ApiError)) return { ok: false, why: "failed" };
-    if (e.status === 404 || e.status === 403) return { ok: false, why: "refused" };
+    if (!(e instanceof ApiError)) return { ok: false, why: "lost", status: -1 };
     const code = str(e.body?.code);
-    if (e.status === 503) return { ok: false, why: code === "chat-not-local" ? "not-local" : "off" };
-    if (e.status === 409 && code === "refinery-archived") return { ok: false, why: "archived" };
-    if (e.status === 400) return { ok: false, why: "bad" };
-    if (e.status === 502) return { ok: false, why: "unavailable" };
-    return { ok: false, why: "failed" };
-  }
+    if (e.status === 404 || e.status === 403) return { ok: false, why: "refused", status: e.status };
+    if (e.status === 401) return { ok: false, why: "signed-out", status: 401 };
+    if (e.status === 503 && OFF_CODES.includes(code)) return { ok: false, why: "off", status: 503 };
+    if (e.status === 503 && code === "chat-not-local") return { ok: false, why: "not-local", status: 503 };
+    if (e.status === 502 && code === "chat-unavailable") return { ok: false, why: "unavailable", status: 502 };
+    if (e.status === 502 && code === "chat-context-unavailable") return { ok: false, why: "context", status: 502 };
+    if (e.status === 409 && code === "refinery-archived") return { ok: false, why: "archived", status: 409 };
+    if (e.status === 400) return { ok: false, why: "bad", status: 400 };
+    if (outcomeOf(e) === "refused") return { ok: false, why: "rejected", status: e.status };
+    return { ok: false, why: "lost", status: e.status };
+  } finally { if (timer) clearTimeout(timer); signal?.removeEventListener("abort", stop); }
+}
+
+// After a lost answer: read the chat again and look for the question. "landed" = the question is in the chat now, as a NEW entry (not one that was
+// there before), and the entries are the server's own; "not-seen" = the read worked and it is not there YET (a write can land seconds after a read
+// still shows the old chat, so this is NOT "it was not saved"); "unread" = the chat could not be read.
+export type AskCheck = { kind: "landed"; entries: Entry[] } | { kind: "not-seen" } | { kind: "unread" };
+export async function checkAsked(roomId: string, question: string, known: readonly string[]): Promise<AskCheck> {
+  const once = async (): Promise<AskCheck & { kind: string }> => {
+    const r = await readBack((signal) => readRoom(roomId, signal));
+    if (!r.ok) return { kind: "unknown" } as never;
+    const seen = new Set(known);
+    return r.value.entries.some((e) => e.kind === "user" && !seen.has(e.id) && e.body.trim() === question.trim())
+      ? { kind: "landed", entries: r.value.entries } : { kind: "not-seen" };
+  };
+  const r = await untilKnown(once as () => Promise<{ kind: string }>);
+  return r.kind === "unknown" ? { kind: "unread" } : (r as AskCheck);
 }
 
 // the title of a shared source (a citation's label); null = not readable. Never asked for a private or held cite.
