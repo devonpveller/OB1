@@ -56,6 +56,15 @@ Deno.test("O1: what is unknown and what is certain", () => {
   );
 });
 
+// The words themselves (review 2, tester's Y11): every other test compares with the constant, so a change of the constant alone would pass. The operator approved exactly these;
+// workbench-app/src/lib/lost-answer.ts LOST_UNSURE holds the same words for the page.
+Deno.test("O1b: the sentence is the approved one, word for word", () => {
+  assertEquals(
+    OUTCOME_UNKNOWN_TEXT,
+    "The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved.",
+  );
+});
+
 // A scripted store: the vault file and the row, as the guarded sequence leaves them
 function harness(rowErr: unknown, before: string | null = null) {
   const st = { file: before, row: false, calls: [] as string[] };
@@ -311,6 +320,15 @@ Deno.test("O6: a write's unknown outcome is 503 with the sentence, whatever the 
       [500, "internal"],
       "a GET nobody caught: as before",
     );
+    // HEAD is a read too (review 2, tester's Y3): publicError gives the route's text, the handler answers 500; a HEAD answer has no body to compare
+    const keepLog = console.error;
+    console.error = () => {};
+    try {
+      assertEquals(publicError(err, "the thing could not be done", "t", "HEAD"), "the thing could not be done");
+      assertEquals((await app.request("/uncaught", { method: "HEAD" })).status, 500, "a HEAD nobody caught");
+    } finally {
+      console.error = keepLog;
+    }
   }
   // an answered failure is as before, on every verb
   const certain = miniApp(new Error("boom"));

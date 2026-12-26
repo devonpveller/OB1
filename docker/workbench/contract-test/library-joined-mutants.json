@@ -14,8 +14,8 @@
     "edits": [
       {
         "file": "contracts/repo/library.ts",
-        "find": "`SELECT s.id, s.created_at FROM public.sources s WHERE s.id = ANY($1::uuid[]) AND ${SRC_ACTIVE}`",
-        "replace": "`SELECT s.id, s.created_at FROM public.sources s WHERE s.id = ANY($1::uuid[])`"
+        "find": "`/*limit:scan*/ SELECT s.id, s.created_at FROM public.sources s WHERE s.id = ANY($1::uuid[]) AND ${SRC_ACTIVE}`",
+        "replace": "`/*limit:scan*/ SELECT s.id, s.created_at FROM public.sources s WHERE s.id = ANY($1::uuid[])`"
       }
     ]
   },

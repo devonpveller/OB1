@@ -104,7 +104,7 @@
       "file": "src/db/startup_step.ts",
       "edits": [
         {
-          "from": "const retryable = opts.retryable ?? isOutage;",
+          "from": "const retryable = opts.retryable ?? ((e: unknown) => isOutage(e) || isCancelled(e));",
           "to": "const retryable = opts.retryable ?? (() => true);"
         }
       ],
