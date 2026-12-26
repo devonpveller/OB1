@@ -1,0 +1,79 @@
+{
+  "_howto": "rwr-r4-home-chat round 2 mutants (the Ask's state). MUTANTS=e2e/r4-ask-state-mutants.json node e2e/run-r4-home-chat-mutants.mjs [id ...] (from OB1/docker/workbench-app; restores every file, also on a crash; a hang is never a pass).",
+  "tests": "test/ask-state.test.ts test/chat-ask-state.test.tsx",
+  "mutants": [
+    {
+      "id": "M-own-1",
+      "why": "a landing counts any new entry, not only kind user",
+      "file": "src/screens/chat/ask-state.ts",
+      "find": "e.kind === \"user\" && ",
+      "replace": "",
+      "expect": ""
+    },
+    {
+      "id": "M-own-2",
+      "why": "a landing does not compare the words",
+      "file": "src/screens/chat/ask-state.ts",
+      "find": "e.body.trim() === w",
+      "replace": "true",
+      "expect": ""
+    },
+    {
+      "id": "M-own-3",
+      "why": "an entry that was already there before the send counts as the landing",
+      "file": "src/screens/chat/ask-state.ts",
+      "find": "!seen.has(e.id) && ",
+      "replace": "",
+      "expect": ""
+    },
+    {
+      "id": "M-maybe-ends",
+      "why": "a failing whoami / a failed check turns a maybe into something else",
+      "file": "src/screens/chat/ask-state.ts",
+      "find": "if (s.k === \"maybe\") return { ...s, note: { kind: \"who\", act: e.act, why: e.why } };",
+      "replace": "if (false) return s;",
+      "expect": ""
+    },
+    {
+      "id": "M-box-clear",
+      "why": "the box is cleared after a landing whatever it holds",
+      "file": "src/screens/chat/ask-state.ts",
+      "find": "(box.trim() === words.trim() ? \"\" : box)",
+      "replace": "\"\"",
+      "expect": ""
+    },
+    {
+      "id": "M-retry-offer",
+      "why": "Retry of a refusal is offered although the box holds something else",
+      "file": "src/screens/chat/ask-state.ts",
+      "find": "  (s.k === \"refused\" || s.k === \"blocked\") && boxVs(box, s.words) === \"same\";",
+      "replace": "  (s.k === \"refused\" || s.k === \"blocked\");",
+      "expect": ""
+    },
+    {
+      "id": "M-press-same",
+      "why": "Send with the same words while a maybe stands sends without reading the chat first",
+      "file": "src/screens/chat/Chat.tsx",
+      "find": "if (s0.k === \"maybe\" && s0.words === q) {",
+      "replace": "if (false) {",
+      "expect": ""
+    },
+    {
+      "id": "M-how",
+      "why": "every lost answer is said to be a dropped connection",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "how: \"status\" }",
+      "replace": "how: \"dropped\" }",
+      "expect": ""
+    },
+    {
+      "id": "M-known-fresh",
+      "why": "the ids known before the send come from the page, not from the server now",
+      "file": "src/screens/chat/chat-data.ts",
+      "find": "  if (r.ok) for (const e of r.value.entries) ids.add(e.id);\n",
+      "replace": "",
+      "expect": ""
+    }
+  ],
+  "_equivalent": "M-retry-old (removing the click-time check `textRef.current.trim() !== s0.words` in retrySend) is not killable by a test: the card offers Retry only while the box holds the sent words (offersSend, M-retry-offer is killed), and a React render always follows a change of the box before a click can reach the button. It is kept in the code as a second guard."
+}

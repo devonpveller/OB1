@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { judge, baselineProblem, vitestJson, refuseIfNoneSelected, redBaselineNote } from "../scripts/mutant-verdict.mjs";
 
-const cfg = JSON.parse(readFileSync("e2e/r4-home-chat-mutants.json", "utf8"));
+const cfg = JSON.parse(readFileSync(process.env.MUTANTS || "e2e/r4-home-chat-mutants.json", "utf8"));
 const only = process.argv.slice(2);
 const originals = new Map();
 const restore = () => { for (const [f, t] of originals) writeFileSync(f, t); };

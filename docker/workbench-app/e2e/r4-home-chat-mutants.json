@@ -22,8 +22,8 @@
       "id": "M-ask-person",
       "why": "the ask is sent without asking who is signed in",
       "file": "src/screens/chat/Chat.tsx",
-      "find": "      if (why) { setProblem({ why: \"blocked\", status: 0, blocked: why }); return; }\n      const known = entries.map",
-      "replace": "      const known = entries.map",
+      "find": "    if (why) { dispatch({ t: \"blocked\", act: \"send\", why, words: q }); return; }\n    const known = await knownNow",
+      "replace": "    const known = await knownNow",
       "expect": "BEFORE the write"
     },
     {
@@ -46,7 +46,7 @@
       "id": "M-trap-502",
       "why": "a lost answer is worded as 'the chat model did not answer ... not kept'",
       "file": "src/screens/chat/chat-data.ts",
-      "find": "    return { ok: false, why: \"lost\", status: e.status };\n  } finally",
+      "find": "    return { ok: false, why: \"lost\", status: e.status, how: \"status\" };\n  } finally",
       "replace": "    return { ok: false, why: \"unavailable\", status: e.status };\n  } finally",
       "expect": "THE TRAP"
     },
@@ -54,8 +54,8 @@
       "id": "M-no-readback",
       "why": "a lost answer is not read back: the page says 'may or may not' even when the question is in the chat",
       "file": "src/screens/chat/Chat.tsx",
-      "find": "      if (seen.kind === \"landed\") finishAsk(seen.entries);\n      else setProblem({ why: \"lost\", status: out.status });",
-      "replace": "      setProblem({ why: \"lost\", status: out.status });",
+      "find": "    if (seen.kind === \"landed\") adopt(seen.entries, q);\n  };",
+      "replace": "  };",
       "expect": "applied but lost"
     },
     {
@@ -97,14 +97,6 @@
       "find": "to.focus();",
       "replace": ";",
       "expect": "keyboard goes to the card's title"
-    },
-    {
-      "id": "M-same-words",
-      "why": "a question asked before counts as the new one when reading back",
-      "file": "src/screens/chat/chat-data.ts",
-      "find": "!seen.has(e.id) && e.body.trim() === question.trim()",
-      "replace": "e.body.trim() === question.trim()",
-      "expect": "same words asked before"
     }
   ]
 }

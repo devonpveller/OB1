@@ -13,6 +13,7 @@
 import { api, ApiError } from "../../lib/api";
 import { UnreadableAnswer } from "../../lib/failure-text";
 import { outcomeOf, readBack, untilKnown } from "../../lib/lost-answer";
+import { landedIn, type LostHow } from "./ask-state";
 import { readRun } from "../research/runs-data";
 import type { Review } from "../../components/textcheck/check-data";
 import { outOfDate, type Refused as NotStarted, type Repeated, repeatedOf } from "../../components/textcheck/known";
@@ -130,22 +131,25 @@ export type AskWhy = "refused" | "off" | "not-local" | "archived" | "unavailable
 export type AskOutcome =
   | { ok: true; entries: Entry[] }
   | { ok: false; why: AskWhy; status: number }
-  | { ok: false; why: "lost"; status: number };
+  | { ok: false; why: "lost"; status: number; how: LostHow };
+/** The ask was given up at the limit (not a dropped connection). */
+export class AskLimit extends Error { constructor() { super("no answer within the limit"); this.name = "AskLimit"; } }
 export const ASK_LIMIT_MS = { ms: 150000 }; // the server's own model limit is 120 s; an ask unanswered after this is given up (its request is aborted)
 const OFF_CODES = ["chat-off", "chat-misrouted", "chat-key-shared"];
 export async function ask(roomId: string, text: string, signal?: AbortSignal): Promise<AskOutcome> {
   const ctl = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // the limit is a race as well as an abort: whatever sits behind the door, the ask is given up at the limit (an aborted request holds no connection)
-  const limit = new Promise<never>((_, no) => { timer = setTimeout(() => { ctl.abort(); no(new Error("no answer within the limit")); }, ASK_LIMIT_MS.ms); });
+  const limit = new Promise<never>((_, no) => { timer = setTimeout(() => { ctl.abort(); no(new AskLimit()); }, ASK_LIMIT_MS.ms); });
   const stop = () => ctl.abort();
   signal?.addEventListener("abort", stop);
   try {
     const { data } = await Promise.race([api("POST", "/workbench/rooms/" + enc(roomId) + "/chat", { text }, { signal: ctl.signal }), limit]);
-    if (!Array.isArray((data as any)?.entries)) return { ok: false, why: "lost", status: 200 };
-    try { return { ok: true, entries: (data as any).entries.map(entryOf) }; } catch { return { ok: false, why: "lost", status: 200 }; }
+    if (!Array.isArray((data as any)?.entries)) return { ok: false, why: "lost", status: 200, how: "not-chat" };
+    try { return { ok: true, entries: (data as any).entries.map(entryOf) }; } catch { return { ok: false, why: "lost", status: 200, how: "not-chat" }; }
   } catch (e) {
-    if (!(e instanceof ApiError)) return { ok: false, why: "lost", status: -1 };
+    // how the answer was lost, each with its own true line: the request threw (the connection dropped), the limit was reached, the answer was not the chat server's, a status
+    if (!(e instanceof ApiError)) return { ok: false, why: "lost", status: -1, how: e instanceof AskLimit || (e as { name?: string })?.name === "AbortError" ? "limit" : "dropped" };
     const code = str(e.body?.code);
     if (e.status === 404 || e.status === 403) return { ok: false, why: "refused", status: e.status };
     if (e.status === 401) return { ok: false, why: "signed-out", status: 401 };
@@ -156,7 +160,7 @@ export async function ask(roomId: string, text: string, signal?: AbortSignal): P
     if (e.status === 409 && code === "refinery-archived") return { ok: false, why: "archived", status: 409 };
     if (e.status === 400) return { ok: false, why: "bad", status: 400 };
     if (outcomeOf(e) === "refused") return { ok: false, why: "rejected", status: e.status };
-    return { ok: false, why: "lost", status: e.status };
+    return { ok: false, why: "lost", status: e.status, how: "status" };
   } finally { if (timer) clearTimeout(timer); signal?.removeEventListener("abort", stop); }
 }
 
@@ -168,12 +172,19 @@ export async function checkAsked(roomId: string, question: string, known: readon
   const once = async (): Promise<AskCheck & { kind: string }> => {
     const r = await readBack((signal) => readRoom(roomId, signal));
     if (!r.ok) return { kind: "unknown" } as never;
-    const seen = new Set(known);
-    return r.value.entries.some((e) => e.kind === "user" && !seen.has(e.id) && e.body.trim() === question.trim())
-      ? { kind: "landed", entries: r.value.entries } : { kind: "not-seen" };
+    return landedIn(r.value.entries, known, question) ? { kind: "landed", entries: r.value.entries } : { kind: "not-seen" };
   };
   const r = await untilKnown(once as () => Promise<{ kind: string }>);
   return r.kind === "unknown" ? { kind: "unread" } : (r as AskCheck);
+}
+
+/** The ids of the chat's entries as the server holds them NOW (a read cut at 6 s); when it cannot be read, the page's own entries. A question's landing is
+ *  only ever an entry that is not in this list, so an older identical question (also one another tab added after this page was opened) never counts. */
+export async function knownNow(roomId: string, shown: readonly { id: string }[]): Promise<string[]> {
+  const r = await readBack((signal) => readRoom(roomId, signal), 6000);
+  const ids = new Set(shown.map((e) => e.id));
+  if (r.ok) for (const e of r.value.entries) ids.add(e.id);
+  return [...ids];
 }
 
 // the title of a shared source (a citation's label); null = not readable. Never asked for a private or held cite.

@@ -7,8 +7,7 @@ import { ApiError } from "../src/lib/api";
 import { UnreadableAnswer } from "../src/lib/failure-text";
 import { READ_FIX, READ_NEXT, ReadTimeout, readDetails, readKindOf, type ReadKind } from "../src/components/failure/read-failure";
 import { safeDetails } from "../src/components/failure/failure-data";
-import { ASK_SAY } from "../src/screens/chat/AskFailure";
-import { LOST_UNSURE } from "../src/lib/lost-answer";
+import { ASK_SAY, LOST_FIX } from "../src/screens/chat/AskFailure";
 
 const KINDS: ReadKind[] = ["signed-out", "not-allowed", "refused", "server", "unreachable", "unreadable", "timeout"];
 
@@ -56,14 +55,19 @@ describe("the sentences", () => {
 });
 
 describe("the ask's sentences", () => {
-  it("'not kept' and 'nothing was asked' are said only where the server itself refused; a lost answer says what the shared rule says", () => {
-    expect(ASK_SAY.lost.what).toBe(LOST_UNSURE);
-    expect(ASK_SAY.lost.retry).toBe("check");
+  it("'not kept' and 'nothing was asked' are said only where the server itself refused; a lost answer says what the shared rule says, with a true line for how", () => {
     for (const [why, s] of Object.entries(ASK_SAY)) {
-      if (why === "lost") expect(`${s.what} ${s.next}`).not.toMatch(/not kept|nothing was (asked|sent)|was not saved|not saved/);
-      else expect(`${s.what} ${s.next}`, why).not.toMatch(/may or may not/);
+      expect(`${s.what} ${s.next} ${s.nextOther ?? ""}`, why).not.toMatch(/may or may not/);
       expect(s.next.length, why).toBeLessThan(300);
+      if (s.retry) expect(s.nextOther, why + ": Retry is offered, so the box-changed sentence exists").toBeTruthy();
     }
+    for (const [how, t] of Object.entries(LOST_FIX)) {
+      expect(t, how).not.toMatch(/not kept|nothing was (asked|sent)|was not saved|not saved|sent to no one/);
+      expect(t, how).toMatch(/^No\./);
+    }
+    expect(new Set(Object.values(LOST_FIX)).size).toBe(4);
+    expect(LOST_FIX.dropped).toMatch(/connection dropped/);
+    for (const how of ["limit", "not-chat", "status"] as const) expect(LOST_FIX[how], how).not.toMatch(/connection dropped/);
   });
 });
 

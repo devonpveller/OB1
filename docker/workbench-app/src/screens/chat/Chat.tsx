@@ -23,9 +23,10 @@ import { GuardedFailure, useRetryFocus, whyNotRead, type Blocked } from "../../c
 import { readDetails, readKindOf, readWithin, type ReadKind } from "../../components/failure/read-failure";
 import { isLost, LOST_UNSURE, WRITE_LIMIT } from "../../lib/lost-answer";
 import { UnreadableAnswer } from "../../lib/failure-text";
-import { AskFailure, type AskProblem } from "./AskFailure";
+import { AskFailure } from "./AskFailure";
+import { boxAfterLanding, NONE, step as askStep, type AskState, type Ev as AskEv } from "./ask-state";
 import {
-  ask, backTo, canSee, checkAsked, docFact, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
+  ask, backTo, canSee, checkAsked, knownNow, docFact, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
   readSourceTitle, Refused, saveRevision, NoPoint, steer, steerPoint, steerProblem, type Cite, type Entry, type IdeaDocState, type Kind, type Room, type RoomRow,
 } from "./chat-data";
 import { UsedPanel, rowDomId } from "./UsedPanel";
@@ -369,7 +370,10 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
   const [mode, setMode] = useState<Mode>("ask");
   const [asked, setAsked] = useState("");       // the search the Search results mode is showing
   const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState<AskProblem | null>(null);
+  // the question that was sent: ONE value with a state (ask-state.ts); the card, the lock on Send and every sentence about the box come from it
+  const [askS, setAskS] = useState<AskState>(NONE);
+  const askRef = useRef<AskState>(NONE);
+  const dispatch = (e: AskEv) => { askRef.current = askStep(askRef.current, e); setAskS(askRef.current); };
   const [say, setSay] = useState<Say>(null);
   const [confirm, setConfirm] = useState<string | null>(null); // the entry whose "Save as a revision" is awaiting its yes
   const [busy, setBusy] = useState(false);
@@ -424,53 +428,75 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
   // Use this: steer is drawn on the choice chat only (canvas Chat.dc.html, "Research choice"); a research-run chat has no steer here
   const runId = room.kind === "choice" ? (room.goesTo.id ?? s.id) : null;
 
-  // The ask is a WRITE (the question and the answer are written together). BEFORE it: the person signed in is still the one this screen was drawn for
-  // (the server's own answer, signedState) and the page's epoch has not moved; either failing sends nothing and keeps the typed question. The button is
-  // locked from the first click to the last answer (`asking`, set at once, so a second click in the same tick sends nothing).
-  // AFTER it: a known refusal says what the route said; a LOST answer (lib/lost-answer.ts) is read back (checkAsked): if the question is in the chat now it
-  // is shown as if it had answered; if not, the card says "may or may not" (never "not kept": a write can land seconds after a read still shows the old chat)
-  // and Retry becomes "Check again", which reads the chat again and sends NOTHING. The typed question stays in the box until it is known to be in the chat.
-  const asking = useRef(false);
-  const lastQ = useRef("");
-  const finishAsk = (entriesNow: Entry[]) => { setEntries(entriesNow); setText(""); setProblem(null); onAsked(); };
-  const askOnce = async (q: string): Promise<void> => {
+  // The ask is a WRITE (the question and the answer are written together). BEFORE it: the person signed in is still the one this screen was drawn for (the
+  // server's own answer, signedState) and the page's epoch has not moved; either failing sends nothing (state `blocked`). The ids of the chat's entries as the
+  // server holds them NOW are kept (`known`): the question has landed only when a NEW entry of kind user with these words is there.
+  // AFTER it: a known refusal says what the route said (`refused`); a LOST answer (lib/lost-answer.ts) is read back; if the question is in the chat it is shown,
+  // else the state is `maybe`, which ends only by finding the question, by the person pressing Send knowingly, or by leaving. A failing whoami, being signed out
+  // or a failed read only add a note to it; its one button reads the chat and there is no send action on that card.
+  // The box belongs to the person: after a landing it is cleared only if it still holds exactly the words that landed.
+  const asking = useRef(false); // one ask-related action at a time (send, check), set at once: a second click in the same tick does nothing
+  const textRef = useRef(text); textRef.current = text;
+  const entriesRef = useRef(entries); entriesRef.current = entries;
+  const adopt = (entriesNow: Entry[], words: string) => { setEntries(entriesNow); setText((box) => boxAfterLanding(box, words)); onAsked(); };
+  const sendInner = async (q: string): Promise<void> => {
+    const why = await whyNotRead(subject, epoch.current);
+    if (stale()) return;
+    if (why) { dispatch({ t: "blocked", act: "send", why, words: q }); return; }
+    const known = await knownNow(room.id, entriesRef.current);
+    if (stale()) return;
+    dispatch({ t: "begin", words: q, known });
+    const out = await ask(room.id, q);
+    if (stale()) return;
+    if (out.ok) { dispatch({ t: "answered" }); adopt([...entriesRef.current, ...out.entries], q); return; }
+    if (out.why !== "lost") { dispatch({ t: "refused", why: out.why, status: out.status }); return; }
+    dispatch({ t: "lost", how: out.how, status: out.status });
+    const seen = await checkAsked(room.id, q, known);
+    if (stale()) return;
+    dispatch({ t: "checked", r: seen.kind === "landed" ? "landed" : seen.kind === "unread" ? "unread" : "not-seen" });
+    if (seen.kind === "landed") adopt(seen.entries, q);
+  };
+  const withAsk = async (run: () => Promise<void>): Promise<void> => {
     if (asking.current) return;
     asking.current = true;
-    setSending(true); setProblem(null); setSay(null);
-    lastQ.current = q;
-    try {
-      const why = await whyNotRead(subject, epoch.current);
-      if (stale()) return;
-      if (why) { setProblem({ why: "blocked", status: 0, blocked: why }); return; }
-      const known = entries.map((e) => e.id);
-      const out = await ask(room.id, q);
-      if (stale()) return;
-      if (out.ok) { finishAsk([...entries, ...out.entries]); return; }
-      if (out.why !== "lost") { setProblem({ why: out.why, status: out.status }); return; }
-      const seen = await checkAsked(room.id, q, known);
-      if (stale()) return;
-      if (seen.kind === "landed") finishAsk(seen.entries);
-      else setProblem({ why: "lost", status: out.status });
-    } finally { asking.current = false; if (live.current) setSending(false); }
+    setSending(true); setSay(null);
+    try { await run(); } finally { asking.current = false; if (live.current) setSending(false); }
   };
-  // "Check again" after a lost answer: reads the chat and sends nothing
-  const checkAgain = async (): Promise<void> => {
-    if (asking.current) return;
-    asking.current = true;
-    try {
-      const why = await whyNotRead(subject, epoch.current);
-      if (stale()) return;
-      if (why) { setProblem({ why: "blocked", status: 0, blocked: why }); return; }
-      const seen = await checkAsked(room.id, lastQ.current, entries.map((e) => e.id));
-      if (stale()) return;
-      if (seen.kind === "landed") finishAsk(seen.entries);
-    } finally { asking.current = false; }
-  };
+  // Retry of a refusal or a blocked send: sends what the box holds NOW, and only when that is still the sent words (the card is not offered otherwise)
+  const retrySend = (): Promise<void> => withAsk(async () => {
+    const s0 = askRef.current;
+    if ((s0.k !== "refused" && s0.k !== "blocked") || textRef.current.trim() !== s0.words) return;
+    await sendInner(s0.words);
+  });
+  // "Check again" on a maybe card: reads the chat and sends NOTHING
+  const checkAgain = (): Promise<void> => withAsk(async () => {
+    const s0 = askRef.current;
+    if (s0.k !== "maybe") return;
+    const why = await whyNotRead(subject, epoch.current);
+    if (stale()) return;
+    if (why) { dispatch({ t: "blocked", act: "read", why, words: s0.words }); return; }
+    const seen = await checkAsked(room.id, s0.words, s0.known);
+    if (stale()) return;
+    dispatch({ t: "checked", r: seen.kind === "landed" ? "landed" : seen.kind === "unread" ? "unread" : "not-seen" });
+    if (seen.kind === "landed") adopt(seen.entries, s0.words);
+  });
   const send = async () => {
     const q = text.trim();
     if (!q) return;
     if (mode === "search") { setAsked(q); return; }
-    await askOnce(q);
+    await withAsk(async () => {
+      const s0 = askRef.current;
+      // the same words while a maybe stands: look in the chat FIRST; if the question is there show it and send nothing; otherwise send once (they pressed Send)
+      if (s0.k === "maybe" && s0.words === q) {
+        const why = await whyNotRead(subject, epoch.current);
+        if (stale()) return;
+        if (why) { dispatch({ t: "blocked", act: "send", why, words: q }); return; }
+        const seen = await checkAsked(room.id, s0.words, s0.known);
+        if (stale()) return;
+        if (seen.kind === "landed") { dispatch({ t: "checked", r: "landed" }); adopt(seen.entries, q); return; }
+      }
+      await sendInner(q);
+    });
   };
 
   // rw-research-text-check: the answer is looked at before it becomes a steer; the window opens only when something private is found
@@ -586,8 +612,8 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
                   : s.gone ? "What this chat was about is gone, so new questions are refused."
                     : "The model answers from what this chat can see and cites it."}
             </p>
-            <div role="status" aria-live="polite" data-testid="compose-problem-box">{problem && (
-              <div data-testid="compose-problem"><AskFailure p={problem} ideaId={room.kind === "idea" ? s.id : null} retry={{ send: () => askOnce(lastQ.current), check: checkAgain }} /></div>
+            <div role="status" aria-live="polite" data-testid="compose-problem-box">{(askS.k === "refused" || askS.k === "blocked" || askS.k === "maybe") && (
+              <div data-testid="compose-problem"><AskFailure s={askS} box={text} ideaId={room.kind === "idea" ? s.id : null} send={retrySend} check={checkAgain} /></div>
             )}</div>
           </form>
         </section>
