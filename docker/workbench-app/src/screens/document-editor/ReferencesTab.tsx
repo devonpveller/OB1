@@ -1,22 +1,21 @@
-// The References tab of the document screen (rwr-doc-refs): three lists.
+// The References tab of the document screen (rwr-doc-refs): two lists.
 //   To place        the cites gathered anywhere that wait in THIS document's queue; "Place at cursor" pins a reference
 //                   record and puts its citation where the cursor is (the queue row leaves in the same server step).
 //   Cited           the references the document holds, in the server's order, with the section of the text each one
 //                   sits in and a quality note; an attached one can be removed, a cited one is removed by deleting its
 //                   citation from the text; "Re-pin" first SHOWS what changed (diff-check) and only then moves the pin.
-//   Find sources    a search over sources the document does not cite yet; "Add to references" puts one in the queue.
+//   (Find sources is its own tool: FindSources.tsx, rwr-doc-find-tool.)
 // A title opens the source in the side drawer (until the Source screen lands). Nothing here is kept in the browser: every
 // list, draft, confirmation and view lives in this component, which is gone when the person changes (the screen is keyed
 // by the subject). EVERY write re-reads who is signed in first (ifSamePerson), exactly as the writing surface does.
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { ApiError } from "../../lib/api";
 import { Compartment, EditorSelection, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { protectedSpans } from "../../editor/protected";
 import type { DrawerTarget } from "./SourceDrawer";
 import {
-  addPendingRow, diffCheck, findCandidates, placePending, readChunk, readHolders, readPending, readPinnedWords, readQuality, readSourceTitle,
-  removeAttached, removePending, repin, sectionOf, why, type Candidate, type Diff, type HolderRow, type PendingRow,
+  addPendingRow, conflictKind, diffCheck, placePending, readChunk, readHolders, readPending, readPinnedWords, readQuality, readSourceTitle,
+  removeAttached, removePending, repin, sectionOf, why, type Diff, type HolderRow, type PendingRow,
 } from "./refs-data";
 
 type Load<T> = { s: "loading" } | { s: "failed" } | { s: "ready"; v: T };
@@ -25,7 +24,6 @@ type PinView =
   | { ref: string; s: "loading" }
   | { ref: string; s: "failed" }
   | { ref: string; s: "ready"; diff: Diff; before: string; after: string };
-type Finding = { s: "idle" } | { s: "busy" } | { s: "failed" } | { s: "ready"; q: string; found: Candidate[] };
 type Confirm = { kind: "queue" | "attached"; id: string } | null;
 
 export type ReferencesTabProps = {
@@ -36,25 +34,14 @@ export type ReferencesTabProps = {
   save: (commit: boolean) => Promise<boolean>; // the writing surface's own save: the server's holders follow the saved text
   ifSamePerson: <T>(write: () => Promise<T> | T) => Promise<{ ran: true; value: T } | { ran: false }>;
   openSource: (t: DrawerTarget) => void;      // the side drawer
-  // rwr-doc-tools-panel: the one component serves two tools of the list. "refs" is References (To place, Cited in this document);
-  // "find" is Find sources (the search, moved out from the bottom of References). Both read the queue and the holders: the search
-  // leaves out what is already cited and says what already waits.
-  mode?: "refs" | "find";
   onQueued?: (total: number) => void;         // the queue's real size, for the number on the References tool
 };
 
-// A 409 on a queue add means one of two things (repo/pending_refs.ts): the same cite is already waiting (the body's detail names the row), or the
-// document's queue is full (no detail). They are told apart here, once, for the re-queue and for Add.
-const conflictKind = (e: unknown): "waiting" | "full" | null => {
-  if (!(e instanceof ApiError) || e.status !== 409) return null;
-  const d = e.body?.detail as { pending_ref_id?: unknown } | undefined;
-  return typeof d?.pending_ref_id === "string" ? "waiting" : "full";
-};
 const FULL = "the To place queue for this document is full";
 const NOT_SAME = "Not sent: this page could not confirm that you are still the person who opened this document. Nothing was changed.";
 const QUALITY_LANES = 4;
 
-export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, openSource, mode = "refs", onQueued }: ReferencesTabProps) {
+export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, openSource, onQueued }: ReferencesTabProps) {
   const onQueuedRef = useRef(onQueued);
   onQueuedRef.current = onQueued;
   const live = useRef(true);
@@ -68,11 +55,7 @@ export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, o
   const [msg, setMsg] = useState("");
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [pin, setPin] = useState<PinView | null>(null);
-  const [q, setQ] = useState("");
-  const [hint, setHint] = useState("");
-  const [find, setFind] = useState<Finding>({ s: "idle" });
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState<string | null>(null);
   const asked = useRef<Set<string>>(new Set());
 
   const loadPending = useCallback(async () => {
@@ -116,8 +99,6 @@ export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, o
     for (let i = 0; i < Math.min(QUALITY_LANES, todo.length); i++) void lane();
   }, [holders]);
 
-  const citedIds = useMemo(() => new Set(holders.s === "ready" ? holders.v.map((h) => h.source_id.toLowerCase()) : []), [holders]);
-  const queuedSources = useMemo(() => new Set(pending.s === "ready" ? pending.v.flatMap((r) => (r.source_id ? [r.source_id.toLowerCase()] : [])) : []), [pending]);
   const order = useMemo(() => [...new Set(protectedSpans(body).map((s) => s.reference_id))], [body]);
   const open = (kind: DrawerTarget["kind"], id: string) => openSource({ kind, id, n: kind === "reference" ? order.indexOf(id.toLowerCase()) + 1 : 0 });
   const locked = confirm !== null || busy;
@@ -296,46 +277,10 @@ export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, o
     if (live.current) setBusy(false);
   };
 
-  const search = async () => {
-    const term = q.trim();
-    if (term.length < 2) { setHint("Type at least two letters to look for sources."); return; }
-    setHint(""); setFind({ s: "busy" });
-    try {
-      // what the document cites is read again NOW (another browser may have attached a source since this tab loaded); when it
-      // cannot be read no result is shown, because it could include a source already cited
-      const rows = await readHolders(path);
-      if (!live.current) return;
-      setHolders({ s: "ready", v: rows });
-      const found = await findCandidates(path, term);
-      if (live.current) setFind({ s: "ready", q: term, found });
-    } catch { if (live.current) setFind({ s: "failed" }); }
-  };
-  const add = async (sid: string) => {
-    setAdding(sid);
-    try {
-      const rows = await readHolders(path);
-      if (!live.current) return;
-      setHolders({ s: "ready", v: rows });
-      if (rows.some((h) => h.source_id.toLowerCase() === sid.toLowerCase())) { setMsg("Not added: this document already cites that source."); setAdding(null); return; }
-    } catch { if (live.current) { setMsg("Not added: what the document already cites could not be checked."); setAdding(null); } return; }
-    const r = await ifSamePerson(() => addPendingRow(path, { source_id: sid, claim_id: null, section: "", quote: "" }, "find")).catch((e) => ({ ran: true as const, error: e }));
-    if (!live.current) return;
-    if (!r.ran) setMsg(NOT_SAME);
-    else if ("error" in r && conflictKind(r.error) === "full") setMsg(`Not added: ${FULL}. Place or remove some cites first.`);
-    else if ("error" in r && conflictKind(r.error) !== "waiting") setMsg(why(r.error, "Not added. Try again."));
-    else setMsg("");
-    if (!r.ran) { setAdding(null); return; }
-    await loadPending();
-    if (live.current) setAdding(null);
-  };
-
-  const sources = find.s === "ready" ? find.found.filter((c) => (c.kind === "source" || c.kind === "report") && !citedIds.has(c.id.toLowerCase())) : [];
-
   return (
-    <div className="refs" data-testid={mode === "find" ? "find-tab" : "refs-tab"}>
+    <div className="refs" data-testid="refs-tab">
       {msg && <p className="meta refs-msg" role="status" data-testid="refs-msg">{msg}</p>}
 
-      {mode === "refs" && <>
       <section aria-labelledby="refs-toplace">
         <h3 id="refs-toplace" className="sec">To place</h3>
         {pending.s === "loading" && <p className="meta" role="status">Loading...</p>}
@@ -428,38 +373,6 @@ export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, o
           </ol>
         )}
       </section>
-      </>}
-
-      {mode === "find" && <>
-      <section aria-label="Find sources">
-        <form className="refs-find" onSubmit={(e) => { e.preventDefault(); void search(); }}>
-          <label className="sr-only" htmlFor="refs-find-q">Search for sources</label>
-          <input id="refs-find-q" type="search" className="refs-q" data-testid="find-q" value={q} placeholder="Search sources by title or words" onChange={(e) => setQ(e.target.value)} />
-          <button type="submit" className="btn sm" data-testid="find-go" disabled={find.s === "busy"}>Find</button>
-        </form>
-        {hint && <p className="meta" role="status" data-testid="find-hint">{hint}</p>}
-        {find.s === "busy" && <p className="meta" role="status">Searching...</p>}
-        {find.s === "failed" && <p className="docs-err" role="alert" data-testid="find-failed">The search failed. Try again.</p>}
-        {find.s === "ready" && holders.s !== "ready" && <p className="meta" data-testid="find-wait">The list of what this document cites is not loaded, so results are held back: they could include a source already cited.</p>}
-        {find.s === "ready" && holders.s === "ready" && sources.length === 0 && <p className="meta" data-testid="find-none">No source matches that which this document does not already cite.</p>}
-        {find.s === "ready" && holders.s === "ready" && sources.length > 0 && (
-          <ul className="refs-list" data-testid="find-results">
-            {sources.map((c) => (
-              <li key={c.id} className="refs-row" data-testid="find-row" data-source={c.id}>
-                <span data-testid={`find-row-${c.id}`} className="refs-inner">
-                  <button type="button" className="refs-title linkish" data-testid={`find-title-${c.id}`} onClick={() => open("source", c.id)}>{c.title || "Untitled source"}</button>
-                  {c.snippet && <span className="meta refs-note">{c.snippet}</span>}
-                  {c.tags.length > 0 && <span className="meta refs-note" data-testid={`find-tags-${c.id}`}>{c.tags.join(" · ")}</span>}
-                  {queuedSources.has(c.id.toLowerCase())
-                    ? <span className="meta">Waiting in To place</span>
-                    : <span className="refs-acts"><button type="button" className="btn sm" data-testid={`find-add-${c.id}`} disabled={adding !== null} onClick={() => void add(c.id)}>Add to references</button></span>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      </>}
     </div>
   );
 }

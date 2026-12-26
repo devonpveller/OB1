@@ -140,9 +140,9 @@ describe("D1: Add to references on a full queue says so", () => {
     const add = await screen.findByTestId(`find-add-${S_BARE}`);
     const n = bodies.length;
     fireEvent.click(add);
-    await waitFor(() => expect(msgNow()).toMatch(/queue for this document is full/));
+    // rwr-doc-find-tool: the card on the row says it (moved from the refs-msg line)
+    await waitFor(() => expect(within(screen.getByTestId(`find-fail-${S_BARE}`)).getByTestId("fc-what").textContent).toMatch(/^What happened: Not added: the To place list of this document is full/));
     expect(bodies.slice(n).filter((b) => b.method === "POST" && /pending-refs$/.test(b.url)).length).toBe(1);
-    await waitFor(() => expect(msgNow()).toMatch(/^Not added/));
     await waitFor(() => expect(screen.getByTestId(`find-add-${S_BARE}`)).toBeTruthy());
   });
   it("D1b a duplicate 409 (it is already waiting) stays a quiet 'waiting', not an error", async () => {
@@ -151,7 +151,9 @@ describe("D1: Add to references on a full queue says so", () => {
     const add = await screen.findByTestId(`find-add-${S_BARE}`);
     fake.handle("alice", "POST", "/workbench/contract/documents/pending-refs", { path: CPU, source_id: S_BARE, added_from: "chat" });
     fireEvent.click(add);
-    await waitFor(() => expect(screen.getByTestId(`find-row-${S_BARE}`).textContent).toMatch(/waiting/i));
+    // rwr-doc-find-tool: the queue is read at the click, so the cite is seen waiting and nothing is sent; the row leaves with a quiet line
+    await waitFor(() => expect(screen.getByTestId("find-said").textContent).toMatch(/already waiting in To place/));
+    expect(screen.queryByTestId(`find-row-${S_BARE}`)).toBeNull();
     await waitFor(() => expect(msgNow()).toBe(""));
   });
 });
@@ -164,9 +166,10 @@ describe("D2: the queue is read up to 200 and the list says when it is cut", () 
     await waitFor(() => expect(queued().length).toBe(150));
     expect(screen.queryByTestId("toplace-cut")).toBeNull();
     searchFor("unrated");
-    const row = await screen.findByTestId(`find-row-${S_BARE}`);
-    expect(row.textContent).toMatch(/waiting/i);
-    expect(within(row).queryByRole("button", { name: /add to references/i })).toBeNull();
+    // rwr-doc-find-tool: a source waiting at row 120 is left out of the list and counted (moved from 'shown as waiting')
+    await waitFor(() => expect(screen.getByTestId("find-waiting").textContent).toMatch(/1 more source already waits in To place/));
+    expect(screen.queryByTestId(`find-row-${S_BARE}`)).toBeNull();
+    expect(screen.queryByTestId(`find-add-${S_BARE}`)).toBeNull();
   });
   it("D2b more waiting than one read holds (230 of a 200 page): the list says 'Showing 200 of 230'", async () => {
     plant(228);

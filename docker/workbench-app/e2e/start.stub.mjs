@@ -52,7 +52,7 @@ http.createServer((req, res) => {
     const mine = DOCS[mode];
     if (p === "/workbench/settings" && req.method === "GET") {
       const keys = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
-      const boxes = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"].map((b) => "ui.kept_query." + b);
+      const boxes = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs", "find"].map((b) => "ui.kept_query." + b);
       return json({ admin: false, settings: [...keys.map((k) => ({ key: k, value: ACCOUNT[mode + k] ?? null, version: 0 })), ...boxes.map((k) => { const r = kept.get(mode + "|" + k); return { key: k, value: r?.value ?? null, version: r?.version ?? 0 }; })] });
     }
     if (p.startsWith("/workbench/settings/ui.kept_query.") && req.method === "PUT") {

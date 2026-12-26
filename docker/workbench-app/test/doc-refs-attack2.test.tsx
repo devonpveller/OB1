@@ -251,7 +251,7 @@ describe("ATTEMPT2 ATTACKS", () => {
     failHolders = true;
     const n = bodies.length;
     fireEvent.click(add);
-    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/could not be checked/));
+    await waitFor(() => expect(within(screen.getByTestId(`find-fail-${S_BARE}`)).getByTestId("fc-what").textContent).toMatch(/could not be read/)); // moved from the refs-msg line (rwr-doc-find-tool)
     expect(bodies.slice(n).filter((b) => b.method === "POST" && /pending-refs/.test(b.url))).toEqual([]);
   });
   it("N5b a second search whose re-read fails: results of the first search do not stay", async () => {

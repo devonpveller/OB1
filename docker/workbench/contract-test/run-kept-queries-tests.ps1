@@ -287,12 +287,12 @@ try {
     $null = Dk cp (Join-Path $dockerDir 'check-kept-queries.sql') "${db}:/tmp/check-kept-queries.sql"
     $dOrig = & $dumpF (Get-Dump $db $dump)
     $rOrig = & $rowsOf $db
-    Check ((& $nkeys) -eq '7') 'seven kept-query keys after the chain'
+    Check ((& $nkeys) -eq '8') 'eight kept-query keys after the chain'
     Check ($dOrig -ne $dPre) 'slot 808 changes the schema (the type CHECK, kept_query_problem(), setting_problem())'
     Check ($rOrig -ne $rPre) 'slot 808 changes the registry rows (they differ from the chain without 808)'
     $co = @((Dk exec $db psql -U postgres -d openbrain -X -tA -F '|' -v ON_ERROR_STOP=1 -f /tmp/check-kept-queries.sql) -split "`n" | Where-Object { $_ -ne '' })
     Save 'check-kept-queries.log' ($co -join "`n")
-    Check ($script:rc -eq 0 -and @($co | Where-Object { $_ -match '\|t$' }).Count -eq 10 -and @($co | Where-Object { $_ -match '\|f$' }).Count -eq 0) '[5b] check-kept-queries.sql (read-only) reports ten checks, all true'
+    Check ($script:rc -eq 0 -and @($co | Where-Object { $_ -match '\|t$' }).Count -eq 11 -and @($co | Where-Object { $_ -match '\|f$' }).Count -eq 0) '[5b] check-kept-queries.sql (read-only) reports eleven checks, all true'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
     Check ($script:rc -eq 0) 'init-kept-queries.sql re-run on a migrated database: no error'
     Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Get-Dump $db $dump)) -eq $dOrig) 'forward twice changes nothing (rows and schema identical)'
@@ -341,6 +341,33 @@ try {
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
     Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rOrig -and (& $dumpF (Get-Dump $db $dump)) -eq $dOrig) '[scope] forward after the scope revert restores the new catalog exactly'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "DELETE FROM public.user_settings WHERE owner_sub IN ('kq-sc-a-$rand', 'kq-sc-b-$rand', 'kq-sc-c-$rand')"
+    # rwr-doc-find-tool (V17): the Find sources box, ui.kept_query.find, added to slot 808 IN PLACE. (1) a forward re-run over a database that holds people's
+    # find values loses nothing (same text, same version); (2) revert-kept-queries-find.sql removes this key alone: its stored values, tombstones and registry
+    # row go, every other key's registry row, the others' stored values and the schema stay byte for byte; (3) it is idempotent; (4) forward restores the catalog.
+    $null = Dk cp (Join-Path $dockerDir 'revert-kept-queries-find.sql') "${db}:/tmp/revert-kept-queries-find.sql"
+    $fv = '{"slots":{"documents/a.md":{"q":"vrm thermals","recent":["vrm thermals"]}}}'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('kq-fd-a-$rand', 'ui.kept_query.find', '$fv'), ('kq-fd-b-$rand', 'ui.kept_query.find', '$fv'), ('kq-fd-a-$rand', 'ui.kept_query.library', '{`"slots`":{`"general`":{`"q`":`"lib`",`"recent`":[]}}}'); SELECT public.user_setting_clear('kq-fd-b-$rand', 'ui.kept_query.find')"
+    Check ($script:rc -eq 0) '[find] two stored find values, one deleted again (a tombstone), and a Library value'
+    $fA0 = & $vOf "kq-fd-a-$rand" 'ui.kept_query.find'; $fL0 = & $vOf "kq-fd-a-$rand" 'ui.kept_query.library'
+    $tomb = { (Dk exec $db psql -U postgres -d openbrain -tAc "select count(*) from public.user_setting_tombstones where key = 'ui.kept_query.find' and owner_sub like 'kq-fd-%-$rand'").Trim() }
+    $t0 = & $tomb
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
+    Check ($script:rc -eq 0 -and (& $vOf "kq-fd-a-$rand" 'ui.kept_query.find') -eq $fA0 -and (& $vOf "kq-fd-a-$rand" 'ui.kept_query.library') -eq $fL0 -and (& $tomb) -eq $t0) '[find] a forward re-run loses nothing: the stored find value, the library value and the tombstone keep their text and version'
+    $rNoFind = { (Dk exec $db psql -U postgres -d openbrain -tAc "select coalesce(md5(string_agg(k::text, ',' order by key)), '-') || ' ' || count(*)::text from public.settings_keys k where key <> 'ui.kept_query.find'").Trim() }
+    $rn0 = & $rNoFind
+    $dNoFind0 = & $dumpF (Get-Dump $db $dump)
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-kept-queries-find.sql
+    Check ($script:rc -eq 0) '[find] revert-kept-queries-find.sql applied'
+    Check ((& $nkeys) -eq '7' -and (& $rNoFind) -eq $rn0) '[find] the find key is gone and the other seven registry rows are byte-identical'
+    Check ((& $vOf "kq-fd-a-$rand" 'ui.kept_query.find') -eq '' -and (& $tomb) -eq '0') '[find] every stored find value and find tombstone is gone'
+    Check ((& $vOf "kq-fd-a-$rand" 'ui.kept_query.library') -eq $fL0) '[find] another box of the same person is untouched (same text, same version)'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-kept-queries-find.sql
+    Check ($script:rc -eq 0 -and (& $nkeys) -eq '7' -and (& $rNoFind) -eq $rn0) '[find] a second revert changes nothing'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
+    Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rOrig -and (& $dumpF (Get-Dump $db $dump)) -eq $dOrig) '[find] forward after the find revert restores the rows and the schema exactly'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "DELETE FROM public.user_settings WHERE owner_sub LIKE 'kq-fd-%-$rand'"
+    $findRev = Get-Content -Raw (Join-Path $dockerDir 'revert-kept-queries-find.sql')
+    Check ($findRev -notmatch '(?i)DROP (TABLE|TRIGGER|COLUMN|FUNCTION)' -and $findRev -match "key = 'ui\.kept_query\.find'" -and $findRev -notmatch 'ui\.kept_query\.(ctrl_k|library|documents|podcasts|imports|shifting|runs)') '[find] the revert names this key alone and drops no table, trigger, column or function'
     $scopeRev = Get-Content -Raw (Join-Path $dockerDir 'revert-kept-queries-scope.sql')
     Check ($scopeRev -match 'STRIPS the scope word' -and $scopeRev -match 'Idempotent' -and $scopeRev -notmatch '(?i)DROP (TABLE|TRIGGER|COLUMN|FUNCTION)') '[scope] the revert note says how a stored s is handled (stripped, version + 1) and the file drops no table, trigger, column or function'
     $revTxt = Get-Content -Raw (Join-Path $dockerDir 'revert-kept-queries.sql')

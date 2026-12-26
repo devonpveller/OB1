@@ -1,7 +1,9 @@
 // useKeptQuery (rwr-r3-memory, R3): every search or filter box keeps the person's LAST QUERY and RECENT QUERIES with the ACCOUNT, on the
-// server, and nowhere in the browser. One hook for every box (Ctrl K, Library, Documents, Podcasts, Imports, What's shifting, Find a run).
+// server, and nowhere in the browser. One hook for every box (Ctrl K, Library, Documents, Podcasts, Imports, What's shifting, Find a run, Find sources).
 //
 //   * A SLOT is the locked document (its path) when one is locked, else the one "general" slot: the two never mix.
+//     The Find sources box (rwr-doc-find-tool) names its slot itself (opts.slot): the OPEN document's path, locked or not; a slot that cannot be kept
+//     (not a documents/ path) leaves the box working in memory only.
 //   * The server holds, per box, one user-tier settings key (slot 808: ui.kept_query.<box>) = {"slots": {<slot>: {"q": last, "recent": [...]}}}:
 //     at most 4 slots, 5 recent queries a slot, 80 characters a query. RESULTS ARE NEVER STORED, not even a count or an id: they are fetched
 //     again, and held in MEMORY (below) so reopening a box is instant, then refreshed in the background (stale-while-revalidate).
@@ -18,7 +20,7 @@ import { forgetSettingsRead, readSettings } from "./settings-read";
 import { pageSubject, subjectOpts } from "./page-subject";
 import { getLockedDocument, onStateReset, stateEpoch, subscribeState } from "./state";
 
-export const KEPT_BOXES = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"] as const;
+export const KEPT_BOXES = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs", "find"] as const;
 export type KeptBox = (typeof KEPT_BOXES)[number];
 export const keptKey = (box: KeptBox) => `ui.kept_query.${box}`;
 
@@ -331,6 +333,9 @@ export const keptSettled = (box: KeptBox): Promise<unknown> => boxes.get(box)?.c
 
 // ── the hook ──
 export interface KeptOptions<T> {
+  // the slot this box keeps its query in, when it is not the locked document's (Find sources: the open document's path). Checked like every slot: one that
+  // is not "general" or a documents/ path is never written (the query is shown and used, not kept).
+  slot?: string;
   // fetches the results of a query; the hook shows the cached ones at once and refreshes in the background
   fetcher?: (query: string) => Promise<T>;
   debounceMs?: number;
@@ -358,7 +363,7 @@ export function useKeptQuery<T = never>(box: KeptBox, opts: KeptOptions<T> = {})
   useSyncExternalStore(subscribeState, getLockedDocument); // locking or unlocking a document changes the slot
   fresh();
   const epoch = gen;
-  const slot = currentSlot();
+  const slot = opts.slot !== undefined ? opts.slot : currentSlot();
   const wait = opts.debounceMs ?? COMMIT_MS;
   const kept = keptOf(box, slot);
   const ready = isKeptLoaded(box);

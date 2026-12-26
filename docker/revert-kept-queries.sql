@@ -1,19 +1,19 @@
 -- Revert init-kept-queries.sql (rwr-r3-memory, slot 808).
 --   psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -f revert-kept-queries.sql
--- Removes the seven ui.kept_query.* keys and every person's kept queries (and their tombstones), drops kept_query_problem(), narrows the
+-- Removes the eight ui.kept_query.* keys and every person's kept queries (and their tombstones), drops kept_query_problem(), narrows the
 -- type CHECK back to slot 700's and restores slot 700's setting_problem() text verbatim. After it the catalog is as it was after slots
 -- 400 + 490 + 550 + 700. ORDER: put the PREVIOUS workbench-app image back FIRST (the new one reads and writes these keys), then this file,
 -- BEFORE revert-appearance.sql, revert-settings-tags.sql and revert-ui-state.sql (their CHECK narrowing is refused while a kept_query key
 -- exists). Take a pg_dump of public.user_settings first if any of it matters. Idempotent: a second run changes nothing.
 \set ON_ERROR_STOP on
 BEGIN;
-DELETE FROM public.user_settings WHERE key IN ('ui.kept_query.ctrl_k', 'ui.kept_query.library', 'ui.kept_query.documents', 'ui.kept_query.podcasts', 'ui.kept_query.imports', 'ui.kept_query.shifting', 'ui.kept_query.runs');
+DELETE FROM public.user_settings WHERE key IN ('ui.kept_query.ctrl_k', 'ui.kept_query.library', 'ui.kept_query.documents', 'ui.kept_query.podcasts', 'ui.kept_query.imports', 'ui.kept_query.shifting', 'ui.kept_query.runs', 'ui.kept_query.find');
 DO $$ BEGIN
     IF to_regclass('public.user_setting_tombstones') IS NOT NULL THEN
-        DELETE FROM public.user_setting_tombstones WHERE key IN ('ui.kept_query.ctrl_k', 'ui.kept_query.library', 'ui.kept_query.documents', 'ui.kept_query.podcasts', 'ui.kept_query.imports', 'ui.kept_query.shifting', 'ui.kept_query.runs');
+        DELETE FROM public.user_setting_tombstones WHERE key IN ('ui.kept_query.ctrl_k', 'ui.kept_query.library', 'ui.kept_query.documents', 'ui.kept_query.podcasts', 'ui.kept_query.imports', 'ui.kept_query.shifting', 'ui.kept_query.runs', 'ui.kept_query.find');
     END IF;
 END $$;
-DELETE FROM public.settings_keys WHERE key IN ('ui.kept_query.ctrl_k', 'ui.kept_query.library', 'ui.kept_query.documents', 'ui.kept_query.podcasts', 'ui.kept_query.imports', 'ui.kept_query.shifting', 'ui.kept_query.runs');
+DELETE FROM public.settings_keys WHERE key IN ('ui.kept_query.ctrl_k', 'ui.kept_query.library', 'ui.kept_query.documents', 'ui.kept_query.podcasts', 'ui.kept_query.imports', 'ui.kept_query.shifting', 'ui.kept_query.runs', 'ui.kept_query.find');
 ALTER TABLE public.settings_keys DROP CONSTRAINT IF EXISTS settings_keys_type_check;
 ALTER TABLE public.settings_keys ADD CONSTRAINT settings_keys_type_check
     CHECK (type IN ('boolean', 'integer', 'number', 'string', 'time', 'enum', 'string_list', 'destination', 'ref_list', 'theme_list'));

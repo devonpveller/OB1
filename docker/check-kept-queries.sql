@@ -2,15 +2,15 @@
 --   psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -f check-kept-queries.sql
 -- Prints one row per check; ok = t. Changes nothing (no INSERT, UPDATE, DELETE or DDL). The probe values are literals judged for a
 -- throwaway owner 'check'; no user_settings row is read.
-SELECT 'seven keys, user tier, section ui, type kept_query, tag only_you, editable' AS check,
-       (SELECT count(*) = 7 FROM public.settings_keys
+SELECT 'eight keys, user tier, section ui, type kept_query, tag only_you, editable' AS check,
+       (SELECT count(*) = 8 FROM public.settings_keys
          WHERE key IN ('ui.kept_query.ctrl_k', 'ui.kept_query.library', 'ui.kept_query.documents', 'ui.kept_query.podcasts',
-                       'ui.kept_query.imports', 'ui.kept_query.shifting', 'ui.kept_query.runs')
+                       'ui.kept_query.imports', 'ui.kept_query.shifting', 'ui.kept_query.runs', 'ui.kept_query.find')
            AND tier = 'user' AND section = 'ui' AND type = 'kept_query' AND tag = 'only_you' AND editable) AS ok
 UNION ALL SELECT 'type CHECK holds kept_query',
        (SELECT pg_get_constraintdef(oid) LIKE '%kept_query%' FROM pg_constraint WHERE conname = 'settings_keys_type_check')
 UNION ALL SELECT 'the caps are 4 slots, 5 recent, 80 characters',
-       (SELECT count(*) = 7 FROM public.settings_keys WHERE type = 'kept_query'
+       (SELECT count(*) = 8 FROM public.settings_keys WHERE type = 'kept_query'
           AND (validation->>'max_slots')::int = 4 AND (validation->>'max_recent')::int = 5 AND (validation->>'max_len')::int = 80)
 UNION ALL SELECT 'setting_problem has the kept_query branch and the other branches stay (theme_list, ref_list)',
        (SELECT prosrc LIKE '%WHEN ''kept_query''%' AND prosrc LIKE '%WHEN ''theme_list''%' AND prosrc LIKE '%WHEN ''ref_list''%'
@@ -34,4 +34,8 @@ UNION ALL SELECT 'rwr-search-scope: Ctrl K lists its three scope words and no ot
        (SELECT validation->'scopes' = '["document","library","library+mine"]'::jsonb FROM public.settings_keys WHERE key = 'ui.kept_query.ctrl_k')
        AND (SELECT count(*) = 0 FROM public.settings_keys WHERE type = 'kept_query' AND key <> 'ui.kept_query.ctrl_k' AND validation ? 'scopes')
 UNION ALL SELECT 'setting_problem refuses a slot that is neither general nor a documents/ path',
-       public.setting_problem('check', 'ui.kept_query.ctrl_k', '{"slots":{"other":{"q":"","recent":[]}}}'::jsonb) IS NOT NULL;
+       public.setting_problem('check', 'ui.kept_query.ctrl_k', '{"slots":{"other":{"q":"","recent":[]}}}'::jsonb) IS NOT NULL
+UNION ALL SELECT 'rwr-doc-find-tool: ui.kept_query.find is a plain box (no scopes, position 68), keeps a document slot, and refuses "s"',
+       (SELECT validation = '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200}'::jsonb AND "position" = 68 FROM public.settings_keys WHERE key = 'ui.kept_query.find')
+       AND public.setting_problem('check', 'ui.kept_query.find', '{"slots":{"documents/d.md":{"q":"vrm thermals","recent":["vrm thermals"]},"general":{"q":"","recent":[]}}}'::jsonb) IS NULL
+       AND public.setting_problem('check', 'ui.kept_query.find', '{"slots":{"documents/d.md":{"q":"","recent":[],"s":"library"}}}'::jsonb) IS NOT NULL;

@@ -1,5 +1,5 @@
 // deno test src/settings/kept_queries_integration_test.ts - the kept-query keys (research-workbench-redesign rwr-r3-memory, slot 808) over a
-// REAL workbench and database: the seven keys and their tag, a value stored and read back for every box, the caps (4 slots, 5 recent, 80
+// REAL workbench and database: the eight keys and their tag, a value stored and read back for every box, the caps (4 slots, 5 recent, 80
 // characters, 4096 in all), every malformed or private-shaped value refused (400, nothing stored, and the message never repeats the text),
 // versions that never go back, the database guard whoever writes, and two identities (B never sees A's queries: values, versions, counts,
 // totals, error messages, nested fields). SKIPPED unless DOCS_TEST_BASE is set; contract-test/run-kept-queries-tests.ps1 [5a] runs it on a
@@ -26,7 +26,7 @@ const A = { "X-Test-Sub": `kq-a-${rnd()}` };
 const B = { "X-Test-Sub": `kq-b-${rnd()}` };
 const C = { "X-Test-Sub": `kq-c-${rnd()}` }; // never stores anything: the control for what B sees
 const S = "/workbench/settings";
-const BOXES = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"];
+const BOXES = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs", "find"];
 const KEYS = BOXES.map((b) => `ui.kept_query.${b}`);
 const MARKER = Deno.env.get("KQ_MARKER") ?? "kqmarker-unset";
 
@@ -56,7 +56,7 @@ const slot = (q: string, recent: string[] = []) => ({ q, recent });
 const val = (slots: Record<string, unknown>) => ({ slots });
 const DOC = "documents/kq/one.md";
 
-t("K1: the catalog - seven keys, user tier, section ui, type kept_query, tag only_you, the caps; none without a tag", async () => {
+t("K1: the catalog - eight keys, user tier, section ui, type kept_query, tag only_you, the caps; none without a tag", async () => {
   const rows = await sql<{ key: string; tier: string; type: string; section: string; tag: string; editable: boolean; validation: any; default_value: unknown }>(
     `SELECT key, tier, type, section, tag, editable, validation, default_value FROM public.settings_keys WHERE key = ANY($1) ORDER BY key`, [KEYS]);
   assertEquals(rows.map((r) => r.key), [...KEYS].sort());
@@ -251,7 +251,7 @@ t("K8: the queries are in user_settings and nowhere else in the database (plante
      UNION ALL SELECT 'contract_settings', count(*)::int FROM public.contract_settings WHERE value::text LIKE '%' || $1 || '%'
      UNION ALL SELECT 'thoughts', count(*)::int FROM public.thoughts WHERE content LIKE '%' || $1 || '%'`, [MARKER]);
   const by = Object.fromEntries(found.map((r) => [r.t, r.n]));
-  assert(by.user_settings >= 6, `the marker is stored for its owner (six keys: A deleted the seventh in K7): ${JSON.stringify(by)}`);
+  assert(by.user_settings >= 7, `the marker is stored for its owner (seven keys: A deleted the seventh in K7): ${JSON.stringify(by)}`);
   assertEquals([by.settings_admin_audit, by.contract_settings, by.thoughts], [0, 0, 0], JSON.stringify(by));
 });
 

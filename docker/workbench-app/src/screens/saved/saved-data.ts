@@ -66,8 +66,21 @@ export async function readFavourites(): Promise<{ groups: TopicGroup[]; total: n
 }
 
 // How this person has saved ONE item (the saved id of each kind), so a star shows on or off. Reads nothing of the item.
+// At most this many of-item reads are in flight at once: a list that mounts the buttons on every row (Find sources, up to 125 rows) must not open
+// a hundred connections together. A single button's read starts at once, as before.
+export const OF_ITEM_LANES = 4;
+let ofItemRunning = 0;
+const ofItemWaiting: (() => void)[] = [];
+async function ofItemTurn<T>(run: () => Promise<T>): Promise<T> {
+  if (ofItemRunning >= OF_ITEM_LANES) await new Promise<void>((go) => ofItemWaiting.push(go));
+  else ofItemRunning++;
+  try { return await run(); } finally {
+    const next = ofItemWaiting.shift();
+    if (next) next(); else ofItemRunning--; // a waiting read takes this lane over
+  }
+}
 export async function readOfItem(item: SavedRef): Promise<{ reading: string | null; favourite: string | null }> {
-  const { data } = await api<any>("GET", `${SAVED_URL}/of-item?item_kind=${item.kind}&item_id=${encodeURIComponent(item.id)}`);
+  const { data } = await ofItemTurn(() => api<any>("GET", `${SAVED_URL}/of-item?item_kind=${item.kind}&item_id=${encodeURIComponent(item.id)}`));
   if (!data || !Array.isArray(data.saved)) throw new Error("unexpected answer");
   const out = { reading: null as string | null, favourite: null as string | null };
   for (const s of data.saved) {

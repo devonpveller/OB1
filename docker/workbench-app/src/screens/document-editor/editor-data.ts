@@ -45,9 +45,9 @@ export async function isSamePerson(subject: string): Promise<boolean> {
 
 // Who the server says is signed in, against `subject`: "same", "other" (a different person), "out" (nobody: signed out) or "unknown"
 // (the read failed some other way). A signed-out answer is a 401 or an answer with no person in it.
-export async function signedState(subject: string): Promise<"same" | "other" | "out" | "unknown"> {
+export async function signedState(subject: string, signal?: AbortSignal): Promise<"same" | "other" | "out" | "unknown"> {
   try {
-    const { data } = await api<any>("GET", "/workbench/workspace/whoami");
+    const { data } = await api<any>("GET", "/workbench/workspace/whoami", undefined, signal ? { signal } : {});
     if (typeof data?.subject_sub !== "string" || data.subject_sub === "") return "out";
     return data.subject_sub === subject ? "same" : "other";
   } catch (e) { return e instanceof ApiError && e.status === 401 ? "out" : "unknown"; }

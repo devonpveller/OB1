@@ -97,7 +97,8 @@ const toRefs = () => fireEvent.click(screen.getByTestId("dtab-references"));
 const searchAndAdd = async (term: string, sid: string) => { // rwr-doc-tools-panel: the search is its own tool; the add is done there, then the queue is looked at in References
   searchFor(term);
   fireEvent.click(await screen.findByTestId(`find-add-${sid}`));
-  await waitFor(() => expect(screen.getByTestId(`find-row-${sid}`).textContent).toMatch(/waiting/i));
+  await waitFor(() => expect(screen.getByTestId("find-said").textContent).toMatch(/waits in To place/)); // rwr-doc-find-tool: the row leaves, a line says where it went
+  expect(screen.queryByTestId(`find-row-${sid}`)).toBeNull();
   toRefs();
 };
 
@@ -290,7 +291,8 @@ describe("surviving mutants and the notes", () => {
     // going unreadable is met in Find sources by an Add, which reads it again: it adds nothing and says why. A new search shows no result (M9b).
     const n = bodies.length;
     fireEvent.click(await screen.findByTestId(`find-add-${S_BARE}`));
-    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/could not be checked/));
+    // rwr-doc-find-tool: the card on the row says it (moved from the refs-msg line)
+    await waitFor(() => expect(within(screen.getByTestId(`find-fail-${S_BARE}`)).getByTestId("fc-what").textContent).toMatch(/could not be read/));
     expect(bodies.slice(n).filter((b) => b.method === "POST" && /pending-refs/.test(b.url))).toEqual([]);
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: "ALPHA " } });
     fireEvent.click(screen.getByTestId("find-go"));
@@ -311,7 +313,7 @@ describe("surviving mutants and the notes", () => {
     fake.handle("alice", "POST", "/workbench/documents/references", { path: CPU, source_id: S_BARE, form: "added" }); // other tab
     const n = bodies.length;
     fireEvent.click(add);
-    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/already cites that source/));
+    await waitFor(() => expect(screen.getByTestId("find-said").textContent).toMatch(/already cited in this document, so nothing was added/)); // moved from the refs-msg line
     expect(bodies.slice(n).filter((b) => b.method === "POST" && /pending-refs/.test(b.url))).toEqual([]);
     expect(screen.queryByTestId(`find-row-${S_BARE}`)).toBeNull();
   });

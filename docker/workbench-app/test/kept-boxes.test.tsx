@@ -404,6 +404,6 @@ describe("hidden from Settings", () => {
 
 describe("the seven boxes have a key on the server", () => {
   it("every box name is one registry key", () => {
-    expect(KEPT_BOXES.map(keptKey)).toEqual(["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"].map((b) => `ui.kept_query.${b}`));
+    expect(KEPT_BOXES.map(keptKey)).toEqual(["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs", "find"].map((b) => `ui.kept_query.${b}`));
   });
 });

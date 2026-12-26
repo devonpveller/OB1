@@ -7,3 +7,4 @@
 .svb .svb-line { margin: 0; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
 .svb .svb-problem { margin: 0; flex-basis: 100%; color: var(--danger); background: var(--danger-soft); border-radius: 6px; padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; }
 .svb .btn:focus-visible, .svb a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.svb .btn.svb-c { min-height: 30px; height: 30px; padding: 0 10px; white-space: nowrap; }

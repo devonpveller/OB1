@@ -25,22 +25,22 @@ const enc = encodeURIComponent;
 const cq = "/workbench/contract/documents/pending-refs";
 const bad = () => new Error("unexpected answer");
 
-export async function readPending(path: string): Promise<{ rows: PendingRow[]; total: number }> {
-  const { data } = await api<any>("GET", `${cq}?path=${enc(path)}&limit=200`); // 200 = the route's maximum and the queue's own bound
+export async function readPending(path: string, signal?: AbortSignal): Promise<{ rows: PendingRow[]; total: number }> {
+  const { data } = await api<any>("GET", `${cq}?path=${enc(path)}&limit=200`, undefined, signal ? { signal } : {}); // 200 = the route's maximum and the queue's own bound
   if (!data || !Array.isArray(data.pending_refs)) throw bad();
   return { rows: data.pending_refs as PendingRow[], total: Number(data.total) || data.pending_refs.length };
 }
-export async function readHolders(path: string): Promise<HolderRow[]> {
-  const { data } = await api<any>("GET", `/workbench/documents/references?path=${enc(path)}`);
+export async function readHolders(path: string, signal?: AbortSignal): Promise<HolderRow[]> {
+  const { data } = await api<any>("GET", `/workbench/documents/references?path=${enc(path)}`, undefined, signal ? { signal } : {});
   if (!data || !Array.isArray(data.references)) throw bad();
   return data.references as HolderRow[];
 }
 // a cite goes into the queue: a source or a claim, with the section and quote it carried (a re-queue keeps them)
-export async function addPendingRow(path: string, row: { source_id: string | null; claim_id: string | null; section: string; quote: string }, from: string): Promise<void> {
+export async function addPendingRow(path: string, row: { source_id: string | null; claim_id: string | null; section: string; quote: string }, from: string, signal?: AbortSignal): Promise<void> {
   await api("POST", cq, {
     path, ...(row.source_id ? { source_id: row.source_id } : { claim_id: row.claim_id }),
     ...(row.section ? { section: row.section } : {}), ...(row.quote ? { quote: row.quote } : {}), added_from: from,
-  });
+  }, signal ? { signal } : {});
 }
 export async function removePending(id: string): Promise<void> {
   await api("DELETE", `${cq}/${enc(id)}`);
@@ -58,8 +58,8 @@ export async function repin(path: string, referenceId: string): Promise<RepinRes
   if (!data || typeof data.insert !== "string" || typeof data.record?.id !== "string") throw bad();
   return data as RepinResult;
 }
-export async function findCandidates(path: string, q: string): Promise<Candidate[]> {
-  const { data } = await api<any>("GET", `/workbench/documents/candidates?path=${enc(path)}&q=${enc(q)}`);
+export async function findCandidates(path: string, q: string, signal?: AbortSignal): Promise<Candidate[]> {
+  const { data } = await api<any>("GET", `/workbench/documents/candidates?path=${enc(path)}&q=${enc(q)}`, undefined, signal ? { signal } : {});
   if (!data || !Array.isArray(data.candidates)) throw bad();
   return (data.candidates as any[]).map((c) => ({ kind: String(c.kind), id: String(c.id), title: String(c.title ?? ""), snippet: String(c.snippet ?? ""), tags: Array.isArray(c.tags) ? c.tags.map(String) : [] }));
 }
@@ -101,6 +101,14 @@ export async function readChunk(chunkId: string): Promise<string> {
 }
 
 // ── pure helpers ──
+// A 409 on a queue add means one of two things (repo/pending_refs.ts): the same cite is already waiting (the body's detail names the row), or the
+// document's queue is full (no detail). They are told apart here, once, for the re-queue, for Add on a Find sources row and for the References tab.
+export const conflictKind = (e: unknown): "waiting" | "full" | null => {
+  if (!(e instanceof ApiError) || e.status !== 409) return null;
+  const d = e.body?.detail as { pending_ref_id?: unknown } | undefined;
+  return typeof d?.pending_ref_id === "string" ? "waiting" : "full";
+};
+
 // the section of the text a citation sits in: the nearest heading above it ("" = before any heading); null = not in the text
 export function sectionOf(body: string, referenceId: string): string | null {
   const id = referenceId.toLowerCase();

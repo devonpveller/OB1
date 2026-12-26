@@ -5,7 +5,7 @@
 -- settings keys, one per box, section 'ui', tag only_you, in slot 400's store (one value per owner_sub, versioned writes, read and
 -- written only for the identity seam's subject through /workbench/settings/:key; no route change):
 --   ui.kept_query.ctrl_k  ui.kept_query.library  ui.kept_query.documents  ui.kept_query.podcasts
---   ui.kept_query.imports ui.kept_query.shifting ui.kept_query.runs
+--   ui.kept_query.imports ui.kept_query.shifting ui.kept_query.runs  ui.kept_query.find
 -- Each holds  {"slots": {"general": {"q": "<last query>", "recent": ["<older>", ...]}, "documents/<path>": {...}}}  and nothing else
 --   (rwr-search-scope, V9: a box whose validation carries "scopes" - today only ui.kept_query.ctrl_k - may add ONE more field to a slot,
 --   "s", one of its offered scope words: the scope chip last chosen in that slot; a box without "scopes" refuses an s):
@@ -17,6 +17,10 @@
 --     fetched again when the box opens.
 --   * a query shaped like a credential, or holding a control, bidi or zero-width character, is refused (400, nothing stored; the message never
 --     repeats the text). An empty "q" is allowed: it is "cleared", with the recent queries kept (the x on the box).
+--   (rwr-doc-find-tool, V17: an EIGHTH key, ui.kept_query.find, the Find sources box of the open document's tool list. Its slot is the OPEN
+--   document's path (not the locked one): the person's last search for each of the four documents used last. Same caps, no "scopes". Added in
+--   place, following the rwr-search-scope precedent: a plain INSERT ... ON CONFLICT DO UPDATE on settings_keys, so a re-run changes no stored
+--   value, version or tombstone of any person. Revert of this key alone: revert-kept-queries-find.sql.)
 -- New type: settings_keys.type gains 'kept_query'; setting_problem() (slot 700's text) gains one branch that calls the new
 -- kept_query_problem(). Every other branch is unchanged. The Settings screen does not list these keys (the app treats the type as app state).
 -- Slot 808 sits ON slots 400 + 490 + 550 + 700. Additive and idempotent. Fresh-volume slot 808; live: after 400 + 490 + 550 + 700 and a fresh DB
@@ -25,6 +29,10 @@
 -- rwr-search-scope (V9) changed this slot IN PLACE (no new slot): kept_query_problem() and the Ctrl K row's validation ("scopes") only. Live: re-run this
 -- file (idempotent; no later slot redefines setting_problem or kept_query_problem) BEFORE the new workbench-app image. Revert of the scope alone:
 -- revert-kept-queries-scope.sql (strips every stored "s", puts the previous validator and row back; schema-dump compared in the lab).
+-- rwr-doc-find-tool (V17) changed this slot IN PLACE again (no new slot): one more registry row. Live: re-run this file (idempotent: it rewrites registry
+-- rows and functions only, never user_settings or user_setting_tombstones, so no kept query of anyone is lost) BEFORE the new workbench-app image.
+-- An image that runs before it still works: a write of the find box is answered 404 ("not a setting"), the query is used for the search and is not kept.
+-- Revert of this key alone: revert-kept-queries-find.sql.
 -- Revert, in this order: previous workbench-app image back FIRST, then revert-kept-queries.sql (BEFORE revert-appearance.sql, revert-settings-tags.sql and
 -- revert-ui-state.sql: it narrows the type CHECK and restores slot 700's setting_problem, and discards every person's kept queries).
 -- ============================================================
@@ -250,7 +258,10 @@ INSERT INTO public.settings_keys (key, tier, type, section, position, label, hel
         NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search (kept now, applied when What''s shifting opens)', '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200}', true, 'settings', 'only_you'),
     ('ui.kept_query.runs', 'user', 'kept_query', 'ui', 66, 'Kept search: Find a run',
         'The last search and the recent searches of the Find a run box. Typed text, yours only.',
-        NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search', '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200}', true, 'settings', 'only_you')
+        NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search', '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200}', true, 'settings', 'only_you'),
+    ('ui.kept_query.find', 'user', 'kept_query', 'ui', 68, 'Kept search: Find sources',
+        'The last search and the recent searches of the Find sources tool of a document, per open document (the four used last). Typed text, yours only; results are never kept.',
+        NULL, NULL, 'openbrain-workbench-app, when the Find sources tool opens and when you search', '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200}', true, 'settings', 'only_you')
 ON CONFLICT (key) DO UPDATE SET
     tier = EXCLUDED.tier, type = EXCLUDED.type, section = EXCLUDED.section, position = EXCLUDED.position,
     label = EXCLUDED.label, help = EXCLUDED.help, default_value = EXCLUDED.default_value, env_name = EXCLUDED.env_name,

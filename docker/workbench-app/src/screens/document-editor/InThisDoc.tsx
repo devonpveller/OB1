@@ -13,7 +13,7 @@ export type TabDef = { id: TabId; label: string; will: string; word?: [string, s
 
 export const DOC_TABS: TabDef[] = [
   { id: "references", label: "References", word: ["queued", "queued"], will: "Cites you gathered from anywhere wait here until you place each one where it belongs. Click a title to open the source at its section. Lock this document (top right) so cites from Search and the Library land here." },
-  { id: "find", label: "Find sources", will: "Searches your library by title or words, leaving out what this document already cites. Results stay under the box. (Searching by the topics this document touches arrives with the next Find sources step.)" },
+  { id: "find", label: "Find sources", will: "Searches the topics this document touches, leaving out what it already cites. Results stay under the box." },
   { id: "coverage", label: "Coverage", word: ["open", "open"], will: "What this document still needs. Tick gaps, then research them together as one run, or press Research it on one. Covered gaps rotate out by themselves." },
   { id: "topics", label: "Topics", will: "Topics this document touches through its sources, and nearby topics those sources connect to. To check a sentence of yours, highlight it and choose Ground this: the library is searched first." },
   { id: "history", label: "History", word: ["change", "changes"], will: "Like git: every change is a commit, snapshots are named versions, and changes suggested by chat, research or Refine (the highlight toolbar) wait for you to review and merge. Nothing is ever overwritten: restoring or merging always makes a new version." },

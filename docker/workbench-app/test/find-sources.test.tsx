@@ -1,0 +1,621 @@
+// The Find sources tool (rwr-doc-find-tool): the box keeps its last query per open document (the kept-query box "find"), the Library button, the list of
+// sources not cited yet, Add to references with every failure path, the star and Save on each row, and the person guard. The tool is mounted on its own,
+// against the shared fakes the e2e stub runs (e2e/refs-fake.mjs: documents, references, the To place queue, candidates) and the kept-query fake
+// (test/kept-fake.ts), with the answers this item needs planted in the stub below: the topics (the coverage read), result lists of any size, a
+// who-am-I that can answer as another person, nobody, or never; and a Saved store with the real routes' shapes.
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { readFileSync, readdirSync } from "node:fs";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
+import { FindSources } from "../src/screens/document-editor/FindSources";
+import { visibleRows, mergeRows, topicNamesOf, FIND_READ_MS, TOPIC_SEARCHES, type Found } from "../src/screens/document-editor/find-data";
+import { DOC_TABS } from "../src/screens/document-editor/InThisDoc";
+import { ToastProvider } from "../src/shell/Toast";
+import { setFetcher, clearRequestLog } from "../src/lib/api";
+import { loadAccountState, resetState } from "../src/lib/state";
+import { keptSettled, KEPT_BOXES, keptKey, resetKept, setKeptActAs } from "../src/lib/kept-query";
+import { SETTLE_DELAYS, WRITE_LIMIT } from "../src/lib/lost-answer";
+import { OF_ITEM_LANES } from "../src/screens/saved/saved-data";
+import { CPU, createRefsFake, PEOPLE, S_BARE, S_NEW, S_SOCKET } from "../e2e/refs-fake.mjs";
+import { fakeServer } from "./kept-fake";
+
+const fake = createRefsFake({ now: () => Date.now() });
+let kept = fakeServer();
+const SUB = PEOPLE.alice.sub;
+const OTHER_DOC = "documents/k-a/Hardware/gpu.md";
+const idn = (n: number) => `b8000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+
+// ── the stub ──
+type Cand = { kind: string; id: string; title: string; snippet: string; state: string; lifecycle: string | null; insert: string; tags: string[] };
+const cand = (n: number, title = `Find source ${n}`, kind = "source"): Cand => ({ kind, id: idn(n), title, snippet: "", state: "active", lifecycle: "active", insert: `[[source:${idn(n)}|${title}]]`, tags: [] });
+let lists: Record<string, Cand[]> | null = null;                   // planted answers of the search read, by exact query text (null: the refs fake's own search)
+let hubs: string[] = [];                                           // topic titles the coverage read answers
+let hubsMode: "ok" | "fail" | "never" = "ok";
+let whoMode: "same" | "other" | "out" | "fail" | "gate" = "same";
+let whoGate: Promise<void> | null = null;
+let postMode: "ok" | { status: number; body?: unknown } | "drop" | "never" = "ok"; // the POST of pending-refs: real answer, a status, a dropped connection, or never
+let postLanded = false;                                            // with "drop": the write still landed on the server
+let pendingGetFail = false;
+let holdersFail = false;
+let searchFail: "no" | "500" | "never" = "no";
+let candidateCalls: string[] = [];
+let calls: { method: string; url: string; body?: any }[] = [];
+let lockedPath: string | null = null;
+let saved: { id: string; item_kind: string; item_id: string; kind: string }[] = [];
+let ofItemInFlight = 0, ofItemMax = 0;
+let savedPostStatus = 201;
+
+function stub() {
+  calls = []; candidateCalls = [];
+  setFetcher(async (u, init) => {
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ method, url: u, body });
+    const path = u.split("?")[0];
+    const sig = init?.signal as AbortSignal | undefined;
+    const never = () => new Promise<Response>((_, rej) => { sig?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))); });
+    if (path === "/workbench/workspace/whoami") {
+      if (whoMode === "gate") await whoGate;
+      if (whoMode === "fail") return j({ error: "down" }, 500);
+      if (whoMode === "out") return j({ error: "signed out" }, 401);
+      const me = whoMode === "other" ? PEOPLE.bob : PEOPLE.alice;
+      return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    }
+    if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: SUB });
+    if (path === "/workbench/settings" && method === "GET") {
+      const r = await kept.handle(u, init);
+      const o = await r!.json();
+      return j({ ...o, settings: [...(lockedPath ? [{ key: "ui.locked_document", value: lockedPath, version: 1 }] : []), ...o.settings] });
+    }
+    const s = await kept.handle(u, init);
+    if (s) return s;
+    if (path === "/workbench/contract/documents/coverage") {
+      if (hubsMode === "never") return never();
+      if (hubsMode === "fail") return j({ error: "internal" }, 500);
+      return j({ path: CPU, computed_at: "2026-12-26T00:00:00.000Z", sessions: [], hubs: hubs.map((t, i) => ({ centre: { slug: `content/topic/t${i}`, title: t }, seeds: [], links: [], thin: false, contested: false, sources: 1, why: [] })) });
+    }
+    if (path === "/workbench/documents/candidates") {
+      candidateCalls.push(decodeURIComponent((u.split("q=")[1] ?? "").split("&")[0]));
+      if (searchFail === "never") return never();
+      if (searchFail === "500") return j({ error: "boom" }, 500);
+      if (lists) { const q = candidateCalls[candidateCalls.length - 1]; return j({ query: q, refinery_id: null, candidates: lists[q] ?? [] }); }
+    }
+    if (holdersFail && path === "/workbench/documents/references") return j({ error: "boom" }, 500);
+    if (pendingGetFail && method === "GET" && path === "/workbench/contract/documents/pending-refs") return j({ error: "boom" }, 500);
+    if (method === "POST" && path === "/workbench/contract/documents/pending-refs") {
+      if (postMode === "never") return never();
+      if (postMode === "drop") { if (postLanded) fake.handle("alice", method, u, body); throw new TypeError("network"); }
+      if (postMode !== "ok") return j(postMode.body ?? { error: "no" }, postMode.status);
+    }
+    if (path === "/workbench/contract/saved/of-item") {
+      ofItemInFlight++; ofItemMax = Math.max(ofItemMax, ofItemInFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      ofItemInFlight--;
+      const id = new URL(u, "http://x").searchParams.get("item_id");
+      return j({ saved: saved.filter((x) => x.item_id === id).map((x) => ({ id: x.id, kind: x.kind, read: false })) });
+    }
+    if (path === "/workbench/contract/saved" && method === "POST") {
+      if (savedPostStatus !== 201) return j({ error: "no such item" }, savedPostStatus);
+      const row = { id: `5a0e0000-0000-4000-8000-${String(saved.length + 1).padStart(12, "0")}`, item_kind: body.item_kind, item_id: body.item_id, kind: body.kind };
+      saved.push(row);
+      return j(row, 201);
+    }
+    const r = fake.handle("alice", method, u, body ?? {});
+    if (r) return j(r.body, r.status);
+    return j({ error: "not found" }, 404);
+  });
+}
+
+const opened: string[] = [];
+const queuedTotals: number[] = [];
+const mount = (path = CPU, subject = SUB) => render(
+  <ToastProvider><FindSources path={path} subject={subject} openSource={(t) => opened.push(t.id)} onQueued={(n) => queuedTotals.push(n)} /></ToastProvider>,
+);
+const settle = async () => { await act(async () => { await Promise.all(KEPT_BOXES.map((b) => keptSettled(b))); await new Promise((r) => setTimeout(r, 0)); }); };
+const type = (v: string) => fireEvent.change(screen.getByTestId("find-q"), { target: { value: v } });
+const go = async () => { fireEvent.click(screen.getByTestId("find-go")); await settle(); };
+const search = async (v: string) => { type(v); await go(); };
+const rows = () => screen.queryAllByTestId("find-row").map((r) => r.getAttribute("data-source")!);
+const posts = () => calls.filter((c) => c.method === "POST" && c.url === "/workbench/contract/documents/pending-refs");
+const reload = () => { cleanup(); resetKept(); };
+const fastFor = () => { SETTLE_DELAYS.ms = [0, 5, 10]; WRITE_LIMIT.ms = 60; FIND_READ_MS.ms = 150; };
+const savedFrom = { settle: [...SETTLE_DELAYS.ms], write: WRITE_LIMIT.ms, read: FIND_READ_MS.ms };
+
+beforeEach(() => {
+  cleanup(); clearRequestLog(); resetState(); setKeptActAs(false); resetKept(); fake.reset(); kept = fakeServer();
+  lists = null; hubs = []; hubsMode = "ok"; whoMode = "same"; whoGate = null; postMode = "ok"; postLanded = false; pendingGetFail = false; holdersFail = false; searchFail = "no";
+  lockedPath = null; saved = []; ofItemInFlight = 0; ofItemMax = 0; savedPostStatus = 201; opened.length = 0; queuedTotals.length = 0;
+  window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/");
+  stub();
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); SETTLE_DELAYS.ms = savedFrom.settle; WRITE_LIMIT.ms = savedFrom.write; FIND_READ_MS.ms = savedFrom.read; });
+
+describe("acceptance 1: the box keeps its last query per open document", () => {
+  it("a query typed and searched is still in the box after the tool is closed and opened again (and after a reload), and its search runs again", async () => {
+    mount();
+    await waitFor(() => expect((screen.getByTestId("find-q") as HTMLInputElement).value).toBe(""));
+    await search("ALPHA");
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    expect(kept.stored("find")?.slots[CPU]?.q).toBe("ALPHA");
+    expect(kept.puts("find").length).toBeGreaterThan(0);
+    reload(); // the tool is closed and opened again, and the page reloaded: the in-memory copy is gone, the server's is not
+    mount();
+    await waitFor(() => expect((screen.getByTestId("find-q") as HTMLInputElement).value).toBe("ALPHA"));
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0)); // the kept query is searched again at once
+  });
+  it("is kept per document: another document has its own, the first keeps its", async () => {
+    mount();
+    await search("ALPHA");
+    reload();
+    mount(OTHER_DOC);
+    await waitFor(() => expect(screen.getByTestId("find-q")).toBeTruthy());
+    await waitFor(() => expect(kept.mine()).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 20));
+    expect((screen.getByTestId("find-q") as HTMLInputElement).value).toBe("");
+    await search("Memory");
+    expect(kept.stored("find")?.slots[CPU]?.q).toBe("ALPHA");
+    expect(kept.stored("find")?.slots[OTHER_DOC]?.q).toBe("Memory");
+  });
+  it("writes only its own key and no other box's query is touched", async () => {
+    mount();
+    await search("ALPHA");
+    const keys = kept.seen.filter((r) => r.method === "PUT").map((r) => decodeURIComponent(r.url.split("/").pop()!));
+    expect(keys.length).toBeGreaterThan(0);
+    expect([...new Set(keys)]).toEqual([keptKey("find")]);
+    for (const b of KEPT_BOXES.filter((x) => x !== "find")) expect(kept.stored(b)).toBeUndefined();
+  });
+  it("when the database does not have the key yet the query is used, nothing is shown about it, and the other boxes still work", async () => {
+    const base = kept.handle;
+    // a server before slot 808 was re-run: the list has no find key and a write of it is a 404 "is not a setting"
+    kept.handle = async (u: string, init?: RequestInit) => {
+      const path = u.split("?")[0];
+      if (path === "/workbench/settings" && (init?.method ?? "GET") === "GET") {
+        const r = (await base(u, init))!; const o = await r.json();
+        return j({ ...o, settings: o.settings.filter((s: { key: string }) => s.key !== keptKey("find")) });
+      }
+      if (path === `/workbench/settings/${keptKey("find")}`) return j({ error: `${keptKey("find")} is not a setting` }, 404);
+      return base(u, init);
+    };
+    mount();
+    await search("ALPHA");
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    expect(screen.queryAllByRole("alert")).toEqual([]);
+    expect(document.body.textContent).not.toMatch(/not a setting|could not be kept|not kept/i);
+    expect((screen.getByTestId("find-q") as HTMLInputElement).value).toBe("ALPHA");
+    // the page still works for another box: its write goes through
+    const { keepQuery } = await import("../src/lib/kept-query");
+    await act(async () => { await keepQuery("documents", "general", "other"); });
+    await settle();
+    expect(kept.stored("documents")?.slots.general?.q).toBe("other");
+    kept.handle = base;
+  });
+});
+
+describe("acceptance 2: the Library button, and what is listed", () => {
+  it("the Library button sits above the results, opens For my document and carries no query (the tab has no box, and private text stays out of the address)", async () => {
+    lockedPath = CPU;
+    await loadAccountState();
+    mount();
+    await search("ALPHA");
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    const a = await screen.findByTestId("find-library") as HTMLAnchorElement;
+    expect(a.textContent).toBe("Open in the Library (For my document)");
+    expect(a.getAttribute("href")).toBe("/library/for-document");
+    expect(a.compareDocumentPosition(screen.getByTestId("find-results")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(a.compareDocumentPosition(screen.getByTestId("find-q")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+  it("on a document that is not the locked one the button is not drawn (For my document would show another document), and the tool says why", async () => {
+    lockedPath = OTHER_DOC;
+    await loadAccountState();
+    mount();
+    await search("ALPHA");
+    await waitFor(() => expect(screen.getByTestId("find-library-lock")).toBeTruthy());
+    expect(screen.queryByTestId("find-library")).toBeNull();
+    expect(screen.getByTestId("find-library-lock").textContent).toMatch(/Lock this document/);
+  });
+  it("lists only sources the document does not cite, leaves out what already waits in To place and says how many", async () => {
+    mount();
+    await search("ALPHA");
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    const ids = rows();
+    for (const cited of [S_SOCKET]) expect(ids).not.toContain(cited);
+    expect(ids).not.toContain(S_NEW);            // waits in To place
+    expect(ids).toContain(S_BARE);
+    expect(screen.getByTestId("find-waiting").textContent).toMatch(/1 more source already waits in To place, so it is left out/);
+    expect(screen.getByTestId("find-count").textContent).toBe(`${ids.length} results`);
+  });
+  it("blurb, placeholder and button are the canvas's words", () => {
+    expect(DOC_TABS.find((t) => t.id === "find")!.will).toBe("Searches the topics this document touches, leaving out what it already cites. Results stay under the box.");
+    mount();
+    const q = screen.getByTestId("find-q") as HTMLInputElement;
+    expect(q.placeholder).toBe("Search this document’s topics");
+    expect(q.getAttribute("aria-label")).toBe("Search this document’s topics");
+    expect(screen.getByTestId("find-go").textContent).toBe("Search");
+  });
+});
+
+describe("acceptance 3: Add to references", () => {
+  const first = async (q = "ALPHA") => {
+    mount();
+    await search(q);
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+  };
+  it("sends one write for the source, the row leaves the list, a line under the box says where it went, and the queue's number is reported", async () => {
+    await first("unrated");
+    expect(rows()).toEqual([S_BARE]);
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    await waitFor(() => expect(screen.queryByTestId("find-row")).toBeNull());
+    expect(posts().length).toBe(1);
+    expect(posts()[0].body).toEqual({ path: CPU, source_id: S_BARE, added_from: "find" });
+    const said = screen.getByTestId("find-said");
+    expect(said.textContent).toMatch(/^Added “ALPHA Unrated memo” to References\. It waits in To place until you place it where it belongs\.$/);
+    await waitFor(() => expect(document.activeElement).toBe(said));
+    await waitFor(() => expect(queuedTotals.at(-1)).toBe(3)); // the queue held 2 (a source and a claim), now 3
+    expect([...fake.state().pending.values()].filter((r) => r.owner === SUB).length).toBe(3);
+    // the row stays out after the search is made again, without a reload
+    await go();
+    await waitFor(() => expect(screen.getByTestId("find-none")).toBeTruthy());
+  });
+  it("locks every Add from the first click until the answer: a second click sends nothing", async () => {
+    await first("unrated");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    whoMode = "gate"; whoGate = gate;
+    const add = screen.getByTestId(`find-add-${S_BARE}`) as HTMLButtonElement;
+    // two clicks in the same tick (before the screen has drawn the disabled button): the first one locks, the second sends nothing
+    act(() => { add.click(); add.click(); });
+    await waitFor(() => expect(add.disabled).toBe(true));
+    fireEvent.click(add);
+    release();
+    await waitFor(() => expect(posts().length).toBe(1));
+    await waitFor(() => expect(screen.queryByTestId("find-row")).toBeNull());
+    expect(posts().length).toBe(1);
+  });
+  it("a source that was cited meanwhile is not added: the row leaves with a line saying so", async () => {
+    await first("unrated");
+    fake.handle("alice", "POST", "/workbench/documents/references", { path: CPU, source_id: S_BARE, form: "added" });
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    await waitFor(() => expect(screen.getByTestId("find-said").textContent).toMatch(/already cited/));
+    expect(posts().length).toBe(0);
+  });
+  it("409 for a cite that already waits: nothing is added again, the row leaves with a line saying so", async () => {
+    await first("unrated");
+    postMode = { status: 409, body: { error: "this cite is already waiting in this document", detail: { pending_ref_id: "9e000000-0000-4000-8000-000000000001" } } };
+    pendingGetFail = false;
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    await waitFor(() => expect(screen.getByTestId("find-said").textContent).toMatch(/already waiting in To place, so nothing was added again/));
+    expect(screen.queryByTestId("find-row")).toBeNull();
+  });
+  it.each([
+    ["409 queue full", { status: 409, body: { error: "full" } }, /Not added: the To place list of this document is full/, false],
+    ["404 the source is gone", { status: 404, body: { error: "no such source" } }, /Not added: that source is not available any more/, false],
+    ["400 refused", { status: 400, body: { error: "invalid request" } }, /Not added: the server did not accept it/, true],
+    ["403", { status: 403, body: { error: "permission denied for table x" } }, /Not added: the server did not accept it/, true],
+  ] as const)("%s: says so on the row, the row stays, nothing is added", async (_n, post, what, retry) => {
+    await first("unrated");
+    postMode = post as any;
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    const card = await screen.findByTestId(`find-fail-${S_BARE}`);
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(what);
+    expect(within(card).getByTestId("fc-next").textContent).toMatch(/Nothing was added/);
+    expect(!!within(card).queryByTestId("fc-retry")).toBe(retry);
+    expect(card.textContent).not.toMatch(/permission denied|no such source/); // a server's words are never shown
+    expect(rows()).toEqual([S_BARE]);
+    expect((screen.getByTestId(`find-add-${S_BARE}`) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("a 500 whose write DID land: the queue is read back and the row leaves, saying the answer did not come back", async () => {
+    await first("unrated");
+    fastFor();
+    postMode = "drop"; postLanded = true;
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    await waitFor(() => expect(screen.getByTestId("find-said").textContent).toMatch(/the answer did not come back, but To place lists it/));
+    expect(screen.queryByTestId("find-row")).toBeNull();
+    expect(posts().length).toBe(1);
+  });
+  it("a dropped connection whose write did NOT land: the card says it is not in To place, and Retry reads the list first and then sends once", async () => {
+    await first("unrated");
+    fastFor();
+    postMode = "drop"; postLanded = false;
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    const card = await screen.findByTestId(`find-fail-${S_BARE}`);
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(/does not show it/);
+    postMode = "ok";
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(screen.getByTestId("find-said").textContent).toMatch(/^Added/));
+    expect(posts().length).toBe(2); // the failed attempt and the one that went through; never a third
+    expect([...fake.state().pending.values()].filter((r) => r.source_id === S_BARE).length).toBe(1);
+  });
+  it("an answer that never comes is given up (the request is aborted) and is read back, not reported as a refusal", async () => {
+    await first("unrated");
+    fastFor();
+    postMode = "never";
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    const card = await screen.findByTestId(`find-fail-${S_BARE}`, {}, { timeout: 3000 });
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(/does not show it/);
+  });
+  it("the read-back fails too: the card says it may or may not have been added and where to look; Retry reads before it sends", async () => {
+    await first("unrated");
+    fastFor();
+    postMode = "drop"; postLanded = true;
+    // make every read of the queue fail from now on
+    const before = calls.length;
+    pendingGetFail = true;
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    const card = await screen.findByTestId(`find-fail-${S_BARE}`, {}, { timeout: 3000 });
+    // the pre-write read of the queue failed (that read is allowed to fail: the cited list decides), the write dropped, the read-back failed
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(/may or may not have been added/);
+    expect(within(card).getByTestId("fc-next").textContent).toMatch(/Open References and look in To place/);
+    expect(calls.length).toBeGreaterThan(before);
+    expect(posts().length).toBe(1);
+    pendingGetFail = false;
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(screen.getByTestId("find-said")).toBeTruthy());
+    expect(posts().length).toBe(1); // the retry found it waiting and sent nothing: never twice
+    expect(screen.getByTestId("find-said").textContent).toMatch(/already waiting/);
+  });
+  it("what the document cites cannot be read: nothing is sent, and the card says what to do", async () => {
+    await first("unrated");
+    holdersFail = true;
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    const card = await screen.findByTestId(`find-fail-${S_BARE}`);
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(/could not be read/);
+    expect(posts().length).toBe(0);
+    expect(within(card).getByTestId("fc-retry")).toBeTruthy();
+  });
+});
+
+describe("the person guard: every write re-checks who is signed in and the page's state epoch first", () => {
+  const first = async () => { mount(); await search("unrated"); await waitFor(() => expect(rows().length).toBe(1)); };
+  it.each([
+    ["another person is signed in", "other", /could not confirm that you are still the person who opened this document/, false],
+    ["nobody is signed in", "out", /you are signed out/, false],
+    ["who is signed in cannot be read", "fail", /could not check who is signed in/, true],
+  ] as const)("%s: nothing is sent, and the card says it", async (_n, mode, what, retry) => {
+    await first();
+    whoMode = mode;
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    const card = await screen.findByTestId(`find-fail-${S_BARE}`);
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(what);
+    expect(!!within(card).queryByTestId("fc-retry")).toBe(retry);
+    expect(posts().length).toBe(0);
+  });
+  it("the page's state changes (another person arrives without a reload) while who-am-I is being asked: nothing is sent and nothing is said", async () => {
+    await first();
+    let release!: () => void;
+    whoGate = new Promise<void>((r) => { release = r; }); whoMode = "gate";
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    await waitFor(() => expect(calls.filter((c) => c.url === "/workbench/workspace/whoami").length).toBeGreaterThan(0));
+    act(() => { resetState(); });
+    release();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(posts().length).toBe(0);
+    expect(screen.queryByTestId("find-said")).toBeNull();
+  });
+  it("the page's state changes while the write is on its way: the answer changes nothing on screen", async () => {
+    await first();
+    let letGo!: () => void;
+    const held = new Promise<void>((r) => { letGo = r; });
+    setFetcher(async (u, init) => {
+      if ((init?.method ?? "GET") === "POST" && u === "/workbench/contract/documents/pending-refs") { await held; return j({ id: "9e000000-0000-4000-8000-000000000999" }, 201); }
+      if (u.split("?")[0] === "/workbench/workspace/whoami") return j({ subject_sub: SUB, actor_sub: SUB, name: "A" });
+      if (u.startsWith("/workbench/contract/documents/pending-refs")) return j({ pending_refs: [], total: 0 });
+      if (u.startsWith("/workbench/documents/references")) return j({ references: [] });
+      return j({ error: "no" }, 404);
+    });
+    fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+    await waitFor(() => expect((screen.getByTestId(`find-add-${S_BARE}`) as HTMLButtonElement).disabled).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+    act(() => { resetState(); });
+    letGo();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByTestId("find-said")).toBeNull();
+    expect(queuedTotals.length).toBe(0);
+  });
+});
+
+describe("the search: sizes, topics, failures", () => {
+  it.each([[0], [1], [8], [200]])("%i results: the count, the list that scrolls inside its own area, and the controls above it", async (n) => {
+    lists = { many: Array.from({ length: n }, (_, i) => cand(i + 1)) };
+    mount();
+    await search("many");
+    await waitFor(() => expect(screen.getByTestId("find-count").textContent).toBe(`${n} ${n === 1 ? "result" : "results"}`));
+    if (n === 0) { expect(screen.getByTestId("find-none")).toBeTruthy(); expect(screen.queryByTestId("find-scroll")).toBeNull(); return; }
+    expect(rows().length).toBe(n);
+    const scroll = screen.getByTestId("find-scroll");
+    expect(scroll.contains(screen.getByTestId("find-q"))).toBe(false);
+    expect(scroll.contains(screen.getByTestId("find-go"))).toBe(false);
+    expect(scroll.getAttribute("tabindex")).toBe("0");
+    expect(screen.getByTestId(`find-title-${idn(1)}`).textContent).toBe("Find source 1");
+  });
+  it("200 rows mount the star and Save on each, and no more than the lane limit of their reads are in flight at once", async () => {
+    lists = { many: Array.from({ length: 200 }, (_, i) => cand(i + 1)) };
+    mount();
+    await search("many");
+    await waitFor(() => expect(rows().length).toBe(200));
+    await waitFor(() => expect(screen.getAllByTestId("save-fav").filter((b) => !(b as HTMLButtonElement).disabled).length).toBe(200), { timeout: 8000 });
+    expect(ofItemMax).toBeLessThanOrEqual(OF_ITEM_LANES);
+  }, 15000);
+  it("fewer than two letters: a hint, and no read of the search", async () => {
+    mount();
+    await search("a");
+    expect(screen.getByTestId("find-hint").textContent).toBe("Type at least two letters to look for sources.");
+    expect(candidateCalls).toEqual([]);
+  });
+  it("sources in the document's topics come first and name them; the typed words alone decide what is listed", async () => {
+    hubs = ["Workstation hardware", "Power supplies"];
+    lists = { vrm: [cand(1, "VRM A"), cand(2, "VRM B"), cand(3, "VRM C")], "Workstation hardware": [cand(3), cand(9)], "Power supplies": [cand(3), cand(2)] };
+    mount();
+    await search("vrm");
+    await waitFor(() => expect(rows().length).toBe(3));
+    expect(rows()).toEqual([idn(2), idn(3), idn(1)]);
+    expect(screen.getByTestId(`find-meta-${idn(3)}`).textContent).toBe("source · Workstation hardware, Power supplies");
+    expect(screen.getByTestId(`find-meta-${idn(2)}`).textContent).toBe("source · Power supplies");
+    expect(screen.getByTestId(`find-meta-${idn(1)}`).textContent).toBe("source");
+    expect(screen.getByTestId("find-aim").textContent).toMatch(/come first/);
+    expect(candidateCalls.sort()).toEqual(["Power supplies", "Workstation hardware", "vrm"]);
+  });
+  it("a document with no topics, and one whose topics cannot be read, are searched by the typed words alone and say so", async () => {
+    lists = { vrm: [cand(1)] };
+    mount();
+    await search("vrm");
+    await waitFor(() => expect(screen.getByTestId("find-aim").textContent).toMatch(/has no topics yet/));
+    cleanup(); resetKept(); hubsMode = "fail"; kept = fakeServer(); candidateCalls = [];
+    mount();
+    await search("vrm");
+    await waitFor(() => expect(screen.getByTestId("find-aim").textContent).toMatch(/topics could not be read/));
+    expect(rows()).toEqual([idn(1)]);
+    expect(candidateCalls).toEqual(["vrm"]);
+  });
+  it("only the first topic names are searched", async () => {
+    hubs = Array.from({ length: TOPIC_SEARCHES + 4 }, (_, i) => `Topic ${i}`);
+    lists = { vrm: [cand(1)] };
+    mount();
+    await search("vrm");
+    await waitFor(() => expect(rows().length).toBe(1));
+    expect(candidateCalls.length).toBe(1 + TOPIC_SEARCHES);
+  });
+  it("topic names that are only an id are never searched", () => {
+    expect(topicNamesOf([{ title: "b8000000-0000-4000-8000-000000000001" }, { title: "a source you cited" }, { title: "Cooling" }, { title: "cooling" }])).toEqual(["Cooling"]);
+  });
+  it("a topic search that does not answer is said, and the list of the typed words still shows", async () => {
+    fastFor();
+    hubs = ["Workstation hardware"];
+    lists = { vrm: [cand(1)], "Workstation hardware": [cand(1)] };
+    const real = lists;
+    lists = new Proxy(real, { get: (t, k: string) => { if (k === "Workstation hardware") throw new Error("x"); return t[k]; } }) as any;
+    mount();
+    await search("vrm");
+    // the stub throws for that query: the request fails, which counts as no answer
+    await waitFor(() => expect(rows()).toEqual([idn(1)]));
+    await waitFor(() => expect(screen.getByTestId("find-partial").textContent).toMatch(/1 of 1 topic searches did not answer/));
+  });
+  it("the search read fails: the card, Retry, and the words stay kept; a later answer shows the list", async () => {
+    searchFail = "500";
+    mount();
+    await search("ALPHA");
+    const card = await screen.findByTestId("find-failure-card");
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(/did not answer/);
+    expect((screen.getByTestId("find-q") as HTMLInputElement).value).toBe("ALPHA");
+    expect(kept.stored("find")?.slots[CPU]?.q).toBe("ALPHA");
+    searchFail = "no";
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    expect(screen.queryByTestId("find-failure-card")).toBeNull();
+  });
+  it("what the document cites cannot be read: no list is shown at all (it could include a cited source)", async () => {
+    holdersFail = true;
+    mount();
+    await search("ALPHA");
+    const card = await screen.findByTestId("find-failure-card");
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(/a result could be a source it already cites/);
+    expect(screen.queryByTestId("find-results")).toBeNull();
+  });
+  it("a read that never answers is given up at its limit: the card, never a spinner for ever", async () => {
+    fastFor();
+    searchFail = "never";
+    mount();
+    await search("ALPHA");
+    await screen.findByTestId("find-failure-card", {}, { timeout: 3000 });
+    expect(screen.queryByTestId("find-busy")).toBeNull();
+  });
+  it("a failed search never wipes the last list that answered: it stays, with the words it belongs to", async () => {
+    mount();
+    await search("ALPHA");
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    const before = rows();
+    searchFail = "500";
+    await search("Memory");
+    await screen.findByTestId("find-failure-card");
+    expect(rows()).toEqual(before);
+    expect(screen.getByTestId("find-stale").textContent).toMatch(/last search that answered: “ALPHA”/);
+  });
+});
+
+describe("the star and Save on each row", () => {
+  const first = async () => { mount(); await search("unrated"); await waitFor(() => expect(rows().length).toBe(1)); };
+  it("are the shared buttons, drawn small: the star alone and Save, with their full names for a screen reader", async () => {
+    await first();
+    await waitFor(() => expect((screen.getByTestId("save-fav") as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByTestId("save-fav").textContent).toBe("☆");
+    expect(screen.getByTestId("save-fav").getAttribute("aria-label")).toBe("Favourite");
+    expect(screen.getByTestId("save-reading").textContent).toBe("Save");
+    expect(screen.getByTestId("save-reading").getAttribute("aria-label")).toBe("Save for reading");
+  });
+  it("the star and Save each write once and show their state afterwards", async () => {
+    await first();
+    await waitFor(() => expect((screen.getByTestId("save-fav") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId("save-fav"));
+    await waitFor(() => expect(screen.getByTestId("save-fav").textContent).toBe("★"));
+    expect(screen.getByTestId("save-fav").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByTestId("save-reading"));
+    await waitFor(() => expect(screen.getByTestId("save-reading").textContent).toBe("Saved"));
+    expect(saved.map((s) => [s.item_kind, s.item_id, s.kind])).toEqual([["source", S_BARE, "favourite"], ["source", S_BARE, "reading"]]);
+  });
+  it("a refused Save says so on the row and the button stays what it was", async () => {
+    await first();
+    await waitFor(() => expect((screen.getByTestId("save-reading") as HTMLButtonElement).disabled).toBe(false));
+    savedPostStatus = 404;
+    fireEvent.click(screen.getByTestId("save-reading"));
+    await waitFor(() => expect(screen.getByTestId("save-problem").textContent).toMatch(/not available to save/));
+    expect(screen.getByTestId("save-reading").textContent).toBe("Save");
+  });
+  it("a row opens its source in the drawer by its title", async () => {
+    await first();
+    fireEvent.click(screen.getByTestId(`find-title-${S_BARE}`));
+    expect(opened).toEqual([S_BARE]);
+  });
+});
+
+describe("pure helpers", () => {
+  const found = (over: Partial<Found> = {}): Found => ({ term: "x", rows: [{ id: "A1", title: "a", snippet: "", kind: "source", topics: [], tags: [] }, { id: "B2", title: "b", snippet: "", kind: "report", topics: ["T"], tags: [] }], cited: new Set(), queued: new Set(), queuedKnown: true, topics: "used", searches: 1, unanswered: 0, ...over });
+  it("visibleRows leaves out the cited, the waiting and the added, and counts the waiting only when the queue was read", () => {
+    expect(visibleRows(found({ cited: new Set(["a1"]) }), new Set()).rows.map((r) => r.id)).toEqual(["B2"]);
+    expect(visibleRows(found({ queued: new Set(["b2"]) }), new Set())).toMatchObject({ waiting: 1 });
+    expect(visibleRows(found({ queued: new Set(["b2"]), queuedKnown: false }), new Set())).toMatchObject({ waiting: 0 });
+    expect(visibleRows(found(), new Set(["a1", "b2"])).rows).toEqual([]);
+  });
+  it("mergeRows keeps sources and reports only, each once, the ones in a topic first", () => {
+    const c = (id: string, kind = "source") => ({ kind, id, title: id, snippet: "", tags: [] });
+    const r = mergeRows([c("a"), c("a"), c("b"), c("p", "page"), c("d", "document"), c("e", "report")], [{ topic: "T1", list: [c("e"), c("zzz")] }, { topic: "T2", list: [c("e"), c("b")] }]);
+    expect(r.map((x) => [x.id, x.topics])).toEqual([["b", ["T2"]], ["e", ["T1", "T2"]], ["a", []]]);
+  });
+});
+
+describe("house rules", () => {
+  it("a private title is never in the page title or in browser storage", async () => {
+    const MARK = "PRIVATE-FIND-TITLE-7731";
+    lists = { ALPHA: [cand(1, MARK)] };
+    mount();
+    await search("ALPHA");
+    await waitFor(() => expect(screen.getByTestId(`find-title-${idn(1)}`).textContent).toBe(MARK));
+    fireEvent.click(screen.getByTestId("save-fav"));
+    expect(document.title).not.toContain(MARK);
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain(MARK);
+    expect(JSON.stringify({ ...window.sessionStorage })).not.toContain(MARK);
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain("ALPHA");
+    expect(window.location.href).not.toContain("ALPHA");
+  });
+  it("no native select or datalist, and no browser storage, in the files of this tool", () => {
+    for (const f of ["FindSources.tsx", "find-data.ts"]) {
+      const src = readFileSync(`src/screens/document-editor/${f}`, "utf8");
+      expect(src).not.toMatch(/<select|<datalist|localStorage|sessionStorage|indexedDB|document\.cookie/);
+    }
+    expect(readdirSync("src/screens/document-editor")).toContain("find.css");
+  });
+  it("find.css is scoped: every selector starts with .fs", () => {
+    const css = readFileSync("src/screens/document-editor/find.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const sels = [...css.matchAll(/(?:^|[}])\s*([^{}]+)\{/g)].flatMap((m) => m[1].split(",").map((s) => s.trim())).filter(Boolean);
+    expect(sels.length).toBeGreaterThan(5);
+    for (const s of sels) expect(s).toMatch(/^\.fs(\s|$)/);
+  });
+  it("another person's page: the kept query of the first is not shown to the second, and the box is empty", async () => {
+    mount();
+    await search("ALPHA");
+    cleanup();
+    act(() => { resetState(); });
+    kept.as("bob");
+    mount();
+    await new Promise((r) => setTimeout(r, 30));
+    expect((screen.getByTestId("find-q") as HTMLInputElement).value).toBe("");
+  });
+});

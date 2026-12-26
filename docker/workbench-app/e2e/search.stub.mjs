@@ -43,7 +43,7 @@ let log = [];
 const kept = { alice: new Map(), bob: new Map() };
 const BAD = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
 const CRED = /(^|[^A-Za-z0-9])(sk-|sk_|ghp_|gho_|github_pat_|xox[abpr]-|AKIA|AIza|ya29\.|eyJ)|(^|[^a-z0-9])bearer\s/i;
-const KEPT_KEYS = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"].map((b) => `ui.kept_query.${b}`);
+const KEPT_KEYS = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs", "find"].map((b) => `ui.kept_query.${b}`);
 function keptProblem(v) {
   if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).some((k) => k !== "slots") || !v.slots || typeof v.slots !== "object" || Array.isArray(v.slots)) return "must be {slots}";
   const ids = Object.keys(v.slots);

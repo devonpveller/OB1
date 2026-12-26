@@ -120,7 +120,7 @@ describe("the panel header: title, 'this document' tag and blurb above the body,
   it("copies the canvas words for the blurbs", () => {
     const by = Object.fromEntries(DOC_TABS.map((t) => [t.id, t.will]));
     expect(by.references).toBe("Cites you gathered from anywhere wait here until you place each one where it belongs. Click a title to open the source at its section. Lock this document (top right) so cites from Search and the Library land here.");
-    expect(by.find).toBe("Searches your library by title or words, leaving out what this document already cites. Results stay under the box. (Searching by the topics this document touches arrives with the next Find sources step.)");
+    expect(by.find).toBe("Searches the topics this document touches, leaving out what it already cites. Results stay under the box.");
     expect(by.coverage).toBe("What this document still needs. Tick gaps, then research them together as one run, or press Research it on one. Covered gaps rotate out by themselves.");
     expect(by.topics).toBe("Topics this document touches through its sources, and nearby topics those sources connect to. To check a sentence of yours, highlight it and choose Ground this: the library is searched first.");
     expect(by.history).toBe("Like git: every change is a commit, snapshots are named versions, and changes suggested by chat, research or Refine (the highlight toolbar) wait for you to review and merge. Nothing is ever overwritten: restoring or merging always makes a new version.");
@@ -143,7 +143,7 @@ describe("References ends without a search box; Find sources holds it", () => {
     await waitFor(() => expect(screen.getByTestId("find-results")).toBeTruthy());
     expect(within(screen.getByTestId("find-results")).getAllByTestId("find-row").length).toBeGreaterThan(0);
   });
-  it("a tool you leave is closed: a search draft, results and an open confirm do not wait for you in the tool you left (two tools, two instances)", async () => {
+  it("a tool you leave is closed: results and an open confirm do not wait for you in the tool you left, but the search words are kept for the document (rwr-doc-find-tool, R3: moved from 'the draft is gone')", async () => {
     plantCounts(2, 0, 0);
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("toplace-list")).toBeTruthy());
@@ -156,7 +156,8 @@ describe("References ends without a search box; Find sources holds it", () => {
     await waitFor(() => expect(screen.getByTestId("toplace-list")).toBeTruthy());
     expect(screen.queryByTestId(`confirm-${ref}`)).toBeNull();
     fireEvent.click(screen.getByTestId("dtab-find"));
-    expect((await screen.findByTestId("find-q") as HTMLInputElement).value).toBe("");
+    expect((await screen.findByTestId("find-q") as HTMLInputElement).value).toBe("ALPHA-DRAFT"); // kept per document, no longer a draft that is lost
+    expect(screen.queryByTestId(`confirm-${ref}`)).toBeNull();
   });
 });
 

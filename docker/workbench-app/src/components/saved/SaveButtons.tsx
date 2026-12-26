@@ -24,6 +24,8 @@ export type SaveButtonsProps = {
   subject: string | null; // who is signed in (null until the shell knows: nothing is offered)
   /** words for messages, never a title: "this source", "this claim", "this reference" */
   what?: string;
+  /** a row of a list (rwr-doc-find-tool, the canvas's Find sources rows): the star alone and "Save", one line high. The buttons keep their full accessible names. */
+  compact?: boolean;
 };
 
 const MSG = {
@@ -43,7 +45,7 @@ export function SaveButtons(p: SaveButtonsProps) {
 
 type Saved = { reading: string | null; favourite: string | null };
 
-function Buttons({ item, subject }: SaveButtonsProps & { subject: string }) {
+function Buttons({ item, subject, compact }: SaveButtonsProps & { subject: string }) {
   const toast = useToast();
   const [saved, setSaved] = useState<Saved | null>(null);
   const [failed, setFailed] = useState(false);
@@ -110,10 +112,11 @@ function Buttons({ item, subject }: SaveButtonsProps & { subject: string }) {
   const ready = saved !== null;
   return (
     <div className="svb" data-testid="save-buttons" data-ready={ready ? "true" : "false"} data-item-kind={item.kind}>
-      <button type="button" className="btn sm" data-testid="save-fav" aria-pressed={saved?.favourite ? true : false} disabled={!ready || busy !== null}
-        onClick={() => void press("favourite")}>{saved?.favourite ? "★ Favourite" : "☆ Favourite"}</button>
-      <button type="button" className="btn sm" data-testid="save-reading" data-saved={saved?.reading ? "true" : "false"} disabled={!ready || busy !== null}
-        onClick={() => void press("reading")}>{saved?.reading ? "Take off Saved" : "Save for reading"}</button>
+      <button type="button" className={"btn sm" + (compact ? " svb-c" : "")} data-testid="save-fav" aria-pressed={saved?.favourite ? true : false} disabled={!ready || busy !== null}
+        aria-label={compact ? "Favourite" : undefined} onClick={() => void press("favourite")}>{compact ? (saved?.favourite ? "★" : "☆") : saved?.favourite ? "★ Favourite" : "☆ Favourite"}</button>
+      <button type="button" className={"btn sm" + (compact ? " svb-c" : "")} data-testid="save-reading" data-saved={saved?.reading ? "true" : "false"} disabled={!ready || busy !== null}
+        aria-label={compact ? (saved?.reading ? "Take off Saved" : "Save for reading") : undefined}
+        onClick={() => void press("reading")}>{compact ? (saved?.reading ? "Saved" : "Save") : saved?.reading ? "Take off Saved" : "Save for reading"}</button>
       {(saved?.reading || saved?.favourite) && <Link to="/library/saved" data-testid="save-see">See Saved</Link>}
       {said && <p className="meta svb-line" role="status" data-testid="save-said">{said}</p>}
       {problem && <p className="svb-problem" role="alert" data-testid="save-problem">{problem}</p>}

@@ -222,18 +222,20 @@ describe("acceptance 3: Find sources never lists a source the document already c
     await find("ALPHA");
     const ids = within(screen.getByTestId("find-results")).getAllByTestId("find-row").map((r) => r.getAttribute("data-source"));
     for (const cited of [S_SOCKET, S_POWER, S_DRIFT, S_COOL]) expect(ids).not.toContain(cited);
-    expect(ids).toContain(S_NEW);
+    expect(ids).not.toContain(S_NEW); // it waits in To place: left out, and counted (rwr-doc-find-tool)
     expect(ids).toContain(S_BARE);
     expect(screen.getByTestId("find-results").textContent).not.toMatch(/Upgrading the CPU|One gateway|a claim with no source/);
     // the request carries the document, so the server can scope the search to it
     expect(sent(/\/workbench\/documents\/candidates\?/, "GET")[0].url).toContain(`path=${encodeURIComponent(CPU)}`);
   });
-  it("a source already waiting in To place is shown as waiting, with no button to add it again", async () => {
+  it("a source already waiting in To place is left out of the list (so it cannot be added again) and the line says so (moved from 'shown as waiting': rwr-doc-find-tool)", async () => {
     await openRefs();
-    await find("memory");
-    const row = within(screen.getByTestId("find-results")).getByTestId(`find-row-${S_NEW}`);
-    expect(row.textContent).toMatch(/waiting/i);
-    expect(within(row).queryByRole("button", { name: /add to references/i })).toBeNull();
+    await toFind();
+    fireEvent.change(screen.getByTestId("find-q"), { target: { value: "memory" } });
+    fireEvent.click(screen.getByTestId("find-go"));
+    await waitFor(() => expect(screen.getByTestId("find-waiting").textContent).toMatch(/1 more source already waits in To place/));
+    expect(screen.queryByTestId(`find-row-${S_NEW}`)).toBeNull();
+    expect(screen.queryByTestId(`find-add-${S_NEW}`)).toBeNull();
   });
   it("Add to references puts the source in To place (the queue), and it is then shown as waiting", async () => {
     await openRefs();
@@ -241,7 +243,8 @@ describe("acceptance 3: Find sources never lists a source the document already c
     fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
     const post = await waitFor(() => { const x = sent(/\/workbench\/contract\/documents\/pending-refs$/)[0]; expect(x).toBeTruthy(); return x; });
     expect(post.body).toEqual({ path: CPU, source_id: S_BARE, added_from: "find" });
-    await waitFor(() => expect(screen.getByTestId(`find-row-${S_BARE}`).textContent).toMatch(/waiting/i));
+    await waitFor(() => expect(screen.getByTestId("find-said").textContent).toMatch(/waits in To place/)); // the row leaves the list; the line under the box says where it went
+    expect(screen.queryByTestId(`find-row-${S_BARE}`)).toBeNull();
     fireEvent.click(screen.getByTestId("dtab-references")); // the queue is in References, not under the search (rwr-doc-tools-panel)
     await waitFor(() => expect(queued().length).toBe(3));
     // it is NOT cited yet: no reference record exists for it until it is placed
@@ -252,7 +255,9 @@ describe("acceptance 3: Find sources never lists a source the document already c
     await find("unrated");
     fake.handle("alice", "POST", "/workbench/contract/documents/pending-refs", { path: CPU, source_id: S_BARE, added_from: "chat" });
     fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
-    await waitFor(() => expect(screen.getByTestId(`find-row-${S_BARE}`).textContent).toMatch(/waiting/i));
+    // the queue is read again at the click: the cite is seen waiting, nothing is sent, and the row leaves (it moved from 'the 409 answered': rwr-doc-find-tool)
+    await waitFor(() => expect(screen.getByTestId("find-said").textContent).toMatch(/already waiting in To place/));
+    expect(sent(/\/workbench\/contract\/documents\/pending-refs$/).filter((b) => b.body?.source_id === S_BARE && b.body?.added_from === "find")).toEqual([]);
     fireEvent.click(screen.getByTestId("dtab-references"));
     await waitFor(() => expect(queued().length).toBe(3));
   });

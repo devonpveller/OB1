@@ -68,7 +68,7 @@ http.createServer((req, res) => {
     const sub = SUB[mode];
     // the account's settings: the kept-query boxes keep what is written (versioned, per person: the real route's rule); the rest read as unset
     if (p === "/workbench/settings" && req.method === "GET") {
-      const keys = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent", ...["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"].map((b) => "ui.kept_query." + b)];
+      const keys = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent", ...["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs", "find"].map((b) => "ui.kept_query." + b)];
       return json({ admin: false, settings: keys.map((k) => { const r = kept.get(mode + "|" + k); return { key: k, value: r?.value ?? null, version: r?.version ?? 0 }; }) });
     }
     if (p.startsWith("/workbench/settings/") && req.method === "PUT") {
