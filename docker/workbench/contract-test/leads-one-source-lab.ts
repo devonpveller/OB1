@@ -93,6 +93,19 @@ if (mode === "time" || mode === "explain") {
         bad++;
       }
       console.log(`${name.padEnd(13)} limit ${String(limit).padStart(3)}: ${note}`);
+      // the whole read the screen makes (GET trail: the removal entries and the leads) - timed for one source and for all
+      if (mode === "time") {
+        const t1 = performance.now();
+        try {
+          const r = await kn.trail(database(), id, limit, null, who(Deno.env.get("CALLER") ?? "user-a"));
+          const ms = Math.round(performance.now() - t1);
+          console.log(`${name.padEnd(13)} limit ${String(limit).padStart(3)}: trail ${ms} ms, ${r.entries.length} entries, ${r.leads.length} leads`);
+          if (ms >= 1000) bad++;
+        } catch (e) {
+          console.log(`${name.padEnd(13)} limit ${String(limit).padStart(3)}: trail FAILED after ${Math.round(performance.now() - t1)} ms: ${(e as Error).message}`);
+          bad++;
+        }
+      }
       if (plans.length) out.push(`=== ${name}, limit ${limit}\n${plans.join("\n")}\n`);
     }
   }

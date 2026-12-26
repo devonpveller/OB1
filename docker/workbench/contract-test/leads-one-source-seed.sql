@@ -134,6 +134,11 @@ SELECT j, j, CASE WHEN n % 3 = 0 THEN 'source' ELSE 'topic' END, CASE WHEN n % 3
              'reasons', jsonb_build_array('r', s % 3),
              'found_via', CASE WHEN s % 11 = 0 AND s > 20 THEN pg_temp.uid('adm:' || (s - 13))::text END,
              'path', CASE WHEN s % 13 = 0 THEN jsonb_build_array('a') WHEN s % 17 = 0 THEN to_jsonb('not-an-array'::text) END)) AS t) c;
+-- removal history of the sources, so that the whole trail read has entries of its own
+INSERT INTO public.source_trail_events (source_id, kind, detail, actor, created_at)
+SELECT pg_temp.uid('source:' || (1 + i % 600)), (ARRAY['unlinked', 'severed', 'reopen_attempt'])[1 + i % 3], '{}'::jsonb, 'invented',
+       timestamptz '2026-03-01' + i * interval '1 minute'
+  FROM generate_series(1, 3000) i;
 COMMIT;
 SELECT (SELECT count(*) FROM public.research_jobs) AS jobs, (SELECT count(*) FROM public.research_admission_trail) AS trail,
        (SELECT count(*) FROM public.research_job_events) AS events,
