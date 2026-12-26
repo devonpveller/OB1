@@ -355,6 +355,32 @@ Deno.test("W2b: a COMMIT or ROLLBACK that FAILS also ends the transaction for th
   await sleep(900);
 });
 
+Deno.test("W2c: ROLLBACK TO a savepoint does NOT end the transaction for the pool (a write inside it keeps the read bound); a plain ROLLBACK does", async () => {
+  const w = world();
+  const pool = new ResilientPool(w.factory, 4, WOPTS);
+  const c = await pool.connect();
+  const f = c as unknown as Fake;
+  await c.queryObject("BEGIN");
+  await c.queryObject("SAVEPOINT a");
+  await c.queryObject("ROLLBACK TO SAVEPOINT a");
+  await c.queryObject("ROLLBACK TO a");
+  await c.queryObject("rollback work to savepoint a");
+  f.behave = late(/^INSERT/, 800);
+  const [inTx] = await took(() => c.queryObject("INSERT INTO t VALUES (1)"));
+  assertEquals(inTx, "cut", "still inside the transaction after ROLLBACK TO: the INSERT keeps the read bound");
+  c.release();
+  await sleep(900);
+  const d = await pool.connect();
+  const g = d as unknown as Fake;
+  await d.queryObject("BEGIN");
+  await d.queryObject("ROLLBACK");
+  g.behave = late(/^INSERT/, 800);
+  const [after] = await took(() => d.queryObject("INSERT INTO t VALUES (2)"));
+  assertEquals(after, "ok", "a plain ROLLBACK ends it");
+  d.release();
+  await sleep(900);
+});
+
 Deno.test("W3: past the write bound a write is still cut, outcome unknown, sent once; the cut comes at the write bound, not at the read bound", async () => {
   const w = world();
   const pool = new ResilientPool(w.factory, 4, WOPTS);

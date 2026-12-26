@@ -52,7 +52,7 @@ const WRITES = new RegExp(LEAD + String.raw`(?:(?:INSERT|UPDATE|DELETE|MERGE)\b|
 // A SELECT that calls a function which WRITES commits by itself like an INSERT: the ones src/ calls on a person's save (read from the init SQL; settings, ideas, rooms, run views,
 // thread links, claims recompute). A read function (setting_get, owner_private_has_sources, library_text_matches_other_owner, source_blocking_dependence) is not in it.
 export const WRITING_FUNCTIONS = [
-  "user_setting_set", "user_setting_clear", "admin_setting_write", "admin_setting_clear", "idea_capture", "idea_edit", "idea_research", "idea_promote", "idea_room",
+  "user_setting_set", "user_setting_clear", "settings_limits_apply", "settings_limits_reset", "admin_setting_write", "admin_setting_clear", "idea_capture", "idea_edit", "idea_research", "idea_promote", "idea_room",
   "idea_schedule_set", "idea_handback_run_private", "refinery_engage", "run_view_archive", "run_view_unarchive", "link_source_to_thread", "recompute_claims_for_source",
 ] as const;
 const WRITING_CALL = new RegExp(LEAD + String.raw`SELECT\s+(?:public\.)?(?:` + WRITING_FUNCTIONS.join("|") + String.raw`)\s*\(`, "is");

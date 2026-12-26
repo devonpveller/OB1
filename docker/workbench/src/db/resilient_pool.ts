@@ -82,6 +82,9 @@ type Waiter = { grant: () => void; timer: ReturnType<typeof setTimeout> };
 const NO_SET = /^\s*(\/\*.*?\*\/\s*)?(SET|RESET|COMMIT|ROLLBACK|ABORT|END|SAVEPOINT|RELEASE)\b/is;
 const ENDS_TX = /^\s*(\/\*.*?\*\/\s*)?(COMMIT|ROLLBACK|ABORT|END)\b/is;
 const BEGINS_TX = /^\s*(\/\*.*?\*\/\s*)?(BEGIN|START\s+TRANSACTION)\b/is;
+// ROLLBACK TO [SAVEPOINT] x undoes work after a savepoint and leaves the transaction OPEN: for the pool's `inTx` it is not an end (ENDS_TX still matches it for the SET bookkeeping)
+const ROLLS_BACK_TO = /^\s*(\/\*.*?\*\/\s*)?ROLLBACK(\s+(WORK|TRANSACTION))?\s+TO\b/is;
+const leavesTx = (text: string) => ENDS_TX.test(text) && !ROLLS_BACK_TO.test(text);
 function textOf(q: unknown): string {
   if (typeof q === "string") return q;
   if (Array.isArray(q)) return String(q[0] ?? "");
@@ -314,7 +317,7 @@ export class ResilientPool {
           await this.#ensureServerLimit(orig, st, text, limit);
           const r = await orig(...a);
           if (BEGINS_TX.test(text)) st.inTx = true;
-          if (ENDS_TX.test(text)) st.inTx = false;
+          if (leavesTx(text)) st.inTx = false;
           // a rollback undoes a session SET made inside the transaction it ends
           if (ENDS_TX.test(text) && st.serverMs !== dfltServer) st.serverMs = undefined;
           return r;
@@ -324,7 +327,7 @@ export class ResilientPool {
           return await Promise.race([work, deadline]);
         } catch (e) {
           if (isConnectionBroken(e)) st.broken = true;
-          if (ENDS_TX.test(text)) st.inTx = false;
+          if (leavesTx(text)) st.inTx = false;
           if (ENDS_TX.test(text) && st.serverMs !== dfltServer) st.serverMs = undefined;
           this.#t(`query failed after ${performance.now() - q0} ms (gen ${st.gen.id}, broken=${st.broken}): ${String(e).slice(0, 80)}`);
           throw e;
