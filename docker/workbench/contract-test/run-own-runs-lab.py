@@ -20,7 +20,7 @@ ap.add_argument("--subnet", required=True)
 ap.add_argument("--owner", required=True)
 ap.add_argument("--evidence", required=True)
 ap.add_argument("--image", required=True)
-ap.add_argument("--base", default="f38192bd")
+ap.add_argument("--base", default="09295d28")
 ap.add_argument("--pg-image", default="pgvector/pgvector:pg16")
 ap.add_argument("--only", default="red,check,speed,mutants")
 ap.add_argument("--mutant", default="")
@@ -73,7 +73,7 @@ def lab(src, mode):
     args = ["docker", "run", "--rm", "--name", tag + "-lab", "--label", label, "--network", net, "--cpus", "1.5", "--memory", "1500m",
             "-v", src + ":/app/src:ro", "-v", CT + ":/ct:ro", "-v", os.path.join(OB1, "recipes") + ":/recipes:ro",
             "-e", "LAB_DB_HOST=" + db, "-e", "LAB_DB_PASSWORD=labpw", "-e", "LAB_DB_NAME=" + name,
-            "--entrypoint", "deno", a.image, "run", "--cached-only", "--no-lock", "--no-check", "-A",
+            "--entrypoint", "deno", a.image, "run", "--cached-only", "--no-check", "-A",
             "--config", "/app/deno.json", "/ct/own-runs-lab.ts", mode, "/app/src"]
     r = sh(args, check=False, timeout=1200)
     psql("postgres", "-c", "DROP DATABASE %s WITH (FORCE)" % name)
@@ -105,6 +105,14 @@ try:
         raise RuntimeError("the database did not start")
     log = sh(["docker", "logs", db])
     check("ERROR:" not in log.stdout + log.stderr, "the initdb chain ran without an ERROR (%d files)" % len(chain))
+
+    # the production role shape: ob_app_memory exists (a member of service_role) and the slots that skip their grants while it
+    # is absent run again, in chain order (as ob-workbench-role.ps1 and run-owner-slot.ps1 do for the other labs)
+    psql("openbrain", "-c", "CREATE ROLE ob_app_memory LOGIN PASSWORD 'labpw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role")
+    again = [dst for src, dst in chain if re.search(r"ob_app_memory'\)|rolname = 'ob_app_memory'", open(os.path.join(DOCKER_DIR, src), encoding="utf-8").read())]
+    for dst in sorted(again):
+        psql("openbrain", "-q", "-f", "/docker-entrypoint-initdb.d/" + dst)
+    print("  slots run again with ob_app_memory there: " + ", ".join(sorted(again)))
 
     if "red" in steps:
         rc, out = lab(base_src, "check")

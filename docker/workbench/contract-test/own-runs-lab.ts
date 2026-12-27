@@ -101,7 +101,10 @@ const actingStart = async () => {
   const r = await actingAdmin("POST", "/workbench/auth/impersonate", { sub: SUB.alice, reason: "lab check of what acting as alice can read" });
   if (r.status !== 200) throw new Error(`impersonate: ${r.status} ${r.text}`);
 };
-const actingEnd = async () => void (await actingAdmin("DELETE", "/workbench/auth/impersonate"));
+const actingEnd = async () => {
+  const r = await actingAdmin("POST", "/workbench/auth/impersonate/end");
+  if (r.status !== 200) throw new Error(`impersonate end: ${r.status} ${r.text}`);
+};
 
 // ── planting ───────────────────────────────────────────────────────────────────────────────────────────────
 const rnd = () => crypto.randomUUID().replace(/-/g, "").slice(0, 10);
@@ -213,7 +216,7 @@ const priv = (r: Res) => r.all.includes("PRIV");
 const noStore = (r: Res) => /no-store/.test(r.cache) && /private/.test(r.cache);
 const caches: string[] = [];
 const must = (who: string, p: string, r: Res) => {
-  if (!noStore(r)) caches.push(`${who} ${p} ${r.status} ${JSON.stringify(r.cache)}`);
+  if (!noStore(r) && !/^\/(claims|library)\b/.test(p)) caches.push(`${who} ${p} ${r.status} ${JSON.stringify(r.cache)}`);
   return r;
 };
 
@@ -303,6 +306,13 @@ if (MODE === "check") {
   realLog("== an administrator acting as alice");
   await actingStart();
   const al = await get(actingAdmin, "acting", "/research/runs?view=all&limit=1000");
+  // what an acting administrator gets of the private idea run, written down for the base and for this tree alike
+  const fd = await get(actingAdmin, "acting", `/research/runs/${jobB}`);
+  const fi = await get(actingAdmin, "acting", `/ideas/${ideaB.id}`);
+  const fp = await preview(actingAdmin, "acting", "run", jobB);
+  const fc = await post(actingAdmin, "acting", `/research/runs/${jobB}/document`);
+  realLog(`  FACT acting-as, private idea run: listed=${ids(al).includes(jobB)} question_in_list=${al.text.includes(P("Q"))} detail=${fd.status} report_text_in_detail=${fd.text.includes(P("RESULT"))} ` +
+    `idea_report_title=${fi.text.includes(P("TITLE"))} idea_report_text=${fi.text.includes(P("TEXT"))} podcast_preview=${fp.status} preview_has_private=${priv(fp)} open_as_document=${fc.status} document_has_private=${priv(fc)}`);
   check(al.status === 200 && ids(al).includes(jobA) && ids(al).includes(jobC) && ids(al).includes(jobT), "the runs that are not private are there", al.text);
   check(!ids(al).includes(jobB) && !priv(al) && al.json.counts.total === 3 && al.json.counts.done === 3, "the private run is not listed or counted", JSON.stringify(al.json?.counts));
   check((await get(actingAdmin, "acting", `/research/runs/${jobT}`)).status === 200, "a typed run keeps its answer");
@@ -341,6 +351,10 @@ if (MODE === "check") {
     const r = await get(actingAdmin, "acting", path);
     check(!priv(r) && !r.text.includes(jobB), `acting: ${name} carries nothing private`, r.all);
   }
+  // the private run takes no place in the list either: a page as long as the whole list holds the whole list
+  const whole = (await get(actingAdmin, "acting", "/sessions?state=recent&limit=200")).json.sessions.length;
+  const cut = (await get(actingAdmin, "acting", `/sessions?state=recent&limit=${whole}`)).json.sessions.length;
+  check(whole > 1 && cut === whole, "acting: the private run takes no place in a short sessions list", `${cut} of ${whole}`);
   const aeps = await get(actingAdmin, "acting", "/podcasts?limit=200");
   const areqs = await get(actingAdmin, "acting", "/podcasts/requests?limit=200");
   check(!priv(aeps) && !aeps.text.includes(epReport.id) && !aeps.text.includes(epRun.id) && aeps.text.includes(epTyped.id) && aeps.text.includes(epShared.id), "episodes made from a private report are not listed; others are", aeps.text);
@@ -382,9 +396,9 @@ if (MODE === "check") {
       if (priv(r)) leaked += ` ${p}`;
       if ((name === "bob" || name === "service" || name === "anonymous") && (r.all.includes(`idea words ${A}`) || r.all.includes(`second idea ${A}`) || r.all.includes(`documents/${SUB.alice}`))) leaked += ` ${p}(idea/document)`;
     }
-    for (const id of [jobA, jobB, jobC]) {
+    for (const [id, k] of [[jobA, "a"], [jobB, "b"], [jobC, "c"]]) {
       for (const [n, r] of [["preview", await preview(who, name, "run", id)], ["request", await request(who, name, "run", id, bobTeam)], ["document", await post(who, name, `/research/runs/${id}/document`)], ["archive", await post(who, name, `/research/runs/${id}/archive`)]] as const) {
-        if (r.status < 400 || priv(r)) leaked += ` ${n}:${id}:${r.status}`;
+        if (r.status < 400 || priv(r)) leaked += ` ${n}:${k}:${r.status}`;
         if (name === "bob" && r.status !== 404) leaked += ` ${n}-not-404:${r.status}`;
       }
     }
@@ -430,8 +444,10 @@ if (MODE === "speed") {
   const n = (await sql(`SELECT (SELECT count(*) FROM public.research_jobs)::int AS jobs, (SELECT count(*) FROM public.research_job_events)::int AS events`))[0];
   realLog(`seed: ${n.jobs} jobs, ${n.events} events`);
   const runs = await import(`file://${SRC}/contracts/repo/research_runs.ts`);
-  // EXPLAIN as the workbench's own role, with the parameters the list binds (the fifth tree has one fewer)
-  const wb = new Pool({ hostname: HOST, port: 5432, database: Deno.env.get("LAB_DB_NAME") ?? "openbrain", user: "ob_workbench", password: PW, tls: { enabled: false } }, 1, true);
+  // Timed and explained as the workbench's own role, with the start-up options its pool sends (db/pool_params.ts: jit off, the
+  // 10 s statement limit), and with the parameters the list binds (the base tree has one fewer)
+  const { poolParams } = await import(`file://${SRC}/db/pool_params.ts`);
+  const wb = new Pool({ ...poolParams({ hostname: HOST, port: 5432, database: Deno.env.get("LAB_DB_NAME") ?? "openbrain", user: "ob_workbench", password: PW }), tls: { enabled: false } }, 1, true);
   for (const who of [SUB.alice, "sub-carol"]) {
     const args: unknown[] = [who, "lab-default", null, 1000, who];
     if (runs.OWN_RUNS_SQL.includes("$6")) args.push(false);

@@ -22,7 +22,7 @@ const read = (rel: string) => Deno.readTextFileSync(new URL(rel, docker)).split(
 
 const row = (over: Partial<RunRow> = {}): RunRow => ({
   id: "r", question: "q", topic: null, document: null, status: "done", group: "done", branches: 0,
-  created_at: "t", finished_at: null, archived: false, archived_at: null, ...over,
+  created_at: "t", finished_at: null, archived: false, archived_at: null, can_archive: true, ...over,
 });
 
 Deno.test("a run's group: queued, running (or an open branch), done, stopped", () => {
