@@ -26,7 +26,8 @@
 #      trigger disabled in turn - the check must go red for that guard (a loosened guard is caught)
 #   5. [writer] the real writer: compile flush, retry, viewer-style repair (and 390 through the writer)
 #   6. [viewer] /__health green with a withheld page's file present; two identities: no route shows the marker
-#   7. [regression] a genuinely missing page turns the viewer red; removed, green again
+#   7. [regression] a genuinely missing page dated 125 minutes ago turns the viewer red (drift 1); removed, green again; one
+#      dated 5 minutes ago leaves it ok with drift 1 (healing: reconcile-wiki-pages.mjs judgeDrift, 120 minutes, at most 50)
 #   8. [cleanup] (run as the wiki service runs it: OPEN_BRAIN_REST_TOKEN = the WIKI token; round 2) four old refused files -
 #      a notebook hub and a source leaf (compile output) beside an OWNER note and an AI note - in a git vault:
 #      8a [M1] an apply stopped after one move (--fail-after-moves 1) has its manifest; --revert restores it byte for byte
@@ -277,16 +278,21 @@ COMMIT;
   Check ($rt -and $rt.routes.checked -ge 20 -and $rt.routes.showMark -eq 0 -and $rt.routes.renderedDb -eq 0) "two identities (owner A, user B), $($rt.routes.checked) route requests: no response shows the marker, no refused page is rendered from a row"
   Fix 'health-names-none' ($rt -and -not $rt.health.namesLab) '/__health names no refused page (the base lists them as missing drift)'
 
-  Write-Host '[7] [regression] a genuinely missing page still turns the viewer red'
+  Write-Host '[7] [regression] a genuinely missing page still turns the viewer red; a young one is healing'
   $gm = Join-Path $vault 'content\source\lab-genuinely-missing.md'
   New-Item -ItemType Directory -Force (Split-Path $gm) | Out-Null
   [System.IO.File]::WriteAllText($gm, "---`ntitle: Genuinely missing`n---`nA clean page whose row never landed.`n", (New-Object System.Text.UTF8Encoding $false))
-  (Get-Item $gm).LastWriteTime = (Get-Date).AddMinutes(-5)
+  (Get-Item $gm).LastWriteTime = (Get-Date).AddMinutes(-125)
   $h2 = Fresh-Health (Now-Iso)
-  Check ($h2 -and $h2.s -ne 'ok' -and $h2.d -ge 1 -and $h2.m -ge 1) "a missing page that no guard withheld turns the viewer RED (status $($h2.s), drift $($h2.d), missing $($h2.m))"
+  Check ($h2 -and $h2.s -eq 'degraded' -and $h2.d -eq 1 -and $h2.m -eq 1) "a missing page that no guard withheld, 125 minutes old, turns the viewer RED (status $($h2.s), drift $($h2.d), missing $($h2.m))"
   Remove-Item -Force $gm
   $h3 = Fresh-Health (Now-Iso)
   Fix 'viewer-green-again' ($h3 -and $h3.s -eq 'ok' -and $h3.d -eq 0) 'the missing page gone, the viewer is green again (the withheld page still present)'
+  [System.IO.File]::WriteAllText($gm, "---`ntitle: Genuinely missing`n---`nA clean page whose row never landed.`n", (New-Object System.Text.UTF8Encoding $false))
+  (Get-Item $gm).LastWriteTime = (Get-Date).AddMinutes(-5)
+  $h4 = Fresh-Health (Now-Iso)
+  Fix 'viewer-healing' ($h4 -and $h4.s -eq 'ok' -and $h4.d -eq 1 -and $h4.m -eq 1) "the same page 5 minutes old is healing, not a fault (status $($h4.s), drift $($h4.d), missing $($h4.m))"
+  Remove-Item -Force $gm
 
   Write-Host '[8] [cleanup] old refused files: two compile pages (a notebook hub, a source leaf) beside an OWNER note and an AI note'
   # round 2 (review B2): only the compile pages may move; the owner's note (notes/notebooks/**) and the AI note
