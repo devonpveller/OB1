@@ -28,6 +28,7 @@ import { registerResearchStart } from "./routes/research_start.ts";
 import { registerIdeaCapture } from "./routes/idea_capture.ts";
 import { registerIdeaArchive } from "./routes/idea_archive.ts";
 import { registerSourceReader } from "./routes/source_reader.ts";
+import { registerClaimRead } from "./routes/claim_read.ts";
 import { registerOwnThoughts } from "./routes/own_thoughts.ts";
 import { tombstoneActorMask } from "./routes/actor_mask.ts";
 import { registerPrivate } from "./routes/private.ts";
@@ -75,6 +76,7 @@ export function createContractApp(deps: ContractDeps) {
   registerInsights(app, deps); // rwr-ins-api-a: Library > Insights reads over the caller's own attention (per user; no MCP tool; no model)
   registerAttention(app, deps); // rwr-attention-api (slot 792): the caller's own opt-in, text-free attention tracking (per user; no MCP tool)
   registerSourceReader(app, deps); // rwr-source-reader-api: the source reader's read
+  registerClaimRead(app, deps); // rw-claim-read: one claim by its id (no MCP tool)
   app.openAPIRegistry.registerComponent("securitySchemes", "brainKey", {
     type: "apiKey", in: "header", name: "X-Brain-Key",
     description: "the shared secret the door injects (the viewer's /workbench forwarder; G7); the browser never holds it",

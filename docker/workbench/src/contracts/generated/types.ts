@@ -441,6 +441,49 @@ export type Claim = {
   community_consensus?: boolean | null;
 };
 
+export type ClaimQuote = {
+  text: string;
+  exact: boolean;
+  passage: number;
+} | null;
+
+export type ClaimRead = {
+  id: string;
+  text: string;
+  epistemic_tag: string;
+  status: string;
+  confidence: number;
+  contradicted: boolean;
+  grounded: boolean | null;
+  state: string; /** registry: record_states */
+  state_detail: Record<string, unknown>;
+  thread_id: string | null;
+  synthesis_id: string | null;
+  edges_by_type: Record<string, number>;
+  sources: Array<ClaimReadSource>;
+  verdict: string | null;
+  corroborations: number | null;
+  contradicted_by_newer: boolean | null;
+  community_only?: boolean | null;
+  community_consensus?: boolean | null;
+  sources_total: number;
+  private: boolean;
+  related: Array<RelatedClaim>;
+  related_total: number;
+  topics: Array<ClaimTopic>;
+};
+
+export type ClaimReadSource = {
+  edge_id: number | null;
+  source_id: string;
+  edge_type: string | null; /** registry: claim_edge_types */
+  lifecycle: string | null; /** registry: source_states */
+  title: string;
+  url: string | null;
+  content_type: string | null;
+  quote: ClaimQuote;
+};
+
 export type ClaimSourceEdge = {
   edge_id: number;
   source_id: string;
@@ -448,6 +491,11 @@ export type ClaimSourceEdge = {
   lifecycle: string; /** registry: source_states */
   title: string;
   url: string | null;
+};
+
+export type ClaimTopic = {
+  id: string;
+  title: string;
 };
 
 export type Claims = {
@@ -2238,6 +2286,13 @@ export type RegistrySummary = {
   owner: string;
   description: string;
   entries: number;
+};
+
+export type RelatedClaim = {
+  id: string;
+  relation: string | null; /** registry: claim_edge_types */
+  text: string;
+  status: string | null;
 };
 
 export type ReopenCandidate = {

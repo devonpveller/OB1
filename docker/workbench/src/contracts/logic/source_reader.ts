@@ -128,3 +128,120 @@ export function placeClaim(claimText: string, chunks: ReaderChunk[]): Placement 
   }
   return best;
 }
+
+// rw-claim-read: the source's own words for one claim - a passage of at most QUOTE_MAX characters cut out of the chunk placeClaim
+// puts the claim in (the reader's own placement, so both say the same passage). `exact` is true only when the chunk holds the
+// claim word for word: placeClaim's verbatim match ignores case and the width of white space, and can begin or end inside a word
+// or a number ("rates rose 5" in "rates rose 50"), so an occurrence counts only when it starts and ends on a word of its own.
+export const QUOTE_MAX = 400;
+export interface Quote {
+  text: string;
+  exact: boolean;
+  passage: number; // the chunk's idx
+}
+
+// what may not lie directly before / after a word-for-word match: more of the same word or number (a hyphen, apostrophe,
+// decimal point or comma that joins it to more), a sign or currency before a number, a unit mark after one
+const GLUED_BEFORE = /[\p{L}\p{N}\p{M}_](?:[-\u2010\u2011'\u2019.,])?$/u;
+const SIGN_BEFORE = /[-\u2212$\u20ac\u00a3]$/u;
+const GLUED_AFTER = /^(?:[-\u2010\u2011'\u2019.,])?[\p{L}\p{N}\p{M}_]/u;
+
+function wholeWords(content: string, start: number, end: number): boolean {
+  const m = content.slice(start, end);
+  const before = content.slice(Math.max(0, start - 3), start);
+  const after = content.slice(end, end + 3);
+  if (/^[\p{L}\p{N}]/u.test(m) && GLUED_BEFORE.test(before)) return false;
+  if (/^\p{N}/u.test(m) && SIGN_BEFORE.test(before)) return false;
+  if (/[\p{L}\p{N}\p{M}]$/u.test(m) && GLUED_AFTER.test(after)) return false;
+  if (/\p{N}$/u.test(m) && /^[%\u00b0]/u.test(after)) return false;
+  if (/\p{N}[.,]$/u.test(m) && /^\p{N}/u.test(after)) return false;
+  return true;
+}
+
+const SENTENCE_END = /[.!?]["'\u201d\u2019)\]]*(?=\s|$)|\n/g;
+const space = (c: string | undefined) => c === undefined || /\s/.test(c);
+
+// the range [from, to) of at most QUOTE_MAX around [start, end): the sentences that hold it when they fit, else as much of
+// their text as fits, cut between words. A range longer than the limit keeps its start.
+function passageAround(content: string, start: number, end: number): [number, number] {
+  let from = 0;
+  let to = content.length;
+  for (const m of content.matchAll(SENTENCE_END)) {
+    const stop = m.index + m[0].length;
+    if (stop <= start) from = stop;
+    else if (stop >= end) {
+      to = stop;
+      break;
+    }
+  }
+  while (from < start && space(content[from])) from++;
+  if (to - from <= QUOTE_MAX) return [from, to];
+  const room = Math.max(0, QUOTE_MAX - (end - start));
+  let a = Math.max(from, Math.min(start - Math.floor(room / 2), to - QUOTE_MAX));
+  if (end - start >= QUOTE_MAX) a = start;
+  const b = Math.min(to, a + QUOTE_MAX);
+  // cut between words: never back past the words that were found, unless they alone are too long
+  let x = a;
+  while (x > from && x < start && !space(content[x - 1])) x++;
+  let y = b;
+  if (y < content.length && !space(content[y])) {
+    while (y > x && !space(content[y - 1])) y--;
+    if (y <= x + QUOTE_MAX / 2 && y < end) y = b; // one very long word: cut inside it
+    if (y < end && end - x <= QUOTE_MAX) y = end; // the last word found stays whole
+  }
+  return [x, y];
+}
+
+// the stretch of at most QUOTE_MAX characters that holds the most of the claim's words (the first of equals)
+function densest(content: string, claimText: string): [number, number] {
+  const want = new Set(words(claimText));
+  const hits: { w: string; at: number; end: number }[] = [];
+  for (const m of content.matchAll(/[\p{L}\p{N}]{3,}/gu)) {
+    const w = m[0].toLowerCase();
+    if (want.has(w)) hits.push({ w, at: m.index, end: m.index + m[0].length });
+  }
+  const have = new Map<string, number>();
+  let best: [number, number] = [0, 0];
+  let score = 0;
+  for (let i = 0, j = 0; i < hits.length; i++) {
+    while (j < hits.length && hits[j].end - hits[i].at <= QUOTE_MAX) {
+      have.set(hits[j].w, (have.get(hits[j].w) ?? 0) + 1);
+      j++;
+    }
+    if (j > i && have.size > score) {
+      score = have.size;
+      best = [hits[i].at, hits[j - 1].end];
+    }
+    if (j > i) {
+      const n = have.get(hits[i].w)! - 1;
+      if (n) have.set(hits[i].w, n);
+      else have.delete(hits[i].w);
+    } else j = i + 1;
+  }
+  return best;
+}
+
+export function quoteFor(claimText: string, chunks: ReaderChunk[]): Quote | null {
+  const p = placeClaim(claimText, chunks);
+  if (!p) return null;
+  const content = chunks.find((c) => c.idx === p.idx)!.content;
+  let range: [number, number];
+  let exact = false;
+  if (p.span) {
+    let found: [number, number] = [p.span.start, p.span.end];
+    const re = new RegExp(String(claimText).trim().split(/\s+/).map(escapeRe).join("\\s+"), "giu");
+    for (let m = re.exec(content); m; m = re.exec(content)) {
+      if (wholeWords(content, m.index, m.index + m[0].length)) {
+        found = [m.index, m.index + m[0].length];
+        exact = true;
+        break;
+      }
+      re.lastIndex = m.index + (content.codePointAt(m.index)! > 0xffff ? 2 : 1); // on a whole character, or it matches here again
+    }
+    range = found;
+  } else range = densest(content, claimText);
+  const [from, to] = passageAround(content, range[0], range[1]);
+  // never half of a two-unit character at either edge
+  const text = content.slice(from, to).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, "").trim();
+  return text ? { text, exact, passage: p.idx } : null;
+}

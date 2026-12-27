@@ -55,6 +55,10 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
     ["c", "filtered", "timeline(): claimVisibleTo(caller)"],
     ["c", "filtered", "keptTrailClaims: the claim ids a severed trail entry names, claimVisibleTo(D2 subject; null = fail closed) - rw-claim-actas-trail"],
   ],
+  "contracts/repo/claim_read.ts": [
+    ["c", "not shared", "rw-claim-read: whether the claim claims() already answered this caller with is private, and its thread's page; by id, no claim text"],
+    ["n", "filtered", "rw-claim-read: the claims it rests on or that contradict it: claimVisibleTo(D2 owner) and not a hidden synthesis's"],
+  ],
   "contracts/repo/library_reports.ts": [
     ["c", "filtered", "rwr-lib-reports-api CLAIMS_OF: a shared report's claim count, claimVisibleTo(D2 owner); a number only"],
     ["c", "filtered", "rwr-lib-reports-api LINKED_SQL clm: a claim is answered for only when claimVisibleTo(D2 owner) and not a hidden synthesis's; ids only, no text"],

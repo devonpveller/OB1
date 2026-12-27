@@ -495,6 +495,16 @@ records a `suppressed` trail event, re-scores the source's claims, and `POST
 The integration test (`src/contracts/integration_test.ts`) runs only against the disposable
 database `contract-test/run-contract-tests.ps1` creates; it suppresses, severs and erases rows.
 
+## One claim by its id (rw-claim-read)
+
+`GET /workbench/contract/claims/{id}` (`repo/claim_read.ts`) answers one claim: the claims list's own fields (same statement,
+same visibility), each source's own words (`quote`: at most 400 characters of the passage the source reader places the claim
+in; `exact` only for a word-for-word match; no model), the claims it rests on or that contradict it, and its thread's topic
+page. At most 50 sources and 50 related claims, with the exact totals of what the caller may see. A claim the caller may not
+see, a missing id and a malformed one are the same 404. The owner's private claim is read through the owner-only function
+behind `contract/private/claims/{id}` and has `private: true` and nulls for what that function does not give. Not an MCP tool.
+Tests: `claim_read_test.ts`; `claim_read_integration_test.ts` and `contract-test/claim-read-mutants.json` (runner step [4a4]).
+
 ## Running sessions (research-workbench P4b)
 
 **A person's own text is looked at before it becomes internet searches** (rw-research-text-check, `src/textcheck/`). Three doors

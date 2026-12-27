@@ -122,6 +122,10 @@ export interface ClaimsQuery {
   owner?: string | null;
   /** rw-hidden-source-reads: the caller is an admin (logic/hidden.ts seesHiddenSources); false = a hidden source's title and link are withheld */
   seeHidden?: boolean;
+  /** rw-claim-read: one claim by its id (repo/claim_read.ts, contract/claims/{id}), under every rule of the list. A caller who may
+   *  not see hidden reports also has a hidden report's claim left out of contradicted_by_newer, so the flag agrees with the related
+   *  claims that read lists. Absent = the list, whose statement and answers this does not change. */
+  id?: string;
 }
 
 interface ClaimRow {
@@ -194,7 +198,7 @@ export async function claims(db: Db, q: ClaimsQuery) {
                       LEFT JOIN public.sources xs ON xs.id = x.source_id
                      WHERE x.claim_id = c.id AND x.edge_type = 'contradicts'
                        AND ((n.id IS NOT NULL AND n.status = 'active' AND n.created_at > c.created_at AND ($6::jsonb IS NULL OR n.metadata @> $6::jsonb)
-                            AND ${claimVisibleTo("n", "$8")})
+                            AND ${claimVisibleTo("n", "$8")}${q.id ? ` AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("n")})` : ""})
                          OR (xs.id IS NOT NULL AND xs.retraction_committed_at IS NULL AND xs.created_at > c.created_at
                              AND ($6::jsonb IS NULL OR xs.metadata @> $6::jsonb)))) AS contradicted_by_newer,
             -- rwr-research-sources (slot 750): grounded only in community sources / two independent communities state
@@ -213,10 +217,10 @@ export async function claims(db: Db, q: ClaimsQuery) {
         AND ($5::text IS NULL OR c.text ILIKE '%' || $5 || '%')
         AND ($6::jsonb IS NULL OR c.metadata @> $6::jsonb)
         AND ${claimVisibleTo("c", "$8")}
-        AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})
+        AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})${q.id ? " AND c.id = $10::uuid" : ""}
       ORDER BY c.confidence DESC, c.created_at DESC
       LIMIT $7`,
-    [q.thread_id, q.source_id, q.synthesis_id, q.status, q.q, mf, q.limit, q.owner ?? null, !!q.seeHidden],
+    [q.thread_id, q.source_id, q.synthesis_id, q.status, q.q, mf, q.limit, q.owner ?? null, !!q.seeHidden, ...(q.id ? [q.id] : [])],
   );
   // rw-p3b-trust2 (review B1): research_jobs carry no metadata, so under a filter the verdict is null - no
   // research_jobs read (the verdict rests on the cited text, which may lie outside the scope)

@@ -1,0 +1,16 @@
+[
+  { "name": "CR-M1 related claims: the visibility rule dropped", "edits": [ { "file": "contracts/repo/claim_read.ts", "find": "AND ${claimVisibleTo(\"n\", \"$2\")}", "replace": "AND ($2::text IS NULL OR TRUE)" } ] },
+  { "name": "CR-M2 the claim itself: the visibility rule dropped", "edits": [ { "file": "contracts/repo/knowledge.ts", "find": "AND ${claimVisibleTo(\"c\", \"$8\")}\n        AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})${q.id", "replace": "AND ($8::text IS NULL OR TRUE)\n        AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})${q.id" } ] },
+  { "name": "CR-M3 a hidden source's quote and kind kept", "edits": [ { "file": "contracts/repo/claim_read.ts", "find": "o.seeHidden || !isHiddenLifecycle(e.lifecycle)", "replace": "true || isHiddenLifecycle(e.lifecycle)" } ] },
+  { "name": "CR-M4 the related total counted before the filter", "edits": [ { "file": "contracts/repo/claim_read.ts", "find": "count(*) OVER () AS total", "replace": "(SELECT count(*) FROM public.claim_sources a WHERE a.claim_id = $1::uuid AND a.parent_claim_id IS NOT NULL) AS total" } ] },
+  { "name": "CR-M5 acting-as treated as the owner", "edits": [ { "file": "contracts/routes/claim_read.ts", "find": "owner: claimOwner(c),", "replace": "owner: (await identityOf(c)).sub ?? claimOwner(c)," } ] },
+  { "name": "CR-M6 exact for a loose match", "edits": [ { "file": "contracts/logic/source_reader.ts", "find": "let exact = false;", "replace": "let exact = true;" } ] },
+  { "name": "CR-M7 exact for a match inside a word or number", "edits": [ { "file": "contracts/logic/source_reader.ts", "find": "const m = content.slice(start, end);", "replace": "const m = content.slice(start, end);\n  if (m) return true;" } ] },
+  { "name": "CR-M8 a hidden report's claim flags contradicted_by_newer", "edits": [ { "file": "contracts/repo/knowledge.ts", "find": "${q.id ? ` AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"n\")})` : \"\"}", "replace": "" } ] },
+  { "name": "CR-M9 related claims of a hidden report listed", "edits": [ { "file": "contracts/repo/claim_read.ts", "find": "AND ($3::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"n\")})", "replace": "AND ($3::boolean OR TRUE)" } ] },
+  { "name": "CR-M10 a malformed id answers without reading", "edits": [ { "file": "contracts/routes/claim_read.ts", "find": "const r = await claimRead(", "replace": "const r = !usable ? null : await claimRead(" } ] },
+  { "name": "CR-M11 the sources total is the page's length", "edits": [ { "file": "contracts/repo/claim_read.ts", "find": "sources_total: claim.sources.length,", "replace": "sources_total: edges.length," } ] },
+  { "name": "CR-M12 one statement per source", "edits": [ { "file": "contracts/repo/claim_read.ts", "find": "const quotes = new Map", "replace": "for (const s of open) await db.query(\"SELECT 1\", []);\n  const quotes = new Map" } ] },
+  { "name": "CR-M13 the cloud door's filter ignored", "edits": [ { "file": "contracts/routes/claim_read.ts", "find": " && !c.req.query(\"metadata_filter\")", "replace": "" } ] },
+  { "name": "CR-M14 the answer may be cached", "edits": [ { "file": "contracts/routes/claim_read.ts", "find": "\"private, no-store\"", "replace": "\"max-age=60\"" } ] }
+]
