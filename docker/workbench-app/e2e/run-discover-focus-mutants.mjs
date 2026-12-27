@@ -7,7 +7,7 @@ const muts = JSON.parse(readFileSync(new URL(process.env.MUTANTS || "./discover-
 const only = process.argv[2] ? process.argv[2].split(",") : null;
 const strip = (s) => s.replace(/\x1b\[[0-9;]*m/g, "");
 function vitest() {
-  const r = spawnSync("npx", ["vitest", "run", "test/discover-focus-model.test.ts", "test/discover.test.tsx", "-t", process.env.MUT_T || "\"focus|Focus|rwr-discover|edgeClassOf|eighbours|round 2\"", "--testTimeout", "6000"], { encoding: "utf8", shell: true, maxBuffer: 1 << 26 });
+  const r = spawnSync("npx", ["vitest", "run", ...(process.env.MUT_FILES || "test/discover-focus-model.test.ts test/discover.test.tsx").split(" "), "--maxWorkers=1", "--minWorkers=1", "-t", process.env.MUT_T || "\"focus|Focus|rwr-discover|edgeClassOf|eighbours|round 2\"", "--testTimeout", "6000"], { encoding: "utf8", shell: true, maxBuffer: 1 << 26 });
   return strip((r.stdout ?? "") + (r.stderr ?? ""));
 }
 const base = vitest();

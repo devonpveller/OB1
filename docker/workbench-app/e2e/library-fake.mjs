@@ -197,9 +197,10 @@ export function settingProblem(key, value) {
 export function createLibraryFake({ docs, now = () => Date.now() }) {
   let noSpanKey = false;
   let noSuggestKey = false;
-  let sources, claims, held, tombstones, privateClaims, accounts, pending, seq, edges, privSources, records, graph, pages;
+  let sources, claims, held, tombstones, privateClaims, accounts, pending, seq, edges, privSources, records, graph, pages, reports;
   const reset = () => {
     noSuggestKey = false;
+    reports = new Map(); // rwr-report-nodes: none until a test plants one
     const t = now();
     sources = new Map();
     for (let n = 1; n <= 12; n++) sources.set(SRC(n), { id: SRC(n), title: `SRC-SHARED Source ${n}`, lifecycle: "active", url: `https://example.org/s${n}`, created: iso(t - n * 3600e3) });
@@ -614,8 +615,45 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     return { status: 200, body: { count: rows.length, claims: rows } };
   }
 
+  // rwr-report-nodes: GET contract/library/reports/linked?ids= and /{id} as contracts/routes/library_reports.ts and repo/library_reports.ts answer
+  // them (test/report-drift.test.ts holds the shapes and limits to those files). A private report is its owner's alone, everywhere; a shared one
+  // is everybody's while it is active; its question and what it started from go only to the owner of the run.
+  const REPORT_404 = { status: 404, body: { error: "not found" } };
+  const seesReport = (r, sub) => (r.owner ? r.owner === sub : r.lifecycle === "active");
+  const byNewest = (a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1);
+  const activeSource = (id) => sources.get(id)?.lifecycle === "active";
+  const reportNode = (r, sub) => ({ id: r.id, kind: "report", title: r.title, date: r.date, sources: r.cites.filter(activeSource).length,
+    claims: r.claims.filter((c) => claims.has(c) && (r.owner || claimVisible(c, sub))).length, private: !!r.owner });
+  function reportsRoute(who, p, u) {
+    if (p === "/workbench/contract/library/reports/linked") {
+      const ids = String(u.searchParams.get("ids") ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => x.toLowerCase());
+      const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+      if (!ids.length || ids.length > 200 || !ids.every((x) => uuid.test(x)) || new Set(ids).size !== ids.length) return err(400, "ids must be 1 to 200 distinct source or claim ids, comma-separated");
+      const mine = [...reports.values()].filter((r) => seesReport(r, who.sub)).sort(byNewest);
+      const items = [];
+      for (const id of [...ids].sort()) {
+        const src = activeSource(id);
+        const own = mine.some((r) => r.owner && r.claims.includes(id));
+        const clm = !src && claims.has(id) && (claimVisible(id, who.sub) || own);
+        if (!src && !clm) continue;
+        const linked = mine.filter((r) => (src ? r.cites.includes(id) : r.claims.includes(id)));
+        items.push({ id, kind: src ? "source" : "claim", relation: src ? "cited_by" : "produced_by", total: linked.length,
+          reports: linked.slice(0, 20).map((r) => ({ id: r.id, title: r.title, date: r.date, private: !!r.owner })) });
+      }
+      return { status: 200, body: { per_item: 20, items } };
+    }
+    const id = decodeURIComponent(p.slice("/workbench/contract/library/reports/".length)).toLowerCase();
+    const r = reports.get(id);
+    if (!r || !seesReport(r, who.sub)) return REPORT_404;
+    const ownRun = !r.owner && r.runOwner === who.sub;
+    return { status: 200, body: { ...reportNode(r, who.sub), question: r.owner ? (r.question ?? "") : ownRun ? r.question ?? "" : null,
+      started_from: (r.owner || ownRun) && r.startedKind ? { kind: r.startedKind, id: "e7000000-0000-4000-8000-000000000001" } : null,
+      run_id: ownRun ? "e8000000-0000-4000-8000-000000000001" : null } };
+  }
+
   function sourceRead(who, method, p, u) {
     if (method !== "GET") return null;
+    if (p.startsWith("/workbench/contract/library/reports/")) return reportsRoute(who, p, u);
     let m = /^\/workbench\/contract\/sources\/([^/]+)\/reader$/.exec(p);
     if (m) return reader(who, decodeURIComponent(m[1]));
     m = /^\/workbench\/contract\/references\/([^/]+)$/.exec(p);
@@ -747,6 +785,15 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       return { F, claims: claimIds, kinds, topics: { big: "content/tool/focus-big", mid: "content/tool/focus-mid", three: "content/tool/focus-three", one: "content/tool/focus-one", twelve: "content/tool/focus-twelve" },
         counts: { F: 14, big: 18, mid: 7, three: 3, one: 1, twelve: 12 } };
     },
+    // rwr-report-nodes: a research report. owner: "alice"/"bob" = that person's PRIVATE report; null = shared. runOwner: whose run a shared
+    // report came from. cites: source ids; claims: the claim ids it produced. Returns the id.
+    plantReport({ n, title, date = "2026-11-18", owner = null, runOwner = null, cites = [], claims: made = [], question = null, startedKind = null, lifecycle = "active" }) {
+      const id = `e6000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+      reports.set(id, { id, title: title ?? `Report number ${n}`, date, at: `${date}T12:00:00.${String(n).padStart(3, "0")}Z`, owner: owner ? PEOPLE[owner].sub : null,
+        runOwner: runOwner ? PEOPLE[runOwner].sub : null, cites, claims: made, question, startedKind, lifecycle });
+      return id;
+    },
+    dropReport(id) { reports.delete(id); },
     plantEdge(claim, source, edge) { edges.push({ claim, source, edge }); },
     plantClaim(id, text) { claims.set(id, { id, text, created: iso(now()) }); },
     account(person) { return Object.fromEntries([...accounts[person].entries()].map(([k, v]) => [k, { ...v }])); },

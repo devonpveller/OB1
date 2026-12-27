@@ -29,6 +29,7 @@ const PAIRS: [string, string, string][] = [
   // rwr-set-account-privacy: the label chips of the Settings strip and pane heads (the canvas's t-priv, t-local, t-cloud, t-admin), the lock chip, the stance cards
   ["priv-fg", "priv-soft", "Only you chip, the Private lock"], ["accent-strong", "teal-soft", "Stays on this server chip"], ["cloud-fg", "cloud-soft", "Sent to a cloud provider chip"],
   ["fg", "sunken", "Admin chip"], ["muted", "panel-2", "stance cards"], ["fg", "panel-2", "stance cards text"],
+  ["fg", "report-soft", "Discover: the report card"], ["muted", "report-soft", "Discover: the report card's meta"],
 ];
 for (const [name, t] of [["light", light], ["dark", dark]] as const) {
   describe(`${name} tokens: AA text contrast`, () => {

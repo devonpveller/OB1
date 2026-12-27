@@ -5,8 +5,8 @@
   "edits": [
    {
     "file": "src/screens/discover/focus-model.ts",
-    "find": "const shown = nbrs.slice(0, FOCUS_MAX);",
-    "replace": "const shown = nbrs.slice(0, 4);"
+    "find": "const shown = drawnOf(nbrs, keep);",
+    "replace": "const shown = drawnOf(nbrs, keep).slice(0, 4);"
    }
   ]
  },
@@ -81,7 +81,7 @@
   "edits": [
    {
     "file": "src/screens/discover/focus-model.ts",
-    "find": "if (at >= FOCUS_MAX) shown[",
+    "find": "if (came) shown[",
     "replace": "if (false) shown["
    }
   ]
@@ -114,7 +114,7 @@
   "edits": [
    {
     "file": "src/screens/discover/Focus.tsx",
-    "find": "{l.more > 0 && <p",
+    "find": "{more > 0 && <p",
     "replace": "{false && <p"
    }
   ]
@@ -202,8 +202,8 @@
   "edits": [
    {
     "file": "src/screens/discover/Focus.tsx",
-    "find": "role=\"button\" tabIndex={0} opacity=",
-    "replace": "role=\"button\" aria-label=\"Make it the centre\" tabIndex={0} opacity="
+    "find": "role=\"button\" tabIndex={0} aria-expanded=",
+    "replace": "role=\"button\" aria-label=\"Make it the centre\" tabIndex={0} aria-expanded="
    }
   ]
  },

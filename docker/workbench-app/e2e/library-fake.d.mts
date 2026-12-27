@@ -44,6 +44,8 @@ export function createLibraryFake(opts: { docs: ReturnType<typeof createFake>; n
   placedRecords(): { id: string; source_id: string; pinned_revision: number; scope: string; holder: string; selectors: { quote?: { exact: string; prefix: string; suffix: string }; position?: { start: number; end: number } } }[];
   pendingRows(): PendingRow[];
   setNoSpanKey(v: boolean): void;
+  plantReport(r: { n: number; title?: string; date?: string; owner?: "alice" | "bob" | null; runOwner?: "alice" | "bob" | null; cites?: string[]; claims?: string[]; question?: string | null; startedKind?: string | null; lifecycle?: string }): string;
+  dropReport(id: string): void;
   plantPages(list: { slug: string; title: string; page_class: string; links?: string[]; owner?: string | null }[]): void;
   pageCount(): number;
   setStepSeed(seed: string | number): void;

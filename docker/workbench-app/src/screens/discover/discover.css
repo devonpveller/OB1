@@ -69,6 +69,7 @@
 .library .discover .dv-fk-source { fill: var(--accent); }
 .library .discover .dv-fk-claim { fill: var(--plum); }
 .library .discover .dv-fk-topic { fill: var(--accent); fill-opacity: 0.6; }
+.library .discover .dv-fk-report { fill: var(--report-blue); }
 .library .discover .dv-fcentre-shape { stroke: var(--panel); stroke-width: 2; }
 .library .discover .dv-fcentre-ring { fill: none; stroke: var(--fg); stroke-width: 2; }
 .library .discover .dv-fshape.dv-off { fill: none; stroke: var(--fg-2); stroke-dasharray: 3 2; stroke-width: 1.5; }
@@ -100,3 +101,14 @@
 .library .discover .dv-ksw-gap { background: var(--amber); border-radius: 2px; }
 .library .discover .dv-ksw-topic { background: var(--accent); opacity: 0.6; }
 .library .discover .dv-ksw-report { background: var(--report-blue); border-radius: 2px 7px 2px 7px; }
+
+/* rwr-report-nodes: the report card (canvas Library.dc.html, the report panel: a blue-bordered box with the question, date and counts, what it
+   started from and "Open the report") and the ring on the report whose card is open. */
+.library .discover .dv-fpicked { fill: none; stroke: var(--report-blue); stroke-width: 2.5; }
+.library .discover .dv-rcard { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.library .discover .dv-rlab { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.library .discover .dv-rtitle { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.library .discover .dv-rbox { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px 12px; border: 1px solid var(--report-line); background: var(--report-soft); border-radius: 8px; }
+.library .discover .dv-rq { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.library .discover .dv-rbox .btn { align-self: flex-start; margin-top: 4px; background: var(--amber); border-color: var(--amber); color: var(--on-accent); }
+.library .discover .dv-rclose { align-self: flex-start; }

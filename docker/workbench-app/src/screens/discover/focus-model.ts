@@ -7,6 +7,7 @@
 // sent a type (a claim's edge_type). A page link has no type in the contract, so a topic's lines are grey links and the screen says so.
 import { connectionsOf, edgeWord, type ClaimRow } from "./discover-model";
 import { sourceIdOf } from "./discover-data";
+import { reportName, type ReportRef } from "./report-data";
 
 export const FOCUS_MAX = 12; // canvas nbrs(): .slice(0, 12)
 // The canvas's own board and ellipse (project/Library.dc.html :1011): centre (410,330), x radius 300, y radius 205, on an 820 x 660 board.
@@ -16,13 +17,14 @@ export type FocusGeom = { w: number; h: number; cx: number; cy: number; rx: numb
 export const FOCUS_GEOM: FocusGeom = { w: 820, h: 660, cx: 410, cy: 330, rx: 300, ry: 205, name: 12, rel: 11, clip: 26 };
 export const FOCUS_GEOM_NARROW: FocusGeom = { w: 520, h: 680, cx: 260, cy: 340, rx: 165, ry: 240, name: 18, rel: 15, clip: 11 };
 
-export type FocusKind = "source" | "claim" | "topic";
+export type FocusKind = "source" | "claim" | "topic" | "report";
 // supports = teal solid, contradicts = red dashed, gap = amber dashed, same = purple dotted (same claim), link = grey (cites, belongs, a page link)
 export type EdgeClass = "supports" | "contradicts" | "gap" | "same" | "link";
 export type Payload =
   | { kind: "source"; id: string; lifecycle: string | null; title: string }
   | { kind: "claim"; claim: ClaimRow }
-  | { kind: "topic"; slug: string; title: string };
+  | { kind: "topic"; slug: string; title: string }
+  | { kind: "report"; report: ReportRef };
 export type FocusNbr = { key: string; kind: FocusKind; name: string; rel: string; edge: EdgeClass; state: string; payload: Payload };
 
 export type Names = {
@@ -41,14 +43,28 @@ const classOfTypes = (types: string[]): EdgeClass => (types.includes("contradict
 const wordsOf = (types: string[]) => types.map(edgeWord).join(" + ");
 const stateOf = (lc: string | null | undefined) => lc ?? "active";
 
+// ── which neighbours are drawn ──
+// Up to FOCUS_MAX, in the order given (reports are given last). Reports are not crowded out by the other connections: when there are more
+// neighbours than places, reports keep at least REPORT_PLACES of them (or every place the others do not need).
+export const REPORT_PLACES = 4;
+export function drawnOf(nbrs: FocusNbr[], keep: string | null = null): FocusNbr[] {
+  if (nbrs.length <= FOCUS_MAX) return nbrs;
+  const reports = nbrs.filter((n) => n.kind === "report");
+  const others = nbrs.filter((n) => n.kind !== "report");
+  const places = Math.min(reports.length, Math.max(REPORT_PLACES, FOCUS_MAX - others.length));
+  const shown = others.slice(0, FOCUS_MAX - places);
+  // the node you came from is always drawn (it takes the last other place when it would have been cut), so its ring is never lost
+  const came = keep && !shown.some((n) => n.key === keep) ? others.find((n) => n.key === keep) : undefined;
+  if (came) shown[shown.length - 1] = came;
+  return [...shown, ...reports.slice(0, places)];
+}
+
 // ── the layout ──
 export type FocusItem = { nbr: FocusNbr; x: number; y: number; angle: number };
 export type FocusLayout = { centre: { key: string; x: number; y: number }; items: FocusItem[]; more: number; total: number };
-// `keep` is the key of the node you came from: it is always drawn (it takes the last place when it would have been cut), so its ring is never lost.
+// `keep` is the key of the node you came from (drawnOf).
 export function focusLayout(centre: { key: string }, nbrs: FocusNbr[], geom: FocusGeom = FOCUS_GEOM, keep: string | null = null): FocusLayout {
-  const shown = nbrs.slice(0, FOCUS_MAX);
-  const at = keep ? nbrs.findIndex((n) => n.key === keep) : -1;
-  if (at >= FOCUS_MAX) shown[FOCUS_MAX - 1] = nbrs[at];
+  const shown = drawnOf(nbrs, keep);
   const items = shown.map((nbr, i) => {
     const angle = -Math.PI / 2 + (i * 2 * Math.PI) / shown.length;
     return { nbr, angle, x: geom.cx + geom.rx * Math.cos(angle), y: geom.cy + geom.ry * Math.sin(angle) };
@@ -112,4 +128,12 @@ export function topicNeighbours(pages: PageIn[], names: Names, topicName: (t: st
     return { key: `topic:${pg.id}`, kind: "topic", name: topicName(pg.title), rel: "related topic", edge: "link", state: "active", payload: { kind: "topic", slug: pg.id, title: pg.title } };
   };
   return [...pages.filter((p) => p.cls === "source"), ...pages.filter((p) => p.cls !== "source")].map(mk);
+}
+
+// A SOURCE is "cited by" a report, a CLAIM was "produced by" one. The canvas draws these as grey lines.
+export function reportNeighbours(centre: "source" | "claim", reports: ReportRef[]): FocusNbr[] {
+  return reports.map((r) => ({
+    key: `report:${r.id}`, kind: "report", name: reportName(r.title), rel: centre === "source" ? "cited by" : "produced by", edge: "link", state: "active",
+    payload: { kind: "report", report: r },
+  }));
 }

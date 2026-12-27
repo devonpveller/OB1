@@ -25,7 +25,9 @@ import {
 } from "./discover-data";
 import { dayOfInstant, inRange, type Range } from "../../lib/timeline";
 import { FocusView, type ChipKind } from "./Focus";
-import { claimNeighbours, sourceNeighbours, topicNeighbours, type FocusNbr, type Names } from "./focus-model";
+import { claimNeighbours, drawnOf, reportNeighbours, sourceNeighbours, topicNeighbours, type FocusNbr, type Names } from "./focus-model";
+import { readReportsOf, reportDate, reportTitle, type LinkedReports } from "./report-data";
+import { ReportPanel } from "./ReportPanel";
 import "./discover.css";
 
 type Ref =
@@ -186,7 +188,8 @@ const cameFrom = (trail: Crumb[]): string | null => {
   return !s || s.level === "map" ? null : s.level === "hood" ? `topic:${s.hood}` : refKey(s.ref);
 };
 
-const refOfPayload = (p: FocusNbr["payload"], sourceId: string): Ref =>
+// a report never becomes the centre (its card opens instead), so it has no Ref
+const refOfPayload = (p: Exclude<FocusNbr["payload"], { kind: "report" }>, sourceId: string): Ref =>
   p.kind === "source" ? { kind: "source", id: p.id, title: p.title, lifecycle: p.lifecycle }
     : p.kind === "claim" ? { kind: "claim", claim: p.claim, sourceId } : { kind: "topic", slug: p.slug, title: p.title };
 
@@ -496,6 +499,9 @@ function TopicsFailure({ why, onRetry }: { why: string; onRetry: () => void }) {
 }
 
 // ── the centre ──
+type ReportsLoad = { s: "loading" } | { s: "failed"; why: string } | { s: "ready"; v: LinkedReports };
+const NONE: LinkedReports = { total: 0, reports: [] };
+const NO_REPORTS: ReportsLoad = { s: "ready", v: NONE };
 type CentreData = { claims: ClaimRow[]; pages: TopicPage[]; pagesTruncated: boolean };
 // a phone-width main: the picture gets a narrower, taller board with larger type (the canvas's own board is 820 px wide)
 function useNarrow(): boolean {
@@ -576,6 +582,46 @@ function Centre({ refx, from, range, onGo, onAll }: { refx: Ref; from: string | 
     : refx.kind === "claim" ? (refx.claim.contradicted ? "A claim; something in the library contradicts it." : "A claim.") : "A topic page.";
   const conns = got.s === "ready" && refx.kind === "source" ? connectionsOf(refx.id, got.v.claims) : null;
 
+  // The reports that cite this source or produced this claim (rwr-report-nodes): their own read, so a slow or failed one never holds back the
+  // rest. A report the caller may not see is simply not in the answer. Checked against the person like every read here, and given a time limit.
+  const reportsFor = item?.id ?? null;
+  const [reportsGot, setReportsGot] = useState<ReportsLoad>(() => (reportsFor ? { s: "loading" } : NO_REPORTS));
+  const [reportsTick, setReportsTick] = useState(0);
+  useEffect(() => {
+    if (!reportsFor) { setReportsGot(NO_REPORTS); return; }
+    const ctl = new AbortController();
+    const epoch = stateEpoch();
+    const still = () => !ctl.signal.aborted && epoch === stateEpoch();
+    setReportsGot({ s: "loading" });
+    readReportsOf(reportsFor, ctl.signal).then(
+      (v) => { if (still()) setReportsGot({ s: "ready", v }); },
+      (e) => { if (still()) setReportsGot({ s: "failed", why: whyFailed(e, "the reports") }); },
+    );
+    return () => ctl.abort();
+  }, [reportsFor, reportsTick]);
+  const reports = reportsGot.s === "ready" ? reportsGot.v : NONE;
+  const reportsVerb = refx.kind === "claim" ? "that produced it" : "that cite it";
+  const [picked, setPicked] = useState<string | null>(null);
+  const [goneNote, setGoneNote] = useState(false);
+  const opener = useRef<Element | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const pickedReport = picked ? reports.reports.find((r) => r.id === picked) ?? null : null;
+  const pick = (id: string) => {
+    if (picked === id) { document.getElementById("h-dv-report")?.focus(); return; } // its card is open already
+    opener.current = document.activeElement; setGoneNote(false); setPicked(id);
+  };
+  const closeCard = () => {
+    setPicked(null);
+    const to = opener.current as (HTMLElement | SVGElement | null);
+    if (to && to.isConnected && to !== document.body) to.focus(); else title.current?.focus();
+  };
+  // the server no longer has that report for this person: it leaves the picture, the list and the number
+  const forget = (id: string) => {
+    setReportsGot((g) => (g.s === "ready" && g.v.reports.some((r) => r.id === id) ? { s: "ready", v: { total: g.v.total - 1, reports: g.v.reports.filter((r) => r.id !== id) } } : g));
+    setPicked(null); setGoneNote(true);
+    title.current?.focus();
+  };
+
   // The picture (rwr-discover-focus): the neighbours are only what the reads above already gave, named by their state when not active.
   const names: Names = {
     source: (id, lc, title) => labelOf({ cls: "source", id: `content/source/${id}`, title, lifecycle: lc }),
@@ -583,8 +629,8 @@ function Centre({ refx, from, range, onGo, onAll }: { refx: Ref; from: string | 
     topic: (t) => t.trim() || "a topic page",
   };
   const nbrs: FocusNbr[] | null = got.s !== "ready" ? null
-    : refx.kind === "source" ? (srcActive ? sourceNeighbours(refx.id, got.v.claims, topicsGot.s === "ready" ? topicsGot.v : [], names) : [])
-    : refx.kind === "claim" ? claimNeighbours(refx.claim, names)
+    : refx.kind === "source" ? (srcActive ? [...sourceNeighbours(refx.id, got.v.claims, topicsGot.s === "ready" ? topicsGot.v : [], names), ...reportNeighbours("source", reports.reports)] : [])
+    : refx.kind === "claim" ? [...claimNeighbours(refx.claim, names), ...reportNeighbours("claim", reports.reports)]
     : topicNeighbours(got.v.pages, names, (t) => t.trim() || "a topic page");
   // the time range (canvas inR / outOp): a neighbour that joined outside the range is dimmed. Only the drawn ones are asked about, in one read;
   // a source or claim with no join date (a topic, a page that is not active) is not dimmed. Checked against the person like every read here.
@@ -592,18 +638,20 @@ function Centre({ refx, from, range, onGo, onAll }: { refx: Ref; from: string | 
   const [off, setOff] = useState<ReadonlySet<ChipKind>>(new Set());
   const toggle = (k: ChipKind) => setOff((o) => { const n = new Set(o); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const [outside, setOutside] = useState<{ key: string; set: ReadonlySet<string> | "failed" } | null>(null);
-  const idsKey = nbrs && range ? nbrs.slice(0, 13).map((n) => n.key).join("|") : "";
+  const idsKey = nbrs && range ? drawnOf(nbrs, from).map((n) => n.key).join("|") : "";
   useEffect(() => {
     if (!nbrs || !range) { setOutside(null); return; }
-    const ids = nbrs.map((n) => ({ key: n.key, id: (n.payload.kind === "source" ? n.payload.id : n.payload.kind === "claim" ? n.payload.claim.id : "").toLowerCase() })).filter((x) => x.id);
-    const want = ids.slice(0, 12);
+    const drawn = drawnOf(nbrs, from);
+    const want = drawn.map((n) => ({ key: n.key, id: (n.payload.kind === "source" ? n.payload.id : n.payload.kind === "claim" ? n.payload.claim.id : "").toLowerCase() })).filter((x) => x.id);
+    // a report carries its own date: it needs no read
+    const dated = drawn.flatMap((n) => (n.payload.kind === "report" && !inRange(dayOfInstant(n.payload.report.date), range) ? [n.key] : []));
     let liveF = true;
     const epoch = stateEpoch();
     const k = `${key}|${range.from}|${range.to}|${idsKey}`;
-    if (!want.length) { setOutside({ key: k, set: new Set() }); return; }
+    if (!want.length) { setOutside({ key: k, set: new Set(dated) }); return; }
     readJoined(want.map((x) => x.id)).then((m) => {
       if (!liveF || epoch !== stateEpoch()) return;
-      setOutside({ key: k, set: new Set(want.filter((x) => { const iso = m.get(x.id); return iso !== undefined && !inRange(dayOfInstant(iso), range); }).map((x) => x.key)) });
+      setOutside({ key: k, set: new Set([...dated, ...want.filter((x) => { const iso = m.get(x.id); return iso !== undefined && !inRange(dayOfInstant(iso), range); }).map((x) => x.key)]) });
     }, () => { if (liveF && epoch === stateEpoch()) setOutside({ key: k, set: "failed" }); });
     return () => { liveF = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -614,18 +662,23 @@ function Centre({ refx, from, range, onGo, onAll }: { refx: Ref; from: string | 
     : refx.kind === "source" && srcActive && topicsGot.s === "failed" ? "The topics it sits in are not drawn: they could not be read."
     : refx.kind === "topic" ? "These lines are links between pages, not typed connections."
     : null;
+  const reportsNote = reportsGot.s === "loading" ? `Still reading the reports ${reportsVerb}.`
+    : reportsGot.s === "failed" ? `The reports ${reportsVerb} are not drawn: they could not be read.` : null;
 
   return (
     <section className={`dv-centre${nbrs ? " dv-centre-grid" : ""}`} aria-labelledby="h-dv-centre" data-testid="dv-centre" data-kind={refx.kind} data-id={refx.kind === "source" ? refx.id : refx.kind === "claim" ? refx.claim.id : refx.slug}>
       {nbrs && (
         <div className="dv-fpane">
           <FocusView centre={{ key: refKey(refx), kind: refx.kind === "source" ? "source" : refx.kind === "claim" ? "claim" : "topic", name: refx.kind === "claim" ? (refx.claim.text.trim() || "A claim") : heading, state: refx.kind === "source" && !srcActive ? lifecycleState(refx.lifecycle) : "active" }}
-            nbrs={nbrs} from={from} note={[focusNote, rangeNote].filter(Boolean).join(" ") || null} narrow={narrow} off={off} onToggle={toggle} outside={outsideNow && outsideNow !== "failed" ? outsideNow : undefined}
-            onPick={(n) => onGo(refOfPayload(n.payload, refx.kind === "source" ? refx.id : refx.kind === "claim" ? refx.sourceId : ""))} />
+            nbrs={nbrs} from={from} note={[focusNote, reportsNote, rangeNote].filter(Boolean).join(" ") || null}
+            reportsTotal={reports.total} picked={picked ? `report:${picked}` : null} complete={reportsGot.s === "ready" && (refx.kind !== "source" || topicsGot.s === "ready")} narrow={narrow} off={off} onToggle={toggle} outside={outsideNow && outsideNow !== "failed" ? outsideNow : undefined}
+            onPick={(n) => (n.payload.kind === "report" ? pick(n.payload.report.id) : onGo(refOfPayload(n.payload, refx.kind === "source" ? refx.id : refx.kind === "claim" ? refx.sourceId : "")))} />
         </div>
       )}
       <div className="dv-fside">
-      <h3 id="h-dv-centre" className="dv-h dv-text" data-testid="dv-centre-title">{heading}</h3>
+      {pickedReport && <ReportPanel key={pickedReport.id} report={pickedReport} onClose={closeCard} onGone={forget} />}
+      <div role="status">{goneNote && <p className="note" data-testid="dv-report-gone">That report is not there to open any more, so it has been taken out of the picture.</p>}</div>
+      <h3 id="h-dv-centre" className="dv-h dv-text" data-testid="dv-centre-title" tabIndex={-1} ref={title}>{heading}</h3>
       <p className="meta dv-text" data-testid="dv-centre-state">{stateText}</p>
       {refx.kind === "claim" && <p className="dv-text" data-testid="dv-claim-text">{refx.claim.text}</p>}
 
@@ -702,6 +755,28 @@ function Centre({ refx, from, range, onGo, onAll }: { refx: Ref; from: string | 
             ))}
           </ul>
           {refx.claim.edges.some((e) => !e.type) && <p className="meta" data-testid="dv-untyped">{refx.claim.edges.filter((e) => !e.type).length} connection(s) have no type, so they are not shown.</p>}
+        </>
+      )}
+
+      {reportsGot.s === "failed" && (
+        <div className="err" role="alert" data-testid="dv-reports-error">
+          <p>The reports {reportsVerb} could not be read just now. Nothing is wrong with {refx.kind === "claim" ? "the claim" : "the source"}, and you can try again.{" "}
+            <button type="button" data-testid="dv-reports-retry" onClick={() => { title.current?.focus(); setReportsTick((n) => n + 1); }}>Retry</button></p>
+          <p className="meta" data-testid="dv-reports-why">{reportsGot.why}</p>
+        </div>
+      )}
+      {reports.reports.length > 0 && (
+        <>
+          <h4 className="dv-sub" data-testid="dv-reports-head">{refx.kind === "claim" ? "Produced by reports" : "Cited by reports"}</h4>
+          {reports.total > reports.reports.length && <p className="meta" data-testid="dv-reports-cap">Showing the newest {reports.reports.length} of {reports.total.toLocaleString("en-US")} reports.</p>}
+          <ul className="dv-list" data-testid="dv-reports">
+            {reports.reports.map((r) => (
+              <li key={r.id} className="dv-row">
+                <button type="button" data-testid="dv-report-row" data-id={r.id} aria-expanded={picked === r.id} onClick={() => pick(r.id)}><span className="dv-text">{reportTitle(r.title)}</span></button>
+                <span className="meta">{reportDate(r.date)}</span>
+              </li>
+            ))}
+          </ul>
         </>
       )}
 

@@ -45,6 +45,8 @@
   --lock-btn: #9a5f05;
   --plum: #7d3a72;
   --report-blue: #2a5fa0;
+  --report-soft: #f2f7fc; /* the report card (canvas Library.dc.html) */
+  --report-line: #b9cde4;
   --kind-run-bg: #e6edf3; /* the Chat kind chips (canvas v116 Chat.dc.html k-run / k-choice / k-src; k-all, k-doc and k-idea reuse the accent, amber and sunken tokens) */
   --kind-run-fg: #2f4d66;
   --kind-choice-bg: #f3e3f0;
@@ -112,6 +114,8 @@
     --lock-btn: #7a4a00;
     --plum: #c98bbd;
     --report-blue: #7fa8e0;
+    --report-soft: #17222f;
+    --report-line: #31465f;
     --kind-run-bg: #1b2a36;
     --kind-run-fg: #a9c6de;
     --kind-choice-bg: #2f1b2b;
@@ -176,6 +180,8 @@
   --lock-btn: #7a4a00;
   --plum: #c98bbd;
   --report-blue: #7fa8e0;
+  --report-soft: #17222f;
+  --report-line: #31465f;
     --kind-run-bg: #1b2a36;
   --kind-run-fg: #a9c6de;
   --kind-choice-bg: #2f1b2b;
