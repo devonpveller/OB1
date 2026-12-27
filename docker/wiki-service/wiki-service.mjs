@@ -84,6 +84,11 @@ import { applyProof, sweepHiddenSourceLeaves, hiddenIdsQuery, hiddenPrelude, hid
 import * as notifier from "file:///recipes/_shared/compile-notify.mjs";
 import { createOutageNotifier } from "./lib/outage-notify.mjs";
 const { notify, forgetNotification } = notifier;
+// recipes from before rw-wiki-sweep-guard say yes to a notice nobody took: held clean-ups would never be told
+if (!notifier.TRUE_MEANS_SHOWN) {
+  console.error("[wiki-service] NOT STARTED: the mounted recipes are older than this service (recipes/_shared/compile-notify.mjs). Update the checkout that is mounted at /recipes, then start the service again.");
+  process.exit(1);
+}
 // D13 item 4: the files-vs-rows check runs after every compile.
 import { reconcile, formatReport, compileOwns, HEAL_MAX } from "file:///recipes/_shared/reconcile-wiki-pages.mjs";
 // D13 item 6: the compile's open structural failures (skipped until their
@@ -666,8 +671,7 @@ const { sweepOrphanEntityPages, sweepOrphanNotebookPages, sweepOrphanLeafPages, 
   fetchActiveThreadSlugs: async () => (await obFetchAll("threads?select=slug&status=eq.active&slug=not.is.null&order=slug.asc")).map((r) => r.slug),
   deleteWikiPages, deleteWikiPagesUnder, pendingWithdrawnPages,
   // rw-wiki-sweep-guard: a clean-up that looks wrong is held back and noticed once (lib/sweep-guard.mjs; WIKI_SWEEP_MAX_PAGES)
-  // recipes from before this item say yes to a notice nobody took: with them it is sent again at every run rather than lost
-  notify: notifier.TRUE_MEANS_SHOWN ? notify : (n) => notify(n).then(() => false), forgetNotice: forgetNotification, maxPages: ENV.WIKI_SWEEP_MAX_PAGES, proveIds,
+  notify, forgetNotice: forgetNotification, maxPages: ENV.WIKI_SWEEP_MAX_PAGES, proveIds,
   log: (...a) => console.log(...a), error: (...a) => console.error(...a),
 });
 

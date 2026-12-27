@@ -50,5 +50,6 @@ pages go; the notice warns. When the last source is erased, no proof is possible
 that cannot see part of the sources looks like erasure; the notice "wiki pages removed" is the sign. A row cap on the REST door below 80
 (none is set) would too. While the file cannot be written, text of erased (not hidden) sources stays.
 
-**Deploy:** the image and the mounted `recipes/` belong together (or the recipes first). With older recipes the service sends each notice
-again at every run, because their notifier says yes also when nobody took it.
+**Deploy:** the mounted `recipes/` first, then the image. This service does not start with older recipes (their notifier says yes also when
+nobody took the notice); the log then says "NOT STARTED: the mounted recipes are older than this service". Update the checkout and start
+it again. Going back means the image and the recipes together, or the image first. An older service runs with newer recipes.

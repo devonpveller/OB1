@@ -24,7 +24,9 @@ function world({ clock, maxPages } = {}) {
   let posted;
   const notify = async ({ cls, subject, error, outDir }) => {
     assert.equal(cls, "structural"); assert.equal(outDir, dir); if (posted.has(subject)) return false; posted.add(subject); w.posts++; // the real notifier sends a key once per process, until it is forgotten
+    w.look?.();
     if (w.door === "down") return false;
+    if (w.door === "odd") return "ledger";
     if (w.door === "throws") throw new Error("down");
     if (!w.rows.has(subject)) w.rows.set(subject, error);
     return w.door === "answer lost" ? false : w.rows.get(subject) === error;
@@ -183,6 +185,15 @@ T("M8 the state cannot be READ at the start: nothing goes, holds and notices wor
   assert.equal((await w.cmd(old)).code, 1, "but its hold is over"); assert.match((await w.compile(names(10, 100))).held, /of which 245 were already used/);
 });
 
+T("a notice made before the file could be read is kept when it is read: refused then, told later (T11)", async (w) => {
+  w.door = "down"; await w.failing("readFile", () => w.compile(names(300))); w.door = "up"; await w.g.tell(); assert.match(w.texts().join(), /300 of 3000/);
+});
+
+T("a release whose save fails still stands when others are held in the same run (T31); an error in one step does not stop the next (T36)", async (w) => {
+  await w.compile(names(300)); await w.cmd(w.ids()[0]); w.block(); await w.compile(names(700)); w.unblock();
+  await assert.rejects(w.compile(names(700), { step: "hubs", prove: async () => { throw new Error("x"); } })); assert.deepEqual((await w.compile(names(700))).remove, names(300));
+});
+
 T("the state cannot be read for a moment and nothing was judged: the hold and its command are as before", async (w) => {
   await w.compile(names(300)); w.start(); await w.failing("readFile", () => w.g.begin()); assert.equal((await w.cmd(w.ids()[0])).code, 0);
 });
@@ -248,7 +259,7 @@ T("U6 the process dies after the write, before the deletes: a used release is us
 });
 
 T("U7 U8 a notice waits through refusals, lost answers and restarts until the database shows it; it is never rewritten and never a second row", async (w) => {
-  for (const door of ["down", "throws", "down"]) { w.door = door; await w.compile(names(300)).catch(() => {}); }
+  for (const door of ["down", "throws", "odd", "down"]) { w.door = door; await w.compile(names(300)).catch(() => {}); }
   assert.equal(w.rows.size, 0); assert.equal(w.read().notices.length, 1, "one waits, not one per compile");
   w.start(); w.door = "answer lost"; await w.g.tell(); assert.equal(w.rows.size, 1); assert.equal(w.read().notices.length, 1);
   const text = w.texts()[0]; assert.equal((await w.cmd(w.ids()[0])).code, 0, "the person can act on it already");
@@ -274,7 +285,8 @@ T("the first refusal ends the round: a door that is down is not asked for every 
 T("M9 removals on proof are counted over 24 hours: the steps of a run, two runs, and a removal split by a stop are told as one; 250 is not more than the limit; a day later the count is empty", async (w) => {
   const go = (n, step) => w.g.check({ step, label: "entity pages", candidates: names(n), total: 200, prove: ALL });
   await w.g.begin(); assert.equal((await go(200, "entity")).remove.length, 200); assert.deepEqual(w.read().spent.proven.map((e) => e[1]), [200], "saved before the pages go"); // and stops
-  w.start(); await w.g.begin(); assert.equal(w.rows.size, 0); await go(200, "leaves"); await w.g.tell(); assert.equal(w.rows.size, 1); assert.match(w.texts()[0], /removed up to 400 pages by itself/);
+  w.start(); await w.g.begin(); assert.equal(w.rows.size, 0); await go(200, "leaves");
+  w.look = () => assert.equal(w.read().notices.length, 1, "the notice is in the file before it goes out (T19)"); await w.g.tell(); w.look = null; assert.equal(w.rows.size, 1); assert.match(w.texts()[0], /removed up to 400 pages by itself/);
   await w.g.begin(); assert.equal(await w.g.record(150), true); await w.g.tell(); await w.g.begin(); await w.g.record(100); await w.g.tell(); assert.equal(w.rows.size, 1, "250");
   w.clock += DAY; await w.g.record(240); await w.g.tell(); assert.equal(w.rows.size, 1); await w.g.begin(); await w.g.record(11); await w.g.tell(); assert.equal(w.rows.size, 2);
 }, { clock: true });
@@ -298,7 +310,7 @@ T("R2 R3 release.mjs prints the service's own answer; without the service, witho
   await new Promise((r) => s.listen(0, "127.0.0.1", r)); s.unref(); const env = { PORT: String(s.address().port), MCP_ACCESS_KEY: "k" };
   const no = await command({ ...env, MCP_ACCESS_KEY: "other" }, id); assert.equal(no.code, 1); assert.match(no.out, /^Nothing was changed: the wiki did not take the command \(401\)/);
   mode = "cut"; assert.match((await command(env, id)).out, /it is not known whether/); mode = "ok";
-  assert.match((await command(env)).out, /^Nothing was changed/); assert.deepEqual((await w.compile(names(300))).remove, []);
+  assert.match((await command(env)).out, /^Nothing was changed/); assert.match((await command(env, `x&id=${id}`)).out, /no clean-up "x&id=/, "the id is escaped (T59)"); assert.match((await command(env, `${id}&x=1`)).out, /^Nothing was changed/); assert.deepEqual((await w.compile(names(300))).remove, []);
   const yes = await command(env, id); assert.equal(yes.code, 0); assert.match(yes.out, new RegExp(`^Noted.*${id}`)); assert.equal((await w.compile(names(300))).remove.length, 300);
   await new Promise((r) => s.close(r)); const off = await command(env, id); assert.equal(off.code, 1); assert.match(off.out, /^Nothing was changed: the wiki is not running/);
 });
@@ -318,6 +330,14 @@ test("the compile result says what was held back", () => {
   assert.deepEqual(heldMessages(["80 of 80 entity pages: why"]), ["a clean-up was held back and not done, 80 of 80 entity pages: why"]);
 });
 
+test("the compile's result, cut out of the service and run: a failed save, a failed lookup and a held clean-up each make it not ok, and nothing else does (T51)", () => {
+  const ws = readFileSync(new URL("../wiki-service.mjs", import.meta.url), "utf8"), from = ws.indexOf("    const failures = ["), to = "].filter(Boolean);"; assert.ok(from > 0);
+  const run = (o) => { const v = { recipeFailed: null, synthFailed: null, heldMessages, sweepEntities: {}, sweepNotebooks: {}, sweepLeaves: {}, standingHeld: null, proofFailures: 0, sweepGuard: { failed: () => 0 }, SWEEP_STATE: STATE_FILE, rowsFailed: false, ...o }; return new Function(...Object.keys(v), `${ws.slice(from, ws.indexOf(to, from) + to.length)} return failures;`)(...Object.values(v)); };
+  assert.deepEqual(run({}), []);
+  assert.match(run({ sweepGuard: { failed: () => 2 } }).join(), /^the clean-ups could not read or write \.sweep-state\.json/); assert.match(run({ proofFailures: 1 }).join(), /^1 lookup/);
+  for (const o of [{ sweepEntities: { held: "x" } }, { sweepNotebooks: { held: "x" } }, { sweepLeaves: { held: "x" } }, { standingHeld: "x" }]) assert.deepEqual(run(o), ["a clean-up was held back and not done, x"]);
+});
+
 test("wiring: the privacy paths never import the guard; the compile result carries the held clean-ups; the sweeps use the guard", () => {
   const here = fileURLToPath(new URL(".", import.meta.url));
   const read = (f) => readFileSync(join(here, f), "utf8");
@@ -335,7 +355,9 @@ test("wiring: the privacy paths never import the guard; the compile result carri
   assert.match(ws, /await sweepGuard\.tell\(\)[^\n]*\n\s*const failures = \[/, "and tells again before its result is made: a save that fails then belongs to it");
   assert.match(ws, /finally \{\s*if \(lastCompileThrew\) await sweepGuard\.tell\(\)/, "also when it threw");
   assert.match(ws, /url\.pathname === "\/sweep-release"\) \{[^\n]*\n\s*if \(!authed\(req\)\) return send\(res, 401/, "the command's door asks for the key, like the others");
-  assert.match(ws, /notifier\.TRUE_MEANS_SHOWN \? notify :/, "an old notifier's yes is not relied on");
+  assert.match(ws, /if \(req\.method === "POST" && url\.pathname === "\/sweep-release"\)/, "POST only (T49)");
+  assert.match(ws, /if \(!notifier\.TRUE_MEANS_SHOWN\) \{\s*console\.error\("\[wiki-service\] NOT STARTED: [^"]*Update the checkout[^"]*"\);\s*process\.exit\(1\);/, "it does not start with recipes whose yes means nothing");
+  assert.match(read("release.mjs"), /AbortSignal\.timeout\(60_000\)/, "the command does not wait for ever (T57)"); assert.match(read("sweep-guard.mjs"), /writeFile\(tmp, text, \{ flush: true \}\)/, "flushed before the rename (T41)");
   assert.match(ws, /httpServer\.listen\(PORT, \(\) => \{\s*sweepGuard\.tell\(\)/, "so does the start of the service");
   assert.match(ws, /sweepGuard\.record\(mine\.length\)/, "the standing check records what it withdraws on proof first");
   assert.match(ws, /proofFailures \|\| sweepGuard\.failed\(\)\) \{ waiting = Math\.max\(waiting, 1\)/, "a failed lookup or write leaves the compile unfinished, so the watch asks again");
