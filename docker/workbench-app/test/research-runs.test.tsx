@@ -24,6 +24,7 @@ let streams = 0;
 let listDelay = 0; // ms the list read waits (a real network takes time; the fake does not)
 let dropFirst = false; // the next stream is closed by the "server" right after its first card
 let streamHold: Promise<void> | null = null; // the next stream answer is given only when the test resolves this
+let heldAsked = false; // the held stream request has reached the fake
 let heldAnswered = false; // the held stream answer has been given (to a screen that let go of it, or not)
 
 const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
@@ -66,7 +67,7 @@ function streamBody(run: any, mine: boolean) {
 
 function stub() {
   priv.reset(); priv.dropAll("alice"); // alice has no private jobs here: the 210 the shared fake plants would make this file's timing depend on that list
-  seed(); streams = 0; dropFirst = false; listDelay = 0; streamHold = null; heldAnswered = false;
+  seed(); streams = 0; dropFirst = false; listDelay = 0; streamHold = null; heldAsked = false; heldAnswered = false;
   setFetcher(async (u, init) => {
     // rw-app-gate-under-load: a real fetch given a signal that has been aborted rejects at once; this fake did not look at the signal, so on a slow host the stream answer of a screen that
     // was already gone still arrived, its callback ran, and the screen read the run again (the "stray read" of the findings: Research.tsx `later`), into the NEXT test's request log.
@@ -84,7 +85,7 @@ function stub() {
     if (pv) return j(pv.body, pv.status);
     const a = fake.handle(method, u, body, sub);
     if (a && a.stream && streamHold) {
-      const held = streamHold; streamHold = null;
+      const held = streamHold; streamHold = null; heldAsked = true;
       await held;
       heldAnswered = true;
       if (init?.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError"); // as a real fetch whose signal was aborted while it waited
@@ -360,7 +361,7 @@ describe("two identities (acceptance 4)", () => {
     streamHold = new Promise<void>((r) => { answerAlice = r; });
     window.history.pushState({}, "", "/research?run=" + LIVE);
     render(<ToastProvider><Research subject={SUB.alice} whoAnswered={true} /></ToastProvider>);
-    await waitFor(() => expect(requestLog().some((r) => r.url.endsWith("/stream"))).toBe(true));
+    await waitFor(() => expect(heldAsked).toBe(true)); // at the back end, not only in the request log: a request that is late getting there is refused once her screen has let go of it
     cleanup(); clearRequestLog(); resetState(); who = "bob";
     window.history.pushState({}, "", "/");
     await openAt();
@@ -437,9 +438,10 @@ describe("two identities (acceptance 4)", () => {
     const gate = new Promise<void>((r) => (release = r));
     const inner = (await import("../src/lib/api")) as any;
     const orig = fake.handle;
+    let asked = false;
     setFetcher(async (u, init) => {
       const url = new URL(u, "http://x");
-      if (url.pathname.endsWith("/archive")) await gate;
+      if (url.pathname.endsWith("/archive")) { asked = true; await gate; }
       const a = orig(init?.method ?? "GET", u, init?.body ? JSON.parse(String(init.body)) : undefined, SUB[who]);
       if (url.pathname === "/workbench/workspace/whoami") return j({ subject_sub: SUB[who], actor_sub: SUB[who], name: who });
       if (url.pathname === "/workbench/auth/me") return j({ mode: "forward-auth" });
@@ -452,6 +454,7 @@ describe("two identities (acceptance 4)", () => {
     const { rerender } = render(tree(SUB.alice));
     await screen.findByTestId("run");
     fireEvent.click(screen.getByTestId("act-archive"));
+    await waitFor(() => expect(asked).toBe(true)); // her request is at the back end before the person changes, however late it gets there
     who = "bob";
     act(() => { resetState(); });
     rerender(tree(SUB.bob));
