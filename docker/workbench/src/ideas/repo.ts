@@ -15,6 +15,7 @@
 import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { writeReopened } from "../documents/trail.ts";
+import { withoutPrivateRunId } from "../documents/ownership.ts";
 
 export class IdeaError extends Error {
   constructor(readonly status: 400 | 404 | 409 | 502, msg: string, readonly detail: Record<string, unknown> = {}) { super(msg); }
@@ -86,8 +87,8 @@ export async function editIdea(
   // Operator decision 2026-11-02: ideas are completely user isolated - the revision carries NO corpus thought (the
   // shared thought corpus is searchable by other users' tools). idea_edit() writes it as a PRIVATE revision of its owner
   // (idea_revisions.private_owner), read through its own owner-established policy (slot 370), not through a thought.
-  return refuse(await fn(db, `SELECT public.idea_edit($1::uuid, $2, $3, $4, $5, $6, NULL) AS o`,
-    [id, who.sub, who.actor, input.summary, input.title, vec]));
+  return await withoutPrivateRunId(db, who, refuse(await fn(db, `SELECT public.idea_edit($1::uuid, $2, $3, $4, $5, $6, NULL) AS o`,
+    [id, who.sub, who.actor, input.summary, input.title, vec])), null);
 }
 
 export interface Captured {
@@ -130,12 +131,12 @@ export async function captureIdea(
   const queued = (row.job_id !== null || row.handback) && !row.deferred;
   return {
     idea_id: id, title: row.title, status: row.status,
-    research: { mode, queued, job_id: queued ? row.job_id : null, next_start: queued ? null : (sched?.next_start ?? null) },
+    research: await withoutPrivateRunId(db, who, { mode, queued, job_id: queued ? row.job_id : null, next_start: queued ? null : (sched?.next_start ?? null) }, null),
   };
 }
 
 export async function researchIdea(db: Db, id: string, who: Identity): Promise<Outcome> {
-  return refuse(await fn(db, `SELECT public.idea_research($1::uuid, $2, $3) AS o`, [id, who.sub, who.actor]));
+  return await withoutPrivateRunId(db, who, refuse(await fn(db, `SELECT public.idea_research($1::uuid, $2, $3) AS o`, [id, who.sub, who.actor])), null);
 }
 
 export async function promoteIdea(db: Db, id: string, path: string, who: Identity): Promise<Outcome> {

@@ -20,6 +20,7 @@
 import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { IdeaError, NOT_FOUND } from "./repo.ts";
+import { withheldRunIds, withoutPrivateRunId } from "../documents/ownership.ts";
 
 export const MAX_QUESTION = 2000;
 const NOT_WAITING = "this idea's research question is not waiting for you (it was decided, or the idea changed since)";
@@ -73,12 +74,16 @@ export async function researchState(db: Db, id: string, who: Identity) {
   await ownIdea(db, id, who);
   const r = await latest(db, id, who);
   if (!r) return { idea_id: id, state: "none", revision: null, job_id: null, review: null, jobs: [] };
+  // rw-own-runs-complete: while acting, the private run is not told - not its id and not its status (the hand-back's state and,
+  // on the idea, the one sentence say there is something private)
+  const jobs = r.job_id ? await jobsOf(db, id, who, r) : [];
+  const hidden = await withheldRunIds(db, who, [r.job_id, ...jobs.map((j) => j.job_id)]);
   return {
-    idea_id: id, state: r.state, revision: r.revision, job_id: r.job_id, updated_at: r.updated_at,
+    idea_id: id, state: r.state, revision: r.revision, job_id: r.job_id && hidden.has(r.job_id) ? null : r.job_id, updated_at: r.updated_at,
     review: r.state === "awaiting_owner"
       ? { candidate: r.candidate ?? "", failing: r.failing ?? [], code: r.code ?? r.refusal, refusal: r.refusal }
       : null,
-    jobs: r.job_id ? await jobsOf(db, id, who, r) : [],
+    jobs: jobs.filter((j) => !hidden.has(j.job_id)),
   };
 }
 
@@ -128,5 +133,5 @@ export async function runPrivately(db: Db, id: string, question: string, who: Id
   const job = (await db.query<{ j: string | null }>(`SELECT public.idea_handback_run_private($1, $2, $3::uuid, $4)::text AS j`,
     [who.sub, who.actor, r.handback_id, question]))[0]?.j ?? null;
   if (!job) throw new IdeaError(409, NOT_WAITING, { code: "not-awaiting-owner" });
-  return { outcome: "queued", run: "private", job_id: job };
+  return await withoutPrivateRunId(db, who, { outcome: "queued", run: "private", job_id: job }, null);
 }

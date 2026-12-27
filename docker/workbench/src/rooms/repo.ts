@@ -10,7 +10,7 @@
 //            caller there, and a refusal is the one "no such <kind>" 404 whatever the cause (never an existence oracle)
 import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
-import { DOSSIER_BODY, OR_PRIVATE_WHILE_ACTING, PRIVATE_REPORT_WITHHELD, PRIVATE_RUN_OF_OTHER } from "../documents/ownership.ts";
+import { DOSSIER_BODY, OR_PRIVATE_WHILE_ACTING, PRIVATE_REPORT_WITHHELD, PRIVATE_RUN_OF_OTHER, SHARED_RUN } from "../documents/ownership.ts";
 import type { ContextPassage } from "./chat.ts";
 import { actingAsAnother, checkSubject, LIBRARY_ID, NEW_KINDS, SUBJECT_KINDS, SubjectRefused, type SubjectKind } from "./subjects.ts";
 
@@ -115,9 +115,13 @@ export async function openRoom(db: Db, subject: { kind: SubjectKind; id: string 
 }
 
 // rwr-chat-actas-refuse (operator 2026-12-06): while the caller acts as another person, a document or choice room is not theirs to see.
-// The clause is in every read of a room or its transcript (by id, the list, the entries, the history, the write lock) so the room is
-// unreachable as one thing; the refusal is the one a room that does not exist gets. $n is the "acting as another person" flag.
-const NOT_PRIVATE_WHEN_ACTING = (n: number) => `($${n}::boolean = false OR r.subject_kind NOT IN ('document', 'choice'))`;
+// rw-own-runs-complete: and so is the room on a run whose report is private (its chat was answered about that run), or on a run that
+// can't be found. The clause is in every read of a room or its transcript (by id, the list, the entries, the history, the write lock)
+// so the room is unreachable as one thing; the refusal is the one a room that does not exist gets. $n is the "acting as another
+// person" flag.
+export const NOT_PRIVATE_WHEN_ACTING = (n: number) =>
+  `($${n}::boolean = false OR r.subject_kind NOT IN ('document', 'choice'))
+     AND ($${n}::boolean = false OR r.subject_kind <> 'session' OR ${SHARED_RUN("r.subject_id::text")})`;
 
 export async function roomOf(db: Db, id: string, who: Identity): Promise<RoomRow> {
   if (!UUID_RE.test(id)) throw new RoomError(404, "no such room");
@@ -138,7 +142,9 @@ export async function listRooms(db: Db, who: Identity, limit = 100): Promise<Roo
 
 export async function entries(db: Db, roomId: string, who: Identity, limit = 500): Promise<EntryRow[]> {
   const rows = await db.query<EntryRow>(
-    `SELECT e.id::text AS id, e.seq, e.kind, ${DOSSIER_BODY("e", 5, 6)} AS body, e.context, e.meta, e.created_at, (e.actor_sub = $3) AS mine
+    `SELECT e.id::text AS id, e.seq, e.kind, ${DOSSIER_BODY("e", 5, 6)} AS body, e.context,
+            CASE WHEN $5::boolean AND e.meta ->> 'job_id' IS NOT NULL AND NOT ${SHARED_RUN("e.meta ->> 'job_id'")}
+                 THEN e.meta - 'job_id' ELSE e.meta END AS meta, e.created_at, (e.actor_sub = $3) AS mine
        FROM public.workspace_room_entries e JOIN public.workspace_rooms r ON r.id = e.room_id
       WHERE e.room_id = $1::uuid AND r.owner_sub = $2 AND ${NOT_PRIVATE_WHEN_ACTING(5)}
       ORDER BY e.seq DESC LIMIT $4`,

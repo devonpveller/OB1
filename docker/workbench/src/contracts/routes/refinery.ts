@@ -15,6 +15,7 @@ import { EX } from "../schemas/examples.ts";
 import { authorOf, body, type ContractApp, type ContractDeps, errors, op, fail, json, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
 import { claimOwnerOf } from "./claim_owner.ts";
+import { actsForAnother } from "../../documents/ownership.ts";
 
 const T = ["ideas and the idea refinery (D17)"];
 const ideaParam = z.object({ id: pathParam("id", FX.idea, "idea (refinery) id") });
@@ -30,7 +31,8 @@ export function registerRefinery(app: ContractApp, deps: ContractDeps) {
     try {
       const q = c.req.valid("query");
       if (blocksMetadataless(parseMetadataFilter(q.metadata_filter))) return send(c, Ideas, { ideas: [] });
-      return send(c, Ideas, await ideas.ideas(deps.db, parseLimit(q.limit, 50, 200), (await identityOf(c)).sub));
+      const who = await identityOf(c);
+      return send(c, Ideas, await ideas.ideas(deps.db, parseLimit(q.limit, 50, 200), who.sub, actsForAnother(who)));
     } catch (e) {
       return fail(c, e);
     }

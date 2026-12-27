@@ -29,8 +29,8 @@ export function noStoreAfter() {
 
 // rw-own-runs-complete: the reads that answer one person's runs, ideas, sessions, rooms and episodes are no-store on every answer,
 // refusals and errors included. Set after the route; a route that already says no-store keeps its own value.
-export const PERSON_PATHS = ["research/runs", "ideas", "sessions", "jobs", "timeline", "documents/coverage", "podcasts"]
-  .map((p) => `/workbench/contract/${p}/*`).concat("/workbench/rooms/*");
+export const PERSON_PATHS = ["research/runs", "ideas", "sessions", "jobs", "timeline", "documents/coverage", "podcasts", "trail", "gaps"]
+  .map((p) => `/workbench/contract/${p}/*`).concat("/workbench/rooms/*", "/workbench/ideas/*");
 export function personNoStore() {
   return async (c: Context, next: Next) => {
     await next();

@@ -24,7 +24,7 @@ import { seedFromIdea } from "../documents/seed.ts";
 import { syncListing } from "../documents/listing.ts";
 import { chipText, transclusionText } from "../documents/grammar.ts";
 import { HOLDER_KIND } from "../documents/paths.ts";
-import { FOREIGN_IDEA } from "../documents/ownership.ts";
+import { FOREIGN_IDEA, withoutPrivateRunId } from "../documents/ownership.ts";
 import { acknowledge, acknowledged } from "../documents/workspace.ts";
 import { vaultExists, vaultRead } from "../util/vault.ts";
 import { documentExportMarkdown, documentExportRefs } from "../export/repo.ts";
@@ -268,7 +268,7 @@ export function documentsRouter(rdeps: DocumentsDeps) {
     if (!str(b.query).trim()) return c.json({ error: "query is required" }, 400);
     // rw-research-text-check: the page sends the selection a little past the cut; the server checks it, cuts it and sends it
     const query = await reviewText(who, reviewOf(b.review), `document:${str(b.path)}`, str(b.query), { cut: true });
-    return c.json(await refinery.queueResearch(rdeps, str(b.path), { query, kind }, who), 202);
+    return c.json(await withoutPrivateRunId(db, who, await refinery.queueResearch(rdeps, str(b.path), { query, kind }, who), ""), 202);
   }));
 
   // ── the refinery from the document (D17 items 5-6, archive) ─────────────────────────────

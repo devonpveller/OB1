@@ -23,6 +23,7 @@ import { ENCODED_DOTS } from "../util/paths.ts";
 import { type Identity, identityConfig, seamIdentity } from "../middleware/identity.ts";
 import { seesHiddenSources, sourceLeafId } from "../contracts/logic/hidden.ts";
 import { hiddenSourceIds } from "../contracts/repo/sources.ts";
+import { claimVisibleTo } from "../contracts/repo/private_claims.ts";
 
 // rw-identity round 3 (operator 2026-10-28: all existing private content is the one operator's): who
 // owns a research job with no recorded owner (started before rw-identity; init-identity.sql back-fills
@@ -148,18 +149,77 @@ export const DOSSIER_BODY = (e: string, acting: number, withheld: number) =>
           WHERE dos_j.id::text = ${e}.meta ->> 'job_id' AND NOT ${PRIVATE_REPORT_RUN("dos_j")})
         THEN $${withheld}::text ELSE ${e}.body END`;
 
-// A podcast request's recorded input `i` (jsonb) was made from a private report: a report itself, or a run whose report is private
-// (a run that is no longer there is not known to be shared: the same). Read only for a caller acting as someone.
+// MADE-FROM THINGS, decided by what a thing is BUILT ON, never by a list of the kinds that are private: for a caller acting as
+// someone, a thing is theirs to meet only when every part it records is known to be readable to them. An input that records no
+// parts (a room transcript, an episode with no request), a part of an unknown type and a part that can't be found are all not
+// known to be, so all are refused.
 const UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-export const MADE_FROM_PRIVATE_REPORT = (i: string) =>
-  `COALESCE(${i} -> 'source' ->> 'kind' = 'report'
-     OR (${i} -> 'source' ->> 'kind' = 'run' AND NOT EXISTS (SELECT 1 FROM public.research_jobs made_j
-           WHERE made_j.id = CASE WHEN lower(${i} -> 'source' ->> 'id') ~ '${UUID_PATTERN}' THEN (${i} -> 'source' ->> 'id')::uuid END
-             AND NOT ${PRIVATE_REPORT_RUN("made_j")})), false)`;
-// episode `e` was made from a private report (by the request its own owner recorded)
-export const EPISODE_FROM_PRIVATE_REPORT = (e: string) =>
+const uuidOrNull = (text: string) => `(CASE WHEN lower(${text}) ~ '${UUID_PATTERN}' THEN (${text})::uuid END)`;
+// the run named by the text expression `id` exists and its report is not private
+export const SHARED_RUN = (id: string) =>
+  `EXISTS (SELECT 1 FROM public.research_jobs sr_j WHERE sr_j.id = ${uuidOrNull(id)} AND NOT ${PRIVATE_REPORT_RUN("sr_j")})`;
+// one recorded part `x` (jsonb {type, id}) of an input. An idea and its document are what the person wrote (documents stay
+// readable while acting, operator 2026-12-06), a topic page and an added source are shared knowledge; a claim is shared only
+// when its run is, or when it is a shared claim (an idea's claims come from its private reports). "report" is not here.
+const SHARED_ITEM = (x: string) =>
+  `CASE ${x} ->> 'type'
+     WHEN 'idea' THEN true
+     WHEN 'document' THEN true
+     WHEN 'topic' THEN true
+     WHEN 'source' THEN EXISTS (SELECT 1 FROM public.sources si_s WHERE si_s.id = ${uuidOrNull(`${x} ->> 'id'`)})
+     WHEN 'run' THEN ${SHARED_RUN(`${x} ->> 'id'`)}
+     WHEN 'claim' THEN CASE WHEN strpos(${x} ->> 'id', '#') > 0 THEN ${SHARED_RUN(`split_part(${x} ->> 'id', '#', 1)`)}
+          ELSE EXISTS (SELECT 1 FROM public.claims si_c WHERE si_c.id = ${uuidOrNull(`${x} ->> 'id'`)} AND ${claimVisibleTo("si_c", null)}) END
+     ELSE false END`;
+// a podcast request's recorded input `i` (jsonb) is built on nothing private: the thing it names is among its parts, and every
+// part is shared
+export const BUILT_ON_SHARED = (i: string) =>
+  `(CASE WHEN jsonb_typeof(${i} -> 'source' -> 'items') IS DISTINCT FROM 'array' THEN false ELSE COALESCE(
+      EXISTS (SELECT 1 FROM jsonb_array_elements(${i} -> 'source' -> 'items') bos_h WHERE bos_h ->> 'type' = ${i} -> 'source' ->> 'kind')
+      AND (${i} -> 'source' ->> 'kind' <> 'run' OR ${SHARED_RUN(`${i} -> 'source' ->> 'id'`)})
+      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${i} -> 'source' -> 'items') bos_x WHERE NOT COALESCE(${SHARED_ITEM("bos_x")}, false)),
+      false) END)`;
+// episode `e` is built on nothing private, by the request its own owner recorded
+export const EPISODE_BUILT_ON_SHARED = (e: string) =>
   `EXISTS (SELECT 1 FROM public.podcast_render_requests made_r
-            WHERE made_r.id = ${e}.request_id AND made_r.requester_sub = ${e}.owner_sub AND ${MADE_FROM_PRIVATE_REPORT("made_r.input")})`;
+            WHERE made_r.id = ${e}.request_id AND made_r.requester_sub = ${e}.owner_sub AND ${BUILT_ON_SHARED("made_r.input")})`;
+
+// The ids among `ids` a caller acting as someone is not told: every one that is not a run known to have a shared report (a
+// queued id with no job row included). Empty for a person acting as themselves, and then nothing is asked.
+export async function withheldRunIds(
+  db: Db,
+  who: { sub: string; actor?: string; impersonating?: unknown },
+  ids: Array<string | null | undefined>,
+): Promise<Set<string>> {
+  const want = actsForAnother(who) ? [...new Set(ids.filter((x): x is string => typeof x === "string" && x !== ""))] : [];
+  if (!want.length) return new Set();
+  const shared = new Set(
+    (await db.query<{ id: string }>(
+      `/*limit:scan*/ SELECT wr_j.id::text AS id FROM public.research_jobs wr_j WHERE wr_j.id = ANY($1::uuid[]) AND NOT ${PRIVATE_REPORT_RUN("wr_j")}`,
+      [want.filter((x) => new RegExp(UUID_PATTERN).test(x.toLowerCase()))],
+    )).map((r) => r.id),
+  );
+  return new Set(want.filter((x) => !shared.has(x.toLowerCase())));
+}
+
+// The same answer with the run id of every private run taken out (`empty` keeps the field's shape: null where the field may be
+// null, "" where it is a string). For a person acting as themselves the rows are answered as they are.
+export async function withoutPrivateRunIds<T extends object>(
+  db: Db,
+  who: { sub: string; actor?: string; impersonating?: unknown },
+  rows: T[],
+  empty: null | "",
+): Promise<T[]> {
+  const idOf = (r: T) => (r as { job_id?: unknown }).job_id;
+  const hidden = await withheldRunIds(db, who, rows.map((r) => idOf(r) as string));
+  return hidden.size ? rows.map((r) => (hidden.has(idOf(r) as string) ? { ...r, job_id: empty } : r)) : rows;
+}
+export const withoutPrivateRunId = async <T extends object>(
+  db: Db,
+  who: { sub: string; actor?: string; impersonating?: unknown },
+  row: T,
+  empty: null | "",
+): Promise<T> => (await withoutPrivateRunIds(db, who, [row], empty))[0];
 
 // ── research sessions and reports: whose they are (rwr-cleanup-counts-scoped; reused by rw-cleanup-doors-scope) ──
 // ONE rule for "this session / this report belongs to another user's research run", beside FOREIGN_JOB. A session is

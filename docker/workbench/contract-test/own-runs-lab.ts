@@ -29,7 +29,7 @@ await Deno.mkdir("/tmp/vault/notes", { recursive: true });
 await Deno.mkdir("/tmp/mounts/podcast-archive", { recursive: true });
 for (const [k, v] of Object.entries({
   DB_HOST: HOST, DB_USER: "ob_workbench", DB_PASSWORD: PW, DB_NAME: Deno.env.get("LAB_DB_NAME") ?? "openbrain",
-  WORKBENCH_KEY: KEYS.internal, WORKSPACE_DOOR_KEY: DOOR, WORKSPACE_SERVICE_KEYS: `mcp=${KEYS.mcp},ao=${KEYS.ao}`,
+  WORKBENCH_KEY: KEYS.internal, WORKSPACE_DOOR_KEY: DOOR, WORKSPACE_SERVICE_KEYS: `mcp=${KEYS.mcp};ao=${KEYS.ao}`, // the list is split at ";" (identity/keys.ts)
   WORKSPACE_FORWARD_AUTH_ISSUER: ISS, WORKSPACE_FORWARD_AUTH_CLIENT_ID: AUD, WORKSPACE_FORWARD_AUTH_CLIENT_SECRET: SECRET,
   WORKSPACE_FORWARD_AUTH_ADMIN_GROUP: "research-admins", WORKSPACE_DEFAULT_SUB: "lab-default",
   MCP_OWUI_OIDC_ISSUER: OIDC_ISS, MCP_OWUI_OIDC_AUDIENCE: "owui-lab", MCP_OWUI_OIDC_JWKS: JSON.stringify({ keys: [jwk] }),
@@ -156,6 +156,19 @@ async function episode(sub: string, teamId: string, source: { kind: string; id: 
   return { id, req };
 }
 
+/** the episode of a request that already exists (made through the route, or inserted) */
+async function episodeFor(sub: string, teamId: string, req: string, tag: string, shared = false): Promise<Episode> {
+  const id = crypto.randomUUID();
+  const dir = `/tmp/mounts/podcast-archive/${id}`;
+  await Deno.mkdir(dir, { recursive: true });
+  await Deno.writeTextFile(`${dir}/sidecar.json`, JSON.stringify({ audio: { file: "a.mp3" } }));
+  await Deno.writeTextFile(`${dir}/a.mp3`, `audio ${tag}`);
+  await Deno.writeTextFile(`${dir}/transcript.json`, JSON.stringify({ turns: [{ presenterId: "x", text: `spoken ${tag}` }] }));
+  await sql(`INSERT INTO public.podcast_episodes (id, owner_sub, shared, title, team_id, audio_format, seconds, archive_dir, request_id) VALUES ($1, $2, $3, $4, $5, 'mp3', 3, $6, $7)`,
+    [id, sub, shared, `episode ${tag}`, teamId, dir, req]);
+  return { id, req };
+}
+
 // ── bob's world, then what bob reads, then alice's world, then what bob reads again ────────────────────────
 const BOB = mk("BOB");
 const bobTeam = await team(SUB.bob, "bob");
@@ -183,9 +196,18 @@ const ideaB = await idea(SUB.alice, `second idea ${A}`, `second idea words ${A}`
 const privQ = `private question ${P("Q")}?`;
 const jobB = (await sql<{ j: string }>(`SELECT public.idea_handback_run_private($1, $1, $2::uuid, $3)::text AS j`, [SUB.alice, ideaB.hb, privQ]))[0].j;
 await finish(jobB, runResult(P("RESULT")));
+// the revision the run was started from names it (the research service's stamp), and it is one of her private revisions, as the idea
+// functions write them: only those are read back
+await sql(`UPDATE public.idea_revisions SET research_job_id = $2, private_owner = $3 WHERE idea_id = $1`, [ideaB.id, jobB, SUB.alice]);
 const reportB = (await sql<{ id: string }>(`INSERT INTO public.research_private_reports (research_key, owner_sub, idea_id, job_id, title, content, research_query)
      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::text AS id`, [`rk-${A}`, SUB.alice, ideaB.id, jobB, `report title ${P("TITLE")}`, `report text ${P("TEXT")}`, privQ]))[0].id;
 await sql(`SELECT public.idea_deliver_dossier($1::uuid, $2, $3, '{}'::jsonb)`, [ideaB.id, jobB, `dossier ${P("DOSSIER")}`]);
+// a claim of her private report, in the owner's store, and what the private run looked at (a lead and a judged source)
+const claimB = (await sql<{ id: string }>(`SELECT f.id::text AS id FROM public.private_report_claim_file($1, $2::uuid, $3, NULL) f`, [`rk-${A}`, jobB, `claim text ${P("CLAIM")}`]))[0].id;
+const leadUrl = `https://example.org/lead-${P("LEADURL")}`, seenUrl = `https://example.org/seen-${P("SRCURL")}`;
+await sql(`INSERT INTO public.research_admission_trail (id, job_id, url, url_key, kind, reasons) VALUES ($1, $2, $3, $3, 'lead', '["r"]')`, [crypto.randomUUID(), jobB, leadUrl]);
+await sql(`INSERT INTO public.research_job_events (job_id, root_job_id, type, kind, trail, payload) VALUES ($1, $1, 'source', 'due_process', $2::jsonb, $3::jsonb)`,
+  [jobB, JSON.stringify({ id: crypto.randomUUID(), kind: "judged", url: seenUrl }), JSON.stringify({ url: seenUrl })]);
 // (c) a run from the Start dialog, from one of her documents
 const jobC = await derivedJob(`A started question for ${A}?`, runResult(`started-${A}`));
 await sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, 'document', $2, 'user-start', $3, 'queued')`,
@@ -303,8 +325,111 @@ if (MODE === "check") {
     check((await get(alice, "alice", `/podcasts/${e.id}/share-preview`)).status === 200, `alice previews sharing the ${n} episode`);
   }
 
+  realLog("== alice herself: episodes from her ideas, the run's room, a gap, the trail");
+  const failedReq = async (ideaId: string, what: string) => {
+    const r = await request(alice, "alice", "idea", ideaId, aliceTeam);
+    check(r.status === 202, `alice asks for an episode from ${what}`, `${r.status} ${r.text}`);
+    await sql(`UPDATE public.podcast_render_requests SET state = 'failed', title = $2 WHERE id = $1`, [r.json.id, `an episode of ${what} ${what === "her private idea" ? P("REQ") : A}`]);
+    return String(r.json.id);
+  };
+  const reqPrivIdea = await failedReq(ideaB.id, "her private idea");
+  const recorded = (await sql<{ i: string }>(`SELECT input::text AS i FROM public.podcast_render_requests WHERE id = $1`, [reqPrivIdea]))[0].i;
+  check(recorded.includes(P("CLAIM")) && recorded.includes(claimB), "the idea's request records her private claim (nothing written by hand)", recorded);
+  const epIdea = await episodeFor(SUB.alice, aliceTeam, reqPrivIdea, P("EPIDEA"));
+  const epIdeaShared = await episodeFor(SUB.alice, aliceTeam, await failedReq(ideaB.id, "her private idea"), `EPIDEASHARED-${A}`, true);
+  const epOpenIdea = await episodeFor(SUB.alice, aliceTeam, await failedReq(ideaA.id, "her other idea"), `EPOPEN-${A}`);
+  // inputs that record nothing to decide by: a room transcript, and a part of a type the rule does not know
+  const insertReq = async (input: unknown, tag: string) => (await sql<{ id: string }>(`INSERT INTO public.podcast_render_requests (requester_sub, actor_sub, team_id, title, input, state) VALUES ($1, $1, $2, $3, $4::jsonb, 'failed') RETURNING id::text AS id`,
+    [SUB.alice, aliceTeam, `request ${tag}`, JSON.stringify(input)]))[0].id;
+  const epScript = await episodeFor(SUB.alice, aliceTeam, await insertReq({ transcript: { title: "t", turns: [{ presenterId: "x", text: `said ${P("SAID")}` }] } }, P("EPSCRIPT")), P("EPSCRIPT"));
+  const epUnknown = await episodeFor(SUB.alice, aliceTeam, await insertReq({ source: { kind: "quote", id: "q1", text: `quoted ${P("QUOTE")}`, items: [{ type: "quote", id: "q1", label: "q", marker: "private" }] } }, P("EPQUOTE")), P("EPQUOTE"));
+  const epMixed = await episodeFor(SUB.alice, aliceTeam, await insertReq({ source: { kind: "run", id: jobT, text: `mixed ${P("MIXED")}`, items: [{ type: "run", id: jobT, label: "l", marker: "private" }, { type: "claim", id: claimB, label: "c", marker: "private" }] } }, P("EPMIXED")), P("EPMIXED"));
+  await sql(`SELECT public.refinery_engage($1::uuid, $2, 'podcast_request', $3)`, [ideaB.id, SUB.alice, reqPrivIdea]);
+  const roomS = String(sroom.json?.room?.id ?? "");
+  check(roomS !== "", "alice opens a room on her private run", `${sroom.status} ${sroom.text}`);
+  await sql(`INSERT INTO public.workspace_room_entries (room_id, actor_sub, kind, body) VALUES ($1, $2, 'user', $3), ($1, $2, 'assistant', $4)`, [roomS, SUB.alice, `asked ${P("CHATQ")}`, `answered ${P("CHATA")}`]);
+  await sql(`INSERT INTO public.document_gaps (owner_sub, actor_sub, doc_path, text, text_norm, state, job_id) VALUES ($1, $1, $2, $3, $3, 'researching', $4)`,
+    [SUB.alice, `documents/${SUB.alice}/gaps-${A}.md`, `a gap ${A}`, jobB]);
+  // she sees every one of them as before
+  const own = async (path: string) => (await get(alice, "alice", path)).text;
+  check((await own("/trail?limit=200")).includes(P("LEADURL")) && (await own("/trail?limit=200")).includes(P("SRCURL")) && (await own("/trail?limit=200")).includes(jobB), "alice's trail holds what her private run looked at");
+  check((await own(`/workbench/ideas/${ideaB.id}/research`)).includes(jobB), "her idea's research state names the private run");
+  const myRooms = await own("/workbench/rooms");
+  check(myRooms.includes(roomS) && myRooms.includes(jobB), "her rooms list the run's room");
+  check((await own(`/workbench/rooms/${roomS}`)).includes(P("CHATA")), "and it holds its chat");
+  check((await own(`/workbench/rooms/${roomId}`)).includes(jobB), "the delivered entry names its run");
+  const myIdea = await own(`/ideas/${ideaB.id}`);
+  check(JSON.parse(myIdea).revisions.some((r: any) => r.research_job_id === jobB), "her idea's revision names the run", myIdea);
+  check(myIdea.includes(reqPrivIdea) && myIdea.includes(roomS), "her idea lists the podcast request and the run's room");
+  check((await own("/gaps?limit=200")).includes(jobB), "her gap names its run");
+  const myList = (await get(alice, "alice", "/ideas?limit=200")).json.ideas.find((x: any) => x.id === ideaB.id);
+  check(!!myList?.last_session_at && !!myList?.dossier_at, "her ideas list dates the run and the report", JSON.stringify(myList));
+  for (const [n, e] of [["private idea", epIdea], ["shared private idea", epIdeaShared], ["open idea", epOpenIdea], ["transcript", epScript]] as const) {
+    check((await own(`/podcasts/${e.id}/share-preview`)).includes("share_digest") && (await get(alice, "alice", `/podcasts/${e.id}/script`)).status === 200, `alice reads and previews the ${n} episode`);
+  }
+
+  // whoever is not alice in her own name: nothing that is, quotes or was made from her private run or report
+  const privIds = [jobB, reqPrivIdea, roomS, claimB, epIdea.id, epScript.id, epUnknown.id, epMixed.id, epReport.id, epRun.id];
+  const notHers = async (who: Caller, name: string) => {
+    // openbrain-mcp's key reaches the contract reads only: for everything else the door itself says no
+    const door = (r: Res) => name === "on-behalf" && r.status === 403 && /reaches the contract reads only/.test(r.text);
+    const paths = ["/trail?limit=200", `/workbench/ideas/${ideaB.id}/research`, "/workbench/rooms", `/workbench/rooms/${roomId}`, `/ideas/${ideaB.id}`, "/ideas?limit=200", "/gaps?limit=200",
+      "/podcasts?limit=200", "/podcasts/requests?limit=200", "/timeline?limit=500", "/sessions?state=recent&limit=200", "/jobs?kinds=research,import&limit=200", "/research/runs?view=all&limit=1000"];
+    for (const p of paths) {
+      const r = await get(who, name, p);
+      const found = [...(r.all.match(/PRIV[A-Z]+/g) ?? []), ...privIds.filter((i) => r.all.includes(i))];
+      check((r.status === 200 || door(r)) && found.length === 0, `${name}: ${p.replace(/[0-9a-f-]{36}/g, "<id>")} answers, with no private text or id`, `${r.status} ${found.join(" ")}`);
+    }
+    const li = (await get(who, name, "/ideas?limit=200")).json?.ideas?.find((x: any) => x.id === ideaB.id);
+    check(!!li && li.last_session_at === null && li.dossier_at === null, `${name}: the ideas list gives no date of the private run or report`, JSON.stringify(li));
+    check((await get(who, name, `/ideas/${ideaB.id}`)).json?.report_withheld?.includes("private report") === true, `${name}: the idea says there is a private report`);
+    const doors = [["script", "GET", "/script"], ["audio", "GET", "/audio"], ["share preview", "GET", "/share-preview"], ["share", "PATCH", ""], ["unshare", "PATCH", ""], ["pin", "POST", "/pins"], ["pins", "GET", "/pins"]] as const;
+    for (const [n, e] of [["private idea", epIdea], ["transcript", epScript], ["unknown part", epUnknown], ["private claim beside a run", epMixed]] as const) {
+      for (const [what, method, tail] of doors) {
+        const body = what === "share" ? { shared: true, share_digest: "0".repeat(64) } : what === "unshare" ? { shared: false } : what === "pin" ? { position: 1, note: "n" } : undefined;
+        const r = must(name, `/podcasts/x${tail}`, await who(method, `/podcasts/${e.id}${tail}`, body));
+        check((r.status === 404 || door(r)) && !priv(r), `${name}: the ${n} episode's ${what} is the missing episode`, `${r.status} ${r.text}`);
+      }
+      const rt = await post(who, name, `/podcasts/requests/${e.req}/retry`);
+      check((rt.status === 404 || door(rt)) && !priv(rt), `${name}: the ${n} request's retry is the missing request`, `${rt.status} ${rt.text}`);
+    }
+    const eps = (await get(who, name, "/podcasts?limit=200")).text;
+    check(eps.includes(epOpenIdea.id) && eps.includes(epIdeaShared.id) && eps.includes(epShared.id) && eps.includes(epTyped.id), `${name}: episodes built on nothing private, and shared ones, are listed`, eps);
+    check((await get(who, name, `/podcasts/${epOpenIdea.id}/script`)).status === 200 && (await get(who, name, `/podcasts/${epIdeaShared.id}/script`)).status === 200, `${name}: and read`);
+    for (const [what, r] of [
+      ["share preview", await get(who, name, `/podcasts/${epIdeaShared.id}/share-preview`)],
+      ["unshare", must(name, "patch", await who("PATCH", `/podcasts/${epIdeaShared.id}`, { shared: false }))],
+      ["share", must(name, "patch", await who("PATCH", `/podcasts/${epIdeaShared.id}`, { shared: true, share_digest: "0".repeat(64) }))],
+    ] as const) check((r.status === 404 || door(r)) && !priv(r), `${name}: ${what} of a shared episode made from private content is refused`, `${r.status} ${r.text}`);
+    check((await sql<{ s: boolean }>(`SELECT shared AS s FROM public.podcast_episodes WHERE id = $1`, [epIdeaShared.id]))[0].s === true, `${name}: and it stays shared`);
+    check((await sql<{ s: boolean }>(`SELECT shared AS s FROM public.podcast_episodes WHERE id = $1`, [epIdea.id]))[0].s === false, `${name}: the private one stays private`);
+    for (const [what, method, path, body] of [
+      ["room read", "GET", `/workbench/rooms/${roomS}`, undefined],
+      ["room chat", "POST", `/workbench/rooms/${roomS}/chat`, { text: "what did it find?" }],
+      ["room scope", "PUT", `/workbench/rooms/${roomS}/scope`, { enabled: false }],
+      ["room propose", "POST", `/workbench/rooms/${roomS}/propose`, { text: "x" }],
+      ["room open", "POST", "/workbench/rooms", { subject_kind: "session", subject_id: jobB }],
+      ["steer", "POST", `/sessions/${jobB}/steer`, { text: "narrow it" }],
+      ["cancel", "POST", `/sessions/${jobB}/cancel`, {}],
+      ["run archive", "POST", `/research/runs/${jobB}/archive`, undefined],
+      ["run document", "POST", `/research/runs/${jobB}/document`, undefined],
+    ] as const) {
+      const r = await who(method, path.startsWith("/workbench") ? path : `/workbench/contract${path}`, body);
+      check(r.status >= 400 && r.status < 500 && !priv(r) && !r.all.includes(jobB), `${name}: ${what} on the private run is refused`, `${r.status} ${r.text}`);
+    }
+    check((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.workspace_room_entries WHERE room_id = $1`, [roomS]))[0].n === 2, `${name}: nothing was added to that chat`);
+    // "run privately" done for her: it is taken, and the new private run is not named back or listed
+    const ideaN = await idea(SUB.alice, `idea for ${name} ${A}`, `words for ${name} ${A}`);
+    const rp = await who("POST", `/workbench/ideas/${ideaN.id}/research/private`, { question: `a question for ${name} ${A}?` });
+    const made = (await sql<{ j: string }>(`SELECT job_id::text AS j FROM public.research_handbacks WHERE inlet_kind = 'idea' AND inlet_id = $1`, [ideaN.id]))[0]?.j;
+    check(name === "on-behalf" ? door(rp) && !made : rp.status === 202 && !!made && rp.json.job_id === null && !rp.all.includes(made), `${name}: run privately does not name the private run`, `${rp.status} ${rp.text}`);
+    const st = await get(who, name, `/workbench/ideas/${ideaN.id}/research`);
+    check(door(st) || (st.status === 200 && !st.all.includes(made)), `${name}: nor does the idea's research state`, `${st.status} ${st.text}`);
+  };
+
   realLog("== an administrator acting as alice");
   await actingStart();
+  await notHers(actingAdmin, "acting");
   const al = await get(actingAdmin, "acting", "/research/runs?view=all&limit=1000");
   // what an acting administrator gets of the private idea run, written down for the base and for this tree alike
   const fd = await get(actingAdmin, "acting", `/research/runs/${jobB}`);
@@ -375,6 +500,10 @@ if (MODE === "check") {
   await actingEnd();
 
   realLog("== an on-behalf caller (openbrain-mcp with alice's token)");
+  // it must really be let in, or a refusal below proves nothing
+  const accepted = await onBehalf("GET", "/workbench/contract/ideas?limit=200");
+  check(accepted.status === 200 && accepted.text.includes(ideaB.id), "on-behalf: the caller is accepted and reads alice's ideas", `${accepted.status} ${accepted.text}`);
+  await notHers(onBehalf, "on-behalf");
   for (const [name, path] of [["idea", `/ideas/${ideaB.id}`], ["runs", "/research/runs?view=all&limit=1000"], ["sessions", "/sessions?state=recent&limit=200"], ["session", `/sessions/${jobB}`],
     ["jobs", "/jobs?kinds=research&limit=200"], ["timeline", "/timeline?limit=500"], ["podcasts", "/podcasts?limit=200"], ["requests", "/podcasts/requests?limit=200"], ["script", `/podcasts/${epRun.id}/script`], ["run", `/research/runs/${jobB}`]]) {
     const r = await get(onBehalf, "onbehalf", path);
@@ -415,7 +544,7 @@ if (MODE === "check") {
   for (const p of BOB_READS) {
     const r = await bob("GET", p);
     // the one thing alice made for everyone: the episode she shared
-    const text = p.startsWith("/podcasts?") ? JSON.stringify({ podcasts: r.json.podcasts.filter((x: any) => x.id !== epShared.id) }) : r.text;
+    const text = p.startsWith("/podcasts?") ? JSON.stringify({ podcasts: r.json.podcasts.filter((x: any) => !x.title.startsWith("episode EPSHARED-") && !x.title.startsWith("episode EPIDEASHARED-")) }) : r.text;
     check(`${r.status} ${text}` === bobBefore.get(p), `bob: ${p} is byte for byte what it was before alice's rows were made`, `${bobBefore.get(p)} -> ${r.status} ${r.text}`);
   }
 

@@ -2,7 +2,7 @@
 // every one filtered by the identity seam's subject (`sub`). A request's requester is the caller's
 // subject_sub and nothing in a body can name another; another user's request, team or presenter
 // is "not found", never "forbidden" (it does not exist for the caller).
-import { actsForAnother, EPISODE_FROM_PRIVATE_REPORT, MADE_FROM_PRIVATE_REPORT } from "../../documents/ownership.ts";
+import { actsForAnother, EPISODE_BUILT_ON_SHARED, BUILT_ON_SHARED } from "../../documents/ownership.ts";
 import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
@@ -43,14 +43,15 @@ export async function teams(db: Db, sub: string) {
 // The library's source (P7b lists it): the caller's own renders and renders shared with everyone.
 // Rows exist only for renders of the new system (origin 'render'); Open Notebook's archived
 // episodes are files in the archive folder and never rows, so they cannot appear here.
-// `acting` (actsForAnother) on every read and write below: an episode or request made from a private report is a missing one to a
-// caller acting as its owner, as the report itself is. A shared episode stays visible as it is to anyone.
+// `acting` (actsForAnother) on every read and write below: to a caller acting as its owner, an episode or request is there only
+// when it is built on nothing private (documents/ownership.ts BUILT_ON_SHARED). A shared episode stays visible as it is to anyone,
+// but its share preview, sharing and unsharing are the owner's and are refused while acting unless it is so built.
 export async function podcasts(db: Db, sub: string, limit: number, acting = false) {
   const rows = await db.query<Record<string, unknown>>(
     `SELECT e.id, e.title, CASE WHEN e.owner_sub = $1 THEN e.team_id END AS team_id, e.audio_format, e.seconds, e.shared,
             (e.owner_sub = $1) AS mine, e.created_at
        FROM public.podcast_episodes e
-      WHERE e.origin = 'render' AND (e.owner_sub = $1 OR e.shared)${acting ? ` AND (e.shared OR NOT ${EPISODE_FROM_PRIVATE_REPORT("e")})` : ""}
+      WHERE e.origin = 'render' AND (e.owner_sub = $1 OR e.shared)${acting ? ` AND (e.shared OR ${EPISODE_BUILT_ON_SHARED("e")})` : ""}
       ORDER BY e.created_at DESC LIMIT $2`, [sub, limit],
   );
   return { podcasts: rows };
@@ -137,7 +138,7 @@ export async function withProgress(
 }
 
 export async function requests(db: Db, sub: string, limit: number, who?: Identity, deps?: Omit<ResolveDeps, "db">) {
-  const hide = who && actsForAnother(who) ? ` AND NOT ${MADE_FROM_PRIVATE_REPORT("r.input")}` : "";
+  const hide = who && actsForAnother(who) ? ` AND ${BUILT_ON_SHARED("r.input")}` : "";
   const rows = await db.query<Record<string, unknown>>(
     `SELECT ${REQUEST_COLS} FROM public.podcast_render_requests r WHERE r.requester_sub = $1${hide} ORDER BY r.created_at DESC LIMIT $2`,
     [sub, limit],
@@ -224,7 +225,7 @@ async function ownEpisode(db: Db, sub: string, id: string, acting: boolean): Pro
   if (!UUID.test(id)) throw new NotFound(NO_EPISODE);
   const row = (await db.query<EpisodeRow>(
     `SELECT id::text AS id, title, shared, request_id::text AS request_id FROM public.podcast_episodes
-      WHERE id = $1::uuid AND owner_sub = $2 AND origin = 'render'${acting ? ` AND NOT ${EPISODE_FROM_PRIVATE_REPORT("podcast_episodes")}` : ""}`, [id, sub],
+      WHERE id = $1::uuid AND owner_sub = $2 AND origin = 'render'${acting ? ` AND ${EPISODE_BUILT_ON_SHARED("podcast_episodes")}` : ""}`, [id, sub],
   ))[0];
   if (!row) throw new NotFound(NO_EPISODE);
   return row;
@@ -358,7 +359,7 @@ export async function episodeAudio(db: Db, sub: string, id: string, shared: bool
   const rows = await db.query<{ id: string; archive_dir: string; audio_format: string; shared: boolean }>(
     `SELECT e.id::text AS id, e.archive_dir, e.audio_format, e.shared
        FROM public.podcast_episodes e
-      WHERE e.id = $1::uuid AND e.origin = 'render' AND (e.owner_sub = $2 OR ($3::boolean AND e.shared))${acting ? ` AND (e.shared OR NOT ${EPISODE_FROM_PRIVATE_REPORT("e")})` : ""}`,
+      WHERE e.id = $1::uuid AND e.origin = 'render' AND (e.owner_sub = $2 OR ($3::boolean AND e.shared))${acting ? ` AND (e.shared OR ${EPISODE_BUILT_ON_SHARED("e")})` : ""}`,
     [id, sub, shared],
   );
   return rows[0] ?? null;
@@ -372,7 +373,7 @@ export async function episodeAudio(db: Db, sub: string, id: string, shared: bool
 export const NO_SUCH_REQUEST = "no such request";
 
 export async function retryRequest(db: Db, sub: string, id: string, who?: Identity, deps?: Omit<ResolveDeps, "db">) {
-  const hide = who && actsForAnother(who) ? ` AND NOT ${MADE_FROM_PRIVATE_REPORT("r.input")}` : "";
+  const hide = who && actsForAnother(who) ? ` AND ${BUILT_ON_SHARED("r.input")}` : "";
   const moved = await db.query<Record<string, unknown>>(
     `UPDATE public.podcast_render_requests AS r SET state = 'queued', error = NULL, updated_at = now()
       WHERE r.id = $1::uuid AND r.requester_sub = $2 AND r.state = 'failed'${hide}

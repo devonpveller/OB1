@@ -110,8 +110,19 @@ try:
     # is absent run again, in chain order (as ob-workbench-role.ps1 and run-owner-slot.ps1 do for the other labs)
     psql("openbrain", "-c", "CREATE ROLE ob_app_memory LOGIN PASSWORD 'labpw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role")
     again = [dst for src, dst in chain if re.search(r"ob_app_memory'\)|rolname = 'ob_app_memory'", open(os.path.join(DOCKER_DIR, src), encoding="utf-8").read())]
+    # an older slot run again puts its own text of a function back over a newer one: save every function first and restore
+    # those the re-run changed, so the lab ends on the chain's current schema
+    psql("openbrain", "-c", "CREATE TABLE lab_fn_saved AS SELECT p.oid::regprocedure::text AS fn, pg_get_functiondef(p.oid) AS def "
+                            "FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f' AND p.probin IS NULL")
     for dst in sorted(again):
         psql("openbrain", "-q", "-f", "/docker-entrypoint-initdb.d/" + dst)
+    changed = ("lab_fn_saved s JOIN pg_proc p ON p.oid::regprocedure::text = s.fn AND p.pronamespace = 'public'::regnamespace "
+               "WHERE pg_get_functiondef(p.oid) <> s.def")
+    psql("openbrain", "-c", "DO $x$ DECLARE r RECORD; BEGIN FOR r IN SELECT s.def FROM " + changed + " LOOP EXECUTE r.def; END LOOP; END $x$")
+    check(psql("openbrain", "-At", "-c", "SELECT count(*) FROM " + changed).strip() == "0"
+          and psql("openbrain", "-At", "-c", "SELECT pg_get_functiondef('public.research_job_report_owner(uuid)'::regprocedure) LIKE '%rw-personal-reports-private%'").strip() == "t",
+          "after the slots run again every function has the chain's last text (research_job_report_owner: slot 796)")
+    psql("openbrain", "-c", "DROP TABLE lab_fn_saved")
     print("  slots run again with ob_app_memory there: " + ", ".join(sorted(again)))
 
     if "red" in steps:

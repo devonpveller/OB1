@@ -11,7 +11,8 @@ import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { hiddenSourceIds, tombstoneAs, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
-import { adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB, actsForAnother, PRIVATE_REPORT_RUN, PRIVATE_REPORT_WITHHELD } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB, actsForAnother, BUILT_ON_SHARED, EPISODE_BUILT_ON_SHARED, PRIVATE_REPORT_RUN, PRIVATE_REPORT_WITHHELD, SHARED_RUN, withheldRunIds } from "../../documents/ownership.ts";
+import { NOT_PRIVATE_WHEN_ACTING } from "../../rooms/repo.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 
@@ -42,20 +43,20 @@ interface IdeaRow {
 
 // rw-p2b-workspace (operator 2026-10-28): ideas and their refineries are the user's front-end
 // context - every read here is for the identity the seam resolved (owner_sub, the Authentik subject).
-export async function ideas(db: Db, limit: number, owner: string) {
+export async function ideas(db: Db, limit: number, owner: string, acting = false) {
   // rw-p8a4-ideas: the ideas panel lists by state with the last session it spun off and its dossier's date (the
   // latest dossier delivered into its room, else the dossier source's), and when a parked idea resurfaced
   const rows = await db.query<IdeaRow>(
     `SELECT ${IDEA_COLS}, d.path AS document_path,
             (SELECT max(j.created_at) FROM public.research_jobs j
-              WHERE j.refinery_id = i.id OR j.id::text = i.last_job_id
-                 OR j.id::text IN (SELECT r.research_job_id FROM public.idea_revisions r WHERE r.idea_id = i.id)) AS last_session_at,
+              WHERE (j.refinery_id = i.id OR j.id::text = i.last_job_id
+                 OR j.id::text IN (SELECT r.research_job_id FROM public.idea_revisions r WHERE r.idea_id = i.id))${acting ? ` AND NOT ${PRIVATE_REPORT_RUN("j")}` : ""}) AS last_session_at,
             COALESCE((SELECT max(e.created_at) FROM public.workspace_room_entries e
                         JOIN public.workspace_rooms wr ON wr.id = e.room_id
-                       WHERE wr.subject_kind = 'idea' AND wr.subject_id = i.id AND wr.owner_sub = i.owner_sub AND e.kind = 'dossier'),
+                       WHERE wr.subject_kind = 'idea' AND wr.subject_id = i.id AND wr.owner_sub = i.owner_sub AND e.kind = 'dossier'${acting ? ` AND ${SHARED_RUN("e.meta ->> 'job_id'")}` : ""}),
                      (SELECT s.created_at FROM public.sources s WHERE s.id = i.dossier_source_id),
                      (SELECT max(p.updated_at) FROM public.research_private_reports p
-                       WHERE p.idea_id = i.id AND p.owner_sub = i.owner_sub)) AS dossier_at,
+                       WHERE p.idea_id = i.id AND p.owner_sub = i.owner_sub${acting ? " AND false" : ""})) AS dossier_at,
             CASE WHEN i.status = 'dormant' AND (i.metadata -> 'resurfaced' ->> 'at') IS NOT NULL
                        AND (i.dormant_at IS NULL OR (i.metadata -> 'resurfaced' ->> 'at')::timestamptz >= i.dormant_at)
                  THEN (i.metadata -> 'resurfaced' ->> 'at')::timestamptz END AS resurfaced_at
@@ -94,6 +95,22 @@ async function sessionsOf(db: Db, i: IdeaRow, acting: boolean) {
 // alphabetical rank away): for a caller who is not an admin the hidden rows go last, in a neutral order (their id)
 export function hiddenLast<T>(rows: T[], hidden: (r: T) => boolean, key: (r: T) => string): T[] {
   return [...rows.filter((r) => !hidden(r)), ...rows.filter(hidden).sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0))];
+}
+
+// The refinery's podcast members. While acting, only those built on nothing private (a shared episode stays, as to anyone): the
+// id of a request or an episode the caller can't open is not told.
+async function shownPodcastMembers(db: Db, members: { member_kind: string; member_ref: string }[], owner: string, acting: boolean) {
+  const all = members.filter((m) => m.member_kind === "podcast" || m.member_kind === "podcast_request");
+  if (!acting || !all.length) return all;
+  const rows = await db.query<{ id: string }>(
+    `/*limit:scan*/ SELECT r.id::text AS id FROM public.podcast_render_requests r
+      WHERE r.id::text = ANY($1::text[]) AND r.requester_sub = $2 AND ${BUILT_ON_SHARED("r.input")}
+     UNION SELECT e.id::text FROM public.podcast_episodes e
+      WHERE e.id::text = ANY($1::text[]) AND (e.shared OR (e.owner_sub = $2 AND ${EPISODE_BUILT_ON_SHARED("e")}))`,
+    [all.map((m) => m.member_ref), owner],
+  );
+  const shown = new Set(rows.map((r) => r.id));
+  return all.filter((m) => shown.has(m.member_ref));
 }
 
 async function producedOf(db: Db, sessionIds: string[], dossierId: string | null, ideaId: string, claimOwner: string | null, seeHidden = false) { // V6 integration: the D2 subject (dossier) then seeHidden
@@ -327,6 +344,8 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwner:
   const allSessions = await sessionsOf(db, row, acting);
   const sessionPoolIds = allSessions.map((s) => s.session_id).filter((x): x is string => !!x);
   const sessions = allSessions.filter((s) => !s.withheld);
+  // rw-own-runs-complete: while acting, a private run's id is not told anywhere in the dossier
+  const hiddenRuns = await withheldRunIds(db, viewer, revisions.map((r) => r.research_job_id));
   const doc = (await db.query<{ path: string; title: string; outbound_links: Link[] }>(
     `SELECT d.path, d.title, ${RESOLVED_LINKS("d")} AS outbound_links FROM public.user_document_listings d WHERE d.refinery_id = $1`, [id],
   ))[0] ?? null;
@@ -372,10 +391,10 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwner:
   // every chat engaged from inside the refinery: its own room, and this user's rooms on the refinery's sessions
   const chats = await db.query<{ id: string }>(
     `SELECT r.id::text AS id FROM public.workspace_rooms r
-      WHERE r.owner_sub = $2 AND ((r.subject_kind = 'idea' AND r.subject_id = $1::uuid)
+      WHERE r.owner_sub = $2 AND ${NOT_PRIVATE_WHEN_ACTING(4)} AND ((r.subject_kind = 'idea' AND r.subject_id = $1::uuid)
          OR (r.subject_kind = 'session' AND r.subject_id = ANY($3::uuid[])))
       ORDER BY r.created_at`,
-    [id, owner, sessions.map((s) => s.id)],
+    [id, owner, sessions.map((s) => s.id), acting],
   );
   const picked = await pickedLinks(db, id, owner);
   const hiddenRows = await db.query<{ node_kind: string; node_ref: string; hidden_at: string }>(
@@ -386,7 +405,7 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwner:
   return {
     id: row.id, title: row.title, state: "current", state_detail: {}, status: row.status, summary: row.summary,
     current_revision: row.current_revision, created_at: row.created_at, updated_at: row.updated_at,
-    revisions,
+    revisions: revisions.map((r) => (r.research_job_id && hiddenRuns.has(r.research_job_id) ? { ...r, research_job_id: null } : r)),
     sessions: sessions.map(({ session_id: _s, withheld: _w, ...rest }) => rest),
     dossier,
     report: reportRow,
@@ -403,7 +422,7 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwner:
       members: {
         sessions: sessions.map((s) => s.id),
         document: doc ? { path: doc.path, title: doc.title } : null,
-        podcasts: members.filter((m) => m.member_kind === "podcast" || m.member_kind === "podcast_request").map((m) => m.member_ref),
+        podcasts: (await shownPodcastMembers(db, members, owner, acting)).map((m) => m.member_ref),
         exports: members.filter((m) => m.member_kind === "export").map((m) => m.member_ref),
         room: roomRow?.id ?? members.find((m) => m.member_kind === "room")?.member_ref ?? null,
         chats: chats.map((c) => c.id),
