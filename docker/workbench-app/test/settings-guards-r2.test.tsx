@@ -386,6 +386,7 @@ describe("Appearance: a second pick queued behind a held first pick (F2)", () =>
     await settle(100);
     who = "bob";
     release();
+    await waitFor(() => expect(writes().length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await settle(500);
     expect(writes().map((w) => [w.who, w.body?.value])).toEqual([["alice", "light"]]);
   });

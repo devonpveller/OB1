@@ -71,13 +71,17 @@ const open = async (id: Id = "alice", tab: string = "suggestions") => {
   who = id;
   render(<ToastProvider><Cleanup subject={PEOPLE[id].sub} ready /></ToastProvider>);
   if (tab !== "suggestions") fireEvent.click(screen.getByTestId("tab-" + tab));
-  await waitFor(() => expect(screen.queryAllByText("Loading...").length).toBe(0));
+  // "Loading..." is also absent before the read has started: wait for what the read draws: the cards, the empty line or the failure card
+  await waitFor(() => { expect(screen.queryAllByText("Loading...").length).toBe(0); expect(cards().length > 0 || screen.queryByTestId("empty") !== null || screen.queryByTestId("failed") !== null).toBe(true); });
 };
 const cards = (t = /^card-(ready|reopen|flag|suggestion)$/) => screen.queryAllByTestId(t);
 const titles = () => cards().map((c) => c.querySelector("[data-testid=card-title]")!.textContent);
 const typeWord = (w: string) => fireEvent.change(screen.getByTestId("typed-input"), { target: { value: w } });
 const posts = (re: RegExp) => sent.filter((s) => s.method !== "GET" && re.test(s.url));
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+// rw-app-gate-under-load: `sent` is written when a request REACHES the fake, so on a slow host a fixed settle() can end before it does. A check that a request
+// was sent waits for it to arrive (the event); the settle() after it only proves that nothing more follows.
+const arrived = (re: RegExp, n: number) => waitFor(() => expect(sent.filter((s) => s.method !== "GET" && re.test(s.url)).length).toBeGreaterThanOrEqual(n));
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); docs.reset(); flags.reset(); cl.reset(); who = "alice"; failNext = {}; slow = {}; stub();
@@ -266,16 +270,14 @@ describe("acceptance 3 and 4: a dismissed suggestion stays dismissed for that pe
     await waitFor(() => expect(screen.getByTestId("toast-undo")).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId("toast").textContent).toBe("It will not be shown to you again.Undox")); // a fixed sentence: no title
     fireEvent.click(screen.getByTestId("toast-undo"));
-    await waitFor(() => expect(titles().length).toBe(2));
-    expect(cl.dismissals().length).toBe(0);
-    expect(posts(/dismissals/).map((p) => p.method)).toEqual(["POST", "DELETE"]);
+    await waitFor(() => { expect(posts(/dismissals/).map((p) => p.method)).toEqual(["POST", "DELETE"]); expect(cl.dismissals().length).toBe(0); expect(titles().length).toBe(2); });
   });
   it("no request names a person: no body, query or path carries a subject or an owner", async () => {
     flag("alice", "other");
     await open("alice", "reopen");
-    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await settle();
+    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await arrived(/dismissals/, 1); await settle();
     fireEvent.click(screen.getByTestId("tab-flagged")); await settle();
-    fireEvent.click(screen.getByTestId("withdraw")); await settle();
+    fireEvent.click(await screen.findByTestId("withdraw")); await arrived(/flags\//, 1); await settle();
     const wire = JSON.stringify(sent.map((s) => [s.method, s.url, s.body]));
     expect(wire).not.toMatch(/u-alice|u-bob|owner_sub|actor_sub|subject_sub|"sub"|"user"/);
     expect(sent.some((s) => /scope=all/.test(s.url))).toBe(false);
@@ -452,6 +454,7 @@ describe("a change of person drops every dialog, typed word, draft and in-flight
     let release = () => {};
     slow["POST /workbench/contract/cleanup/dismissals"] = new Promise<void>((r) => { release = r; });
     fireEvent.click(within(cards()[0]).getByTestId("dismiss"));
+    await arrived(/dismissals$/, 1); // the request is the held one (on a slow host it would otherwise arrive in the NEXT test)
     await settle();
     cleanup(); // the screen is replaced (a different person)
     render(<ToastProvider><div data-testid="other" /></ToastProvider>);
@@ -514,7 +517,7 @@ describe("attack: concurrent decide actions on one flag", () => {
     await open("alice", "flagged");
     slow[`PATCH /workbench/contract/flags/${f}`] = new Promise((r) => setTimeout(r, 60));
     fireEvent.click(screen.getByTestId("withdraw"));
-    await settle();
+    await arrived(/flags\//, 1); await settle();
     expect(posts(/flags\//).length).toBe(1);
     await waitFor(() => expect(screen.getByTestId("empty")).toBeTruthy());
   });
@@ -524,6 +527,7 @@ describe("attack: concurrent decide actions on one flag", () => {
     flags.handle(PEOPLE.alice, "PATCH", `/workbench/contract/flags/${f}`, { state: "withdrawn" }); // another tab got there first
     fireEvent.click(screen.getByTestId("withdraw"));
     await waitFor(() => expect(screen.getByTestId("empty")).toBeTruthy()); // the real route answers 200 again: the list reloads without it
+    await arrived(/flags\//, 1); await settle();
     expect(posts(/flags\//).length).toBe(1);
   });
 });
@@ -634,12 +638,13 @@ describe("rwr-cleanup fix round 1: a change of person while a request is held", 
     let release = () => {};
     slow["POST /workbench/contract/cleanup/process-all"] = new Promise<void>((res) => { release = res; });
     fireEvent.click(screen.getByTestId("apply-all")); typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
-    await settle();
+    await arrived(/process-all$/, 1); await settle(); // alice's request is the held one
     who = "bob";
     r.rerender(<ToastProvider><Cleanup key="u-bob" subject="u-bob" ready /></ToastProvider>);
     fireEvent.click(screen.getByTestId("tab-ready")); await waitFor(() => expect(cards().length).toBe(3));
     fireEvent.click(screen.getByTestId("apply-all")); typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
-    await settle(); await settle();
+    await arrived(/process-all$/, 2); await settle(); await settle();
+    await waitFor(() => expect(screen.queryByTestId("batch-error") ?? screen.queryByTestId("batch-result")).toBeTruthy()); // bob's own answer is drawn
     const bobs = sent.filter((s) => s.who === "bob" && s.method === "POST" && /process-all$/.test(s.url));
     const bobSaw = screen.queryByTestId("batch-error")?.textContent ?? screen.queryByTestId("batch-result")?.textContent ?? "(nothing: no request, no message)";
     release(); await settle();
@@ -651,11 +656,11 @@ describe("rwr-cleanup fix round 1: a change of person while a request is held", 
     fireEvent.click(screen.getByTestId("tab-reopen")); await waitFor(() => expect(cards().length).toBe(2));
     let release = () => {};
     slow["POST /workbench/contract/cleanup/dismissals"] = new Promise<void>((res) => { release = res; });
-    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await settle();
+    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await arrived(/dismissals$/, 1); await settle(); // alice's request is the held one
     who = "bob";
     r.rerender(<ToastProvider><Cleanup key="u-bob" subject="u-bob" ready /></ToastProvider>);
     fireEvent.click(screen.getByTestId("tab-reopen")); await waitFor(() => expect(cards().length).toBe(2));
-    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await settle(); await settle();
+    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await arrived(/dismissals$/, 2); await settle(); await settle();
     const bobs = sent.filter((s) => s.who === "bob" && s.method === "POST" && /dismissals$/.test(s.url));
     release(); await settle();
     expect(bobs.length).toBe(1);
@@ -666,7 +671,7 @@ describe("rwr-cleanup fix round 1: a change of person while a request is held", 
     fireEvent.click(screen.getByTestId("tab-reopen")); await waitFor(() => expect(cards().length).toBe(2));
     let release = () => {};
     slow["POST /workbench/contract/cleanup/dismissals"] = new Promise<void>((res) => { release = res; });
-    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await settle();
+    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await arrived(/dismissals$/, 1); await settle(); // alice's request is the held one
     who = "bob";
     r.rerender(<ToastProvider><CleanupScreen subject="u-bob" whoAnswered {...({} as any)} /></ToastProvider>);
     fireEvent.click(screen.getByTestId("tab-reopen")); await waitFor(() => expect(cards().length).toBe(2));
@@ -737,7 +742,7 @@ describe("rwr-cleanup fix round 1: one guard per screen, and a refusal says so",
     await open("alice", "flagged");
     let release = () => {};
     slow["PATCH /workbench/contract/flags/" + flags.rows()[flags.rows().length - 1].id] = new Promise<void>((res) => { release = res; });
-    fireEvent.click(within(cards()[0]).getByTestId("withdraw")); await settle();
+    fireEvent.click(within(cards()[0]).getByTestId("withdraw")); await arrived(/flags\//, 1); await settle();
     fireEvent.click(screen.getByTestId("review-start"));
     await waitFor(() => expect(screen.getByTestId("review")).toBeTruthy());
     fireEvent.click(screen.getByTestId("withdraw")); await settle();
@@ -749,7 +754,7 @@ describe("rwr-cleanup fix round 1: one guard per screen, and a refusal says so",
     flag("alice", "wrong_claim");
     await open("alice", "flagged");
     const b = within(cards()[0]).getByTestId("withdraw");
-    fireEvent.click(b); fireEvent.click(b); await settle(); await settle();
+    fireEvent.click(b); fireEvent.click(b); await arrived(/flags\//, 1); await settle(); await settle();
     expect(posts(/flags\//).length).toBe(1);
     expect(screen.queryByTestId("card-error")).toBeNull();
   });
@@ -806,8 +811,8 @@ describe("rwr-cleanup requeue 1: per-target guard (reviewer D2) and the fake mat
     await open("alice", "reopen");
     let release = () => {};
     slow["POST /workbench/contract/cleanup/dismissals"] = new Promise<void>((res) => { release = res; });
-    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await settle();
-    fireEvent.click(within(cards()[1]).getByTestId("dismiss")); await settle(); await settle();
+    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await arrived(/dismissals$/, 1); await settle();
+    fireEvent.click(within(cards()[1]).getByTestId("dismiss")); await arrived(/dismissals$/, 2); await settle(); await settle();
     const n = sent.filter((s) => s.method === "POST" && /dismissals$/.test(s.url)).length;
     release(); await settle();
     expect(n).toBe(2);
@@ -815,8 +820,8 @@ describe("rwr-cleanup requeue 1: per-target guard (reviewer D2) and the fake mat
   it("T2X6 a failed request frees its target: the retry sends again", async () => {
     await open("alice", "reopen");
     failNext["POST /workbench/contract/cleanup/dismissals"] = 500;
-    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await settle(); await settle();
-    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await settle(); await settle();
+    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await arrived(/dismissals$/, 1); await settle(); await settle();
+    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await arrived(/dismissals$/, 2); await settle(); await settle();
     expect(sent.filter((s) => s.method === "POST" && /dismissals$/.test(s.url)).length).toBe(2);
   });
   it("T2X7 an unmount while held frees the guard", async () => {
@@ -825,12 +830,12 @@ describe("rwr-cleanup requeue 1: per-target guard (reviewer D2) and the fake mat
     fireEvent.click(screen.getByTestId("tab-reopen")); await waitFor(() => expect(cards().length).toBe(2));
     let release = () => {};
     slow["POST /workbench/contract/cleanup/dismissals"] = new Promise<void>((res) => { release = res; });
-    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await settle();
+    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await arrived(/dismissals$/, 1); await settle();
     r.unmount();
     release(); await settle(); await settle();
     render(<ToastProvider><Cleanup subject="u-alice" ready /></ToastProvider>);
     fireEvent.click(screen.getByTestId("tab-reopen")); await waitFor(() => expect(cards().length).toBeGreaterThan(0));
-    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await settle(); await settle();
+    fireEvent.click(within(cards()[0]).getByTestId("dismiss")); await arrived(/dismissals$/, 2); await settle(); await settle();
     expect(sent.filter((s) => s.method === "POST" && /dismissals$/.test(s.url)).length).toBe(2);
   });
   it("TC1 the fake answers an own dismissal deleted by its id in upper case with 200, as the real route does (UUIDISH /i, uuid compares case-free)", () => {

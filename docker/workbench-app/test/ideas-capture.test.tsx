@@ -123,7 +123,7 @@ describe("Save the idea", () => {
       const sel = screen.getAllByTestId("idea-row").filter((r) => r.getAttribute("aria-current") === "true");
       expect(sel.length).toBe(1);
       expect(within(screen.getByTestId("group-new")).getAllByTestId("idea-row").some((r) => r === sel[0])).toBe(true);
-      expect(document.activeElement).toBe(screen.getByTestId("capture-open"));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("capture-open"))); // rw-app-gate-under-load: the focus moves in an effect that runs after the commit waitFor saw: wait for the focus itself
       expect(screen.getByTestId("toasts").textContent).toMatch(/Idea saved/);
       expect(screen.getByTestId("toasts").textContent).not.toMatch(/Brand new idea/);
     });

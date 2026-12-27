@@ -643,6 +643,16 @@ describe("attempt 3: Show in the text follows edits (R1), found-list ordering (G
     return view().state.selection.main.from;
   };
   const note = () => within(rowByText(P3)).queryByRole("status")?.textContent ?? null;
+  // rw-app-gate-under-load: the R1 tests edit the text and end with the editor unwritten. Leaving a document writes what is unwritten (DocEditor.tsx, the cleanup of the opening effect): it
+  // asks whoami first and sends the PUT after the answer, so it is not even logged when cleanup() returns. On a slow host it landed after docs.reset() in the NEXT test, whose fresh
+  // document has the same path and hash, so the fake took it and that test found the previous test's edited text. These tests end by leaving and waiting for that write (the PUT is the event).
+  const leaveWritten = async () => {
+    const puts = () => bodies.filter((b) => b.method === "PUT").length;
+    const unwritten = view().state.doc.toString() !== docs.db().docs.get(CPU)?.body;
+    const before = puts();
+    cleanup();
+    if (unwritten) await waitFor(() => expect(puts()).toBeGreaterThan(before));
+  };
   it("R1: after an EARLIER identical copy is deleted, Show in the text still goes to the passage the gap was taken from, with no note", async () => {
     const { first, second } = await addSecondOfThree();
     act(() => { const v = view(); v.dispatch({ changes: { from: first, to: first + (`${P3} / a\n`).length } }); }); // the first copy goes
@@ -651,6 +661,7 @@ describe("attempt 3: Show in the text follows edits (R1), found-list ordering (G
     expect(wanted).toBe(second - (`${P3} / a\n`).length);
     expect(press()).toBe(wanted); // ONE press: a press is a click, and a second one steps to the next copy, so it is never retried
     expect(note()).toBeNull();
+    await leaveWritten();
   });
   it("R1: after an identical copy is INSERTED above, the same", async () => {
     await addSecondOfThree();
@@ -658,6 +669,7 @@ describe("attempt 3: Show in the text follows edits (R1), found-list ordering (G
     const wanted = view().state.doc.toString().indexOf(`${P3} / b`);
     expect(press()).toBe(wanted); // ONE press: a press is a click, and a second one steps to the next copy, so it is never retried
     expect(note()).toBeNull();
+    await leaveWritten();
   });
   it("R1: when the remembered passage itself was edited (no copy starts there any more) it is honest: the first copy and the N-times note", async () => {
     await addSecondOfThree();
@@ -667,6 +679,7 @@ describe("attempt 3: Show in the text follows edits (R1), found-list ordering (G
     const first = view().state.doc.toString().indexOf(P3);
     expect(press()).toBe(first); // ONE press (see above)
     await waitFor(() => expect(note()).toMatch(/2 times in the text.*1 of 2/));
+    await leaveWritten();
   });
   it("G1: an older, slower research-found read never overwrites a newer one", async () => {
     await openDoc();

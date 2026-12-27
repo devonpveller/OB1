@@ -606,6 +606,7 @@ describe("moved sources: the list (rw-private-sources-list), page by page, newes
     fireEvent.click(T("priv-src-kind-email"));
     await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("loading"), { timeout: 150000 });
     expect(rowIds().length).toBe(0);
+    await waitFor(() => expect(held).not.toBe("")); // rw-app-gate-under-load: the request reaches the override after the loading state is drawn, on a slow host
     override = null;
     const r = priv.handle("alice", "GET", held)!;
     release(j(r.status, r.body, r.headers));

@@ -191,6 +191,7 @@ describe("saving", () => {
     const release = hold("u-alice", "notify.transient");
     fireEvent.click(cb("notify.transient"));
     fireEvent.click(cb("notify.transient"));
+    await waitFor(() => expect(SRV.puts.filter((p) => p.key === "notify.transient").length).toBeGreaterThan(0)); // rw-app-gate-under-load: the thing happened (an event), then the wait proves nothing more follows
     await new Promise((r) => setTimeout(r, 20));
     expect(SRV.puts.filter((p) => p.key === "notify.transient")).toHaveLength(1);
     release();

@@ -62,7 +62,7 @@ describe("Ideas: Discuss it as a podcast", () => {
     expect(makes()[0].body.options.chosen).toEqual([{ type: "claim", id: cid }]);
     await waitFor(() => expect(screen.queryByTestId("about-dialog")).toBeNull());
     expect(screen.getByTestId("toasts").textContent).toContain("It appears under Podcasts › In progress.");
-    expect(document.activeElement).toBe(btn);
+    await waitFor(() => expect(document.activeElement).toBe(btn)); // rw-app-gate-under-load: the dialog gives the focus back when it is taken down (an effect cleanup, after the commit waitFor saw): wait for the focus itself
   });
 });
 

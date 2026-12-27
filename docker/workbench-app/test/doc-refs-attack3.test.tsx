@@ -203,6 +203,7 @@ describe("ATTEMPT3 ATTACKS: mapPos", () => {
     act(() => { const v = view(); const at = v.state.doc.toString().indexOf("## Power") + 8; v.dispatch({ selection: { anchor: at } }); });
     fireEvent.click(screen.getByTestId(`place-${left[0]}`));
     await wait(1500);
+    await waitFor(() => expect(text()).toMatch(/## Power(\[@ref:|\{\{ref)/)); // rw-app-gate-under-load: wait for the event itself
     const t = text(); 
     expect(t).toMatch(/## Power(\[@ref:|\{\{ref)/);
   });

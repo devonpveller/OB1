@@ -2,7 +2,7 @@
 // outcome routes (e2e/imports-fake.mjs: the outcome route answers the person's own job and nothing else, every other case the one 404). The
 // figures are the server's row counts; this screen only draws them, and a figure the pipeline does not write is a dash, never a zero.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { Imports } from "../src/screens/imports/Imports";
 import { OutcomeCard } from "../src/screens/imports/Imports";
@@ -21,6 +21,11 @@ let who: "alice" | "bob" = "alice";
 // a held answer: the outcome route answers a job only when the test lets it
 let hold: Record<string, Promise<void>> = {};
 let override: Record<string, { status: number; body: any }> = {};
+// rw-app-gate-under-load: how many fake answers are still owed, and how late the list of imports answers (0 = at once)
+let inflight = 0;
+let generation = 0; // bumped by every beforeEach: an answer owed to an earlier test must not change this test's count
+let rowsHold: Promise<void> | null = null; // the reads that draw the rows are not answered until the test resolves this
+let listDelay = 0;
 
 const outcome = (over: Record<string, any> = {}) => ({
   job_id: "x", status: "done", batch: null, who_sees: "everyone", landed: { kind: "shared", id: UUID_A, title: "Pump manual" }, reading: "complete",
@@ -53,11 +58,17 @@ function seedAll() {
 let ids = { shared: "", priv: "", held: "", bob: "" };
 
 function stub() {
-  setFetcher(async (u, init) => {
+  setFetcher(async (u, init) => { const g = generation; inflight++; try { return await answer(u, init); } finally { if (g === generation) inflight--; } });
+}
+async function answer(u: string, init?: any): Promise<Response> {
+  {
     const x = new URL(u, "http://x");
     const path = x.pathname;
     const j = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s });
     const sub = "u-" + who;
+    // every answer but the outcome reads is late, whoami and auth/me too: with whoami late the loading line is not drawn yet when open() looks for it
+    if (listDelay && !path.startsWith("/workbench/intake/outcomes/")) await new Promise((r) => setTimeout(r, listDelay));
+    if (rowsHold && path !== "/workbench/workspace/whoami" && path !== "/workbench/auth/me" && !path.startsWith("/workbench/intake/outcomes/")) await rowsHold;
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: sub, actor_sub: sub, name: who });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth" });
     const id = path.split("/").pop() ?? "";
@@ -69,19 +80,27 @@ function stub() {
     if (init?.body && !(init.body instanceof FormData)) json = JSON.parse(String(init.body));
     const r = fake.handle({ who: sub, method: init?.method ?? "GET", path, query: Object.fromEntries(x.searchParams), json, form: null });
     return r ? j(r.body, r.status) : new Response("{}", { status: 404 });
-  });
+  }
 }
-const open = async () => {
+const open = async (beforeRows = () => {}) => {
   window.history.pushState({}, "", "/imports");
   render(<App />);
   await waitFor(() => expect(screen.getByTestId("imports")).toBeTruthy());
-  await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());
+  // the rows themselves, not the absence of the loading line (that line is absent before the read has started, too)
+  // one wait for both, directly after `beforeRows`: without it nothing is awaited between the release and the caller's first look for a row
+  beforeRows();
+  await waitFor(() => { expect(screen.getAllByTestId("imp-row").length).toBeGreaterThan(0); expect(screen.queryByTestId("imp-loading")).toBeNull(); });
+};
+// every answer owed has been given and drawn, and what the screen asked for because of an answer has been asked and answered too
+const landed = async () => {
+  await waitFor(() => expect(inflight).toBe(0));
+  for (let i = 0, seen = -1; i < 20 && seen !== requestLog().length; i++) { seen = requestLog().length; await act(async () => {}); await waitFor(() => expect(inflight).toBe(0)); }
 };
 const pickRow = (t: string) => fireEvent.click(screen.getAllByTestId("imp-row").find((r) => r.textContent!.includes(t))!);
 const outcomeReads = () => requestLog().filter((r) => r.method === "GET" && r.url.includes("/workbench/intake/outcomes/")).map((r) => r.url);
 const figs = () => ["passages", "claims", "topics", "names", "matched", "duplicates"].map((k) => screen.getByTestId("fig-" + k).textContent);
 
-beforeEach(() => { cleanup(); clearRequestLog(); resetState(); who = "alice"; window.localStorage.clear(); window.sessionStorage.clear(); seedAll(); stub(); });
+beforeEach(() => { cleanup(); clearRequestLog(); resetState(); who = "alice"; generation++; inflight = 0; listDelay = 0; rowsHold = null; window.localStorage.clear(); window.sessionStorage.clear(); seedAll(); stub(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("what it turned into (the server's row counts, drawn as they come)", () => {
@@ -219,10 +238,22 @@ describe("two people: the other person's job is the missing row's answer, and no
     view.rerender(<Imports subject="u-bob" whoAnswered />);
     await waitFor(() => expect(screen.getAllByTestId("imp-row").map((r) => r.textContent).join("|")).toMatch(/b-own/));
     release();
-    await new Promise((ok) => setTimeout(ok, 60));
+    await landed();
     expect(screen.queryByTestId("imp-outcome")).toBeNull();
     expect(document.body.textContent).not.toMatch(/Pump manual|Pump maintenance guide|alpha\.example/);
     expect(outcomeReads()).toEqual([`/workbench/intake/outcomes/jobs/${ids.shared}`]); // no batch read followed the dropped answer
+  });
+});
+
+describe("rw-app-gate-under-load: every answer but the outcomes is late (whoami too)", () => {
+  it("the rows are asked for after they are drawn, whatever the loading line says: pick a row and see its figures", async () => {
+    listDelay = 400;
+    let answerRows!: () => void;
+    rowsHold = new Promise<void>((r) => { answerRows = r; });
+    await open(answerRows);
+    pickRow("a-held");
+    await waitFor(() => expect(screen.getByTestId("imp-outcome")).toBeTruthy());
+    expect(screen.getByTestId("fig-passages").textContent).toBe("5");
   });
 });
 
@@ -236,7 +267,7 @@ describe("a read is used only by the card that asked: one condition at a time", 
     await waitFor(() => expect(screen.getByTestId("imp-outcome")).toBeTruthy());
     expect(screen.getByTestId("fig-passages").textContent).toBe("–");
     release();
-    await new Promise((ok) => setTimeout(ok, 50));
+    await landed();
     expect(screen.getByTestId("fig-passages").textContent).toBe("–");
     expect(document.body.textContent).not.toMatch(/Pump manual/);
   });
@@ -248,7 +279,7 @@ describe("a read is used only by the card that asked: one condition at a time", 
     await waitFor(() => expect(outcomeReads().length).toBe(1));
     view.unmount();
     release();
-    await new Promise((ok) => setTimeout(ok, 50));
+    await landed();
     expect(outcomeReads()).toEqual([`/workbench/intake/outcomes/jobs/${ids.shared}`]);
   });
   it("before the await and after: the loading line first, the figures only when the answer is the current one", async () => {

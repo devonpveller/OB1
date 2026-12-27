@@ -177,6 +177,7 @@ for (const d of DOORS) {
     const b = await d.go(text);
     b.focus(); fireEvent.click(b);
     await screen.findByTestId("tc-window");
+    await waitFor(() => expect(screen.getByTestId("tc-window").contains(document.activeElement)).toBe(true)); // rw-app-gate-under-load: the focus moves in an effect that runs after the commit waitFor saw: wait for the focus itself (the window takes it)
     return b;
   };
   describe(`${d.name}: the window`, () => {
@@ -233,7 +234,7 @@ for (const d of DOORS) {
     it("Cancel and Escape start nothing and give the focus back to the button", async () => {
       for (const close of [() => fireEvent.click(screen.getByTestId("tc-cancel")), () => fireEvent.keyDown(document.activeElement!, { key: "Escape" })]) {
         const b = screen.queryByTestId("tc-window") ? null : screen.queryByTestId(d.name === "Research this" ? "research-this" : d.name === "Use this: steer" ? "act-steer" : "cov-research");
-        if (b) { b.focus(); fireEvent.click(b); await screen.findByTestId("tc-window"); } else await opened();
+        if (b) { b.focus(); fireEvent.click(b); await screen.findByTestId("tc-window"); await waitFor(() => expect(screen.getByTestId("tc-window").contains(document.activeElement)).toBe(true)); } else await opened();
         close();
         await waitFor(() => expect(win()).toBeNull());
         await waitFor(() => expect(document.activeElement?.getAttribute("data-testid")).toMatch(/^(research-this|cov-research|act-steer)$/));
