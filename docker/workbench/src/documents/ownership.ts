@@ -169,7 +169,7 @@ const SHARED_ITEM = (x: string) =>
      WHEN 'source' THEN EXISTS (SELECT 1 FROM public.sources si_s WHERE si_s.id = ${uuidOrNull(`${x} ->> 'id'`)})
      WHEN 'run' THEN ${SHARED_RUN(`${x} ->> 'id'`)}
      WHEN 'claim' THEN CASE WHEN strpos(${x} ->> 'id', '#') > 0 THEN ${SHARED_RUN(`split_part(${x} ->> 'id', '#', 1)`)}
-          ELSE EXISTS (SELECT 1 FROM public.claims si_c WHERE si_c.id = ${uuidOrNull(`${x} ->> 'id'`)} AND ${claimVisibleTo("si_c", null)}) END
+          ELSE EXISTS (SELECT 1 FROM public.claims si_c WHERE ${claimVisibleTo("si_c", null)} AND si_c.id = ${uuidOrNull(`${x} ->> 'id'`)}) END
      ELSE false END`;
 // a podcast request's recorded input `i` (jsonb) is built on nothing private: the thing it names is among its parts, and every
 // part is shared

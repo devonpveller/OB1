@@ -101,6 +101,7 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
   ],
   "outcome/repo.ts": [["c", "filtered", "sharedCounts: how many active claims a landed source states for its own importer (a count; claimVisibleTo(caller), not a hidden synthesis's)"]],
   "contracts/repo/trust.ts": [["c", "not shared", "sessionLinks: source ids of a report's claims; the claim row is not returned"]],
+  "documents/ownership.ts": [["si_c", "filtered", "SHARED_ITEM: is a claim an episode was built on a shared claim (claimVisibleTo with no caller); a boolean"]],
   "documents/hub.ts": [
     ["c", "filtered", "seedsOf: a [[claim:id]] link expands to the claim's sources only when the claim is visible to the viewer"],
     ["c", "filtered", "hub markers: contested claim text, claimVisibleTo(viewer)"],

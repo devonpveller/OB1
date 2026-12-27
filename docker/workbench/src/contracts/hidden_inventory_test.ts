@@ -194,6 +194,7 @@ const CLAIM_NOT_TEXT: Record<string, string> = {
   "contracts/repo/trust.ts": "source ids of the owner's own report; verdicts only, no text",
   "contracts/schemas/library.ts": "schema text only",
   "contracts/schemas/source_reader.ts": "schema text only",
+  "documents/ownership.ts": "SHARED_ITEM: an existence test on a claim an episode was built on (rw-own-runs-complete); no text, no row",
   "documents/refinery.ts": "dependence counts and an existence lookup; no claim text",
   "documents/seed.ts": "the owner's own idea's produced claims (already filtered in ideas.ts)",
 };
