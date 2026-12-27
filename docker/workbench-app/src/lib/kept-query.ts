@@ -120,7 +120,8 @@ let myEpoch = stateEpoch();
 // bumped by EVERY reset (a person changed, sign-out, a screen's own subject guard): a read, a write, a timer or a draft made under an earlier
 // generation never touches the copy of the next one, whatever else is the same
 let gen = 0;
-let loading: Promise<void> | null = null;
+type Account = Partial<Record<KeptBox, Record<string, KeptSlot>>>; // what one read found on the account
+let loading: Promise<Account | null> | null = null;
 let snap = 0;
 const subs = new Set<() => void>();
 const emit = () => { snap++; subs.forEach((f) => f()); };
@@ -198,12 +199,13 @@ export const currentSlot = (): string => {
 
 // One read of the account (the one shared GET /workbench/settings) fills all seven boxes.
 interface SettingOut { key: string; value: unknown; version: number }
-export function loadKept(): Promise<void> {
+// Resolves to what the account held, or null: it was not read (failed, dropped with the person, act-as).
+export function loadKept(): Promise<Account | null> {
   fresh();
   if (actAs) {
     for (const box of KEPT_BOXES) { const d = dataOf(box); d.slots = {}; d.version = 0; d.loaded = true; }
     emit();
-    return Promise.resolve();
+    return Promise.resolve(null);
   }
   if (loading) return loading;
   const my = gen;
@@ -211,19 +213,23 @@ export function loadKept(): Promise<void> {
   const p = (async () => {
     try {
       const data = (await readSettings(pageSubject())) as { settings?: SettingOut[] };
-      if (my !== gen) return;
+      if (my !== gen) return null;
       const list = Array.isArray(data.settings) ? data.settings : [];
+      const account: Account = {};
       for (const box of KEPT_BOXES) {
         const d = dataOf(box);
         const s = list.find((x) => x.key === keptKey(box));
         // the version moves only WITH the slots: a page that keeps its own copy (unsaved changes) keeps the old version too, so its next write is
         // refused as stale and laid over the server's copy, instead of replacing what another tab wrote
-        if (d.touched === 0 && d.edits === edits0.get(box)) { d.slots = normalize(s?.value); d.version = typeof s?.version === "number" ? s.version : 0; }
+        account[box] = normalize(s?.value);
+        if (d.touched === 0 && d.edits === edits0.get(box)) { d.slots = { ...account[box] }; d.version = typeof s?.version === "number" ? s.version : 0; }
         d.loaded = true;
       }
+      return account;
     } catch {
       // the account could not be read (down, signed out, or the server says the session is someone else's: 412 subject_changed, rwr-callers-subject):
       // nothing is merged, the boxes work in memory and say nothing; the next open tries again
+      return null;
     } finally {
       if (my === gen) emit();
     }
@@ -345,14 +351,28 @@ export function keepQuery(box: KeptBox, slot: string, text: string): Promise<boo
   emit();
   return push(box, slot);
 }
-// A kept query was put back into its box: that is a use of its slot. At most one write, none when the slot is already the one used last.
+// A kept query was put back into its box: that is a use of its slot (a slot another device has dropped since is put back). At most one write,
+// none for a box cleared since, none when the slot is already the one used last ON THE
+// ACCOUNT: the page's copy can be older than another device's searches, so a read under way (the one the box's mount began) is waited for and
+// judged. That read failed: the copy cannot say, so the use is written (versioned: a newer account refuses it, and the write is laid over theirs).
 export function markUsed(box: KeptBox, slot: string): Promise<boolean> {
   fresh();
   if (!ORDERED.has(box) || !slotOk(slot)) return Promise.resolve(false);
-  const slots = boxes.get(box)?.slots;
-  if (!slots?.[slot] || newest(slots, slot)) return Promise.resolve(true);
-  stamp(touch(box, slot).slots, slot);
-  return push(box, slot, false);
+  const my = gen, myStateEpoch = stateEpoch();
+  const held = boxes.get(box)?.slots[slot]; // what the box was restored from
+  if (!held) return Promise.resolve(true);
+  // account: undefined = no read under way (the copy is the account's last answer); null = the read failed
+  const use = (account?: Account | null): Promise<boolean> => {
+    if (my !== gen || myStateEpoch !== stateEpoch()) return Promise.resolve(false); // another person, or signed out, during the wait
+    const judged = account === undefined ? boxes.get(box)?.slots : account?.[box];
+    if (judged && (judged[slot]?.q === "" || newest(judged, slot))) return Promise.resolve(true);
+    const d = touch(box, slot);
+    d.slots[slot] ??= held;
+    stamp(d.slots, slot); // a copy that wrongly thinks itself the newest has an older version too: refused, then stamped above theirs
+    emit();
+    return push(box, slot, false);
+  };
+  return loading ? loading.then(use) : use();
 }
 // The x: the box is empty, the recent queries stay.
 export function clearQuery(box: KeptBox, slot: string): Promise<boolean> {

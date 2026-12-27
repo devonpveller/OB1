@@ -483,6 +483,52 @@ describe("the order of use and the other boxes", () => {
     const s = server.stored("find")!.slots as any;
     expect(s["documents/a.md"].u).toBeGreaterThan(s["documents/b.md"].u);
   });
+  const seed = (box: KeptBox, slots: Record<string, unknown>) => server.mine().set(keptKey(box), { version: 1, value: { slots } });
+  const kq = (q: string, u?: number) => ({ q, recent: [q], ...(u === undefined ? {} : { u }) });
+  it("find: two slots with the same counter are neither the one used last: using one is written", async () => {
+    seed("find", { "documents/a": kq("a", 5), "documents/b": kq("b", 5) });
+    await loadKept(); await markUsed("find", "documents/a");
+    expect(server.puts("find").length).toBe(1);
+  });
+  it("find: the slot being written is never the one dropped, even with no counter and four counted others", async () => {
+    seed("find", { "documents/old": kq("old"), "documents/b": kq("b", 1), "documents/c": kq("c", 2), "documents/d": kq("d", 3) });
+    await loadKept();
+    await keepQuery("find", "documents/e", "e");
+    await clearQuery("find", "documents/old");
+    expect(Object.keys(server.stored("find")!.slots)).toContain("documents/old");
+  });
+  it("a box with no counter: the same words kept again count as a use when a fifth slot drops one", async () => {
+    for (const x of ["a", "b", "c", "d"]) await keepQuery("ctrl_k", "documents/" + x, x);
+    await keepQuery("ctrl_k", "documents/a", "a");
+    await keepQuery("ctrl_k", "documents/e", "e");
+    expect(Object.keys(server.stored("ctrl_k")!.slots).sort()).toEqual(["documents/a", "documents/c", "documents/d", "documents/e"]);
+  });
+  it("find: a copy that kept its own unsaved change is not what the use is judged on", async () => {
+    seed("find", { "documents/a": kq("a", 1), "documents/b": kq("b", 2) });
+    await loadKept();
+    setFetcher(async (u, init) => { if (init?.method === "PUT") throw new TypeError("network"); return server.fetcher(u, init); });
+    await keepQuery("find", "documents/a", "a2"); // not saved: the page keeps its own copy, where a is the one used last
+    setFetcher(server.fetcher);
+    server.mine().set(keptKey("find"), { version: 2, value: { slots: { "documents/a": kq("a", 1), "documents/b": kq("b", 7) } } });
+    void loadKept(); await markUsed("find", "documents/a");
+    const s = server.stored("find")!.slots as any;
+    expect(s["documents/a"].u).toBeGreaterThan(s["documents/b"].u);
+  });
+  it("find: a slot the awaited read found dropped is put back on the screen as well as on the account", async () => {
+    seed("find", { general: kq("mine", 1) });
+    render(<Harness box="find" />);
+    await settle();
+    expect(input().value).toBe("mine");
+    server.mine().set(keptKey("find"), { version: 2, value: { slots: { "documents/x": kq("x", 9) } } });
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const before = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false; // React renders when a browser would, not when act() flushes
+    try {
+      void loadKept(); await markUsed("find", "general");
+      await waitFor(() => expect(input().value).toBe("mine"));
+    } finally { env.IS_REACT_ACT_ENVIRONMENT = before; }
+    expect(Object.keys(server.stored("find")!.slots)).toContain("general");
+  });
   it("find: what the other tab kept for a slot is shown once a conflict has read it", async () => {
     render(<Harness box="find" />);
     await settle();

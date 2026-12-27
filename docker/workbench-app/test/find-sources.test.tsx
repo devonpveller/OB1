@@ -962,6 +962,74 @@ const uses = () => Object.fromEntries(Object.entries(kept.stored("find")!.slots)
 const fourUsed = async () => { for (const [d, q] of [[A1, "qa"], [B2, "qb"], [C3, "qc"], [LONG, "yesterday"]]) await useDoc(d, q); };
 
 describe("the four documents used last", () => {
+  const othersNewer = () => otherTab((s) => { let u = 10; for (const d of [B2, C3, LONG]) s[d] = { ...s[d], u: u++ }; });
+  const reopen = async () => { cleanup(); await openDoc(A1); await waitFor(() => expect(boxValue()).toBe("qa")); await settle(); };
+  it("reopened with no reload after another device used three others: the use is judged on the account, and written once", async () => {
+    await fourUsed(); await useDoc(A1, "qa"); cleanup(); othersNewer(); const before = findPuts();
+    await reopen();
+    expect(findPuts()).toBe(before + 1);
+    expect(uses()[A1]).toBeGreaterThan(uses()[LONG] as number);
+  });
+  it("reopened with no reload while the account's read is slow: nothing is written before it lands", async () => {
+    await fourUsed(); await useDoc(A1, "qa"); cleanup(); othersNewer(); const before = findPuts();
+    const h = holding(SETTINGS); mount(A1); await held(h); await settle();
+    expect(findPuts()).toBe(before);
+    await h.release(); await loaded(); await settle();
+    expect(findPuts()).toBe(before + 1);
+  });
+  it("another person, or a sign-out, during that wait: nothing is written", async () => {
+    await fourUsed(); await useDoc(A1, "qa"); cleanup(); othersNewer(); const before = findPuts();
+    const h = holding(SETTINGS); mount(A1); await held(h); await settle();
+    act(() => { resetState(); });
+    await h.release(); await settle();
+    expect(findPuts()).toBe(before);
+  });
+  it("that read fails: the use is written anyway, over the account's newer copy", async () => {
+    await fourUsed(); await useDoc(A1, "qa"); cleanup(); othersNewer();
+    let failed = 0;
+    hold = (m, p) => (m === "GET" && p === "/workbench/settings" && failed === 0 ? (failed++, Promise.reject(new TypeError("network"))) : null);
+    await reopen();
+    expect(failed).toBe(1);
+    expect(uses()[A1]).toBeGreaterThan(uses()[LONG] as number);
+    expect(storedDocs()).toEqual([A1, B2, C3, LONG].sort());
+  });
+  it("that read fails after another device changed this document's words: the use never brings the old words back", async () => {
+    await fourUsed(); await useDoc(A1, "qa"); cleanup(); othersNewer(); otherTab((s) => { s[A1] = { ...s[A1], q: "theirs", recent: ["theirs"] }; });
+    let failed = 0;
+    hold = (m, p) => (m === "GET" && p === "/workbench/settings" && failed === 0 ? (failed++, Promise.reject(new TypeError("network"))) : null);
+    mount(A1); await settle();
+    expect(failed).toBe(1);
+    expect(kept.stored("find")!.slots[A1].q).toBe("theirs");
+    expect(uses()[A1]).toBeGreaterThan(uses()[LONG] as number);
+  });
+  it("that read fails after another device dropped this document: the refused write is laid over theirs with the document back in", async () => {
+    await fourUsed(); await useDoc(A1, "qa"); cleanup(); otherTab((s) => { delete s[A1]; });
+    let failed = 0;
+    hold = (m, p) => (m === "GET" && p === "/workbench/settings" && failed === 0 ? (failed++, Promise.reject(new TypeError("network"))) : null);
+    mount(A1); await settle();
+    expect(failed).toBe(1);
+    expect(kept.stored("find")!.slots[A1]?.q).toBe("qa");
+  });
+  it("reopened with no reload after another device cleared this document's box: nothing is written", async () => {
+    await fourUsed(); await useDoc(A1, "qa"); cleanup(); othersNewer(); otherTab((s) => { s[A1] = { ...s[A1], q: "" }; }); const before = findPuts();
+    mount(A1); await loaded(); await settle();
+    expect(findPuts()).toBe(before);
+    expect(boxValue()).toBe("");
+  });
+  it("opening a cleared box writes nothing even when the account cannot be read", async () => {
+    kept.mine().set(keptKey("find"), { value: { slots: { [A1]: { q: "", recent: ["x"], u: 1 }, [B2]: { q: "qb", recent: ["qb"], u: 2 } } }, version: 1 });
+    await openDoc(A1); cleanup();
+    let failed = 0;
+    hold = (m, p) => (m === "GET" && p === "/workbench/settings" && failed === 0 ? (failed++, Promise.reject(new TypeError("network"))) : null);
+    mount(A1); await settle();
+    expect(failed).toBe(1);
+    expect(findPuts()).toBe(0);
+  });
+  it("opening a document whose box was cleared writes nothing", async () => {
+    kept.mine().set(keptKey("find"), { value: { slots: { [A1]: { q: "", recent: ["x"], u: 1 }, [B2]: { q: "qb", recent: ["qb"], u: 2 } } }, version: 1 });
+    await openDoc(A1); await settle();
+    expect(findPuts()).toBe(0);
+  });
   it("a fifth document after a reload each time replaces the oldest, not the longest path", async () => {
     await fourUsed();
     await useDoc(E5, "today");
@@ -1028,6 +1096,7 @@ describe("the four documents used last", () => {
     cleanup(); mount(A1); await settle();
     await waitFor(() => expect(kept.stored("find")!.slots[A1]?.q).toBe("qa"));
     expect(kept.stored("find")!.slots[B2]?.q).toBe("qb");
+    expect(boxValue()).toBe("qa");
   });
   it("two tabs: after a repeated search that wrote nothing, a later write keeps what the other tab added", async () => {
     await useDoc(A1, "qa");
@@ -1063,17 +1132,47 @@ describe("review 1: nothing untrue on the screen", () => {
   const first = async () => { mount(); await search("unrated"); await waitFor(() => expect(rows()).toEqual([S_BARE])); };
   const add = () => fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
   const card = () => screen.getByTestId(`find-fail-${S_BARE}`);
-  it.each([["the cites cannot be read", () => { holdersFail = true; }], ["who is signed in cannot be read", () => { whoMode = "fail"; }], ["the write is refused", () => { postMode = { status: 400 }; }]] as const)(
-    "after a lost answer, a retry where %s never says that nothing was added", async (_n, broken) => {
+  const EARLIER = /An earlier try got no answer, so it may already have been added: look in To place under References\./;
+  // every failure a retry can meet after a lost Add: its own cause and its own "can you fix it" stay; only "not added" is taken back
+  it.each([
+    ["the cites cannot be read", () => { holdersFail = true; }, /could not be checked that it is not cited/, /Not by you: this is on the server\. Trying again in a moment may work\./, / Retry reads it again\./],
+    ["who is signed in cannot be read", () => { whoMode = "fail"; }, /could not check who is signed in/, /Trying again in a moment may work\./, / Retry asks again\./],
+    ["the person is signed out", () => { whoMode = "out"; }, /you are signed out/, /Yes: sign in again/, null],
+    ["somebody else is signed in", () => { whoMode = "other"; }, /could not confirm that you are still the person/, /Reopen the document as yourself/, null],
+    ["the write is refused", () => { postMode = { status: 400 }; }, /the server did not accept it/, /not in your settings/, / Retry asks once more\./],
+    ["To place is full", () => { postMode = { status: 409, body: { error: "full" } }; }, /the To place list of this document is full/, /Yes: place or remove some cites/, / The source stays in this list\./],
+    ["the source is gone", () => { postMode = { status: 404 }; }, /that source is not available any more/, /removed or hidden/, / Search again to refresh the list\./],
+  ] as const)(
+    "after a lost answer, a retry where %s keeps that cause and never says that nothing was added", async (_n, broken, cause, fix, tail) => {
       await first(); fastFor(); postMode = "drop";
       add();
       await waitFor(() => expect(within(card()).getByTestId("fc-what").textContent).toMatch(/does not show it yet, so this may or may not have been added/), { timeout: 3000 });
       expect(card().textContent).not.toMatch(/Nothing was added|Not added/);
       postMode = "ok"; broken();
       fireEvent.click(within(card()).getByTestId("fc-retry"));
-      await waitFor(() => expect(within(card()).getByTestId("fc-what").textContent).toMatch(/could not be checked since, so this may or may not have been added/));
-      expect(card().textContent).not.toMatch(/Nothing was added|Not added/);
+      await waitFor(() => expect(within(card()).getByTestId("fc-what").textContent).toMatch(cause));
+      expect(within(card()).getByTestId("fc-what").textContent).toMatch(/This try did not add it: /);
+      expect(card().textContent).toMatch(fix);
+      expect(card().textContent).toMatch(EARLIER);
+      if (tail) expect(card().textContent).toMatch(tail);
+      expect(card().textContent).not.toMatch(/Nothing was added|Not added|could not be checked since/);
     });
+  it("after a lost answer, a retry that finds the source cited does not say that nothing was added", async () => {
+    await first(); fastFor(); postMode = "drop"; postLanded = true; pendingGetFail = true;
+    add();
+    await waitFor(() => expect(within(card()).getByTestId("fc-what").textContent).toMatch(/could not be checked since/), { timeout: 3000 });
+    citedExtra = [S_BARE];
+    fireEvent.click(within(card()).getByTestId("fc-retry"));
+    await waitFor(() => expect(screen.getByTestId("find-said").textContent).toMatch(/is already cited in this document, so it was not added this time\./));
+    expect(screen.getByTestId("find-said").textContent).not.toMatch(/nothing was added/i);
+  });
+  it("with no unanswered try before it, a failure still says that nothing was added", async () => {
+    await first(); fastFor(); postMode = { status: 404 };
+    add();
+    await waitFor(() => expect(within(card()).getByTestId("fc-what").textContent).toMatch(/Not added: that source is not available any more/));
+    expect(card().textContent).toMatch(/Nothing was added\. Search again/);
+    expect(card().textContent).not.toMatch(EARLIER);
+  });
   it("a repeated search fails and the box then changes: the old list still says which words it belongs to", async () => {
     mount(); await search("ALPHA"); await waitFor(() => expect(rows().length).toBeGreaterThan(0));
     searchFail = "500"; await go(); await screen.findByTestId("find-failure-card");

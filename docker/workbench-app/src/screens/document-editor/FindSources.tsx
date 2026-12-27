@@ -35,22 +35,23 @@ import "./find.css";
 export const GUARD_MS = { ms: 8000 }; // who is signed in: asked at most this long (its request is aborted)
 
 type Fail = "other" | "out" | "who" | "unchecked" | "full" | "gone" | "refused" | "notTaken" | "unsure";
-type Said = { n: number; how: "added" | "waiting" | "cited" | "lost"; title: string };
+type Said = { n: number; how: "added" | "waiting" | "cited" | "lost"; title: string; earlier: boolean };
 type Search = { busy: boolean; failed: null | "cited" | "search" | "who"; found: Found | null };
 const NOTHING: Search = { busy: false, failed: null, found: null };
 
 // what each failure of Add says. The card's sentences are literals right here (words("...")): a title or a server's text never goes in them.
 type CardProps = { details?: string[]; onRetry: () => Promise<unknown>; testid: string };
-function RowFailure({ kind, details, onRetry, testid }: CardProps & { kind: Fail }) {
+// earlier: an Add of this row before this one got no answer and may still have landed. The cause stays; no sentence says the source was not added.
+function RowFailure({ kind, earlier, details, onRetry, testid }: CardProps & { kind: Fail; earlier: boolean }) {
   const d = details && details.length ? details : undefined;
   switch (kind) {
-    case "other": return <FailureCard what={words("Not added: this page could not confirm that you are still the person who opened this document.")} fixable={false} noFixLine={words("No. Reopen the document as yourself, then add it again.")} next={words("Nothing was added or changed.")} details={d} testid={testid} />;
-    case "out": return <FailureCard what={words("Not added: you are signed out.")} fixable={false} noFixLine={words("Yes: sign in again, then add it again from this list.")} next={words("Nothing was added or changed.")} details={d} testid={testid} />;
-    case "who": return <FailureCard what={words("Not added: this page could not check who is signed in.")} fixable={false} noFixLine={words("Not by you: this is on the server. Trying again in a moment may work.")} next={words("Nothing was added or changed. Retry asks again.")} details={d} onRetry={onRetry} testid={testid} />;
-    case "unchecked": return <FailureCard what={words("Not added: what this document already cites could not be read, so it could not be checked that it is not cited.")} fixable={false} noFixLine={words("Not by you: this is on the server. Trying again in a moment may work.")} next={words("Nothing was added or changed. Retry reads it again.")} details={d} onRetry={onRetry} testid={testid} />;
-    case "full": return <FailureCard what={words("Not added: the To place list of this document is full.")} fixable={false} noFixLine={words("Yes: place or remove some cites in References, then add it again.")} next={words("Nothing was added. The source stays in this list.")} details={d} testid={testid} />;
-    case "gone": return <FailureCard what={words("Not added: that source is not available any more.")} fixable={false} noFixLine={words("No. The source was removed or hidden.")} next={words("Nothing was added. Search again to refresh the list.")} details={d} testid={testid} />;
-    case "refused": return <FailureCard what={words("Not added: the server did not accept it.")} fixable={false} noFixLine={words("No. This is on the server, not in your settings.")} next={words("Nothing was added or changed. Retry asks once more.")} details={d} onRetry={onRetry} testid={testid} />;
+    case "other": return <FailureCard what={words(earlier ? "This try did not add it: this page could not confirm that you are still the person who opened this document." : "Not added: this page could not confirm that you are still the person who opened this document.")} fixable={false} noFixLine={words("No. Reopen the document as yourself, then add it again.")} next={words(earlier ? "An earlier try got no answer, so it may already have been added: look in To place under References." : "Nothing was added or changed.")} details={d} testid={testid} />;
+    case "out": return <FailureCard what={words(earlier ? "This try did not add it: you are signed out." : "Not added: you are signed out.")} fixable={false} noFixLine={words("Yes: sign in again, then add it again from this list.")} next={words(earlier ? "An earlier try got no answer, so it may already have been added: look in To place under References." : "Nothing was added or changed.")} details={d} testid={testid} />;
+    case "who": return <FailureCard what={words(earlier ? "This try did not add it: this page could not check who is signed in." : "Not added: this page could not check who is signed in.")} fixable={false} noFixLine={words("Not by you: this is on the server. Trying again in a moment may work.")} next={words(earlier ? "An earlier try got no answer, so it may already have been added: look in To place under References. Retry asks again." : "Nothing was added or changed. Retry asks again.")} details={d} onRetry={onRetry} testid={testid} />;
+    case "unchecked": return <FailureCard what={words(earlier ? "This try did not add it: what this document already cites could not be read, so it could not be checked that it is not cited." : "Not added: what this document already cites could not be read, so it could not be checked that it is not cited.")} fixable={false} noFixLine={words("Not by you: this is on the server. Trying again in a moment may work.")} next={words(earlier ? "An earlier try got no answer, so it may already have been added: look in To place under References. Retry reads it again." : "Nothing was added or changed. Retry reads it again.")} details={d} onRetry={onRetry} testid={testid} />;
+    case "full": return <FailureCard what={words(earlier ? "This try did not add it: the To place list of this document is full." : "Not added: the To place list of this document is full.")} fixable={false} noFixLine={words("Yes: place or remove some cites in References, then add it again.")} next={words(earlier ? "An earlier try got no answer, so it may already have been added: look in To place under References. The source stays in this list." : "Nothing was added. The source stays in this list.")} details={d} testid={testid} />;
+    case "gone": return <FailureCard what={words(earlier ? "This try did not add it: that source is not available any more." : "Not added: that source is not available any more.")} fixable={false} noFixLine={words("No. The source was removed or hidden.")} next={words(earlier ? "An earlier try got no answer, so it may already have been added: look in To place under References. Search again to refresh the list." : "Nothing was added. Search again to refresh the list.")} details={d} testid={testid} />;
+    case "refused": return <FailureCard what={words(earlier ? "This try did not add it: the server did not accept it." : "Not added: the server did not accept it.")} fixable={false} noFixLine={words("No. This is on the server, not in your settings.")} next={words(earlier ? "An earlier try got no answer, so it may already have been added: look in To place under References. Retry asks once more." : "Nothing was added or changed. Retry asks once more.")} details={d} onRetry={onRetry} testid={testid} />;
     case "notTaken": return <FailureCard what={words("The answer did not come back, and the To place list does not show it yet, so this may or may not have been added.")} fixable={false} noFixLine={words("Not by you: this is on the server. Trying again may work.")} next={words("It may still arrive. Retry reads the list again first, so it is never added twice.")} details={d} onRetry={onRetry} testid={testid} />;
     case "unsure": return <FailureCard what={words("An answer did not come back and it could not be checked since, so this may or may not have been added.")} fixable={false} noFixLine={words("Not by you: this is on the server.")} next={words("Open References and look in To place. Retry reads the list again first, so it is never added twice.")} details={d} onRetry={onRetry} testid={testid} />;
   }
@@ -104,7 +105,7 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
   const [search, setSearch] = useState<Search>(NOTHING);
   const [gone, setGone] = useState<ReadonlyMap<string, Gone>>(new Map());
   const [said, setSaid] = useState<Said | null>(null);
-  const [fails, setFails] = useState<Record<string, { kind: Fail; details: string[] }>>({});
+  const [fails, setFails] = useState<Record<string, { kind: Fail; earlier: boolean; details: string[] }>>({});
   const [adding, setAdding] = useState<string | null>(null);
   const lock = useRef(false);   // set in the click itself: a second click never starts a second write
   const run = useRef(0);        // the search whose answer may still be used
@@ -164,23 +165,23 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
     setAsked((a) => ({ q: term, n: (a?.n ?? 0) + 1 }));
   };
 
-  const tell = (n: Said["how"], title: string) => setSaid((s) => ({ n: (s?.n ?? 0) + 1, how: n, title }));
+  const tell = (n: Said["how"], title: string, earlier: boolean) => setSaid((s) => ({ n: (s?.n ?? 0) + 1, how: n, title, earlier }));
   useEffect(() => { if (said) saidRef.current?.focus(); }, [said]);
   const refreshCount = async () => {
     const r = await readBack((s) => readPending(path, s), FIND_READ_MS.ms);
     if (r.ok && live.current) onQueuedRef.current?.(r.value.total);
   };
   const leave = (row: FoundRow, how: Said["how"]) => {
-    maybe.current.delete(row.id);
+    const earlier = maybe.current.delete(row.id); // true: an Add of this row before now got no answer
     setGone((g) => new Map(g).set(row.id.toLowerCase(), how === "cited" ? "cited" : "waiting"));
     setFails((f) => { const { [row.id]: _x, ...rest } = f; return rest; });
-    tell(how, row.title);
+    tell(how, row.title, earlier);
     void refreshCount();
   };
-  // after an unanswered write no later failure may say "nothing was added": that write can still arrive
+  // after an unanswered write no later failure may say "nothing was added": that write can still arrive (RowFailure's `earlier`)
   const fail = (row: FoundRow, kind: Fail, e?: unknown) => {
-    const said: Fail = maybe.current.has(row.id) && kind !== "notTaken" ? "unsure" : kind;
-    setFails((f) => ({ ...f, [row.id]: { kind: said, details: detailsOf(e) } }));
+    const earlier = maybe.current.has(row.id);
+    setFails((f) => ({ ...f, [row.id]: { kind, earlier, details: detailsOf(e) } }));
   };
 
   // Add to references. Every await is followed by the same two checks (the page is still the one that began, the person is still the person).
@@ -246,7 +247,7 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
     if (s.how === "added") return `Added ${t} to References. It waits in To place until you place it where it belongs.`;
     if (s.how === "lost") return `Added ${t} to References: the answer did not come back, but To place lists it. It waits there until you place it.`;
     if (s.how === "waiting") return `${t} was already waiting in To place, so nothing was added again.`;
-    return `${t} is already cited in this document, so nothing was added.`;
+    return `${t} is already cited in this document, so ${s.earlier ? "it was not added this time" : "nothing was added"}.`;
   };
 
   const controls = (
@@ -305,7 +306,7 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
                     </span>
                     {fails[r.id] && (
                       <div className="fs-fail" data-testid={`find-fail-${r.id}`}>
-                        <RowFailure kind={fails[r.id].kind} details={fails[r.id].details} onRetry={() => add(r)} testid="find-row-card" />
+                        <RowFailure kind={fails[r.id].kind} earlier={fails[r.id].earlier} details={fails[r.id].details} onRetry={() => add(r)} testid="find-row-card" />
                       </div>
                     )}
                   </li>
