@@ -6,44 +6,49 @@
 // THE SEND PATH: person check, page (epoch) check, POST. NOTHING asynchronous comes between the last check and the POST: no read of the chat before it (what
 // landed is told apart afterwards, from the ids the page had at the click and the server's own stamp: ask-state.ts `landedIn`).
 //
+// THE CHAT'S ENTRIES come in through `take` and nowhere else (chat-data.ts hands every read and every answer to it): each arrival is judged against the sent
+// question (ask-state.ts "entries"), whatever brought it, so the card can never say "not there" beside a thread that shows it.
+//
 // Every await on the way has a limit: whoami (WHOAMI_LIMIT, editor-data signedState), the ask (ASK_LIMIT_MS), each read back (READ_BACK_MS, at most three).
 import { serverNow } from "../../lib/api";
 import { onStateReset, stateEpoch } from "../../lib/state";
 import { whyNotRead } from "../../components/failure/GuardedFailure";
-import { ask, checkAsked, type Entry } from "./chat-data";
+import { ask, readAgain, type Entry, type Take } from "./chat-data";
 import { boxAfterLanding, NONE, step, type AskState, type Ev } from "./ask-state";
 
-export type AskView = { ask: AskState; text: string; arrived: Entry[]; landings: number; busy: boolean };
-
-/** The entries of a chat as read, with the ones that arrived since, once each, in the chat's order. */
-export function mergeEntries(read: Entry[], arrived: Entry[]): Entry[] {
-  if (!arrived.length) return read;
-  const byId = new Map(read.map((e) => [e.id, e]));
-  for (const e of arrived) if (!byId.has(e.id)) byId.set(e.id, e);
-  return byId.size === read.length ? read : [...byId.values()].sort((a, b) => a.seq - b.seq);
-}
+export type AskView = { ask: AskState; text: string; entries: Entry[]; landings: number; busy: boolean };
 
 export class ChatAskStore {
-  private view: AskView = { ask: NONE, text: "", arrived: [], landings: 0, busy: false };
+  private view: AskView = { ask: NONE, text: "", entries: [], landings: 0, busy: false };
   private subs = new Set<() => void>();
   constructor(readonly subject: string, readonly epoch: number, readonly roomId: string) {}
 
   get = (): AskView => this.view;
   subscribe = (f: () => void): (() => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
   private set(p: Partial<AskView>) { this.view = { ...this.view, ...p }; this.subs.forEach((f) => f()); }
-  private dispatch(e: Ev) { this.set({ ask: step(this.view.ask, e) }); }
-  setText = (text: string) => this.set({ text });
-  /** a chat just read that already holds everything that arrived needs no copy of it any more */
-  seen(read: readonly Entry[]) {
-    const ids = new Set(read.map((e) => e.id));
-    if (this.view.arrived.length && this.view.arrived.every((e) => ids.has(e.id))) this.set({ arrived: [] });
+  // the one place the state moves: whatever brought it to "landed", the box is cleared only if it still holds exactly those words
+  private dispatch(e: Ev) {
+    const before = this.view.ask, next = step(before, e);
+    if (next === before) return;
+    this.set(next.k === "landed" && before.k !== "landed"
+      ? { ask: next, text: boxAfterLanding(this.view.text, next.words), landings: this.view.landings + 1 }
+      : { ask: next });
   }
+  setText = (text: string) => { this.set({ text }); this.dispatch({ t: "typed" }); };
+  /** THE one door for entries from the server. "all" = the whole chat as read: it replaces what was held, keeping only entries newer than everything in it
+   *  (an answer that arrived after that read was made). "new" = what one answer added. */
+  take: Take = (entries, how) => {
+    if (this.dead()) return;
+    const top = entries.reduce((n, e) => Math.max(n, e.seq), 0);
+    const kept = this.view.entries.filter((e) => (how === "all" ? e.seq > top : !entries.some((x) => x.id === e.id)));
+    const all = [...entries, ...kept].sort((a, b) => a.seq - b.seq);
+    this.set({ entries: all });
+    this.dispatch({ t: "entries", entries: all });
+  };
 
   // the page was reset (the person signed out, or another one is here): this store is dead, nothing more is sent or said from it
   private dead = () => this.epoch !== stateEpoch();
-  private landed(entries: Entry[], words: string) {
-    this.set({ arrived: mergeEntries(this.view.arrived, entries), text: boxAfterLanding(this.view.text, words), landings: this.view.landings + 1 });
-  }
+  private state = (): AskState => this.view.ask;
   // one action at a time for this chat (set at once: a second click in the same tick does nothing)
   private async once(run: () => Promise<void>): Promise<void> {
     if (this.view.busy) return;
@@ -55,23 +60,20 @@ export class ChatAskStore {
     if (this.dead()) return;
     if (why) { this.dispatch({ t: "blocked", act: "send", why, words }); return; }
     this.dispatch({ t: "begin", words, known, since });
-    const out = await ask(this.roomId, words);              // ... then the POST, at once
+    const out = await ask(this.roomId, words, this.take);   // ... then the POST, at once
     if (this.dead()) return;
-    if (out.ok) { this.dispatch({ t: "answered" }); this.landed(out.entries, words); return; }
+    if (out.ok) { this.dispatch({ t: "answered" }); return; }
     if (out.why !== "lost") { this.dispatch({ t: "refused", why: out.why, status: out.status }); return; }
     this.dispatch({ t: "lost", how: out.how, status: out.status });
+    this.dispatch({ t: "entries", entries: this.view.entries }); // a read may have brought the question while the POST was out
     await this.look();
   }
-  // read the chat for the maybe's question; the state learns what that read showed (or that it could not be read)
-  private async look(): Promise<boolean> {
-    const s = this.view.ask;
-    if (s.k !== "maybe") return false;
-    const seen = await checkAsked(this.roomId, s.words, s.known, s.since);
-    if (this.dead()) return false;
-    this.dispatch({ t: "checked", r: seen.kind === "landed" ? "landed" : seen.kind === "unread" ? "unread" : "not-seen" });
-    if (seen.kind !== "landed") return false;
-    this.landed(seen.entries, s.words);
-    return true;
+  // read the chat for the maybe's question: `take` judges what it holds; if it is still a maybe the card learns how the read went
+  private async look(): Promise<void> {
+    if (this.state().k !== "maybe") return;
+    const read = await readAgain(this.roomId, this.take);
+    if (this.dead()) return;
+    this.dispatch({ t: "checked", r: read ? "not-seen" : "unread" });
   }
 
   /** Send: `shown` are the entries on the page at the click. */
@@ -83,9 +85,11 @@ export class ChatAskStore {
       if (s.k === "maybe" && s.words === words) {
         const why = await whyNotRead(this.subject, this.epoch);
         if (this.dead()) return;
+        if (this.state().k === "landed") return; // it was found while the who-am-I was out: it is shown, nothing is sent
         if (why) { this.dispatch({ t: "blocked", act: "send", why, words }); return; }
-        if (await this.look()) return;
+        await this.look();
         if (this.dead()) return;
+        if (this.state().k === "landed") return;
       }
       await this.post(words, known, since);
     });
@@ -114,6 +118,9 @@ export class ChatAskStore {
 
 const stores = new Map<string, ChatAskStore>(); // by chat id; only the current person's, on the current page
 onStateReset(() => stores.clear());
+
+/** The chat's store if it has one (a read that is only for the list of chats makes none). */
+export const peekAskStore = (roomId: string): ChatAskStore | undefined => stores.get(roomId);
 
 export function chatAskStore(subject: string, roomId: string): ChatAskStore {
   const epoch = stateEpoch();

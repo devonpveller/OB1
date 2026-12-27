@@ -11,15 +11,16 @@ const WHYS: Why[] = ["other", "out", "unknown", "moved"];
 const REFUSALS: AskWhy[] = ["refused", "off", "not-local", "archived", "unavailable", "context", "bad", "rejected", "signed-out"];
 function randomEv(r: () => number): Ev {
   const pick = <T,>(a: readonly T[]) => a[Math.floor(r() * a.length)];
+  const ENTRY = (id: string, kind: string, body: string, at: number) => ({ id, kind, body, at: new Date(at).toISOString() });
   switch (Math.floor(r() * 9)) {
     case 0: return { t: "begin", words: pick(WORDS).trim(), known: ["e1", "e2"], since: 1000 };
     case 1: return { t: "answered" };
     case 2: return { t: "refused", why: pick(REFUSALS), status: 503 };
     case 3: return { t: "lost", how: pick(["dropped", "limit", "not-chat", "status"] as const), status: 502 };
-    case 4: return { t: "checked", r: pick(["landed", "not-seen", "unread"] as const) };
+    case 4: return { t: "entries", entries: r() < 0.5 ? [ENTRY("new", "user", pick(WORDS), 1500)] : [ENTRY("e1", "user", pick(WORDS), 1500), ENTRY("x", "assistant", pick(WORDS), 1500)] };
     case 5: return { t: "blocked", act: "read", why: pick(WHYS), words: pick(WORDS).trim() };
     case 6: return { t: "blocked", act: "send", why: pick(WHYS), words: pick(WORDS).trim() };
-    case 7: return { t: "leave" };
+    case 7: return r() < 0.5 ? { t: "leave" } : { t: "typed" };
     default: return { t: "checked", r: pick(["not-seen", "unread"] as const) };
   }
 }
@@ -33,7 +34,12 @@ describe("the state of the question that was sent", () => {
     expect(step(s, { t: "refused", why: "off", status: 503 })).toEqual({ k: "refused", words: "q", why: "off", status: 503 });
     const m = step(s, { t: "lost", how: "limit", status: -1 });
     expect(m).toEqual({ k: "maybe", words: "q", known: ["a"], since: 1000, how: "limit", status: -1, note: null });
-    expect(step(m, { t: "checked", r: "landed" })).toEqual({ k: "landed", words: "q" });
+    expect(step(m, { t: "entries", entries: [{ id: "n", kind: "user", body: "q", at: new Date(1500).toISOString() }] })).toEqual({ k: "landed", words: "q" });
+    // a note about what a read showed goes with anything later: entries arriving, the person typing
+    const noted = step(m, { t: "checked", r: "not-seen" });
+    expect(noted).toMatchObject({ k: "maybe", note: { kind: "not-seen" } });
+    expect(step(noted, { t: "entries", entries: [] })).toMatchObject({ k: "maybe", note: null });
+    expect(step(noted, { t: "typed" })).toMatchObject({ k: "maybe", note: null });
     expect(step(m, { t: "leave" })).toEqual(NONE);
   });
   it("a maybe survives a failing whoami, a failed read and a read that shows nothing yet, and gets a note; it never offers to send", () => {
@@ -64,18 +70,20 @@ describe("the state of the question that was sent", () => {
         const at = `seed ${seed} step ${i} ${JSON.stringify(prev)} + ${JSON.stringify(e)}`;
         if (prev.k === "maybe") {
           // a maybe ends only by landing, a knowing press (begin) or leaving
-          if (s.k !== "maybe") expect((s.k === "landed" && e.t === "checked" && e.r === "landed") || (s.k === "sending" && e.t === "begin") || (s.k === "none" && e.t === "leave"), at).toBe(true);
+          if (s.k !== "maybe") expect((s.k === "landed" && e.t === "entries") || (s.k === "sending" && e.t === "begin") || (s.k === "none" && e.t === "leave"), at).toBe(true);
           if (s.k === "maybe") expect(s.words, at).toBe(prev.words);
         }
         // nothing says "not sent" except a blocked state, which only a send that was stopped BEFORE the write can make, never over a sending or a maybe
         if (saysNotSent(s) && s !== prev) expect(prev.k !== "sending" && prev.k !== "maybe" && e.t === "blocked" && e.act === "send", at).toBe(true);
+        // after entries have been judged, a maybe never stands beside entries that hold its question
+        if (s.k === "maybe" && e.t === "entries") expect(landedIn(e.entries, s.known, s.words, s.since), at).toBe(false);
         // a send action never exists on a maybe card
         if (s.k === "maybe") expect(offersSend(s, s.words), at).toBe(false);
         // one at a time
         if (prev.k === "sending" && e.t === "begin") expect(s, at).toBe(prev);
         // answers only mean something while sending
         if (prev.k !== "sending" && (e.t === "answered" || e.t === "refused" || e.t === "lost")) expect(s, at).toBe(prev);
-        if (prev.k !== "maybe" && e.t === "checked") expect(s, at).toBe(prev);
+        if (prev.k !== "maybe" && (e.t === "checked" || e.t === "entries" || e.t === "typed")) expect(s, at).toBe(prev);
       }
     }
   });

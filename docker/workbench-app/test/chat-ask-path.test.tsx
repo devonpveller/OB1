@@ -30,7 +30,7 @@ let gate: Gate | null = null;
 let lose = false;                 // every POST is lost and not applied (a 502 with no code)
 const serve = (u: string, method: string, init?: RequestInit) => {
   if (lose && method === "POST" && isChat(u)) return J({ error: "bad gateway" }, 502);
-  const a = fake.handle(method, u, init?.body ? JSON.parse(String(init.body)) : undefined, who);
+  const a = fake.handle(method, u, init?.body ? JSON.parse(String(init.body)) : undefined, u === "/workbench/workspace/whoami" && !init?.signal ? "alice" : who);
   return J(a.body, a.status);
 };
 const arm = (kind: Kind): Gate => (gate = { kind, hit: false, stick: false, go: () => {} });
@@ -38,7 +38,8 @@ function stub() {
   setFetcher((u, init) => {
     const method = (init?.method ?? "GET").toUpperCase();
     const g = gate;
-    if (g && kindOf(u, method) === g.kind && (!g.hit || g.stick)) {
+    // the shell's own 30 s who-am-I poll (it sends no abort signal) is never held and never answered as another person: a slow builder reaches it
+    if (g && kindOf(u, method) === g.kind && (g.kind !== "who" || init?.signal) && (!g.hit || g.stick)) {
       g.hit = true;
       return new Promise<Response>((res) => { g.go = (answer) => { gate = null; res(answer ?? serve(u, method, init)); }; });
     }
@@ -106,10 +107,49 @@ describe("a Check again whose read fails never says the chat was read", () => {
   });
 });
 
+// the server wrote the question (its answer never reached the page)
+const land = () => fake.handle("POST", "/workbench/rooms/" + ids.rLibrary + "/chat", { text: "what fits?" }, who);
+
+describe("a lost question that landed while the person was elsewhere: on return there is no card and the box is clear", () => {
+  const lost = async () => { await boot(); lose = true; type("what fits?"); press(); await screen.findByTestId("ask-failure"); await idle(); };
+  const other = () => openRoom(rows().find((r) => r.getAttribute("data-room") !== ids.rLibrary)!.getAttribute("data-room")!);
+  const leave = async () => { await act(async () => { navigate("/ideas"); }); await screen.findByTestId("ideas"); await act(async () => { navigate("/chat?room=" + ids.rLibrary); }); await screen.findByTestId("chat-open"); };
+  for (const [how, away, back] of [["another chat and back", other, () => openRoom(ids.rLibrary)], ["another screen and back", async () => { await act(async () => { navigate("/ideas"); }); await screen.findByTestId("ideas"); }, async () => { await act(async () => { navigate("/chat?room=" + ids.rLibrary); }); await screen.findByTestId("chat-open"); }]] as const) {
+    it(how, async () => {
+      await lost();
+      await away();
+      land();
+      await back();
+      await waitFor(() => expect(msgs()).toBe(2));
+      expect(card()).toBeNull();
+      expect(box().value).toBe("");
+      expect(nPosts()).toBe(1);
+    });
+  }
+  it("a draft typed after the question stays when it is found on return", async () => {
+    await lost();
+    type("my next thought");
+    await other(); land(); await openRoom(ids.rLibrary);
+    await waitFor(() => expect(msgs()).toBe(2));
+    expect(card()).toBeNull();
+    expect(box().value).toBe("my next thought");
+  });
+  it("not landed: on return the card stands but no longer says the chat was 'read just now'", async () => {
+    await lost();
+    fireEvent.click(button());
+    await waitFor(() => expect(note()).toMatch(/not in it yet/));
+    await leave();
+    await waitFor(() => expect(card()).toBeTruthy());
+    expect(note()).toBe("");
+    expect(box().value).toBe("what fits?");
+  });
+});
+
 // ---------- the table ----------
 type Point = "send.who" | "send.post" | "send.back" | "check.who" | "check.read" | "same.who" | "same.read";
-type Event = "never" | "fails" | "person" | "reset" | "chat" | "page" | "text";
-const EVENTS: Event[] = ["never", "fails", "person", "reset", "chat", "page", "text"];
+type Event = "never" | "fails" | "person" | "reset" | "chat" | "page" | "text" | "reread";
+const EVENTS: Event[] = ["never", "fails", "person", "reset", "chat", "page", "text", "reread"];
+// "reread": while the await is out the person leaves the chat and comes back, so the chat is read again; where a POST had been made it has landed by then
 
 // bring the screen to the await: returns the gate that is holding it
 // `short` shortens the limit of the wait the point is about, just before the action that starts it (a limit is read when its wait starts)
@@ -159,6 +199,7 @@ const W: Record<Point, Record<Event, Want>> = {
     chat: { posts: 1, msgs: SENT, box: "", none: true },
     page: { posts: 1, msgs: SENT, box: "", none: true },
     text: { posts: 1, msgs: SENT, box: "my next thought", none: true },
+    reread: { posts: 1, msgs: SENT, box: "", none: true },
   },
   "send.post": {
     never: { posts: 1, see: /may or may not[\s\S]*did not answer within the time/, note: /not in it yet/, box: "what fits?" },
@@ -168,33 +209,37 @@ const W: Record<Point, Record<Event, Want>> = {
     chat: { posts: 1, msgs: SENT, box: "", none: true },
     page: { posts: 1, msgs: SENT, box: "", none: true },
     text: { posts: 1, msgs: SENT, box: "my next thought", none: true },
+    reread: { posts: 1, msgs: SENT, box: "", none: true },
   },
   "send.back": {
     never: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "what fits?" },        // the first read is given up, the next one answers
     fails: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "what fits?" },
     person: { posts: 1, see: /may or may not/, note: /not in it yet|could not be read/, box: "what fits?" },
     reset: { posts: 1, none: true, box: "" },
-    chat: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "what fits?" },
-    page: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "what fits?" },
+    chat: { posts: 1, see: /may or may not/, note: /^$/, box: "what fits?" }, // the chat was read again on return: that note is out of date
+    page: { posts: 1, see: /may or may not/, note: /^$/, box: "what fits?" }, // the chat was read again on return: that note is out of date
     text: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "my next thought" },
+    reread: { posts: 1, msgs: SENT, box: "", none: true },
   },
   "check.who": {
     never: { posts: 1, see: /may or may not/, note: /could not say who is signed in just now, so the chat was not read/, box: "what fits?" },
     fails: { posts: 1, see: /may or may not/, note: /could not say who is signed in just now, so the chat was not read/, box: "what fits?" },
     person: { posts: 1, see: /may or may not/, note: /different person is signed in now, so the chat was not read/, box: "what fits?" },
     reset: { posts: 1, none: true, box: "" },
-    chat: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "what fits?" },
-    page: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "what fits?" },
+    chat: { posts: 1, see: /may or may not/, note: /^$/, box: "what fits?" }, // the chat was read again on return: that note is out of date
+    page: { posts: 1, see: /may or may not/, note: /^$/, box: "what fits?" }, // the chat was read again on return: that note is out of date
     text: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "my next thought" },
+    reread: { posts: 1, msgs: SENT, box: "", none: true },
   },
   "check.read": {
     never: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "what fits?" },
     fails: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "what fits?" },        // one failed try of three: a later one reads it
     person: { posts: 1, see: /may or may not/, note: /could not be read just now, so it is still not known/, box: "what fits?" }, // every try is refused: it was NOT read
     reset: { posts: 1, none: true, box: "" },
-    chat: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "what fits?" },
-    page: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "what fits?" },
+    chat: { posts: 1, see: /may or may not/, note: /^$/, box: "what fits?" }, // the chat was read again on return: that note is out of date
+    page: { posts: 1, see: /may or may not/, note: /^$/, box: "what fits?" }, // the chat was read again on return: that note is out of date
     text: { posts: 1, see: /may or may not/, note: /not in it yet/, box: "my next thought" },
+    reread: { posts: 1, msgs: SENT, box: "", none: true },
   },
   "same.who": {
     never: { posts: 1, see: /may or may not/, note: /could not say who is signed in just now, so nothing new was sent/, box: "what fits?" },
@@ -204,6 +249,7 @@ const W: Record<Point, Record<Event, Want>> = {
     chat: { posts: 2, msgs: SENT, box: "", none: true },
     page: { posts: 2, msgs: SENT, box: "", none: true },
     text: { posts: 2, msgs: SENT, box: "my next thought", none: true },
+    reread: { posts: 1, msgs: SENT, box: "", none: true },   // found by the read: nothing more is sent
   },
   "same.read": {
     never: { posts: 2, msgs: SENT, box: "", none: true },   // not found (or not readable): they pressed Send, so it is sent once
@@ -213,6 +259,7 @@ const W: Record<Point, Record<Event, Want>> = {
     chat: { posts: 2, msgs: SENT, box: "", none: true },
     page: { posts: 2, msgs: SENT, box: "", none: true },
     text: { posts: 2, msgs: SENT, box: "my next thought", none: true },
+    reread: { posts: 1, msgs: SENT, box: "", none: true },
   },
 };
 
@@ -227,6 +274,7 @@ describe("every await on the way, against every event", () => {
           else if (p === "send.post") ASK_LIMIT_MS.ms = 80;
           else READ_BACK_MS.ms = 80;
         });
+        if (ev === "never") { WHOAMI_LIMIT.ms = 10000; READ_BACK_MS.ms = 12000; ASK_LIMIT_MS.ms = 150000; } // only the wait under test is short
         if (ev === "fails") g.go(J({ error: "x" }, g.kind === "post" ? 502 : 500));
         else if (ev === "person") { who = "bob"; g.go(); }
         else if (ev === "reset") { await act(async () => { resetState(); }); g.go(); }
@@ -242,6 +290,12 @@ describe("every await on the way, against every event", () => {
           g.go(); await tick();
           await act(async () => { navigate("/chat?room=" + ids.rLibrary); });
           await screen.findByTestId("chat-open");
+        } else if (ev === "reread") {
+          await openRoom(rows().find((r) => r.getAttribute("data-room") !== ids.rLibrary)!.getAttribute("data-room")!);
+          if (p !== "send.who" && p !== "send.post") land();
+          await openRoom(ids.rLibrary);
+          if (p === "send.post") { land(); g.go(J({ error: "bad gateway" }, 502)); } // the server wrote it and the answer was lost
+          else { if (p !== "send.who") await waitFor(() => expect(card()).toBeNull()); g.go(); }
         } else if (ev === "text") {
           // the box is disabled while the action runs: the draft changes through the same store the screen writes (a paste before the lock, a restored draft)
           fireEvent.change(box(), { target: { value: "my next thought" } });

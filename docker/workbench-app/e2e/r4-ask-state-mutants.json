@@ -1,6 +1,6 @@
 {
   "_howto": "rwr-r4-home-chat round 2 mutants (the Ask's state). MUTANTS=e2e/r4-ask-state-mutants.json node e2e/run-r4-home-chat-mutants.mjs [id ...] (from OB1/docker/workbench-app; restores every file, also on a crash; a hang is never a pass).",
-  "tests": "test/ask-state.test.ts test/ask-store.test.ts test/chat-ask-path.test.tsx test/chat-ask-state.test.tsx",
+  "tests": "test/ask-state.test.ts test/ask-store.test.ts test/chat-ask-path.test.tsx test/chat-ask-state.test.tsx test/chat-entries-door.test.ts",
   "mutants": [
     {
       "id": "M-own-1",
@@ -79,7 +79,7 @@
       "why": "something asynchronous comes between the last check and the POST",
       "file": "src/screens/chat/ask-store.ts",
       "find": "    this.dispatch({ t: \"begin\", words, known, since });\n",
-      "replace": "    await checkAsked(this.roomId, words, known, since);\n    this.dispatch({ t: \"begin\", words, known, since });\n",
+      "replace": "    await readAgain(this.roomId, this.take);\n    this.dispatch({ t: \"begin\", words, known, since });\n",
       "expect": ""
     },
     {
@@ -126,8 +126,8 @@
       "id": "M-dead-look",
       "why": "a page reset during a read back is not noticed",
       "file": "src/screens/chat/ask-store.ts",
-      "find": "s.since);\n    if (this.dead()) return false;",
-      "replace": "s.since);\n",
+      "find": "const read = await readAgain(this.roomId, this.take);\n    if (this.dead()) return;",
+      "replace": "const read = await readAgain(this.roomId, this.take);\n",
       "expect": ""
     },
     {
@@ -142,8 +142,8 @@
       "id": "M-dead-same",
       "why": "a page reset during the who-am-I of a Send with the same words is not noticed",
       "file": "src/screens/chat/ask-store.ts",
-      "find": "        if (this.dead()) return;\n        if (why) { this.dispatch({ t: \"blocked\", act: \"send\", why, words }); return; }\n        if (await this.look()) return;",
-      "replace": "        if (why) { this.dispatch({ t: \"blocked\", act: \"send\", why, words }); return; }\n        if (await this.look()) return;",
+      "find": "        if (this.dead()) return;\n        if (this.state().k === \"landed\") return; // it was found while",
+      "replace": "        if (this.state().k === \"landed\") return; // it was found while",
       "expect": ""
     },
     {
@@ -152,6 +152,54 @@
       "file": "src/screens/chat/ask-state.ts",
       "find": "e.r === \"unread\" ? \"unread\" : \"not-seen\"",
       "replace": "\"not-seen\"",
+      "expect": ""
+    },
+    {
+      "id": "M-take-no-judge",
+      "why": "entries arriving from the server are not judged against the sent question (the false card on return)",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "    this.dispatch({ t: \"entries\", entries: all });\n",
+      "replace": "",
+      "expect": ""
+    },
+    {
+      "id": "M-lost-no-judge",
+      "why": "a question already brought by a read is not looked for when the answer is lost",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "    this.dispatch({ t: \"entries\", entries: this.view.entries }); // a read may have brought the question while the POST was out\n",
+      "replace": "",
+      "expect": ""
+    },
+    {
+      "id": "M-note-stays",
+      "why": "'read just now ... not in it yet' stays after later events",
+      "file": "src/screens/chat/ask-state.ts",
+      "find": "(s.note && s.note.kind !== \"who\" ? { ...s, note: null } : s)",
+      "replace": "s",
+      "expect": ""
+    },
+    {
+      "id": "M-found-then-send",
+      "why": "a Send with the same words sends although its read found the question",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "        if (this.dead()) return;\n        if (this.state().k === \"landed\") return;\n      }",
+      "replace": "        if (this.dead()) return;\n      }",
+      "expect": ""
+    },
+    {
+      "id": "M-take-keeps-all",
+      "why": "a whole read never drops an entry the server no longer has",
+      "file": "src/screens/chat/ask-store.ts",
+      "find": "how === \"all\" ? e.seq > top :",
+      "replace": "how === \"all\" ? !entries.some((x) => x.id === e.id) :",
+      "expect": ""
+    },
+    {
+      "id": "M-whoami-no-abort",
+      "why": "a timed-out who-am-I request is not aborted",
+      "file": "src/screens/document-editor/editor-data.ts",
+      "find": "{ ctl.abort(); no(new Error(\"whoami",
+      "replace": "{ no(new Error(\"whoami",
       "expect": ""
     }
   ],

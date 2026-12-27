@@ -8,7 +8,7 @@
 // A refusal (a chat that is missing, someone else's, or refused for this identity) is ONE message, never an empty chat.
 import { useTextCheck } from "../../components/textcheck/TextCheck";
 import { already, QUIET } from "../../components/textcheck/words";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "../../shell/Link";
 import { navigate, replaceUrl, useRoute } from "../../lib/router";
 import { getLockedDocument, stateEpoch, subscribeState } from "../../lib/state";
@@ -24,7 +24,7 @@ import { readDetails, readKindOf, readWithin, type ReadKind } from "../../compon
 import { isLost, LOST_UNSURE, WRITE_LIMIT } from "../../lib/lost-answer";
 import { UnreadableAnswer } from "../../lib/failure-text";
 import { AskFailure } from "./AskFailure";
-import { chatAskStore, mergeEntries } from "./ask-store";
+import { chatAskStore, peekAskStore } from "./ask-store";
 import {
   backTo, canSee, docFact, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
   readSourceTitle, Refused, saveRevision, NoPoint, steer, steerPoint, steerProblem, type Cite, type Entry, type IdeaDocState, type Kind, type Room, type RoomRow,
@@ -104,7 +104,7 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
       while (at < todo.length && !stale()) {
         const r = todo[at++];
         try {
-          const room = await readRoom(r.id);
+          const room = await readRoom(r.id, (es, how) => { if (!stale()) peekAskStore(r.id)?.take(es, how); });
           if (!stale()) setNames((n) => ({ ...n, [r.id]: { title: room.subject.title, gone: room.subject.gone } }));
         } catch (e) {
           if (!stale()) setNames((n) => ({ ...n, [r.id]: { title: "", gone: e instanceof Refused } }));
@@ -157,7 +157,8 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
 
   const loadRoom = useCallback((id: string, quiet = false): Promise<void> => {
     if (!quiet) setOpen({ state: "loading" });
-    return readWithin((sig) => readRoom(id, sig)).then(
+    // every read of the open chat hands its entries to the chat's store, which judges them against the sent question before the chat is drawn
+    return readWithin((sig) => readRoom(id, (es, how) => { if (!stale()) chatAskStore(subject, id).take(es, how); }, sig)).then(
       (room) => { if (!stale() && params().get("room") === id) { setOpen({ state: "ok", room }); setNames((n) => ({ ...n, [id]: { title: room.subject.title, gone: room.subject.gone } })); } },
       (e) => { if (!stale() && params().get("room") === id) setOpen(e instanceof Refused ? { state: "refused" } : failedOpen(e, () => loadRoom(id, true), false)); },
     );
@@ -356,8 +357,7 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
   const view = useSyncExternalStore(store.subscribe, store.get);
   const askS = view.ask, text = view.text, sending = view.busy;
   const setText = (t: string) => store.setText(t);
-  const entries = useMemo(() => mergeEntries(room.entries, view.arrived), [room.entries, view.arrived]);
-  useEffect(() => { store.seen(room.entries); }, [store, room.entries]);
+  const entries = view.entries; // only what came through the store's `take`
   const [titleOf, setTitleOf] = useState<Record<string, string | null>>({});
   const locked = useSyncExternalStore(subscribeState, getLockedDocument);
   const [ideaDoc, setIdeaDoc] = useState<IdeaDocState>(room.kind === "idea" ? "loading" : null);

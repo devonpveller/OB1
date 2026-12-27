@@ -1,11 +1,12 @@
 // rwr-r4-home-chat round 3: a page that was reset (the person signed out, or another one is here) has a DEAD store: whatever was out when it happened changes
 // nothing in it and sends nothing more. Driven on the store itself (ask-store.ts), one await at a time; the screen cannot see a dropped store, so these are
 // the cases that fail when a check of the page's epoch is taken out.
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { SETTLE_DELAYS } from "../src/lib/lost-answer";
 import { chatAskStore } from "../src/screens/chat/ask-store";
+import { signedState, WHOAMI_LIMIT } from "../src/screens/document-editor/editor-data";
 
 const J = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
 const ROOM = "r1";
@@ -19,7 +20,7 @@ const answer = (p: Point): Response =>
   p === "who" ? J({ subject_sub: "u-a" }) : p === "post" ? J(postStatus === 201 ? { entries: [entry("u9", "user", "q", 1), entry("a9", "assistant", "an answer", 2)] } : { error: "x" }, postStatus)
     : J(roomBody([entry("u9", "user", "q", 1)]));
 const posts = () => requestLog().filter((r) => r.method === "POST").length;
-const until = async (f: () => boolean) => { for (let i = 0; i < 400 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); expect(f()).toBe(true); };
+const until = async (f: () => boolean) => { await vi.waitFor(() => expect(f()).toBe(true), { timeout: 60000, interval: 5 }); };
 
 beforeEach(() => {
   resetState(); clearRequestLog(); held = null; hold = null; postStatus = 201; SETTLE_DELAYS.ms = [0];
@@ -49,7 +50,7 @@ describe("a reset page's store is dead", () => {
     await until(() => !!held);
     resetState(); held!.go(); await done;
     expect(s.get().ask.k).toBe("sending");
-    expect(s.get().arrived).toEqual([]);
+    expect(s.get().entries).toEqual([]);
     expect(s.get().text).toBe("q");
     expect(s.get().landings).toBe(0);
   });
@@ -58,8 +59,8 @@ describe("a reset page's store is dead", () => {
     const done = s.send("q", []);
     await until(() => !!held);
     resetState(); held!.go(); await done;
-    expect(s.get().ask.k).toBe("maybe");
-    expect(s.get().arrived).toEqual([]);
+    expect(s.get().ask).toMatchObject({ k: "maybe", note: null }); // the dead store learns nothing from that read, not even that it failed
+    expect(s.get().entries).toEqual([]);
     expect(s.get().text).toBe("q");
   });
   it("reset during the who-am-I of a Check again: nothing is read", async () => {
@@ -80,12 +81,13 @@ describe("a reset page's store is dead", () => {
     const s = start(); postStatus = 502;
     await s.send("q", [{ id: "u9", seq: 1, kind: "user", body: "q", cites: [], local: null, at: "" }]);
     expect(posts()).toBe(1);
+    const before = s.get().entries;
     hold = "read";
     const done = s.send("q", []);
     await until(() => !!held);
     resetState(); held!.go(); await done;
     expect(posts()).toBe(1);
-    expect(s.get().arrived).toEqual([]);
+    expect(s.get().entries).toBe(before);
     expect(s.get().ask.k).toBe("maybe");
   });
   it("reset during the who-am-I of a Send with the same words: the dead store is not told anything", async () => {
@@ -106,5 +108,41 @@ describe("a reset page's store is dead", () => {
     const a = chatAskStore("u-a", ROOM); a.setText("alice's words");
     expect(chatAskStore("u-b", ROOM).get().text).toBe("");
     expect(chatAskStore("u-a", ROOM).get().text).toBe("");
+  });
+});
+
+describe("a who-am-I that is given up", () => {
+  it("is ABORTED at its limit (it holds no connection), and is 'unknown'", async () => {
+    let signal: AbortSignal | null | undefined;
+    setFetcher((_u, init) => { signal = init?.signal; return new Promise<Response>(() => {}); });
+    WHOAMI_LIMIT.ms = 30;
+    try {
+      expect(await signedState("u-a")).toBe("unknown");
+      expect(signal?.aborted).toBe(true);
+    } finally { WHOAMI_LIMIT.ms = 10000; }
+  });
+});
+
+describe("`take`, the one door for a chat's entries", () => {
+  const E = (id: string, seq: number, kind: "user" | "assistant", body: string) => ({ id, seq, kind, body, cites: [], local: null, at: new Date().toISOString() });
+  const ids = (s: ReturnType<typeof start>) => s.get().entries.map((e) => e.id);
+  it("a whole read replaces what was held (an entry the server no longer has goes), but never drops an answer newer than the read", () => {
+    const s = start();
+    s.take([E("a", 1, "user", "x"), E("b", 2, "assistant", "y")], "all");
+    s.take([E("c", 3, "user", "z")], "new");
+    expect(ids(s)).toEqual(["a", "b", "c"]);
+    s.take([E("b", 2, "assistant", "y")], "all"); // a read made before c, and a is gone on the server
+    expect(ids(s)).toEqual(["b", "c"]);
+  });
+  it("a question that a read brought while the POST was out is found when the answer is lost, also when every read back fails", async () => {
+    const s = start(); postStatus = 502; hold = "post";
+    const done = s.send("q", []);
+    await until(() => !!held);
+    s.take([E("u9", 1, "user", "q")], "all"); // the person came back to the chat meanwhile
+    expect(s.get().ask.k).toBe("sending");
+    setFetcher((u) => Promise.resolve(u.endsWith("/whoami") ? J({ subject_sub: "u-a" }) : J({ error: "x" }, 500)));
+    held!.go(); await done;
+    expect(s.get().ask).toEqual({ k: "landed", words: "q" });
+    expect(s.get().text).toBe("");
   });
 });

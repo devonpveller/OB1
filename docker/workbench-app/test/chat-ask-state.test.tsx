@@ -70,7 +70,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); SETTLE_DELAYS.ms = [0, 2500, 6000]; ASK_LIMIT_MS.ms = 150000; WHOAMI_LIMIT.ms = 10000; });
 
 describe("X1: a maybe survives a failing whoami and never offers to send", () => {
-  for (const [name, ov] of [["whoami 500", whoFails(500)], ["whoami 401 (signed out)", whoFails(401)], ["another person", ((u) => (u === "/workbench/workspace/whoami" ? WHO("u-bob") : null)) as Ov]] as [string, Ov][]) {
+  for (const [name, ov] of [["whoami 500", whoFails(500)], ["whoami 401 (signed out)", whoFails(401)], ["another person", ((u, init) => (u === "/workbench/workspace/whoami" && init?.signal ? WHO("u-bob") : null)) as Ov]] as [string, Ov][]) {
     it(name + ": Check again keeps the maybe card, adds why, has only a reading button; nothing is posted twice, not even after signing back in", async () => {
       override = LOSE;
       await room();
@@ -335,7 +335,7 @@ describe("RANDOM SEQUENCES on the screen (fixed seeds): send, lose, land late, f
       let postMode: "ok" | "lost" | "apply" | "drop" | "html" | "off" = "ok";
       let whoMode: "ok" | "500" | "401" | "bob" | "hang" = "ok";
       let flip: "who" | "post" | "read" | null = null; // another person at the next await of that kind, once
-      WHOAMI_LIMIT.ms = 60;
+      WHOAMI_LIMIT.ms = 500; // only the "hang" mode is meant to reach it: an answered who-am-I must never be cut on a loaded builder
       const world: Ov = (u, init) => {
         const method = init?.method ?? "GET";
         const asBob = (kind: "who" | "post" | "read") => { if (flip !== kind) return false; flip = null; return true; };

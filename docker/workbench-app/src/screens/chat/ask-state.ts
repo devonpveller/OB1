@@ -30,11 +30,16 @@ export type Ev =
   | { t: "answered" }
   | { t: "refused"; why: AskWhy; status: number }
   | { t: "lost"; how: LostHow; status: number }
-  | { t: "checked"; r: "landed" | "not-seen" | "unread" }
+  | { t: "entries"; entries: readonly { id: string; kind: string; body: string; at: string }[] } // entries of the chat arrived from the server, by any path
+  | { t: "checked"; r: "not-seen" | "unread" }                                                    // a Check again's read is over and the question was not in it, or it failed
+  | { t: "typed" }                                                                                  // the person went on: what the last read showed is no longer the latest thing
   | { t: "blocked"; act: "read" | "send"; why: Why; words: string }
   | { t: "leave" };
 
 export const NONE: AskState = { k: "none" };
+
+/** A note about what a read showed is true only while that read is the latest thing that happened. */
+const withoutReadNote = (s: Extract<AskState, { k: "maybe" }>): AskState => (s.note && s.note.kind !== "who" ? { ...s, note: null } : s);
 
 export function step(s: AskState, e: Ev): AskState {
   switch (e.t) {
@@ -42,9 +47,13 @@ export function step(s: AskState, e: Ev): AskState {
     case "answered": return s.k === "sending" ? { k: "landed", words: s.words } : s;
     case "refused": return s.k === "sending" ? { k: "refused", words: s.words, why: e.why, status: e.status } : s;
     case "lost": return s.k === "sending" ? { k: "maybe", words: s.words, known: s.known, since: s.since, how: e.how, status: e.status, note: null } : s;
-    case "checked":
+    case "entries": // EVERY arrival is judged for a maybe: the question is in the chat, or what an earlier read showed is out of date
       if (s.k !== "maybe") return s;
-      return e.r === "landed" ? { k: "landed", words: s.words } : { ...s, note: { kind: e.r === "unread" ? "unread" : "not-seen" } };
+      return landedIn(e.entries, s.known, s.words, s.since) ? { k: "landed", words: s.words } : withoutReadNote(s);
+    case "checked":
+      return s.k === "maybe" ? { ...s, note: { kind: e.r === "unread" ? "unread" : "not-seen" } } : s;
+    case "typed":
+      return s.k === "maybe" ? withoutReadNote(s) : s;
     case "blocked":
       if (s.k === "maybe") return { ...s, note: { kind: "who", act: e.act, why: e.why } };   // a maybe stands, whatever the guard says
       if (e.act === "send" && s.k !== "sending") return { k: "blocked", words: e.words, why: e.why };

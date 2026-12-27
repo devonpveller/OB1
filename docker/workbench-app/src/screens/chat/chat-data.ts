@@ -13,7 +13,7 @@
 import { api, ApiError } from "../../lib/api";
 import { UnreadableAnswer } from "../../lib/failure-text";
 import { outcomeOf, readBack, untilKnown } from "../../lib/lost-answer";
-import { landedIn, type LostHow } from "./ask-state";
+import type { LostHow } from "./ask-state";
 import { readRun } from "../research/runs-data";
 import type { Review } from "../../components/textcheck/check-data";
 import { outOfDate, type Refused as NotStarted, type Repeated, repeatedOf } from "../../components/textcheck/known";
@@ -42,8 +42,11 @@ export type Cite = { n: number; sourceId: string; kind: string; held: boolean; p
 export type Entry = { id: string; seq: number; kind: "user" | "assistant" | "dossier"; body: string; cites: Cite[]; local: string | null; at: string };
 export type Room = {
   id: string; kind: Kind; scopeOn: boolean; scopeCount: number; goesTo: { kind: string; id: string | null };
-  subject: Subject; chat: "on" | "off" | "refused"; entries: Entry[];
+  subject: Subject; chat: "on" | "off" | "refused";
 };
+// A chat's ENTRIES are not part of what a read returns: every function that gets them from the server hands them to the `take` its caller must give (the chat's
+// store, ask-store.ts), which judges them against the question that was sent. So no path can put entries on the screen without that judgement.
+export type Take = (entries: Entry[], how: "all" | "new") => void; // all = the whole chat as read; new = what one answer added
 
 function roomRowOf(r: any): RoomRow {
   const s = obj(r?.subject);
@@ -90,7 +93,7 @@ function entryOf(e: any): Entry {
 export class Refused extends Error {}
 export const isRefusal = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 403);
 
-export async function readRoom(id: string, signal?: AbortSignal): Promise<Room> {
+export async function readRoom(id: string, take: Take, signal?: AbortSignal): Promise<Room> {
   let data: any;
   try {
     data = (await api("GET", "/workbench/rooms/" + enc(id), undefined, signal ? { signal } : {})).data;
@@ -102,10 +105,11 @@ export async function readRoom(id: string, signal?: AbortSignal): Promise<Room> 
   if (!str(r.id) || !isKind(s.kind) || !Array.isArray(data?.entries)) throw new UnreadableAnswer("room");
   const g = obj(r.citations_go_to);
   const st = obj(data.chat).state;
+  take(data.entries.map(entryOf), "all");
   return {
     id: r.id, kind: s.kind, scopeOn: obj(r.scope).enabled === true, scopeCount: Array.isArray(obj(r.scope).sources) ? obj(r.scope).sources.length : 0,
     goesTo: { kind: str(g.kind) || "none", id: typeof g.id === "string" ? g.id : null },
-    subject: subjectOf(s.kind, s), chat: st === "on" || st === "refused" ? st : "off", entries: data.entries.map(entryOf),
+    subject: subjectOf(s.kind, s), chat: st === "on" || st === "refused" ? st : "off",
   };
 }
 
@@ -129,14 +133,14 @@ export async function openRoom(kind: Kind, id: string | null, signal?: AbortSign
 // is not "chat is off" (the forwarder answers 503 too).
 export type AskWhy = "refused" | "off" | "not-local" | "archived" | "unavailable" | "context" | "bad" | "rejected" | "signed-out";
 export type AskOutcome =
-  | { ok: true; entries: Entry[] }
+  | { ok: true }
   | { ok: false; why: AskWhy; status: number }
   | { ok: false; why: "lost"; status: number; how: LostHow };
 /** The ask was given up at the limit (not a dropped connection). */
 export class AskLimit extends Error { constructor() { super("no answer within the limit"); this.name = "AskLimit"; } }
 export const ASK_LIMIT_MS = { ms: 150000 }; // the server's own model limit is 120 s; an ask unanswered after this is given up (its request is aborted)
 const OFF_CODES = ["chat-off", "chat-misrouted", "chat-key-shared"];
-export async function ask(roomId: string, text: string): Promise<AskOutcome> {
+export async function ask(roomId: string, text: string, take: Take): Promise<AskOutcome> {
   const ctl = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // the limit is a race as well as an abort: whatever sits behind the door, the ask is given up at the limit (an aborted request holds no connection)
@@ -144,7 +148,10 @@ export async function ask(roomId: string, text: string): Promise<AskOutcome> {
   try {
     const { data } = await Promise.race([api("POST", "/workbench/rooms/" + enc(roomId) + "/chat", { text }, { signal: ctl.signal }), limit]);
     if (!Array.isArray((data as any)?.entries)) return { ok: false, why: "lost", status: 200, how: "not-chat" };
-    try { return { ok: true, entries: (data as any).entries.map(entryOf) }; } catch { return { ok: false, why: "lost", status: 200, how: "not-chat" }; }
+    let entries: Entry[];
+    try { entries = (data as any).entries.map(entryOf); } catch { return { ok: false, why: "lost", status: 200, how: "not-chat" }; }
+    take(entries, "new");
+    return { ok: true };
   } catch (e) {
     // how the answer was lost, each with its own true line: the request threw (the connection dropped), the limit was reached, the answer was not the chat server's, a status
     if (!(e instanceof ApiError)) return { ok: false, why: "lost", status: -1, how: e instanceof AskLimit ? "limit" : "dropped" };
@@ -162,18 +169,11 @@ export async function ask(roomId: string, text: string): Promise<AskOutcome> {
   } finally { if (timer) clearTimeout(timer); }
 }
 
-// After a lost answer: read the chat again and look for the question. "landed" = the question is in the chat now, as a NEW entry (not one that was
-// there before), and the entries are the server's own; "not-seen" = the read worked and it is not there YET (a write can land seconds after a read
-// still shows the old chat, so this is NOT "it was not saved"); "unread" = the chat could not be read.
-export type AskCheck = { kind: "landed"; entries: Entry[] } | { kind: "not-seen" } | { kind: "unread" };
-export async function checkAsked(roomId: string, question: string, known: readonly string[], since: number): Promise<AskCheck> {
-  const once = async (): Promise<AskCheck & { kind: string }> => {
-    const r = await readBack((signal) => readRoom(roomId, signal));
-    if (!r.ok) return { kind: "unknown" } as never;
-    return landedIn(r.value.entries, known, question, since) ? { kind: "landed", entries: r.value.entries } : { kind: "not-seen" };
-  };
-  const r = await untilKnown(once as () => Promise<{ kind: string }>);
-  return r.kind === "unknown" ? { kind: "unread" } : (r as AskCheck);
+// After a lost answer: read the chat again (up to three tries, each cut at its limit). What it holds goes to `take`, which decides whether the question
+// is in it; true = the chat was read, false = it could not be.
+export async function readAgain(roomId: string, take: Take): Promise<boolean> {
+  const once = async (): Promise<{ kind: string }> => ({ kind: (await readBack((signal) => readRoom(roomId, take, signal))).ok ? "read" : "unknown" });
+  return (await untilKnown(once)).kind === "read";
 }
 
 // the title of a shared source (a citation's label); null = not readable. Never asked for a private or held cite.
