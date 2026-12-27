@@ -3,7 +3,7 @@
 // longer hold the row. The pin POST is scripted here (`script`: the next statuses to answer, else the fake back end answers) so a refused pin can be made to fail
 // the same way every time; the lengths come from the player (playEpisode's seconds) and the episodes cache.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { act, render, screen, fireEvent, cleanup, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, within, waitFor } from "@testing-library/react";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { resetKept, rememberCached } from "../src/lib/kept-query";
@@ -98,6 +98,7 @@ describe("a Retry is judged against the length known at the tap", () => {
     render(<PinProblemCard subject={SUB} />);
     script.pin = [400];
     await act(async () => { fireEvent.click(within(screen.getByTestId("pin-problem")).getByTestId("fc-retry")); await new Promise((r) => setTimeout(r, 0)); });
+    await waitFor(() => expect(pinPosts().length).toBeGreaterThan(0)); // rw-app-gate-under-load: wait for the event itself
     expect(pinPosts()).toHaveLength(1);
     expect(getPinProblem()).toMatchObject({ kind: "failed", status: 400, knownLength: 120 }); // judged against 120 (100 s is inside), not the fresh 60
   });

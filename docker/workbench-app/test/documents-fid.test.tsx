@@ -5,7 +5,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
-import { setFetcher } from "../src/lib/api";
+import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
+import { keptSettled, KEPT_BOXES } from "../src/lib/kept-query";
 import { resetState } from "../src/lib/state";
 import { Documents } from "../src/screens/documents/Documents";
 import type { ScreenProps } from "../src/routes";
@@ -83,12 +84,20 @@ const sortPuts = () => reqs.filter((r) => r.method === "PUT" && r.url.includes("
 const pathsIn = (owner: string) => [...fake.db().docs].filter(([, d]: any) => d.owner === owner).map(([p]: any) => p as string);
 
 beforeEach(() => {
-  cleanup(); resetState(); fake.reset(); settings.alice.clear(); settings.bob.clear(); who = "alice"; putStatus = []; afterReq = null; whoamiDown = false; force412 = false;
+  cleanup(); clearRequestLog(); resetState(); fake.reset(); settings.alice.clear(); settings.bob.clear(); who = "alice"; putStatus = []; afterReq = null; whoamiDown = false; force412 = false;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
 });
-afterEach(() => { vi.restoreAllMocks(); });
+// rw-app-gate-under-load: a test ends when every write of the filter box's kept text its screen sent has reached the fake. The box keeps its text on the server after a
+// pause and again when the screen goes; on a slow host that write came in the NEXT test (it found the old filter "gateway" in the box and listed one row).
+afterEach(async () => {
+  cleanup();
+  await act(async () => { await Promise.all(KEPT_BOXES.map((b) => keptSettled(b))); });
+  const keptPuts = (l: { method: string; url: string }[]) => l.filter((r) => r.method === "PUT" && r.url.includes("ui.kept_query")).length;
+  await waitFor(() => expect(keptPuts(reqs)).toBe(keptPuts(requestLog())));
+  vi.restoreAllMocks();
+});
 
 describe("tick boxes and the action bar", () => {
   it("each row has a tick box; ticking two shows '2 selected' and the bar above the list; nothing ticked: the hint and dimmed buttons", async () => {
@@ -147,6 +156,7 @@ describe("tick boxes and the action bar", () => {
 describe("the Move to folder chooser", () => {
   it("two ticked rows: Move to folder... opens the chooser with the folders and New folder; Move sends exactly those two", async () => {
     await openDocs();
+    await waitFor(() => expect(titles()).toEqual(expect.arrayContaining(["ALPHA One gateway", "ALPHA Untitled draft"]))); // rw-app-gate-under-load: the first rows are not all the rows; tick only what has been drawn
     tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
     fireEvent.click(screen.getByTestId("sel-move"));
     const ch = screen.getByTestId("move-chooser");
@@ -403,7 +413,7 @@ describe("the trash tab, the title, the undo line", () => {
     expect(okLine.compareDocumentPosition(screen.getByTestId("docs-scroll")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByTestId("docs-undo"));
     await waitFor(() => expect(titles()).toContain("ALPHA One gateway"));
-    expect(screen.getByTestId("docs-ok").textContent).toBe("Undone.What's shiftingOK");
+    await waitFor(() => expect(screen.getByTestId("docs-ok").textContent).toBe("Undone.What's shiftingOK")); // rw-app-gate-under-load: the line says it when the unarchive answer is drawn, not with the row
     fireEvent.click(screen.getByTestId("docs-ok-hide"));
     expect(screen.queryByTestId("docs-ok")).toBeNull();
   });
@@ -428,6 +438,7 @@ describe("fix round 3: the rows the person sees, and the person before each writ
   const archives = () => reqs.filter((r) => r.method === "POST" && r.url.endsWith("/archive"));
   it("F1: dragging a ticked row moves only the ticked rows that are shown (one the filter hides is left alone)", async () => {
     await openDocs();
+    await waitFor(() => expect(titles()).toEqual(expect.arrayContaining(["ALPHA One gateway", "ALPHA Untitled draft"]))); // rw-app-gate-under-load: the first rows are not all the rows; tick only what has been drawn
     tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
     fireEvent.change(screen.getByTestId("docs-filter"), { target: { value: "gateway" } });
     await waitFor(() => expect(titles()).toEqual(["ALPHA One gateway"]));
@@ -441,6 +452,7 @@ describe("fix round 3: the rows the person sees, and the person before each writ
   });
   it("F1: the bar's Move, Archive and Move to trash also send only the shown ticked rows", async () => {
     await openDocs();
+    await waitFor(() => expect(titles()).toEqual(expect.arrayContaining(["ALPHA One gateway", "ALPHA Untitled draft"]))); // rw-app-gate-under-load: the first rows are not all the rows; tick only what has been drawn
     tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
     fireEvent.change(screen.getByTestId("docs-filter"), { target: { value: "gateway" } });
     await waitFor(() => expect(titles()).toEqual(["ALPHA One gateway"]));
@@ -451,6 +463,7 @@ describe("fix round 3: the rows the person sees, and the person before each writ
   });
   it("F2: a bulk Archive whose person changes after the first write (no resetState) sends no second write", async () => {
     await openDocs();
+    await waitFor(() => expect(titles()).toEqual(expect.arrayContaining(["ALPHA One gateway", "ALPHA Untitled draft"]))); // rw-app-gate-under-load: the first rows are not all the rows; tick only what has been drawn
     tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
     afterReq = (m, u) => { if (m === "POST" && u.endsWith("/archive")) who = "bob"; };
     fireEvent.click(screen.getByTestId("sel-arch"));
@@ -461,6 +474,7 @@ describe("fix round 3: the rows the person sees, and the person before each writ
   });
   it("F2: Move whose person changes after the first move sends no second move; and no New folder is made for the next person", async () => {
     await openDocs();
+    await waitFor(() => expect(titles()).toEqual(expect.arrayContaining(["ALPHA One gateway", "ALPHA Untitled draft"]))); // rw-app-gate-under-load: the first rows are not all the rows; tick only what has been drawn
     tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
     fireEvent.click(screen.getByTestId("sel-move"));
     fireEvent.click(within(screen.getByTestId("move-chooser")).getByText("Recipes"));
@@ -501,6 +515,7 @@ describe("fix round 3: the rows the person sees, and the person before each writ
   });
   it("F2: when who-is-signed-in cannot be read (500) nothing is written, the controls stay usable and the sentence is shown without any server text", async () => {
     await openDocs();
+    await waitFor(() => expect(titles()).toEqual(expect.arrayContaining(["ALPHA One gateway", "ALPHA Untitled draft"]))); // rw-app-gate-under-load: the first rows are not all the rows; tick only what has been drawn
     tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
     whoamiDown = true;
     fireEvent.click(screen.getByTestId("sel-arch"));

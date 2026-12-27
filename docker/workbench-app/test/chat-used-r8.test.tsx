@@ -133,7 +133,7 @@ describe("Stop is asked again right before each write", () => {
     await waitFor(() => expect(screen.queryByTestId("used-stop")).toBeNull());
     expect(posts(/contract\/flags$/).length).toBe(2);
     expect(screen.getByTestId("used-note").textContent).toMatch(/Flagged 2\..*Stopped: 2 of 4 done, 2 not started/);
-    expect(document.activeElement).toBe(screen.getByTestId("used-note"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("used-note"))); // rw-app-gate-under-load: the focus moves in an effect that runs after the commit waitFor saw: wait for the focus itself
     wrap = null;
     fireEvent.click(btn("act-save"));
     await waitFor(() => expect(screen.getByTestId("used-note").textContent).toMatch(/Saved 2 for reading/));

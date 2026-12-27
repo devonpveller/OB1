@@ -673,7 +673,7 @@ describe("keys and focus", () => {
     const b = document.createElement("button"); document.body.appendChild(b); b.focus();
     const r = mount();
     await ready();
-    expect(document.activeElement?.tagName).toBe("H2");
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("H2")); // rw-app-gate-under-load: the focus moves in an effect that runs after the commit waitFor saw: wait for the focus itself
     r.unmount();
     expect(document.activeElement).toBe(b);
     b.remove();
@@ -1060,6 +1060,7 @@ describe("round 6: the signed-in person is asked again before EACH write (no res
     await waitFor(() => expect(reads()).toHaveLength(1));
     flip("bob");
     g.go();
+    await waitFor(() => expect(onClose).toHaveBeenCalled()); // rw-app-gate-under-load: the event itself (the page noticed the other person), then the wait proves nothing more follows
     await later();
     expect(makes()).toHaveLength(0);
     expect(onClose).toHaveBeenCalled();
@@ -1087,6 +1088,7 @@ describe("round 6: the signed-in person is asked again before EACH write (no res
     await waitFor(() => expect(reads()).toHaveLength(before + 1));
     flip("bob");
     g.go();
+    await waitFor(() => expect(onClose).toHaveBeenCalled()); // rw-app-gate-under-load: the event itself, then the wait
     await later();
     expect(makes()).toHaveLength(1);
     expect(onClose).toHaveBeenCalled();
