@@ -1,5 +1,5 @@
 {
-  "_howto": "rwr-r4-home-chat review 1 mutants (keyboard after a retry, what an unanswered open says, the latest choice wins, the two review survivors). MUTANTS=e2e/r4-review1-mutants.json node e2e/run-r4-home-chat-mutants.mjs [id ...]",
+  "_howto": "rwr-r4-home-chat review 1 mutants (keyboard after a retry, what an unanswered open says, the latest choice wins, the two review survivors). Round 6 moved the choosing into one place: its latest-choice mutants are in r4-doors-mutants.json. MUTANTS=e2e/r4-review1-mutants.json node e2e/run-r4-home-chat-mutants.mjs [id ...]",
   "tests": "test/r4-review1.test.tsx test/ask-state.test.ts test/ask-store.test.ts test/text-check-doors.test.tsx",
   "mutants": [
     { "id": "F-rule", "why": "the shared rule moves the keyboard whatever holds it", "file": "src/lib/focus.ts", "find": "if (el && focusIsFree()) el.focus();", "replace": "el?.focus();" },
@@ -10,12 +10,6 @@
     { "id": "F-textcheck", "why": "the text check window takes the keyboard after Try again", "file": "src/components/textcheck/TextCheck.tsx", "find": "wasFailed.current = failed; focusIfFree(document.getElementById(id + \"h\"));", "replace": "wasFailed.current = failed; document.getElementById(id + \"h\")?.focus();" },
     { "id": "S-server", "why": "an open answered with an error is said to have dropped", "file": "src/screens/chat/Chat.tsx", "find": "fix={OPEN_LOST_FIX[open.kind] ?? READ_FIX[open.kind]}", "replace": "fix={OPEN_LOST_FIX.unreachable!}" },
     { "id": "S-doc", "why": "a document lookup always blames a moved document", "file": "src/screens/chat/chat-data.ts", "find": "e instanceof ApiError && e.status === 404 ? \"gone\" : readKindOf(e)", "replace": "\"gone\"" },
-    { "id": "L-turn", "why": "an earlier choice still takes the person there", "file": "src/screens/chat/Chat.tsx", "find": "if (!latest()) { void loadList(); return; }", "replace": "" },
-    { "id": "L-address", "why": "an open takes the person away from an address they went to", "file": "src/screens/chat/Chat.tsx", "find": " && window.location.search === from", "replace": "" },
-    { "id": "L-who", "why": "a replaced choice still writes", "file": "src/screens/chat/Chat.tsx", "find": "if (stale() || !latest()) return;", "replace": "if (stale()) return;" },
-    { "id": "L-error", "why": "an earlier choice's failure is shown over the latest", "file": "src/screens/chat/Chat.tsx", "find": "if (!stale() && latest()) setOpen", "replace": "if (!stale()) setOpen" },
-    { "id": "L-list", "why": "picking a chat from the list does not replace the open that is out", "file": "src/screens/chat/Chat.tsx", "find": "setChanging(false); choice.current++; const here", "replace": "setChanging(false); const here" },
-    { "id": "L-here", "why": "picking the chat already in the address leaves 'Opening...'", "file": "src/screens/chat/Chat.tsx", "find": "if (here && open.state !== \"ok\") void loadRoom(id);", "replace": "" },
     { "id": "L-twice", "why": "the same subject is written twice while its write is out", "file": "src/screens/chat/Chat.tsx", "find": "if (!p) posting.current.set", "replace": "posting.current.set" },
     { "id": "R-clock", "why": "the click time of a send is the page's clock", "file": "src/screens/chat/ask-store.ts", "find": "const since = serverNow(), known = shown.map((e) => e.id); // at the click", "replace": "const since = Date.now(), known = shown.map((e) => e.id); // at the click" },
     { "id": "R-clock-retry", "why": "the click time of a retry is the page's clock", "file": "src/screens/chat/ask-store.ts", "find": "const since = serverNow(), known = shown.map((e) => e.id);\n    return", "replace": "const since = Date.now(), known = shown.map((e) => e.id);\n    return" },

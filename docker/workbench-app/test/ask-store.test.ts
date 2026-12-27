@@ -168,3 +168,36 @@ describe("the click time is the server's", () => {
     expect(s.get().ask).toEqual({ k: "landed", words: "q" });
   });
 });
+
+// review 6: the two things the store does that no other test held down
+describe("one action at a time for a chat", () => {
+  it("two Sends in the same tick make one POST", async () => {
+    const s = start();
+    await Promise.all([s.send("q", []), s.send("q", [])]);
+    expect(posts()).toBe(1);
+  });
+  it("after a refusal the card's Retry stays pressable while a Send asks who is signed in: pressing both makes one new POST", async () => {
+    const s = start(); postStatus = 400;
+    await s.send("q", []);
+    expect(s.get().ask.k).toBe("refused");
+    expect(posts()).toBe(1);
+    postStatus = 201; hold = "who";
+    const done = s.send("q", []);
+    await until(() => !!held);
+    expect(s.get().ask.k).toBe("refused"); // the card, and its Retry, are still on the screen
+    const second = s.retry([]);
+    held!.go(); await done; await second;
+    expect(posts()).toBe(2);
+  });
+});
+
+describe("typing after a Check again", () => {
+  it("takes away the note about what that read showed: it is no longer the latest thing", async () => {
+    const s = start(); postStatus = 502;
+    await s.send("q", [{ id: "u9", seq: 1, kind: "user", body: "q", cites: [], local: null, at: "" }]);
+    expect(s.get().ask).toMatchObject({ k: "maybe", note: { kind: "not-seen" } });
+    s.setText("q and more");
+    expect(s.get().ask).toMatchObject({ k: "maybe", note: null });
+    expect(s.get().text).toBe("q and more");
+  });
+});

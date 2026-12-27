@@ -30,7 +30,7 @@
       "id": "M-open-person",
       "why": "opening a chat is written without asking who is signed in",
       "file": "src/screens/chat/Chat.tsx",
-      "find": "    if (why) { setOpen({ state: \"failed\", kind: \"refused\", details: [], again, lost: false, blocked: why }); return; }\n",
+      "find": "    if (why) return card({ state: \"failed\", kind: \"refused\", details: [], again: again(target), lost: false, blocked: why });\n",
       "replace": "",
       "expect": "BEFORE the write"
     },

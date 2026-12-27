@@ -159,8 +159,8 @@ const stateOf = (data: any): DocState => {
   if (!data || typeof data.path !== "string") throw new Error("unexpected answer");
   return { id: typeof data.id === "string" ? data.id : "", path: data.path, listed: data.listed === true, trashed: data.trashed === true, archived: data.archived === true };
 };
-export async function readState(path: string): Promise<DocState> {
-  const { data } = await api<any>("GET", `/workbench/documents/state?path=${encodeURIComponent(path)}`);
+export async function readState(path: string, signal?: AbortSignal): Promise<DocState> {
+  const { data } = await api<any>("GET", `/workbench/documents/state?path=${encodeURIComponent(path)}`, undefined, signal ? { signal } : {});
   return stateOf(data);
 }
 // An opaque id (a link's) to the person's own document: another person's id, a deleted one and a made-up one are all

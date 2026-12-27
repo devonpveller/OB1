@@ -26,6 +26,13 @@ export function setLeaveGuard(g: () => boolean): () => void {
   return () => { if (leaveGuard === g) leaveGuard = null; };
 }
 
+// How many times the address has been changed (every popstate: the browser's Back, and navigate / replaceUrl below). Counted by a listener added when this
+// module is loaded, so it runs before any screen's: a screen that renders on an address change already reads the new number, whatever order the other listeners
+// run in (on the browser's own Back React renders between them). A screen uses it to drop what a change of address makes old, in the same commit.
+let moves = 0;
+if (typeof window !== "undefined") window.addEventListener("popstate", () => { moves++; });
+export const moveCount = () => moves;
+
 export function navigate(to: string) {
   if (leaveGuard && parseRoute(to).path !== parseRoute(window.location.pathname).path && !leaveGuard()) return;
   window.history.pushState({}, "", to);

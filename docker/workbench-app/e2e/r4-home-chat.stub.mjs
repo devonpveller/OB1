@@ -4,6 +4,7 @@
 //   POST /__mode/<alice|bob|nobody>      who the next requests belong to
 //   POST /__hook/<name> {json}           a hook of the fake (inject, fail-list, chat, ...)
 //   POST /__fail {path, method?, mode}   mode: status:<n> | drop | hang | html | after:<n> (the fake RUNS the request, then answers <n>)   - exact path, query ignored
+//                                        slow:<ms> answers after <ms> as usual; with "once": true the planted failure serves one request
 //   POST /__fail-clear                   remove every planted failure
 //   POST /__plant {docs, claims}         how many documents Home lists (default 3) and how many claims wait (default 14292)
 //   GET  /__ids  /__log  /__rooms        planted ids, every request seen, the rooms and their entries
@@ -49,7 +50,10 @@ http.createServer((req, res) => {
     if (!keyOk) return json({ error: "unauthorized" }, 401);
     let body; try { body = raw ? JSON.parse(raw) : undefined; } catch { return json({ error: "bad json" }, 400); }
     const f = fails.find((x) => x.path === p && (!x.method || x.method === req.method));
+    if (f?.once) fails.splice(fails.indexOf(f), 1);
     const answer = () => {
+      // the look-up of a document by its path (a chat about a document): the first Home document is the fake's planted one
+      if (req.method === "GET" && p === "/workbench/documents/state") return { status: 200, body: { id: req.url.includes("alpha-1.md") ? ids.doc : "bbbbbbbb-0000-4000-8000-000000000002", path: "x.md" } };
       const h = req.method === "GET" ? homeRead(p) : null;
       if (h) return { status: 200, body: h };
       return fake.handle(req.method, req.url, body, fake.state.mode);
@@ -60,6 +64,7 @@ http.createServer((req, res) => {
       if (f.mode === "html") { res.writeHead(200, { "content-type": "text/html" }); return res.end("<html>please sign in</html>"); }
       if (f.mode.startsWith("status:")) return json({ error: "internal" }, Number(f.mode.slice(7)));
       if (f.mode.startsWith("after:")) { answer(); return json({ error: "bad gateway" }, Number(f.mode.slice(6))); }
+      if (f.mode.startsWith("slow:")) return void setTimeout(() => { const a = answer(); json(a.body, a.status); }, Number(f.mode.slice(5)));
     }
     const a = answer();
     if (a.drop) return req.socket.destroy();

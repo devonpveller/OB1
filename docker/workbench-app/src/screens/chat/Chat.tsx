@@ -10,7 +10,7 @@ import { useTextCheck } from "../../components/textcheck/TextCheck";
 import { already, QUIET } from "../../components/textcheck/words";
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "../../shell/Link";
-import { navigate, replaceUrl, useRoute } from "../../lib/router";
+import { moveCount, navigate, replaceUrl, useRoute } from "../../lib/router";
 import { getLockedDocument, stateEpoch, subscribeState } from "../../lib/state";
 import { ideaDocument } from "./used-data";
 import { ItemPicker, PickerResults, type PickerItem } from "../../components/picker";
@@ -19,6 +19,7 @@ import { itemUrl, searchMyDocuments } from "../library/library-data";
 import { readIdeas, type IdeaRow } from "../ideas/ideas-data";
 import { readRuns, type RunRow } from "../research/runs-data";
 import { words, type Words } from "../../components/failure";
+import { focusIfFree } from "../../lib/focus";
 import { GuardedFailure, useRetryFocus, whyNotRead, type Blocked } from "../../components/failure/GuardedFailure";
 import { READ_FIX, readDetails, readKindOf, readWithin, type ReadKind } from "../../components/failure/read-failure";
 import { isLost, WRITE_LIMIT } from "../../lib/lost-answer";
@@ -26,7 +27,7 @@ import { UnreadableAnswer } from "../../lib/failure-text";
 import { AskFailure } from "./AskFailure";
 import { chatAskStore, peekAskStore } from "./ask-store";
 import {
-  backTo, canSee, docFact, documentId, findDocument, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
+  backTo, canSee, docFact, findDocument, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
   readSourceTitle, Refused, saveRevision, NoPoint, steer, steerPoint, steerProblem, type Cite, type Entry, type IdeaDocState, type Kind, type Room, type RoomRow,
 } from "./chat-data";
 import { UsedPanel, rowDomId } from "./UsedPanel";
@@ -37,6 +38,10 @@ import "./chat.css";
 type Load<T> = { state: "loading" } | { state: "failed"; kind: ReadKind; details: string[] } | { state: "ok"; data: T };
 // a chat that did not open: a READ that failed (Retry reads again), or opening it (a write that is safe to repeat) that got no usable answer
 type OpenFailed = { state: "failed"; kind: ReadKind; details: string[]; again: () => Promise<void>; lost: boolean; blocked: Blocked | null };
+// what the person can choose: a chat on a subject, or on one of their documents (which is looked up first, by its path)
+export type Choice = { kind: Kind; id: string | null } | { doc: string };
+// the choice that is under way, or how it ended badly. null = no choice is out: the screen shows the chat the address names
+type Pending = null | { state: "waiting" } | { state: "refused" } | OpenFailed | { state: "no-doc"; why: ReadKind | "gone"; details: string[]; again: () => Promise<void> };
 type Say = { entry: string; text: string; tone: "ok" | "err" } | null;
 
 // An open that got no usable answer: the chat may be there or not. The card's second line is picked from WHAT CAME BACK, never one cause for all of them. (The
@@ -85,7 +90,10 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
   if (!clean.current && window.location.search === "") clean.current = true;
   const [list, setList] = useState<Load<RoomRow[]>>({ state: "loading" });
   const [names, setNames] = useState<Record<string, { title: string; gone: boolean }>>({});
-  const [open, setOpen] = useState<{ state: "none" } | { state: "loading" } | { state: "refused" } | OpenFailed | { state: "ok"; room: Room }>({ state: "none" });
+  // `view` is the chat the address names (read by loadRoom); `pending` is the choice that is out, drawn in its place
+  const [view, setView] = useState<{ state: "none" } | { state: "loading" } | { state: "refused" } | OpenFailed | { state: "ok"; room: Room }>({ state: "none" });
+  const [pending, setPending] = useState<Pending>(null);
+  const open = pending ?? view;
   const [changing, setChanging] = useState(false);
   const live = useRef(true);
   const epoch = useRef(stateEpoch());
@@ -131,34 +139,67 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
   const failedOpen = (e: unknown, again: () => Promise<void>, wrote: boolean): OpenFailed =>
     ({ state: "failed", kind: readKindOf(e), details: readDetails(e), again, lost: wrote && (isLost(e) || e instanceof UnreadableAnswer), blocked: null });
 
-  // opening or reusing the caller's chat on a subject. BEFORE the write the person is checked (the server's own answer, signedState) and the page's epoch must
-  // not have moved; either failing sends nothing and says so. The write is cut at WRITE_LIMIT (its request is aborted).
-  // THE LATEST CHOICE WINS. Each choice (an open, or a chat picked from the list) takes a number; an open whose number is no longer the latest, or whose person
-  // has gone to another address meanwhile, sends nothing more and takes nobody anywhere. The same subject asked for while its POST is out shares that POST.
-  const choice = useRef(0);
+  // ONE CHOICE OF CHAT AT A TIME, numbered, whatever door it comes through (a subject, a document, ?about=, a card's Retry, New chat, a chat in the list, Back).
+  //   The latest wins. A choice that is no longer the latest sends nothing more, shows nothing and takes nobody anywhere.
+  //   A choice that finishes always takes its waiting line or card away, whether or not the address changes.
+  //   Then the keyboard goes to ONE place (`land`), only if nothing holds it: the open chat (its row in the list, else the box, else New chat), or the card's Retry.
+  // Before the POST the person is checked (the server's own answer, signedState) and the page's epoch must not have moved. Every await has a limit: the document
+  // lookup (READ_LIMIT_MS), who-am-I (WHOAMI_LIMIT), the write (WRITE_LIMIT, its request aborted).
+  const turn = useRef(0);
+  const land = useRef<"chat" | "card" | "new" | null>(null);
   const posting = useRef(new Map<string, Promise<string>>());
+  const settled = useRef<string | null>(null); // the chat whose read the view shows the result of
+  const viewNow = useRef(view);
+  viewNow.current = view;
+  /** Something newer than any choice that is out: it is abandoned, with its waiting line or card. */
+  const abandon = useCallback(() => { turn.current++; setPending(null); }, []);
+  // Any change of the address (also to the same one) is newer than a choice made before it: Back, a link, a chat picked in the list, and a choice's own.
+  // This effect stands BEFORE the ?about= one, so an address that is itself a choice is abandoned first and chosen after, in one commit
+  const moves = moveCount();
+  const seenMoves = useRef(moves);
+  useEffect(() => {
+    if (seenMoves.current === moves) return;
+    seenMoves.current = moves;
+    abandon(); land.current = "chat";
+  }, [moves, abandon]);
+  // the same subject asked for while its POST is out shares that POST
   const postOpen = (kind: Kind, id: string | null): Promise<string> => {
     const key = kind + ":" + (id ?? "");
     let p = posting.current.get(key);
     if (!p) posting.current.set(key, (p = readWithin((sig) => openRoom(kind, id, sig), WRITE_LIMIT.ms).finally(() => posting.current.delete(key))));
     return p;
   };
-  const openOn = async (kind: Kind, id: string | null, quiet: boolean): Promise<void> => {
-    const mine = ++choice.current, from = window.location.search;
-    const latest = () => mine === choice.current && window.location.search === from;
-    if (!quiet) setOpen({ state: "loading" });
-    const again = () => openOn(kind, id, true);
+  // `retry`: the card stays (its button is locked) while its own choice runs again
+  const choose = async (c: Choice, retry = false): Promise<void> => {
+    const mine = ++turn.current;
+    const latest = () => mine === turn.current && !stale();
+    setChanging(false);
+    if (!retry) setPending({ state: "waiting" });
+    // the card of this choice. Its Retry runs only while nothing newer was chosen: a press that was still asking who is signed in must not come back as the latest
+    const card = (p: Exclude<Pending, null>) => { land.current = "card"; setPending(p); };
+    const again = (next: Choice) => () => (mine === turn.current ? choose(next, true) : Promise.resolve());
+    let target: { kind: Kind; id: string | null };
+    if ("doc" in c) {
+      const got = await findDocument(c.doc);
+      if (!latest()) return;
+      if (got.id === null) return card({ state: "no-doc", why: got.why, details: got.details, again: again(c) });
+      target = { kind: "document", id: got.id };
+    } else target = c;
     const why = await whyNotRead(subject, epoch.current);
-    if (stale() || !latest()) return;
-    if (why) { setOpen({ state: "failed", kind: "refused", details: [], again, lost: false, blocked: why }); return; }
+    if (!latest()) return;
+    if (why) return card({ state: "failed", kind: "refused", details: [], again: again(target), lost: false, blocked: why });
     try {
-      const rid = await postOpen(kind, id);
+      const rid = await postOpen(target.kind, target.id);
       if (stale()) return;
-      if (!latest()) { void loadList(); return; } // it was opened all the same: it is in the list
+      void loadList(); // it is open on the server, whether or not the person still wants it
+      if (mine !== turn.current) return;
+      const here = params().get("room") === rid;
       if (params().get("about")) replaceUrl("/chat?room=" + encodeURIComponent(rid)); else navigate("/chat?room=" + encodeURIComponent(rid));
-      void loadList();
+      // the change of address (also to the same one) has taken the waiting line or card away and said where the keyboard goes
+      if (here && viewNow.current.state !== "ok") void loadRoom(rid); // the address did not change, so nothing else reads it
     } catch (e) {
-      if (!stale() && latest()) setOpen(e instanceof Refused ? { state: "refused" } : failedOpen(e, again, true));
+      if (!latest()) return;
+      card(e instanceof Refused ? { state: "refused" } : failedOpen(e, again(target), true));
     }
   };
 
@@ -167,36 +208,64 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
     if (!about) return;
     const [k, ...rest] = about.split(":");
     const id = rest.join(":");
-    if (!isKind(k) || (k !== "library" && !id)) { choice.current++; setOpen({ state: "refused" }); return; }
-    void openOn(k, k === "library" ? null : id, false);
+    if (!isKind(k) || (k !== "library" && !id)) { setPending({ state: "refused" }); return; }
+    void choose({ kind: k, id: k === "library" ? null : id });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [about]);
 
+  // `quiet` is the card's Retry: the card stays while it reads, and the keyboard is moved when the read ENDS (not before: the card's button is locked then)
   const loadRoom = useCallback((id: string, quiet = false): Promise<void> => {
-    if (!quiet) setOpen({ state: "loading" });
+    if (!quiet) setView({ state: "loading" });
+    const ended = () => { settled.current = id; if (quiet) land.current = "chat"; };
     // every read of the open chat hands its entries to the chat's store, which judges them against the sent question before the chat is drawn
     return readWithin((sig) => readRoom(id, (es, how) => { if (!stale()) chatAskStore(subject, id).take(es, how); }, sig)).then(
-      (room) => { if (!stale() && params().get("room") === id) { setOpen({ state: "ok", room }); setNames((n) => ({ ...n, [id]: { title: room.subject.title, gone: room.subject.gone } })); } },
-      (e) => { if (!stale() && params().get("room") === id) setOpen(e instanceof Refused ? { state: "refused" } : failedOpen(e, () => loadRoom(id, true), false)); },
+      (room) => { if (!stale() && params().get("room") === id) { ended(); setView({ state: "ok", room }); setNames((n) => ({ ...n, [id]: { title: room.subject.title, gone: room.subject.gone } })); } },
+      (e) => { if (!stale() && params().get("room") === id) { ended(); setView(e instanceof Refused ? { state: "refused" } : failedOpen(e, () => loadRoom(id, true), false)); } },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    if (!roomId) { if (!about) setOpen({ state: "none" }); return; }
+    if (!roomId) { setView({ state: "none" }); return; }
     void loadRoom(roomId);
   }, [roomId, about, loadRoom, search]);
 
-  // picking the chat that is already in the address while an open is out changes no address, so it is read here
-  const go = (id: string) => { setChanging(false); choice.current++; const here = params().get("room") === id; navigate("/chat?room=" + encodeURIComponent(id)); if (here && open.state !== "ok") void loadRoom(id); };
-  const start = async (kind: Kind, id: string | null) => { setChanging(false); await openOn(kind, id, false); };
-  const openFocus = useRetryFocus(open.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="chat-row"][aria-current]') ?? document.querySelector<HTMLElement>('[data-testid="compose-text"]') ?? document.querySelector<HTMLElement>('[data-testid="new-chat"]'));
+  const go = (id: string) => {
+    setChanging(false);
+    const here = params().get("room") === id;
+    navigate("/chat?room=" + encodeURIComponent(id));
+    if (here && viewNow.current.state !== "ok") void loadRoom(id);
+  };
+  // New chat, and "Change what it is about": the person has gone on, so what was out is abandoned; closing gives the keyboard back to New chat
+  const change = (on: boolean) => { abandon(); setChanging(on); if (!on) land.current = "new"; };
+  // where the keyboard goes when a choice has ended, once that place is drawn. Only if nothing holds it (focusIfFree)
+  useEffect(() => {
+    const want = land.current;
+    if (!want) return;
+    const q = (s: string) => document.querySelector<HTMLElement>(s);
+    const newChat = q('[data-testid="new-chat"]');
+    let to: HTMLElement | null = newChat;
+    if (want === "card") to = q('[data-testid="chat-open-card"] [data-testid="fc-retry"]') ?? newChat;
+    if (want === "chat") {
+      if (pending !== null) return; // the change of address takes the waiting line or card away in this same commit: wait for the draw without it
+      if (open.state === "loading" || open.state === "waiting") return;
+      const room = params().get("room");
+      // the address names no chat (Back to /chat): wait until the one drawn before it is gone
+      if (!room && open.state !== "none") return;
+      // the address names a chat: wait until what is drawn is THAT chat (not the one drawn before it)
+      if (room && (open.state === "none" || (open.state === "ok" ? open.room.id !== room : settled.current !== room))) return;
+      if (open.state === "ok") to = q('[data-testid="chat-row"][aria-current]') ?? q('[data-testid="compose-text"]:not(:disabled)') ?? newChat;
+      else to = q('[data-testid="chat-open-card"] [data-testid="fc-retry"]') ?? newChat;
+    }
+    land.current = null;
+    focusIfFree(to);
+  });
 
   return (
     <div className="screen chat" data-testid="chat">
       <h1 className="sr-only">Chat</h1>
       <div className="chat-grid">
         <aside className="card chat-list" aria-label="Your chats" data-testid="chat-list">
-          <button type="button" className="btn chat-new" data-testid="new-chat" onClick={() => setChanging((c) => !c)} aria-expanded={changing}>+ New chat</button>
+          <button type="button" className="btn chat-new" data-testid="new-chat" onClick={() => change(!changing)} aria-expanded={changing}>+ New chat</button>
           <span className="meta chat-help">Every chat is about something. The label says what.</span>
           {list.state === "loading" && <p className="meta" role="status" data-testid="chat-loading">Loading...</p>}
           {list.state === "failed" && (
@@ -223,25 +292,37 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
         </aside>
 
         <section className="chat-main" aria-label="The open chat">
-          {changing && <AboutPicker key="about" subject={subject} onStart={start} onCancel={() => setChanging(false)} />}
+          {changing && <AboutPicker key="about" subject={subject} onChoose={choose} onCancel={() => change(false)} />}
           {open.state === "none" && !changing && <p className="empty" data-testid="chat-none">Pick a chat on the left, or start a new one.</p>}
-          {open.state === "loading" && <p className="meta" role="status" data-testid="chat-open-loading">Opening the chat...</p>}
+          {(open.state === "loading" || open.state === "waiting") && <p className="meta" role="status" data-testid="chat-open-loading">Opening the chat...</p>}
           {open.state === "refused" && <p className="card refused" role="alert" data-testid="chat-refused">This chat is not available to you. It may have been removed, or it is not one you can open.</p>}
+          {open.state === "no-doc" && (
+            <div data-testid="chat-open-card">
+              <div data-testid="about-doc-failed">
+                <GuardedFailure subject={subject} what={words("That document could not be opened for a chat.")} kind={open.why === "gone" ? "refused" : open.why} details={open.details}
+                  fix={open.why === "gone" ? words("No. It may have been moved or removed; it is not something in your settings.") : READ_FIX[open.why]}
+                  next={words("Nothing was changed and no chat was opened. Retry looks the document up again; if it is gone, choose another one.")}
+                  read={open.again} retryTimeoutMs={OPEN_LOCK_MS} />
+              </div>
+            </div>
+          )}
           {open.state === "failed" && (
-            <div data-testid="chat-open-failed" ref={openFocus.box}>
+            <div data-testid="chat-open-card">
+            <div data-testid="chat-open-failed">
               {open.blocked
                 ? <GuardedFailure subject={subject} what={words("The chat was not opened: the person signed in could not be confirmed.")} kind="refused" details={[]}
                     fix={words("No. It is not something in your settings; reload the page if a different person is signed in.")}
-                    next={words("Nothing was sent and nothing was opened. Retry checks who is signed in and opens it.")} read={() => { openFocus.mark(); return open.again(); }} retryTimeoutMs={OPEN_LOCK_MS} />
+                    next={words("Nothing was sent and nothing was opened. Retry checks who is signed in and opens it.")} read={open.again} retryTimeoutMs={OPEN_LOCK_MS} />
                 : open.lost
                   ? <GuardedFailure subject={subject} what={OPEN_UNSURE} kind={open.kind} details={open.details}
                       fix={OPEN_LOST_FIX[open.kind] ?? READ_FIX[open.kind]}
                       next={words("Retry opens the chat on the same thing again. If it was opened the first time, Retry finds that one, so nothing is doubled.")}
-                      read={() => { openFocus.mark(); return open.again(); }} retryTimeoutMs={OPEN_LOCK_MS} />
-                  : <GuardedFailure subject={subject} what={words("The chat could not be opened.")} kind={open.kind} details={open.details} read={() => { openFocus.mark(); return open.again(); }} retryTimeoutMs={OPEN_LOCK_MS} />}
+                      read={open.again} retryTimeoutMs={OPEN_LOCK_MS} />
+                  : <GuardedFailure subject={subject} what={words("The chat could not be opened.")} kind={open.kind} details={open.details} read={open.again} retryTimeoutMs={OPEN_LOCK_MS} />}
+            </div>
             </div>
           )}
-          {open.state === "ok" && <OpenChat key={open.room.id} room={open.room} subject={subject} onChange={() => setChanging(true)} onAsked={loadList} onStart={start} />}
+          {open.state === "ok" && <OpenChat key={open.room.id} room={open.room} subject={subject} onChange={() => change(true)} onAsked={loadList} onChoose={choose} />}
         </section>
       </div>
     </div>
@@ -252,12 +333,10 @@ const KIND_CLASS: Record<Kind, string> = { idea: "k-idea", session: "k-run", doc
 const THIS_ONE: Partial<Record<Kind, string>> = { document: " (this document)", idea: " (this idea)", source: " (this source)" };
 
 // ── change what it is about / start a chat ──
-function AboutPicker({ subject, onStart, onCancel }: { subject: string; onStart: (k: Kind, id: string | null) => void; onCancel: () => void }) {
+function AboutPicker({ subject, onChoose, onCancel }: { subject: string; onChoose: (c: Choice) => void; onCancel: () => void }) {
   const [which, setWhich] = useState<"" | "document" | "source" | "idea" | "run">("");
   const [ideas, setIdeas] = useState<Load<IdeaRow[]>>({ state: "loading" });
   const [runs, setRuns] = useState<Load<RunRow[]>>({ state: "loading" });
-  // a document that could not be opened for a chat: kept so Retry can look it up again
-  const [docFail, setDocFail] = useState<{ item: PickerItem; why: ReadKind | "gone"; details: string[] } | null>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   // each list is read with a time limit; a failure keeps its kind and its lines for the card, and Retry reads again WITHOUT blanking the card
@@ -274,51 +353,35 @@ function AboutPicker({ subject, onStart, onCancel }: { subject: string; onStart:
   }, [which]);
   const ideasFocus = useRetryFocus(ideas.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="about-idea"]'));
   const runsFocus = useRetryFocus(runs.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="about-run"]'));
-  const pickDoc = async (i: PickerItem): Promise<void> => {
-    const got = await findDocument(i.id);
-    if (!live.current) return;
-    if (got.id === null) { setDocFail({ item: i, why: got.why, details: got.details }); setWhich(""); return; }
-    setDocFail(null);
-    onStart("document", got.id);
-  };
-  const docFocus = useRetryFocus(docFail !== null, () => document.querySelector<HTMLElement>('[data-testid="about-document"]'));
   return (
     <section className="card about" aria-label="What the chat is about" data-testid="about">
       <h2>What should the chat be about?</h2>
       <p className="meta">This opens a different chat. The one you have stays in your list.</p>
       <div className="about-kinds" role="group" aria-label="Subjects">
-        <button type="button" data-testid="about-library" onClick={() => onStart("library", null)}>The library</button>
-        <button type="button" data-testid="about-document" aria-pressed={which === "document"} onClick={() => { setDocFail(null); setWhich("document"); }}>A document</button>
-        <button type="button" data-testid="about-idea" aria-pressed={which === "idea"} onClick={() => { setDocFail(null); setWhich("idea"); }}>An idea</button>
-        <button type="button" data-testid="about-run" aria-pressed={which === "run"} onClick={() => { setDocFail(null); setWhich("run"); }}>A research run</button>
-        <button type="button" data-testid="about-source" aria-pressed={which === "source"} onClick={() => { setDocFail(null); setWhich("source"); }}>A source</button>
+        <button type="button" data-testid="about-library" onClick={() => onChoose({ kind: "library", id: null })}>The library</button>
+        <button type="button" data-testid="about-document" aria-pressed={which === "document"} onClick={() => setWhich("document")}>A document</button>
+        <button type="button" data-testid="about-idea" aria-pressed={which === "idea"} onClick={() => setWhich("idea")}>An idea</button>
+        <button type="button" data-testid="about-run" aria-pressed={which === "run"} onClick={() => setWhich("run")}>A research run</button>
+        <button type="button" data-testid="about-source" aria-pressed={which === "source"} onClick={() => setWhich("source")}>A source</button>
         <button type="button" onClick={onCancel}>Cancel</button>
       </div>
-      {docFail && (
-        <div data-testid="about-doc-failed" ref={docFocus.box}>
-          <GuardedFailure subject={subject} what={words("That document could not be opened for a chat.")} kind={docFail.why === "gone" ? "refused" : docFail.why} details={docFail.details}
-            fix={docFail.why === "gone" ? words("No. It may have been moved or removed; it is not something in your settings.") : READ_FIX[docFail.why]}
-            next={words("Nothing was changed and no chat was opened. Retry looks the document up again; if it is gone, choose another one.")}
-            read={() => { docFocus.mark(); return pickDoc(docFail.item); }} />
-        </div>
-      )}
       {which === "idea" && (ideas.state === "loading" ? <p className="meta" role="status">Loading...</p> : ideas.state === "failed"
         ? <div data-testid="about-ideas-failed" ref={ideasFocus.box}><GuardedFailure subject={subject} what={words("Your ideas could not be read.")} kind={ideas.kind} details={ideas.details} read={() => { ideasFocus.mark(); return loadIdeas(); }} /></div>
         : ideas.data.length === 0 ? <p className="empty">You have no ideas yet.</p>
-          : <ul className="plain" data-testid="about-ideas">{ideas.data.map((i) => <li key={i.id}><button type="button" className="chat-row conv" data-testid="about-idea-row" onClick={() => onStart("idea", i.id)}><span className="chat-title">{i.title}</span></button></li>)}</ul>)}
+          : <ul className="plain" data-testid="about-ideas">{ideas.data.map((i) => <li key={i.id}><button type="button" className="chat-row conv" data-testid="about-idea-row" onClick={() => onChoose({ kind: "idea", id: i.id })}><span className="chat-title">{i.title}</span></button></li>)}</ul>)}
       {which === "run" && (runs.state === "loading" ? <p className="meta" role="status">Loading...</p> : runs.state === "failed"
         ? <div data-testid="about-runs-failed" ref={runsFocus.box}><GuardedFailure subject={subject} what={words("Your research runs could not be read.")} kind={runs.kind} details={runs.details} read={() => { runsFocus.mark(); return loadRuns(); }} /></div>
         : runs.data.length === 0 ? <p className="empty">You have no research runs yet.</p>
-          : <ul className="plain" data-testid="about-runs">{runs.data.map((r) => <li key={r.id}><button type="button" className="chat-row conv" data-testid="about-run-row" onClick={() => onStart("session", r.id)}><span className="chat-title">{r.question || "A research run"}</span></button></li>)}</ul>)}
+          : <ul className="plain" data-testid="about-runs">{runs.data.map((r) => <li key={r.id}><button type="button" className="chat-row conv" data-testid="about-run-row" onClick={() => onChoose({ kind: "session", id: r.id })}><span className="chat-title">{r.question || "A research run"}</span></button></li>)}</ul>)}
       {which === "document" && (
         <ItemPicker mode="single" title="Which document?" subtitle="The chat reads that document's text and its references, nothing else."
           scope={{ kind: "library+mine" }} onlyKinds={["document"]} mineSearch={searchMyDocuments} confirmLabel={() => "Chat about it"}
-          onCancel={() => setWhich("")} onConfirm={(sel: PickerItem[]) => { if (sel[0]) void pickDoc(sel[0]); }} />
+          onCancel={() => setWhich("")} onConfirm={(sel: PickerItem[]) => { if (sel[0]) onChoose({ doc: sel[0].id }); }} />
       )}
       {which === "source" && (
         <ItemPicker mode="single" title="Which source?" subtitle="The chat reads that one source, nothing else."
           scope={{ kind: "library" }} onlyKinds={["source"]} confirmLabel={() => "Chat about it"}
-          onCancel={() => setWhich("")} onConfirm={(sel: PickerItem[]) => { if (sel[0]) onStart("source", sel[0].id); }} />
+          onCancel={() => setWhich("")} onConfirm={(sel: PickerItem[]) => { if (sel[0]) onChoose({ kind: "source", id: sel[0].id }); }} />
       )}
     </section>
   );
@@ -369,7 +432,7 @@ function Body({ text, entry, cites }: { text: string; entry: string; cites: Cite
 
 type Mode = "ask" | "search";
 
-function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; subject: string; onChange: () => void; onAsked: () => void; onStart: (k: Kind, id: string | null) => void }) {
+function OpenChat({ room, subject, onChange, onAsked, onChoose }: { room: Room; subject: string; onChange: () => void; onAsked: () => void; onChoose: (c: Choice) => void }) {
   // the sent question and the box of THIS chat are kept in ask-store.ts (they outlive this component: a change of chat loses neither)
   const store = chatAskStore(subject, room.id);
   const view = useSyncExternalStore(store.subscribe, store.get);
@@ -589,8 +652,8 @@ function OpenChat({ room, subject, onChange, onAsked, onStart }: { room: Room; s
             open={(item, content) => item.kind === "source"
               ? <Link to={itemUrl("source", item.id)} className="row" data-testid="hit" onClick={() => titles.remember("source", item.id, item.title)}>{content}</Link>
               : <Link to="/library" className="row" data-testid="hit">{content}</Link>}
-            extra={(i) => i.kind === "source" ? <button type="button" data-testid="hit-chat" onClick={() => onStart("source", i.id)}>Chat about this source</button> : null} />
-          <MyDocuments key={"docs-" + asked} q={asked} onStart={onStart} />
+            extra={(i) => i.kind === "source" ? <button type="button" data-testid="hit-chat" onClick={() => onChoose({ kind: "source", id: i.id })}>Chat about this source</button> : null} />
+          <MyDocuments key={"docs-" + asked} q={asked} onChoose={onChoose} />
         </section>
       )}
     </div>
@@ -603,7 +666,7 @@ const PLACEHOLDER: Record<Kind, string> = {
 };
 
 // your own documents that match the search (the shared search never returns a document): each can open a chat about it
-function MyDocuments({ q, onStart }: { q: string; onStart: (k: Kind, id: string | null) => void }) {
+function MyDocuments({ q, onChoose }: { q: string; onChoose: (c: Choice) => void }) {
   const [rows, setRows] = useState<PickerItem[] | null>(null);
   const live = useRef(true);
   useEffect(() => {
@@ -612,12 +675,11 @@ function MyDocuments({ q, onStart }: { q: string; onStart: (k: Kind, id: string 
     return () => { live.current = false; };
   }, [q]);
   if (!rows || rows.length === 0) return null;
-  const chat = async (path: string) => { const id = await documentId(path); if (id) onStart("document", id); };
   return (
     <div data-testid="search-docs">
       <h3>Your documents</h3>
       <ul className="plain">
-        {rows.slice(0, 10).map((d) => <li key={d.id} className="doc-hit"><span className="chat-title" data-testid="doc-hit">{d.title}</span> <button type="button" data-testid="doc-hit-chat" onClick={() => void chat(d.id)}>Chat about this document</button></li>)}
+        {rows.slice(0, 10).map((d) => <li key={d.id} className="doc-hit"><span className="chat-title" data-testid="doc-hit">{d.title}</span> <button type="button" data-testid="doc-hit-chat" onClick={() => onChoose({ doc: d.id })}>Chat about this document</button></li>)}
       </ul>
     </div>
   );
