@@ -32,6 +32,7 @@ const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status
 let inflight = 0;
 let generation = 0; // bumped by every beforeEach: an answer owed to an earlier test must not change this test's count
 let readerDelay = 0;
+let savedHold: Promise<void> | null = null; // the saved-state read (it draws the save buttons) is not answered until the test resolves this
 let lateMs = 0; // every answer but whoami comes this late (the drawer's own reads and the save buttons' reads draw after the body)
 const stub = () => {
   sent = [];
@@ -58,6 +59,7 @@ async function answer(u: string, init?: any): Promise<Response> {
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
     if (path === "/workbench/settings") return j({ settings: [] });
     if (lateMs && path !== "/workbench/workspace/whoami") await new Promise((r) => setTimeout(r, lateMs));
+    if (savedHold && path === "/workbench/contract/saved/of-item") await savedHold;
     const f = flags.handle(me, method, u, body ?? {});
     if (f) return j(f.body, f.status);
     const r = docs.handle(who, method, u, body ?? {});
@@ -67,7 +69,7 @@ async function answer(u: string, init?: any): Promise<Response> {
 }
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); docs.reset(); flags.reset(); flags.setAdmins([]);
-  who = "alice"; readerOverride = null; refOverride = null; generation++; inflight = 0; readerDelay = 0; lateMs = 0;
+  who = "alice"; readerOverride = null; refOverride = null; generation++; inflight = 0; readerDelay = 0; lateMs = 0; savedHold = null;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -133,8 +135,11 @@ describe("rw-app-gate-under-load: the same checks when every answer but whoami i
   // These two failed on the base when the drawer's other reads were 300 ms late: the checks waited a fixed 50 ms for them.
   it("no other drawer control changes, with the saves and the flags read late", async () => {
     lateMs = 300;
+    let answerSaved!: () => void;
+    savedHold = new Promise<void>((r) => { answerSaved = r; });
     mount(SRC_A); await settle();
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Flag this source" })).toHaveLength(1));
+    answerSaved(); // the flag is drawn, the save buttons are not: only the wait below gets them in
     await landed();
     const shared = buttonNames();
     cleanup();

@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
-import { Research } from "../src/screens/research/Research";
+import { Research, REFRESH_MS } from "../src/screens/research/Research";
 import { ToastProvider } from "../src/shell/Toast";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -23,6 +23,8 @@ let LIVE = ""; // alice's running run
 let streams = 0;
 let listDelay = 0; // ms the list read waits (a real network takes time; the fake does not)
 let dropFirst = false; // the next stream is closed by the "server" right after its first card
+let streamHold: Promise<void> | null = null; // the next stream answer is given only when the test resolves this
+let heldAnswered = false; // the held stream answer has been given (to a screen that let go of it, or not)
 
 const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 
@@ -64,7 +66,7 @@ function streamBody(run: any, mine: boolean) {
 
 function stub() {
   priv.reset(); priv.dropAll("alice"); // alice has no private jobs here: the 210 the shared fake plants would make this file's timing depend on that list
-  seed(); streams = 0; dropFirst = false; listDelay = 0;
+  seed(); streams = 0; dropFirst = false; listDelay = 0; streamHold = null; heldAnswered = false;
   setFetcher(async (u, init) => {
     // rw-app-gate-under-load: a real fetch given a signal that has been aborted rejects at once; this fake did not look at the signal, so on a slow host the stream answer of a screen that
     // was already gone still arrived, its callback ran, and the screen read the run again (the "stray read" of the findings: Research.tsx `later`), into the NEXT test's request log.
@@ -81,6 +83,12 @@ function stub() {
     const pv = priv.handle(who, method, u);
     if (pv) return j(pv.body, pv.status);
     const a = fake.handle(method, u, body, sub);
+    if (a && a.stream && streamHold) {
+      const held = streamHold; streamHold = null;
+      await held;
+      heldAnswered = true;
+      if (init?.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError"); // as a real fetch whose signal was aborted while it waited
+    }
     if (a) return a.stream ? streamBody(a.run, !!a.mine) : j(a.body, a.status);
     return j({}, 404);
   });
@@ -347,13 +355,24 @@ describe("open the report as a document (acceptance 5)", () => {
 
 describe("two identities (acceptance 4)", () => {
   it("bob sees only his own run: no ALPHA anywhere in the page, the address or any request, and the counts are his", async () => {
-    who = "bob";
+    // alice's live run is open and its stream has not answered yet; her screen goes, bob's stands, and only THEN the test lets that late answer through
+    let answerAlice!: () => void;
+    streamHold = new Promise<void>((r) => { answerAlice = r; });
+    window.history.pushState({}, "", "/research?run=" + LIVE);
+    render(<ToastProvider><Research subject={SUB.alice} whoAnswered={true} /></ToastProvider>);
+    await waitFor(() => expect(requestLog().some((r) => r.url.endsWith("/stream"))).toBe(true));
+    cleanup(); clearRequestLog(); resetState(); who = "bob";
+    window.history.pushState({}, "", "/");
     await openAt();
     await waitFor(() => expect(rows().length).toBe(1));
     await waitFor(() => expect(screen.getByTestId("count-n-done").textContent).toBe("1"));
     await waitFor(() => expect(screen.getByTestId("count-n-running").textContent).toBe("0"));
     for (const g of ["document", "topic", "date"]) { fireEvent.click(screen.getByTestId("by-" + g)); expect(screen.getByTestId("research").textContent).not.toMatch(/ALPHA|sensors|u-alice/); }
     expect(document.body.textContent).not.toMatch(/ALPHA|alpha sensors/);
+    await act(async () => { answerAlice(); });
+    await waitFor(() => expect(heldAnswered).toBe(true));
+    // whatever the screen does with that answer it arms now, on a timer of REFRESH_MS: a longer timer armed after it fires after it, however slow the host
+    await new Promise((r) => setTimeout(r, REFRESH_MS * 2));
     expect(requestLog().filter((r) => r.url.includes(RUN) || r.url.includes(LIVE)).map((r) => r.method + " " + r.url)).toEqual([]); // same assertion (no request names either run); a failure now says which
   });
   it("opening another person's run by its id is the same one sentence as a missing run, with no ALPHA text", async () => {
