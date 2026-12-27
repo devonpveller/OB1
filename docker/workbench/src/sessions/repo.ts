@@ -7,7 +7,7 @@
 // (a person's own words) is read only by who may act and by the steer's actor (STEER_TEXT_HIDDEN).
 // The owner's subject is read to decide who may act and never leaves this module.
 import type { Db } from "../contracts/db.ts";
-import { adminSeesOwnerless, FOREIGN_JOB, ownerlessOwner, PRIVATE_RUN_OF_OTHER, type Viewer } from "../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_JOB, OR_PRIVATE_WHILE_ACTING, ownerlessOwner, PRIVATE_RUN_OF_OTHER, type Viewer } from "../documents/ownership.ts";
 import { identityConfig } from "../middleware/identity.ts";
 import {
   adminOf, type BranchRow, cardOf, type Card, type EventRow, type EventView, type InletRef, isOpen, mayActOn, ownsSession, redactEvents, type Started,
@@ -76,7 +76,7 @@ async function job(db: Db, id: string, who: Who): Promise<JobRow | null> {
             o.others AS foreign_,
             (SELECT p.owner_sub FROM public.research_prompts p WHERE p.job_id = coalesce(j.root_job_id, j.id)) AS owner_sub,
             public.run_owned_by(coalesce(j.root_job_id, j.id), $2) AS started,
-            ${PRIVATE_RUN_OF_OTHER("j", "$2", "$3")} AS private_other
+            (${PRIVATE_RUN_OF_OTHER("j", "$2", "$3")}${OR_PRIVATE_WHILE_ACTING("j", who)}) AS private_other
        FROM public.research_jobs j
        CROSS JOIN LATERAL (SELECT ${FOREIGN_JOB("j", "$2", "$3", adminSeesOwnerless(who))} AS others) o
       WHERE j.id = $1`,
@@ -166,7 +166,7 @@ export async function sessions(db: Db, state: string, limit: number, who: Who, o
   const ids = await db.query<{ id: string }>(
     `/*limit:scan*/ SELECT j.id::text FROM public.research_jobs j
       WHERE j.parent_job_id IS NULL
-        AND NOT ${PRIVATE_RUN_OF_OTHER("j", "$3", "$4")}
+        AND NOT (${PRIVATE_RUN_OF_OTHER("j", "$3", "$4")}${OR_PRIVATE_WHILE_ACTING("j", who)})
         AND (j.status IN ('queued', 'running')
              OR EXISTS (SELECT 1 FROM public.research_jobs c WHERE c.root_job_id = j.id AND c.status IN ('queued', 'running'))
              OR ($1 = 'recent' AND j.finished_at > now() - interval '1 day'))

@@ -59,7 +59,7 @@ export function registerResearchRuns(app: ContractApp, deps: ContractDeps, seam:
       method: "post", path: `${P}/{id}/${verb}`, operationId: `${verb}ResearchRun`, tags: T,
       summary: archived ? "archive the caller's run: it leaves the caller's list only" : "unarchive the caller's run",
       description: "A per-user view state (slot 640). The run, its sources, claims and every other person's view of it are untouched. " +
-        (archived ? "An already archived run is 409." : "A run that is not archived is 409.") + " Another person's run is 404.",
+        (archived ? "An already archived run is 409, and so is one that can't be archived (can_archive false), each with its own sentence." : "A run that is not archived is 409.") + " Another person's run is 404.",
       request: { params: idParam },
       responses: { 200: json(RunArchived, ex, "the run's view state"), ...errors },
     }), async (c) => {

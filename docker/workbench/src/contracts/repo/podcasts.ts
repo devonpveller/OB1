@@ -2,6 +2,7 @@
 // every one filtered by the identity seam's subject (`sub`). A request's requester is the caller's
 // subject_sub and nothing in a body can name another; another user's request, team or presenter
 // is "not found", never "forbidden" (it does not exist for the caller).
+import { actsForAnother, EPISODE_FROM_PRIVATE_REPORT, MADE_FROM_PRIVATE_REPORT } from "../../documents/ownership.ts";
 import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
@@ -42,12 +43,14 @@ export async function teams(db: Db, sub: string) {
 // The library's source (P7b lists it): the caller's own renders and renders shared with everyone.
 // Rows exist only for renders of the new system (origin 'render'); Open Notebook's archived
 // episodes are files in the archive folder and never rows, so they cannot appear here.
-export async function podcasts(db: Db, sub: string, limit: number) {
+// `acting` (actsForAnother) on every read and write below: an episode or request made from a private report is a missing one to a
+// caller acting as its owner, as the report itself is. A shared episode stays visible as it is to anyone.
+export async function podcasts(db: Db, sub: string, limit: number, acting = false) {
   const rows = await db.query<Record<string, unknown>>(
     `SELECT e.id, e.title, CASE WHEN e.owner_sub = $1 THEN e.team_id END AS team_id, e.audio_format, e.seconds, e.shared,
             (e.owner_sub = $1) AS mine, e.created_at
        FROM public.podcast_episodes e
-      WHERE e.origin = 'render' AND (e.owner_sub = $1 OR e.shared)
+      WHERE e.origin = 'render' AND (e.owner_sub = $1 OR e.shared)${acting ? ` AND (e.shared OR NOT ${EPISODE_FROM_PRIVATE_REPORT("e")})` : ""}
       ORDER BY e.created_at DESC LIMIT $2`, [sub, limit],
   );
   return { podcasts: rows };
@@ -134,8 +137,9 @@ export async function withProgress(
 }
 
 export async function requests(db: Db, sub: string, limit: number, who?: Identity, deps?: Omit<ResolveDeps, "db">) {
+  const hide = who && actsForAnother(who) ? ` AND NOT ${MADE_FROM_PRIVATE_REPORT("r.input")}` : "";
   const rows = await db.query<Record<string, unknown>>(
-    `SELECT ${REQUEST_COLS} FROM public.podcast_render_requests r WHERE r.requester_sub = $1 ORDER BY r.created_at DESC LIMIT $2`,
+    `SELECT ${REQUEST_COLS} FROM public.podcast_render_requests r WHERE r.requester_sub = $1${hide} ORDER BY r.created_at DESC LIMIT $2`,
     [sub, limit],
   );
   return { requests: await withProgress(db, sub, rows, who, deps) };
@@ -216,11 +220,11 @@ export const NO_EPISODE = "no such episode";
 interface EpisodeRow { id: string; title: string; shared: boolean; request_id: string | null }
 
 // The owner's own render, or NotFound: another user's, a missing one and an id that cannot exist are one answer.
-async function ownEpisode(db: Db, sub: string, id: string): Promise<EpisodeRow> {
+async function ownEpisode(db: Db, sub: string, id: string, acting: boolean): Promise<EpisodeRow> {
   if (!UUID.test(id)) throw new NotFound(NO_EPISODE);
   const row = (await db.query<EpisodeRow>(
     `SELECT id::text AS id, title, shared, request_id::text AS request_id FROM public.podcast_episodes
-      WHERE id = $1::uuid AND owner_sub = $2 AND origin = 'render'`, [id, sub],
+      WHERE id = $1::uuid AND owner_sub = $2 AND origin = 'render'${acting ? ` AND NOT ${EPISODE_FROM_PRIVATE_REPORT("podcast_episodes")}` : ""}`, [id, sub],
   ))[0];
   if (!row) throw new NotFound(NO_EPISODE);
   return row;
@@ -298,8 +302,8 @@ function assertShareable(e: EpisodeRow) {
   if (!e.request_id) throw new Conflict(NOT_SHAREABLE, { code: "not-shareable" });
 }
 
-export async function sharePreview(db: Db, sub: string, id: string) {
-  const e = await ownEpisode(db, sub, id);
+export async function sharePreview(db: Db, sub: string, id: string, acting = false) {
+  const e = await ownEpisode(db, sub, id, acting);
   assertShareable(e);
   const items = await disclosureItems(db, sub, e);
   return { episode_id: e.id, already_shared: e.shared, text: disclosureText("podcast", items), would_share: items, cloud: counts(items), share_digest: await disclosureHash(items) };
@@ -307,10 +311,10 @@ export async function sharePreview(db: Db, sub: string, id: string) {
 
 // shared: true needs the digest of the list the owner was shown, and nothing less: a missing or stale digest is a 409 that
 // says to read the preview again. shared: false needs none (it only takes visibility away).
-export async function setShared(db: Db, sub: string, id: string, shared: boolean, digest: string | undefined) {
+export async function setShared(db: Db, sub: string, id: string, shared: boolean, digest: string | undefined, acting = false) {
   let untagRefused = "";
   const res = await db.tx(async (t) => {
-    const e = await ownEpisode(t, sub, id);
+    const e = await ownEpisode(t, sub, id, acting);
     if (!shared) {
       if (e.shared) await t.query(`UPDATE public.podcast_episodes SET shared = false WHERE id = $1::uuid AND owner_sub = $2`, [e.id, sub]);
       // take back only the tags THIS episode's share added (its record); never one that was there before it, and never
@@ -350,11 +354,11 @@ export async function setShared(db: Db, sub: string, id: string, shared: boolean
 // may hear shared ones) - and nothing else: another user's unshared episode and an id that is no
 // row both come back null, so the route answers them the same way. The id is the only input; the
 // archive directory comes from the row, never from the request.
-export async function episodeAudio(db: Db, sub: string, id: string, shared: boolean) {
+export async function episodeAudio(db: Db, sub: string, id: string, shared: boolean, acting = false) {
   const rows = await db.query<{ id: string; archive_dir: string; audio_format: string; shared: boolean }>(
     `SELECT e.id::text AS id, e.archive_dir, e.audio_format, e.shared
        FROM public.podcast_episodes e
-      WHERE e.id = $1::uuid AND e.origin = 'render' AND (e.owner_sub = $2 OR ($3::boolean AND e.shared))`,
+      WHERE e.id = $1::uuid AND e.origin = 'render' AND (e.owner_sub = $2 OR ($3::boolean AND e.shared))${acting ? ` AND (e.shared OR NOT ${EPISODE_FROM_PRIVATE_REPORT("e")})` : ""}`,
     [id, sub, shared],
   );
   return rows[0] ?? null;
@@ -368,9 +372,10 @@ export async function episodeAudio(db: Db, sub: string, id: string, shared: bool
 export const NO_SUCH_REQUEST = "no such request";
 
 export async function retryRequest(db: Db, sub: string, id: string, who?: Identity, deps?: Omit<ResolveDeps, "db">) {
+  const hide = who && actsForAnother(who) ? ` AND NOT ${MADE_FROM_PRIVATE_REPORT("r.input")}` : "";
   const moved = await db.query<Record<string, unknown>>(
     `UPDATE public.podcast_render_requests AS r SET state = 'queued', error = NULL, updated_at = now()
-      WHERE r.id = $1::uuid AND r.requester_sub = $2 AND r.state = 'failed'
+      WHERE r.id = $1::uuid AND r.requester_sub = $2 AND r.state = 'failed'${hide}
       RETURNING ${REQUEST_COLS}`,
     [id, sub],
   );
@@ -384,7 +389,7 @@ export async function retryRequest(db: Db, sub: string, id: string, who?: Identi
     return (await withProgress(db, sub, [moved[0]], who, deps))[0];
   }
   const mine = await db.query<{ state: string }>(
-    `SELECT r.state FROM public.podcast_render_requests r WHERE r.id = $1::uuid AND r.requester_sub = $2`, [id, sub],
+    `SELECT r.state FROM public.podcast_render_requests r WHERE r.id = $1::uuid AND r.requester_sub = $2${hide}`, [id, sub],
   );
   if (!mine.length) throw new NotFound(NO_SUCH_REQUEST);
   throw new Conflict(`only a failed request can be retried: this one is ${mine[0].state}`, { state: mine[0].state });

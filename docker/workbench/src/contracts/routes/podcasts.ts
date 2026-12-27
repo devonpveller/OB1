@@ -14,6 +14,7 @@
 // caller's own failed request back to queued (once) and hands it to the renderer like a new one.
 import { createRoute, z } from "../deps.ts";
 import { identityOf } from "../../middleware/identity.ts";
+import { actsForAnother } from "../../documents/ownership.ts";
 import * as pod from "../repo/podcasts.ts";
 import { parseLimit } from "../logic/scope.ts";
 import { AUDIO_CACHE_CONTROL, AudioUnavailable, type ByteRange, mayHearShared, mediaTypeOf, parseRange, resolveEpisodeAudio } from "../logic/audio.ts";
@@ -114,7 +115,8 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(Podcasts, EX.podcasts, "newest first"), ...errors },
   }), async (c) => {
     try {
-      return send(c, Podcasts, await pod.podcasts(deps.db, (await identityOf(c)).sub, parseLimit(c.req.valid("query").limit, 50, 200)));
+      const who = await identityOf(c);
+      return send(c, Podcasts, await pod.podcasts(deps.db, who.sub, parseLimit(c.req.valid("query").limit, 50, 200), actsForAnother(who)));
     } catch (e) {
       return fail(c, e);
     }
@@ -202,7 +204,8 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(ShareDisclosure, EX.podcastShareDisclosure, "the sentence, the list, and the digest to confirm"), ...errors },
   }), async (c) => {
     try {
-      return send(c, ShareDisclosure, await pod.sharePreview(deps.db, (await identityOf(c)).sub, c.req.valid("param").id));
+      const who = await identityOf(c);
+      return send(c, ShareDisclosure, await pod.sharePreview(deps.db, who.sub, c.req.valid("param").id, actsForAnother(who)));
     } catch (e) {
       return fail(c, e);
     }
@@ -216,7 +219,8 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       const b = c.req.valid("json");
-      return send(c, PodcastPatchResult, await pod.setShared(deps.db, (await identityOf(c)).sub, c.req.valid("param").id, b.shared, b.share_digest));
+      const who = await identityOf(c);
+      return send(c, PodcastPatchResult, await pod.setShared(deps.db, who.sub, c.req.valid("param").id, b.shared, b.share_digest, actsForAnother(who)));
     } catch (e) {
       return fail(c, e);
     }
@@ -266,7 +270,7 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
       const who = await identityOf(c);
       const missing = () => c.json({ error: NO_SUCH_EPISODE }, 404);
       if (!UUID_RE.test(id)) return missing();
-      const row = await pod.episodeAudio(deps.db, who.sub, id, mayHearShared(who.kind));
+      const row = await pod.episodeAudio(deps.db, who.sub, id, mayHearShared(who.kind), actsForAnother(who));
       if (!row) return missing();
       let file;
       try {

@@ -26,3 +26,15 @@ export function noStoreAfter() {
     try { c.res.headers.set("cache-control", "no-store, private"); } catch { /* an immutable response: the route set it itself */ }
   };
 }
+
+// rw-own-runs-complete: the reads that answer one person's runs, ideas, sessions, rooms and episodes are no-store on every answer,
+// refusals and errors included. Set after the route; a route that already says no-store keeps its own value.
+export const PERSON_PATHS = ["research/runs", "ideas", "sessions", "jobs", "timeline", "documents/coverage", "podcasts"]
+  .map((p) => `/workbench/contract/${p}/*`).concat("/workbench/rooms/*");
+export function personNoStore() {
+  return async (c: Context, next: Next) => {
+    await next();
+    if (/no-store/i.test(c.res.headers.get("cache-control") ?? "")) return;
+    try { c.res.headers.set("cache-control", "private, no-store"); } catch { /* an immutable response: the route set it itself */ }
+  };
+}

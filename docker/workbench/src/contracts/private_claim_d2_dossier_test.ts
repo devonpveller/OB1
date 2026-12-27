@@ -3,6 +3,7 @@
 // /ideas/{id} (contract_idea) - bind the claim owner as private-view rule D2 (privateEligible ? who.sub : null), exactly as
 // the five reads of private_claim_d2_test.ts do. A recording stand-in database captures the bound arguments; the contract
 // app is mounted without the seam and a stand-in middleware sets the identity the seam would have set.
+import { actsForAnother } from "../documents/ownership.ts";
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { Hono } from "hono";
 import { createContractApp } from "./app.ts";
@@ -146,7 +147,14 @@ Deno.test("dossier: every refused caller reads no private-store claim and binds 
     assertEquals(graph[0].args[1], null, `${label}: the context graph's claim owner is null`);
     assertEquals(calls.find((c) => IDEA_ROW.test(c.sql))!.args[1], who!.sub, `${label}: the idea row is the viewer's own`);
     const report = calls.find((c) => /FROM public\.research_private_reports p/.test(c.sql))!;
-    assertEquals([report.args[1], report.args[2]], [who!.sub, null], `${label}: the report row is the viewer's, its claim count counts shared claims only`);
+    // rw-own-runs-complete (operator 2026-12-17): a caller acting for someone else reads no report row at all, only whether there is one
+    if (actsForAnother(who!)) {
+      assert(/^SELECT 1 FROM public\.research_private_reports p/.test(report.sql), `${label}: only whether there is a report`);
+      assertEquals(report.args, [IDEA, who!.sub], `${label}: asked for the viewer's own idea`);
+      assertEquals(calls.filter((c) => /FROM public\.research_private_reports p/.test(c.sql)).length, 1, `${label}: no other report read`);
+    } else {
+      assertEquals([report.args[1], report.args[2]], [who!.sub, null], `${label}: the report row is the viewer's, its claim count counts shared claims only`);
+    }
   }
 });
 

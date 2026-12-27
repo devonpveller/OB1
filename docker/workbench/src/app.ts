@@ -37,7 +37,7 @@
 //                            is Authentik forward-auth at the edge; inert without WORKSPACE_FORWARD_AUTH_*)
 import { Hono } from "hono";
 import { requireKey } from "./middleware/auth.ts";
-import { noStoreAfter, privateNoStore } from "./middleware/private_no_store.ts";
+import { noStoreAfter, PERSON_PATHS, personNoStore, privateNoStore } from "./middleware/private_no_store.ts";
 import { identitySeam, seamDeps } from "./middleware/identity.ts";
 import { authRouter } from "./routes/auth.ts";
 import { ownerScope } from "./middleware/owner-scope.ts";
@@ -206,6 +206,7 @@ export const seam = seamDeps(cdeps.db);
 app.use("/workbench/*", privateNoStore());
 app.use("/workbench/export/*", noStoreAfter()); // rwr-doc-details-export: a document's export and the person's runs are never cached
 app.use("/workbench/exports/*", noStoreAfter());
+for (const p of PERSON_PATHS) app.use(p, personNoStore()); // rw-own-runs-complete: registered before the key gate, so its refusals carry it too
 app.use("/workbench/*", requireKey(seam.ring));
 // research-workbench P2b: the identity seam - the ONE place that resolves who the request's user is
 // (src/middleware/identity.ts); user front-end state is read and written for that identity only.

@@ -181,5 +181,5 @@ Deno.test("the PATCH route shares only with the preview's digest; sharing is not
   const fn = repo.slice(repo.indexOf("export async function setShared"));
   assert(/digest !== await disclosureHash\(items\)/.test(fn), "the digest is compared with the list recomputed now");
   assert(fn.indexOf("disclosureHash") < fn.indexOf("SET shared = true"), "the check comes before the write");
-  assert(/ownEpisode\(t, sub, id\)/.test(fn), "only the owner's own episode");
+  assert(/ownEpisode\(t, sub, id, acting\)/.test(fn), "only the owner's own episode (and, for a caller acting as them, not one made from a private report)");
 });

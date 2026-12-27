@@ -11,6 +11,7 @@
 // read returns is what the viewer may name, and its own title for it; everything else is one generic line (logic/pod_script.ts).
 import type { Db } from "../db.ts";
 import type { Identity } from "../../middleware/identity.ts";
+import { actsForAnother, EPISODE_FROM_PRIVATE_REPORT } from "../../documents/ownership.ts";
 import { AudioUnavailable, type AudioFs, cleanAbsolute, denoFs, mayHearShared, within } from "../logic/audio.ts";
 import { type FromRef, kindEntry, labelOf } from "../logic/episode_inputs.ts";
 import {
@@ -40,11 +41,11 @@ interface EpisodeRow {
 }
 
 // Visible exactly as podcasts() lists it and as the audio route serves it: the caller's own, or a shared one (to a listener).
-async function episodeOf(db: Db, sub: string, id: string, shared: boolean): Promise<EpisodeRow | null> {
+async function episodeOf(db: Db, sub: string, id: string, shared: boolean, acting: boolean): Promise<EpisodeRow | null> {
   const rows = await db.query<EpisodeRow>(
     `SELECT e.id::text AS id, e.owner_sub, e.title, e.seconds, e.archive_dir, e.request_id::text AS request_id
        FROM public.podcast_episodes e
-      WHERE e.id = $1::uuid AND e.origin = 'render' AND (e.owner_sub = $2 OR ($3::boolean AND e.shared))`,
+      WHERE e.id = $1::uuid AND e.origin = 'render' AND (e.owner_sub = $2 OR ($3::boolean AND e.shared))${acting ? ` AND (e.shared OR NOT ${EPISODE_FROM_PRIVATE_REPORT("e")})` : ""}`,
     [id, sub, shared],
   );
   return rows[0] ?? null;
@@ -132,7 +133,7 @@ async function visibleTo(d: PodScriptDeps, who: Identity, input: unknown, univer
 
 /** The script of episode `id` for `who`, or null when `who` may not read it (or there is nothing to read it from). */
 export async function podScript(d: PodScriptDeps, who: Identity, id: string): Promise<PodScript | null> {
-  const ep = await episodeOf(d.db, who.sub, id, mayHearShared(who.kind));
+  const ep = await episodeOf(d.db, who.sub, id, mayHearShared(who.kind), actsForAnother(who));
   if (!ep) return null;
   const fs = d.fs ?? denoFs;
   let transcript: ParsedTranscript | null;

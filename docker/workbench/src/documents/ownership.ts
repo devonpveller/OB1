@@ -112,6 +112,53 @@ export const FOREIGN_JOB = (j: string, sub: string, key: string, adminSees = fal
      OR ${OWNERLESS_FOREIGN(j, sub, adminSees)}
      OR ${PRIVATE_RESEARCH_OF_OTHER(j, sub, key)})`;
 
+// ── my own run, and what acting as someone never reads (rw-own-runs-complete) ──────────────────────────────────
+// ACTING AS ANOTHER PERSON: the identity seam's two facts, nothing else (the chats' and podcasts' rule, operator 2026-12-06 and
+// 2026-12-17): an admin impersonating someone, or any caller whose actor is not the person acted for (an on-behalf caller).
+export const actsForAnother = (who: { sub: string; actor?: string; impersonating?: unknown }): boolean =>
+  !!who.impersonating || (who.actor !== undefined && who.actor !== who.sub);
+// what such a caller is told where a private report would be: that there is one, and nothing about it
+export const PRIVATE_REPORT_WITHHELD = "There is a private report here. It can't be read while acting as another person.";
+
+// job `j`'s report is private to one person, by the database's one rule (research_job_report_owner, slots 390 / 420 / 796): a private
+// idea run or a personal request. A derived job's report is shared knowledge, so the function is not asked for it (it answers no row).
+export const PRIVATE_REPORT_RUN = (j: string) =>
+  `(${j}.request_kind IS DISTINCT FROM 'derived' AND EXISTS (SELECT 1 FROM public.research_job_report_owner(${j}.id)))`;
+// appended inside a NOT (...) / an OR list: the private-report run is not there for a caller acting as its owner. "" otherwise.
+export const OR_PRIVATE_WHILE_ACTING = (j: string, who: { sub: string; actor?: string; impersonating?: unknown }) =>
+  actsForAnother(who) ? ` OR ${PRIVATE_REPORT_RUN(j)}` : "";
+
+// THE rule for "this run is mine", for the list of my runs and for every door that starts from "my run" (the runs list, detail,
+// document, archive; a podcast made from a run): my prompt is recorded on the job or its root; or I own it by slot 780's
+// run_owned_by (I started it, or it was formed from my idea, document or other inlet); or its private report is mine.
+// It says nothing about another person's claim on the same job: every caller adds NOT FOREIGN_JOB beside it.
+export const RUN_IS_MINE = (j: string, sub: string) =>
+  `(EXISTS (SELECT 1 FROM public.research_prompts mine_p WHERE mine_p.job_id IN (${j}.id, ${ROOT(j)}) AND mine_p.owner_sub = ${sub})
+     OR public.run_owned_by(${j}.id, ${sub}) = 'mine'
+     OR (${j}.request_kind IS DISTINCT FROM 'derived'
+         AND EXISTS (SELECT 1 FROM public.research_job_report_owner(${j}.id) mine_r WHERE mine_r.owner_sub = ${sub})))`;
+
+// the body of a room entry `e` (boolean parameter `acting`, text parameter `withheld`): a dossier entry is the research's report
+// copied into the idea's room (idea_deliver_dossier). While acting as someone, a private report's copy is the one sentence; a
+// dossier whose job can't be found is not known to be shared, so it is too.
+export const DOSSIER_BODY = (e: string, acting: number, withheld: number) =>
+  `CASE WHEN $${acting}::boolean AND ${e}.kind = 'dossier' AND NOT EXISTS (SELECT 1 FROM public.research_jobs dos_j
+          WHERE dos_j.id::text = ${e}.meta ->> 'job_id' AND NOT ${PRIVATE_REPORT_RUN("dos_j")})
+        THEN $${withheld}::text ELSE ${e}.body END`;
+
+// A podcast request's recorded input `i` (jsonb) was made from a private report: a report itself, or a run whose report is private
+// (a run that is no longer there is not known to be shared: the same). Read only for a caller acting as someone.
+const UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+export const MADE_FROM_PRIVATE_REPORT = (i: string) =>
+  `COALESCE(${i} -> 'source' ->> 'kind' = 'report'
+     OR (${i} -> 'source' ->> 'kind' = 'run' AND NOT EXISTS (SELECT 1 FROM public.research_jobs made_j
+           WHERE made_j.id = CASE WHEN lower(${i} -> 'source' ->> 'id') ~ '${UUID_PATTERN}' THEN (${i} -> 'source' ->> 'id')::uuid END
+             AND NOT ${PRIVATE_REPORT_RUN("made_j")})), false)`;
+// episode `e` was made from a private report (by the request its own owner recorded)
+export const EPISODE_FROM_PRIVATE_REPORT = (e: string) =>
+  `EXISTS (SELECT 1 FROM public.podcast_render_requests made_r
+            WHERE made_r.id = ${e}.request_id AND made_r.requester_sub = ${e}.owner_sub AND ${MADE_FROM_PRIVATE_REPORT("made_r.input")})`;
+
 // ── research sessions and reports: whose they are (rwr-cleanup-counts-scoped; reused by rw-cleanup-doors-scope) ──
 // ONE rule for "this session / this report belongs to another user's research run", beside FOREIGN_JOB. A session is
 // linked to its job by the links PRODUCTION writes - the same three init-report-isolation.sql:249-258 and

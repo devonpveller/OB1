@@ -17,7 +17,7 @@
 // research service, the shared search or any shared row.
 import type { Db } from "../db.ts";
 import type { Identity } from "../../middleware/identity.ts";
-import { FOREIGN_JOB } from "../../documents/ownership.ts";
+import { FOREIGN_JOB, PRIVATE_REPORT_RUN, RUN_IS_MINE } from "../../documents/ownership.ts";
 import { CLAIMS_LISTED_MAX, type DisclosureItem, type FromRef, item, labelOf } from "../logic/episode_inputs.ts";
 import { clipText, compose, type Options, type Parts, TEXT_MAX } from "../logic/pod_about.ts";
 import { ideaSources, runSources, type SourceList } from "./episode_sources.ts";
@@ -92,16 +92,16 @@ const report: Resolver = async (d, who, id) => {
 
 const run: Resolver = async (d, who, id) => {
   if (!UUID.test(id)) return null;
-  // the caller's own FINISHED run: a recorded prompt of theirs on the job or its root, or the refinery of their idea;
-  // and not foreign by the one rule every job read uses (documents/ownership.ts FOREIGN_JOB)
+  // the caller's own FINISHED run, by the runs list's own rule (documents/ownership.ts RUN_IS_MINE); not foreign by the one rule
+  // every job read uses (FOREIGN_JOB); and, for a caller acting as them, not one whose report is private
   // the run's question is read through the one rule (OWN_QUERY, repo/sessions.ts), never as a bare column
   const row = (await d.db.query<{ id: string; question: string; result: Record<string, unknown> | null }>(
     `SELECT j.id::text AS id, ${OWN_QUERY("j", "$2", who, "$4")} AS question, j.result FROM public.research_jobs j
       WHERE j.id = $1::uuid AND j.status = 'done'
         AND NOT ${FOREIGN_JOB("j", "$2", "$3")}
-        AND (EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id IN (j.id, COALESCE(j.root_job_id, j.id)) AND p.owner_sub = $2)
-             OR EXISTS (SELECT 1 FROM public.ideas i WHERE i.id = j.refinery_id AND i.owner_sub = $2))`,
-    [id, who.sub, who.key, who.actor ?? who.sub],
+        AND ${RUN_IS_MINE("j", "$2")}
+        AND NOT ($5::boolean AND ${PRIVATE_REPORT_RUN("j")})`,
+    [id, who.sub, who.key, who.actor ?? who.sub, actingAsAnother(who)],
   ))[0];
   if (!row) return null;
   let result = row.result;

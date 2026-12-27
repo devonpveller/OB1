@@ -982,6 +982,7 @@ export type Idea = {
     claims: number;
     updated_at: string;
   } | null;
+  report_withheld: string | null;
   draft: IdeaDraft;
   room: IdeaRoom;
   produced: {
@@ -2404,6 +2405,7 @@ export type ResearchRunRow = {
   finished_at: string | null;
   archived: boolean;
   archived_at: string | null;
+  can_archive: boolean;
 };
 
 export type ResearchRunSource = {

@@ -2880,6 +2880,11 @@
             ],
             "description": "rw-report-isolation: the idea's latest research report - private to the idea's owner, never a shared source"
           },
+          "report_withheld": {
+            "type": "string",
+            "nullable": true,
+            "description": "set (and report is null) when there is a private report the caller may not read: an admin acting as the owner, or a caller on their behalf. It says only that"
+          },
           "draft": {
             "$ref": "#/components/schemas/IdeaDraft"
           },
@@ -2967,6 +2972,7 @@
           "sessions",
           "dossier",
           "report",
+          "report_withheld",
           "draft",
           "room",
           "produced",
@@ -11232,6 +11238,10 @@
             "nullable": true,
             "example": "2026-10-17T12:00:00.000Z",
             "description": "ISO-8601 timestamp"
+          },
+          "can_archive": {
+            "type": "boolean",
+            "description": "false for a run that can't be archived (one formed from an idea, document or other inlet rather than started by the caller): asking is 409"
           }
         },
         "required": [
@@ -11245,7 +11255,8 @@
           "created_at",
           "finished_at",
           "archived",
-          "archived_at"
+          "archived_at",
+          "can_archive"
         ]
       },
       "ResearchRunCounts": {
@@ -17425,6 +17436,7 @@
                     "claims": 0,
                     "updated_at": "2026-10-17T12:00:00.000Z"
                   },
+                  "report_withheld": null,
                   "draft": {
                     "state": "empty",
                     "text": "",
@@ -30688,7 +30700,8 @@
                       "created_at": "2026-10-17T12:00:00.000Z",
                       "finished_at": "2026-10-17T12:00:00.000Z",
                       "archived": false,
-                      "archived_at": null
+                      "archived_at": null,
+                      "can_archive": true
                     }
                   ],
                   "counts": {
@@ -30798,7 +30811,8 @@
                     "created_at": "2026-10-17T12:00:00.000Z",
                     "finished_at": "2026-10-17T12:00:00.000Z",
                     "archived": false,
-                    "archived_at": null
+                    "archived_at": null,
+                    "can_archive": true
                   },
                   "can_act": true,
                   "running": false,
@@ -30871,7 +30885,7 @@
           "research runs (rwr-research-runs)"
         ],
         "summary": "archive the caller's run: it leaves the caller's list only",
-        "description": "A per-user view state (slot 640). The run, its sources, claims and every other person's view of it are untouched. An already archived run is 409. Another person's run is 404.",
+        "description": "A per-user view state (slot 640). The run, its sources, claims and every other person's view of it are untouched. An already archived run is 409, and so is one that can't be archived (can_archive false), each with its own sentence. Another person's run is 404.",
         "parameters": [
           {
             "schema": {

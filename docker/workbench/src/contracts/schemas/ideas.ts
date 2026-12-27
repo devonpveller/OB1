@@ -203,6 +203,9 @@ export const Idea = z.object({
   }).nullable().openapi({
     description: "rw-report-isolation: the idea's latest research report - private to the idea's owner, never a shared source",
   }),
+  report_withheld: z.string().nullable().openapi({
+    description: "set (and report is null) when there is a private report the caller may not read: an admin acting as the owner, or a caller on their behalf. It says only that",
+  }),
   draft: IdeaDraft,
   room: IdeaRoom,
   produced: z.object({

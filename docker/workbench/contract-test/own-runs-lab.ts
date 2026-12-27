@@ -1,0 +1,460 @@
+// own-runs-lab.ts (rw-own-runs-complete): the whole workbench app (src/app.ts: identity seam, key gate, middleware, routes) in this
+// process over a REAL database from the initdb chain, logged in as ob_workbench. Signed-in people (forward-auth tokens), an
+// administrator, the administrator acting as a person, an on-behalf caller (openbrain-mcp with the user's token), a service key and
+// no sign-in at all. Run by run-own-runs-lab.py in a disposable lab; never point it at a live stack.
+//
+//   deno run -A own-runs-lab.ts check [/app/src]      every case; one PASS / FAIL line each; exit 0 = all passed
+//   deno run -A own-runs-lab.ts speed [/app/src]      the runs list at live size (seeds 2,600 jobs, 60,000 events), with EXPLAIN
+//
+// Markers: every string that is alice's carries ALICE; every one that is private to her (nobody but alice herself may get it) also
+// starts with PRIV. bob's text carries BOB.
+import { Pool } from "postgres";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+
+const SRC = Deno.args[1] ?? "/app/src";
+const MODE = Deno.args[0] ?? "check";
+const HOST = Deno.env.get("LAB_DB_HOST")!;
+const PW = Deno.env.get("LAB_DB_PASSWORD") ?? "labpw";
+
+// ── the app's environment, set before it is imported ───────────────────────────────────────────────────────────
+const ISS = "https://auth.lab.invalid/application/o/workbench/";
+const AUD = "lab-client";
+const SECRET = "lab-forward-auth-secret-0123456789abcdef0123456789";
+const DOOR = "lab-door-key-0123456789abcdef";
+const KEYS = { internal: "lab-internal-key-0123456789abcdef", mcp: "lab-mcp-key-0123456789abcdef01", ao: "lab-ao-key-0123456789abcdef012" };
+const OIDC_ISS = "https://auth.lab.invalid/application/o/owui/";
+const rsa = await generateKeyPair("RS256", { extractable: true });
+const jwk = { ...(await exportJWK(rsa.publicKey)), kid: "lab", use: "sig", alg: "RS256" };
+await Deno.mkdir("/tmp/vault/notes", { recursive: true });
+await Deno.mkdir("/tmp/mounts/podcast-archive", { recursive: true });
+for (const [k, v] of Object.entries({
+  DB_HOST: HOST, DB_USER: "ob_workbench", DB_PASSWORD: PW, DB_NAME: Deno.env.get("LAB_DB_NAME") ?? "openbrain",
+  WORKBENCH_KEY: KEYS.internal, WORKSPACE_DOOR_KEY: DOOR, WORKSPACE_SERVICE_KEYS: `mcp=${KEYS.mcp},ao=${KEYS.ao}`,
+  WORKSPACE_FORWARD_AUTH_ISSUER: ISS, WORKSPACE_FORWARD_AUTH_CLIENT_ID: AUD, WORKSPACE_FORWARD_AUTH_CLIENT_SECRET: SECRET,
+  WORKSPACE_FORWARD_AUTH_ADMIN_GROUP: "research-admins", WORKSPACE_DEFAULT_SUB: "lab-default",
+  MCP_OWUI_OIDC_ISSUER: OIDC_ISS, MCP_OWUI_OIDC_AUDIENCE: "owui-lab", MCP_OWUI_OIDC_JWKS: JSON.stringify({ keys: [jwk] }),
+  WIKI_GIT_DIR: "/tmp/vault", CONTRACT_MOUNTS_ROOT: "/tmp/mounts", EMBEDDING_API_BASE: "http://unreachable.invalid/v1",
+  CONTRACT_STREAM_POLL_MS: "100",
+})) Deno.env.set(k, v);
+
+// every line the app logs, to search for private text
+const logged: string[] = [];
+const realLog = console.log.bind(console);
+for (const m of ["log", "warn", "error", "info", "debug"] as const) {
+  console[m] = (...a: unknown[]) => void logged.push(a.map((x) => x instanceof Error ? `${x.message} ${x.stack}` : typeof x === "string" ? x : JSON.stringify(x)).join(" "));
+}
+
+const pool = new Pool({ hostname: HOST, port: 5432, database: Deno.env.get("LAB_DB_NAME") ?? "openbrain", user: "postgres", password: PW, tls: { enabled: false } }, 3, true);
+// deno-lint-ignore no-explicit-any
+async function sql<T = any>(text: string, args: unknown[] = []): Promise<T[]> {
+  const c = await pool.connect();
+  try {
+    return (await c.queryObject<T>(text, args)).rows;
+  } finally {
+    c.release();
+  }
+}
+await sql(`ALTER ROLE ob_workbench LOGIN PASSWORD '${PW}'`);
+
+const { app } = await import(`file://${SRC}/app.ts`);
+const { ensureVaultRepo } = await import(`file://${SRC}/util/vault.ts`);
+await ensureVaultRepo();
+
+let failed = 0, passed = 0;
+const check = (ok: boolean, what: string, detail = "") => {
+  if (ok) passed++;
+  else failed++;
+  realLog(`  ${ok ? "PASS" : "FAIL"}  ${what}${ok || !detail ? "" : `  -- ${detail.slice(0, 400)}`}`);
+};
+
+// ── callers ────────────────────────────────────────────────────────────────────────────────────────────────
+const SUB = { alice: "sub-alice", bob: "sub-bob", admin: "sub-admin" } as const;
+const mint = (who: keyof typeof SUB) =>
+  new SignJWT({ name: who, groups: who === "admin" ? ["research-admins"] : [] }).setProtectedHeader({ alg: "HS256" }).setIssuer(ISS)
+    .setAudience(AUD).setSubject(SUB[who]).setIssuedAt().setExpirationTime("2h").sign(new TextEncoder().encode(SECRET));
+interface Res { status: number; text: string; all: string; cache: string; json: any }
+type Caller = (method: string, path: string, body?: unknown) => Promise<Res>;
+const caller = (headers: Record<string, string>): Caller => async (method, path, body) => {
+  const h: Record<string, string> = { ...headers };
+  if (body !== undefined) h["content-type"] = "application/json";
+  if (!["GET", "HEAD"].includes(method)) h.origin = "http://wb.lab";
+  const r = await app.fetch(new Request(`http://wb.lab${path.startsWith("/workbench") ? path : "/workbench/contract" + path}`, {
+    method, headers: h, body: body === undefined ? undefined : JSON.stringify(body),
+  }));
+  const text = await r.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch { /* not json */ }
+  return { status: r.status, text, all: `${JSON.stringify([...r.headers])}\n${text}`, cache: r.headers.get("cache-control") ?? "", json };
+};
+const person = async (who: keyof typeof SUB) => caller({ "x-brain-key": DOOR, "x-authentik-jwt": await mint(who) });
+const alice = await person("alice"), bob = await person("bob"), admin = await person("admin"), actingAdmin = await person("admin");
+const anon = caller({ "x-brain-key": DOOR });
+const service = caller({ "x-brain-key": KEYS.internal });
+const userToken = await new SignJWT({}).setProtectedHeader({ alg: "RS256", kid: "lab" }).setIssuer(OIDC_ISS).setAudience("owui-lab")
+  .setSubject(SUB.alice).setIssuedAt().setExpirationTime("1h").sign(rsa.privateKey);
+const onBehalf = caller({ "x-brain-key": KEYS.mcp, "x-ob-user-token": userToken });
+for (const c of [alice, bob, admin]) await c("GET", "/workbench/auth/me");
+// "admin" reads as themselves until actingStart(); the acting caller is the same person with the same token
+const actingStart = async () => {
+  const r = await actingAdmin("POST", "/workbench/auth/impersonate", { sub: SUB.alice, reason: "lab check of what acting as alice can read" });
+  if (r.status !== 200) throw new Error(`impersonate: ${r.status} ${r.text}`);
+};
+const actingEnd = async () => void (await actingAdmin("DELETE", "/workbench/auth/impersonate"));
+
+// ── planting ───────────────────────────────────────────────────────────────────────────────────────────────
+const rnd = () => crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+const hex64 = () => (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
+const mk = (tag: string) => `${tag}${rnd()}`;
+
+async function team(sub: string, tag: string): Promise<string> {
+  const t = `lab-team-${tag}-${rnd()}`;
+  await sql(`INSERT INTO public.podcast_voice_links (id, owner_sub, route, voice) VALUES ($1, $2, 'local-tts', 'bm_george')`, [`v-${t}`, sub]);
+  await sql(`INSERT INTO public.podcast_presenters (id, owner_sub, name, voice_link_id) VALUES ($1, $2, 'Alex', $4), ($3, $2, 'Blair', $4)`, [`p1-${t}`, sub, `p2-${t}`, `v-${t}`]);
+  await sql(`INSERT INTO public.podcast_teams (id, owner_sub, name) VALUES ($1, $2, 'team')`, [t, sub]);
+  await sql(`INSERT INTO public.podcast_team_members (team_id, position, presenter_id) VALUES ($1, 0, $2), ($1, 1, $3)`, [t, `p1-${t}`, `p2-${t}`]);
+  return t;
+}
+
+/** an idea with its first revision: the trigger queues the private hand-back (slot 580) */
+async function idea(sub: string, title: string, summary: string): Promise<{ id: string; hb: string }> {
+  const id = crypto.randomUUID();
+  await sql(`INSERT INTO public.ideas (id, title, summary, owner_sub) VALUES ($1, $2, $3, $4)`, [id, title, summary, sub]);
+  await sql(`INSERT INTO public.idea_revisions (idea_id, revision, summary) VALUES ($1, 1, $2)`, [id, summary]);
+  const hb = (await sql<{ id: string }>(`SELECT id::text AS id FROM public.research_handbacks WHERE inlet_kind = 'idea' AND inlet_id = $1`, [id]))[0]?.id;
+  if (!hb) throw new Error("no hand-back for the idea");
+  await sql(`UPDATE public.research_handbacks SET state = 'awaiting_owner' WHERE id = $1`, [hb]);
+  return { id, hb };
+}
+async function derivedJob(question: string, result: unknown, status = "done"): Promise<string> {
+  const job = crypto.randomUUID();
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, anchor, caller, request_kind, boundary, progress, result, started_at, finished_at)
+             VALUES ($1, $2, 'owui', $3, $3, 'boundary', 'derived', $4::jsonb, '{"phase":"done"}', $5::jsonb, now(), now())`,
+    [job, status, question, JSON.stringify({ version: "b1", lexicon: hex64(), verdict_id: hex64(), topic: "lab" }), JSON.stringify(result)]);
+  return job;
+}
+const finish = (job: string, result: unknown) =>
+  sql(`UPDATE public.research_jobs SET status = 'done', started_at = now(), finished_at = now(), progress = '{"phase":"done"}', result = $2::jsonb WHERE id = $1`, [job, JSON.stringify(result)]);
+const runResult = (tag: string) => ({ synthesis: `report ${tag}`, prose: `prose ${tag}`, claims: [{ text: `claim ${tag}` }], cited_sources: [{ url: `https://example.org/${tag}`, title: `title ${tag}` }], gaps: [`gap ${tag}`] });
+
+interface Episode { id: string; req: string }
+async function episode(sub: string, teamId: string, source: { kind: string; id: string }, tag: string, shared = false): Promise<Episode> {
+  const req = (await sql<{ id: string }>(`INSERT INTO public.podcast_render_requests (requester_sub, actor_sub, team_id, title, input, state) VALUES ($1, $1, $2, $3, $4::jsonb, 'failed') RETURNING id::text AS id`,
+    [sub, teamId, `request ${tag}`, JSON.stringify({ source: { ...source, title: `request ${tag}`, text: `material ${tag}`, items: [{ type: source.kind, id: source.id, label: `label ${tag}`, marker: "private" }] } })]))[0].id;
+  const id = crypto.randomUUID();
+  const dir = `/tmp/mounts/podcast-archive/${id}`;
+  await Deno.mkdir(dir, { recursive: true });
+  await Deno.writeTextFile(`${dir}/sidecar.json`, JSON.stringify({ audio: { file: "a.mp3" } }));
+  await Deno.writeTextFile(`${dir}/a.mp3`, `audio ${tag}`);
+  await Deno.writeTextFile(`${dir}/transcript.json`, JSON.stringify({ turns: [{ presenterId: "x", text: `spoken ${tag}` }] }));
+  await sql(`INSERT INTO public.podcast_episodes (id, owner_sub, shared, title, team_id, audio_format, seconds, archive_dir, request_id) VALUES ($1, $2, $3, $4, $5, 'mp3', 3, $6, $7)`,
+    [id, sub, shared, `episode ${tag}`, teamId, dir, req]);
+  return { id, req };
+}
+
+// ── bob's world, then what bob reads, then alice's world, then what bob reads again ────────────────────────
+const BOB = mk("BOB");
+const bobTeam = await team(SUB.bob, "bob");
+const bobJob = crypto.randomUUID();
+await sql(`INSERT INTO public.research_jobs (id, status, origin, query, caller, created_at) VALUES ($1, 'queued', 'owui', $2, 'owui-tool', now() - interval '1 day')`, [bobJob, `question ${BOB}`]);
+await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3)`, [bobJob, SUB.bob, `question ${BOB}`]);
+await finish(bobJob, runResult(BOB));
+const BOB_READS = ["/research/runs?view=all&limit=1000", "/research/runs?view=active", "/research/runs?view=archived", "/ideas?limit=200", "/podcasts?limit=200", "/podcasts/requests?limit=200", "/library/reports?limit=200"];
+const bobBefore = new Map<string, string>();
+for (const p of BOB_READS) {
+  const r = await bob("GET", p);
+  bobBefore.set(p, `${r.status} ${r.text}`);
+}
+
+const A = mk("ALICE");
+const P = (s: string) => `PRIV${s}${A}`;
+const aliceTeam = await team(SUB.alice, "alice");
+// (a) a run formed from her idea: a derived job under the idea's hand-back (the public question)
+const ideaA = await idea(SUB.alice, `idea title ${A}`, `idea words ${A}`);
+const jobA = await derivedJob(`A public question for ${A}?`, {}, "queued");
+await sql(`SELECT public.idea_handback_decide($1, $2::uuid, $3::uuid, '{}'::jsonb)`, [SUB.alice, ideaA.hb, jobA]);
+await finish(jobA, runResult(`shared-${A}`));
+// (b) her private idea run, by the owner's own "run privately", finished, its report filed private and delivered to the idea's room
+const ideaB = await idea(SUB.alice, `second idea ${A}`, `second idea words ${A}`);
+const privQ = `private question ${P("Q")}?`;
+const jobB = (await sql<{ j: string }>(`SELECT public.idea_handback_run_private($1, $1, $2::uuid, $3)::text AS j`, [SUB.alice, ideaB.hb, privQ]))[0].j;
+await finish(jobB, runResult(P("RESULT")));
+const reportB = (await sql<{ id: string }>(`INSERT INTO public.research_private_reports (research_key, owner_sub, idea_id, job_id, title, content, research_query)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::text AS id`, [`rk-${A}`, SUB.alice, ideaB.id, jobB, `report title ${P("TITLE")}`, `report text ${P("TEXT")}`, privQ]))[0].id;
+await sql(`SELECT public.idea_deliver_dossier($1::uuid, $2, $3, '{}'::jsonb)`, [ideaB.id, jobB, `dossier ${P("DOSSIER")}`]);
+// (c) a run from the Start dialog, from one of her documents
+const jobC = await derivedJob(`A started question for ${A}?`, runResult(`started-${A}`));
+await sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, 'document', $2, 'user-start', $3, 'queued')`,
+  [SUB.alice, `documents/${SUB.alice}/started-${A}.md#s1`, jobC]);
+// a typed run of hers (acting-as reads it today)
+const jobT = crypto.randomUUID();
+await sql(`INSERT INTO public.research_jobs (id, status, origin, query, caller) VALUES ($1, 'queued', 'owui', $2, 'owui-tool')`, [jobT, `typed question ${A}`]);
+await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3)`, [jobT, SUB.alice, `typed question ${A}`]);
+await finish(jobT, runResult(`typed-${A}`));
+// runs that are nobody's: a digest run, a service run, a run nobody owns
+const jobDigest = await derivedJob(`A digest question ${A}?`, runResult(`digest-${A}`));
+await sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, 'gmail', $2, 'digest-article', $3, 'queued')`, [SUB.alice, `gm-${A}`, jobDigest]);
+const jobService = crypto.randomUUID();
+await sql(`INSERT INTO public.research_jobs (id, status, origin, query, caller, request_kind) VALUES ($1, 'queued', 'mattermost', 'service question', 'agent-org', 'service')`, [jobService]);
+await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, 'service:ao', 'service:ao', 'service question') ON CONFLICT DO NOTHING`, [jobService]);
+const jobNobody = crypto.randomUUID();
+await sql(`INSERT INTO public.research_jobs (id, status, origin, query, caller) VALUES ($1, 'queued', 'owui', 'nobody question', 'x')`, [jobNobody]);
+// episodes already made: from her private report, from her private run (both hers alone), from her typed run, and a shared one
+const epReport = await episode(SUB.alice, aliceTeam, { kind: "report", id: reportB }, P("EPREPORT"));
+const epRun = await episode(SUB.alice, aliceTeam, { kind: "run", id: jobB }, P("EPRUN"));
+const epTyped = await episode(SUB.alice, aliceTeam, { kind: "run", id: jobT }, `EPTYPED-${A}`);
+const epShared = await episode(SUB.alice, aliceTeam, { kind: "run", id: jobB }, `EPSHARED-${A}`, true);
+
+const OWN = { a: jobA, b: jobB, c: jobC };
+const NOBODYS = { digest: jobDigest, service: jobService, nobody: jobNobody };
+const ids = (r: Res): string[] => (r.json?.runs ?? []).map((x: any) => x.id);
+const priv = (r: Res) => r.all.includes("PRIV");
+const noStore = (r: Res) => /no-store/.test(r.cache) && /private/.test(r.cache);
+const caches: string[] = [];
+const must = (who: string, p: string, r: Res) => {
+  if (!noStore(r)) caches.push(`${who} ${p} ${r.status} ${JSON.stringify(r.cache)}`);
+  return r;
+};
+
+async function get(who: Caller, name: string, path: string) {
+  return must(name, path, await who("GET", path));
+}
+async function post(who: Caller, name: string, path: string, body?: unknown) {
+  return must(name, path, await who("POST", path, body));
+}
+const preview = (who: Caller, name: string, kind: string, id: string) => post(who, name, "/podcasts/inputs-preview", { from: { kind, id } });
+const request = (who: Caller, name: string, kind: string, id: string, teamId: string) => post(who, name, "/podcasts/requests", { team_id: teamId, title: "an episode", from: { kind, id } });
+
+if (MODE === "check") {
+  realLog("== alice herself: her runs");
+  const list = await get(alice, "alice", "/research/runs?view=all&limit=1000");
+  for (const [k, id] of Object.entries(OWN)) {
+    check(ids(list).includes(id), `(${k}) is in alice's list`);
+    const d = await get(alice, "alice", `/research/runs/${id}`);
+    check(d.status === 200 && d.json.run.id === id, `(${k}) detail answers alice`, `${d.status} ${d.text}`);
+    const pv = await preview(alice, "alice", "run", id);
+    check(pv.status === 200, `(${k}) podcast preview answers alice`, `${pv.status} ${pv.text}`);
+    const rq = await request(alice, "alice", "run", id, aliceTeam);
+    check(rq.status === 202, `(${k}) podcast request is taken from alice`, `${rq.status} ${rq.text}`);
+  }
+  check(ids(list).includes(jobT), "the typed run is in alice's list");
+  for (const [k, id] of Object.entries(NOBODYS)) check(!ids(list).includes(id), `${k} run is not in alice's list`);
+  check(ids(list).length === 4, "alice's list holds exactly her own four runs", `${ids(list).length}`);
+  const counts = list.json.counts;
+  check(counts.total === list.json.runs.length && counts.done === 4, "the counts are of the listed runs", JSON.stringify(counts));
+  const q = (id: string) => list.json.runs.find((x: any) => x.id === id);
+  check(q(jobA)?.question === `A public question for ${A}?`, "(a) shows the public question, never the idea's words", q(jobA)?.question);
+  check(q(jobB)?.question === privQ, "(b) shows alice her own question");
+  check(q(jobC)?.document === `documents/${SUB.alice}/started-${A}.md`, "(c) still names the document it was started from", q(jobC)?.document);
+
+  realLog("== archive: can_archive says what the database does");
+  for (const r of list.json.runs ?? []) {
+    const c = await pool.connect();
+    let did = false;
+    try {
+      await c.queryArray("BEGIN");
+      did = (await c.queryObject<{ ok: boolean }>(`SELECT public.run_view_archive($1, $2::uuid) AS ok`, [SUB.alice, r.id])).rows[0].ok;
+      await c.queryArray("ROLLBACK");
+    } finally {
+      c.release();
+    }
+    check(r.can_archive === did, `can_archive=${r.can_archive} agrees with run_view_archive=${did} for ${r.id === jobA ? "(a)" : r.id === jobB ? "(b)" : r.id === jobC ? "(c)" : "typed"}`);
+  }
+  check(q(jobA)?.can_archive === false && q(jobB)?.can_archive === true && q(jobC)?.can_archive === true && q(jobT)?.can_archive === true, "a run formed from an idea can't be archived; the others can");
+  const no = await post(alice, "alice", `/research/runs/${jobA}/archive`);
+  check(no.status === 409 && /can't be archived/.test(no.text) && !/already/.test(no.text), "asking anyway is refused with the true sentence", `${no.status} ${no.text}`);
+  const un = await post(alice, "alice", `/research/runs/${jobA}/unarchive`);
+  check(un.status === 409 && /not archived/.test(un.text), "unarchive of it says it is not archived", `${un.status} ${un.text}`);
+  const yes = await post(alice, "alice", `/research/runs/${jobC}/archive`);
+  const again = await post(alice, "alice", `/research/runs/${jobC}/archive`);
+  check(yes.status === 200 && yes.json.archived === true && again.status === 409 && /already archived/.test(again.text), "a started run is archived once; twice says already archived", `${yes.status} ${again.status} ${again.text}`);
+  await post(alice, "alice", `/research/runs/${jobC}/unarchive`);
+  const docA = await post(alice, "alice", `/research/runs/${jobB}/document`);
+  check(docA.status === 201, "alice opens her private run's report as a document", `${docA.status} ${docA.text}`);
+
+  realLog("== alice herself: her private report, everywhere it is read");
+  const mine = await get(alice, "alice", `/ideas/${ideaB.id}`);
+  check(mine.json?.report?.content?.includes(P("TEXT")) && mine.json.report.title.includes(P("TITLE")) && mine.json.report_withheld === null, "the idea dossier gives alice her report as before", mine.text);
+  check(mine.json?.sessions?.some((s: any) => s.id === jobB) && mine.json.refinery.members.sessions.includes(jobB), "and lists its run");
+  const room = await post(alice, "alice", "/workbench/rooms", { subject_kind: "idea", subject_id: ideaB.id });
+  const roomId = room.json?.room?.id;
+  const sroom = await post(alice, "alice", "/workbench/rooms", { subject_kind: "session", subject_id: jobB });
+  const mineRoom = await get(alice, "alice", `/workbench/rooms/${roomId}`);
+  check(mineRoom.text.includes(P("DOSSIER")), "the idea's room gives alice the delivered report", mineRoom.text);
+  for (const [name, path] of [["session", `/sessions/${jobB}`], ["flow", `/sessions/${jobB}/flow`], ["session coverage", `/sessions/${jobB}/coverage`], ["stream", `/sessions/${jobB}/stream`]]) {
+    const r = await get(alice, "alice", path);
+    check(r.status === 200, `alice reads the ${name} of her private run`, `${r.status} ${r.text}`);
+  }
+  const tl = await get(alice, "alice", "/timeline?limit=200");
+  check(tl.text.includes(P("Q")), "alice's timeline carries her question");
+  const jl = await get(alice, "alice", "/jobs?kinds=research&limit=200");
+  check(jl.text.includes(jobB), "alice's jobs carry her private run");
+  const eps = await get(alice, "alice", "/podcasts?limit=200");
+  const reqs = await get(alice, "alice", "/podcasts/requests?limit=200");
+  for (const [n, e] of [["report", epReport], ["private run", epRun]] as const) {
+    check(eps.text.includes(e.id) && reqs.text.includes(e.req), `alice lists the ${n} episode and its request`);
+    const s = await get(alice, "alice", `/podcasts/${e.id}/script`);
+    check(s.status === 200 && s.text.includes("spoken PRIV"), `alice reads the ${n} episode's script`, `${s.status} ${s.text}`);
+    check((await get(alice, "alice", `/podcasts/${e.id}/audio`)).status === 200, `alice hears the ${n} episode`);
+    check((await get(alice, "alice", `/podcasts/${e.id}/share-preview`)).status === 200, `alice previews sharing the ${n} episode`);
+  }
+
+  realLog("== an administrator acting as alice");
+  await actingStart();
+  const al = await get(actingAdmin, "acting", "/research/runs?view=all&limit=1000");
+  check(al.status === 200 && ids(al).includes(jobA) && ids(al).includes(jobC) && ids(al).includes(jobT), "the runs that are not private are there", al.text);
+  check(!ids(al).includes(jobB) && !priv(al) && al.json.counts.total === 3 && al.json.counts.done === 3, "the private run is not listed or counted", JSON.stringify(al.json?.counts));
+  check((await get(actingAdmin, "acting", `/research/runs/${jobT}`)).status === 200, "a typed run keeps its answer");
+  for (const [name, r] of [
+    ["detail", await get(actingAdmin, "acting", `/research/runs/${jobB}`)],
+    ["document", await post(actingAdmin, "acting", `/research/runs/${jobB}/document`)],
+    ["archive", await post(actingAdmin, "acting", `/research/runs/${jobB}/archive`)],
+    ["unarchive", await post(actingAdmin, "acting", `/research/runs/${jobB}/unarchive`)],
+  ] as const) check(r.status === 404 && /no research run/.test(r.text) && !priv(r), `private run ${name}: the missing run`, `${r.status} ${r.text}`);
+  for (const [name, r, words] of [
+    ["run preview", await preview(actingAdmin, "acting", "run", jobB), "no such input"],
+    ["run request", await request(actingAdmin, "acting", "run", jobB, aliceTeam), "no such input"],
+    ["report preview", await preview(actingAdmin, "acting", "report", reportB), "no such input"],
+    ["report request", await request(actingAdmin, "acting", "report", reportB, aliceTeam), "no such input"],
+  ] as const) check(r.status === 404 && r.text.includes(words) && !priv(r), `private ${name}: a missing thing`, `${r.status} ${r.text}`);
+  const ad = await get(actingAdmin, "acting", `/ideas/${ideaB.id}`);
+  check(ad.status === 200 && ad.json.report === null && /private report/.test(ad.json.report_withheld ?? "") && /acting as another person/.test(ad.json.report_withheld ?? "") && !priv(ad),
+    "the idea dossier says only that there is a private report", ad.text);
+  check(!ad.json?.sessions?.some((s: any) => s.id === jobB) && !ad.json?.refinery?.members?.sessions?.includes(jobB), "and does not list its run");
+  const adA = await get(actingAdmin, "acting", `/ideas/${ideaA.id}`);
+  check(adA.json?.report_withheld === null && adA.json.sessions.some((s: any) => s.id === jobA), "an idea with a shared run and no private report is as before", adA.text);
+  const aroom = await get(actingAdmin, "acting", `/workbench/rooms/${roomId}`);
+  check(aroom.status === 200 && !priv(aroom) && /can't be read while acting/.test(aroom.text), "the idea's room shows the one sentence where the report was", aroom.text);
+  if (sroom.json?.room) {
+    const r = await get(actingAdmin, "acting", `/workbench/rooms/${sroom.json.room.id}`);
+    check(!priv(r), "a room about the private run carries nothing of it", r.text);
+  }
+  const no2 = await post(actingAdmin, "acting", "/workbench/rooms", { subject_kind: "session", subject_id: jobB });
+  check(no2.status === 404 && !priv(no2), "no room is opened on the private run", `${no2.status} ${no2.text}`);
+  for (const [name, path] of [["session", `/sessions/${jobB}`], ["flow", `/sessions/${jobB}/flow`], ["session coverage", `/sessions/${jobB}/coverage`], ["stream", `/sessions/${jobB}/stream`]]) {
+    const r = await get(actingAdmin, "acting", path);
+    check(r.status === 404 && !priv(r), `the private run's ${name} is the missing session`, `${r.status} ${r.text}`);
+  }
+  check((await get(actingAdmin, "acting", `/sessions/${jobT}`)).status === 200, "a typed run's session keeps its answer");
+  for (const [name, path] of [["sessions", "/sessions?state=recent&limit=200"], ["jobs", "/jobs?kinds=research,import&limit=200"], ["timeline", "/timeline?limit=500"], ["ideas", "/ideas?limit=200"], ["library reports", "/library/reports?limit=200"], ["claims", "/claims?limit=200"]]) {
+    const r = await get(actingAdmin, "acting", path);
+    check(!priv(r) && !r.text.includes(jobB), `acting: ${name} carries nothing private`, r.all);
+  }
+  const aeps = await get(actingAdmin, "acting", "/podcasts?limit=200");
+  const areqs = await get(actingAdmin, "acting", "/podcasts/requests?limit=200");
+  check(!priv(aeps) && !aeps.text.includes(epReport.id) && !aeps.text.includes(epRun.id) && aeps.text.includes(epTyped.id) && aeps.text.includes(epShared.id), "episodes made from a private report are not listed; others are", aeps.text);
+  check(!priv(areqs) && !areqs.text.includes(epReport.req) && !areqs.text.includes(epRun.req) && areqs.text.includes(epTyped.req), "nor their requests", areqs.text);
+  for (const [n, e] of [["report", epReport], ["private run", epRun]] as const) {
+    for (const [name, r] of [
+      ["script", await get(actingAdmin, "acting", `/podcasts/${e.id}/script`)],
+      ["audio", await get(actingAdmin, "acting", `/podcasts/${e.id}/audio`)],
+      ["share preview", await get(actingAdmin, "acting", `/podcasts/${e.id}/share-preview`)],
+      ["share", must("acting", "patch", await actingAdmin("PATCH", `/podcasts/${e.id}`, { shared: true, share_digest: "0".repeat(64) }))],
+      ["unshare", must("acting", "patch", await actingAdmin("PATCH", `/podcasts/${e.id}`, { shared: false }))],
+    ] as const) check(r.status === 404 && !priv(r), `acting: the ${n} episode's ${name} is the missing episode`, `${r.status} ${r.text}`);
+    const rt = await post(actingAdmin, "acting", `/podcasts/requests/${e.req}/retry`);
+    check(rt.status === 404 && !priv(rt), `acting: the ${n} request's retry is the missing request`, `${rt.status} ${rt.text}`);
+  }
+  check((await get(actingAdmin, "acting", `/podcasts/${epTyped.id}/script`)).status === 200, "acting: another episode's script keeps its answer");
+  check((await get(actingAdmin, "acting", `/podcasts/${epShared.id}/script`)).status === 200, "acting: a shared episode stays as it is to anyone");
+  await actingEnd();
+
+  realLog("== an on-behalf caller (openbrain-mcp with alice's token)");
+  for (const [name, path] of [["idea", `/ideas/${ideaB.id}`], ["runs", "/research/runs?view=all&limit=1000"], ["sessions", "/sessions?state=recent&limit=200"], ["session", `/sessions/${jobB}`],
+    ["jobs", "/jobs?kinds=research&limit=200"], ["timeline", "/timeline?limit=500"], ["podcasts", "/podcasts?limit=200"], ["requests", "/podcasts/requests?limit=200"], ["script", `/podcasts/${epRun.id}/script`], ["run", `/research/runs/${jobB}`]]) {
+    const r = await get(onBehalf, "onbehalf", path);
+    check(!priv(r), `on-behalf: ${name} carries nothing private`, `${r.status} ${r.text}`);
+  }
+
+  realLog("== bob, an administrator as themselves, a service, nobody signed in");
+  const PATHS = [
+    "/research/runs?view=all&limit=1000", "/research/runs?view=archived", ...[jobA, jobB, jobC].map((i) => `/research/runs/${i}`),
+    `/ideas/${ideaB.id}`, `/ideas/${ideaA.id}`, "/ideas?limit=200", `/sessions/${jobB}`, `/sessions/${jobB}/flow`, `/sessions/${jobB}/coverage`, `/sessions/${jobB}/stream`,
+    "/sessions?state=recent&limit=200", "/jobs?kinds=research,import&limit=200", "/timeline?limit=500", "/podcasts?limit=200", "/podcasts/requests?limit=200",
+    `/podcasts/${epReport.id}/script`, `/podcasts/${epRun.id}/script`, `/podcasts/${epRun.id}/audio`, `/podcasts/${epRun.id}/share-preview`,
+    `/workbench/rooms/${roomId}`, "/workbench/rooms", "/library/reports?limit=200", `/library/reports/${reportB}`, "/claims?limit=200",
+  ];
+  for (const [name, who] of [["bob", bob], ["admin", admin], ["service", service], ["anonymous", anon]] as const) {
+    let leaked = "";
+    for (const p of PATHS) {
+      const r = await get(who, name, p);
+      if (priv(r)) leaked += ` ${p}`;
+      if ((name === "bob" || name === "service" || name === "anonymous") && (r.all.includes(`idea words ${A}`) || r.all.includes(`second idea ${A}`) || r.all.includes(`documents/${SUB.alice}`))) leaked += ` ${p}(idea/document)`;
+    }
+    for (const id of [jobA, jobB, jobC]) {
+      for (const [n, r] of [["preview", await preview(who, name, "run", id)], ["request", await request(who, name, "run", id, bobTeam)], ["document", await post(who, name, `/research/runs/${id}/document`)], ["archive", await post(who, name, `/research/runs/${id}/archive`)]] as const) {
+        if (r.status < 400 || priv(r)) leaked += ` ${n}:${id}:${r.status}`;
+        if (name === "bob" && r.status !== 404) leaked += ` ${n}-not-404:${r.status}`;
+      }
+    }
+    for (const [n, r] of [["preview", await preview(who, name, "report", reportB)], ["request", await request(who, name, "report", reportB, bobTeam)]] as const) {
+      if (r.status < 400 || priv(r)) leaked += ` report-${n}:${r.status}`;
+    }
+    check(leaked === "", `${name}: nothing of alice's private rows, and no door opens`, leaked);
+  }
+  for (const id of [jobA, jobB, jobC]) {
+    const miss = await bob("GET", `/research/runs/${crypto.randomUUID()}`);
+    const r = await bob("GET", `/research/runs/${id}`);
+    check(r.status === 404 && r.text === miss.text, "bob's answer for alice's run is byte for byte that of a missing run", `${r.status} ${r.text}`);
+  }
+  for (const p of BOB_READS) {
+    const r = await bob("GET", p);
+    // the one thing alice made for everyone: the episode she shared
+    const text = p.startsWith("/podcasts?") ? JSON.stringify({ podcasts: r.json.podcasts.filter((x: any) => x.id !== epShared.id) }) : r.text;
+    check(`${r.status} ${text}` === bobBefore.get(p), `bob: ${p} is byte for byte what it was before alice's rows were made`, `${bobBefore.get(p)} -> ${r.status} ${r.text}`);
+  }
+
+  realLog("== headers and logs");
+  check(caches.length === 0, "every answer of these routes is private, no-store", caches.slice(0, 5).join(" | "));
+  const anon401 = await anon("GET", "/research/runs");
+  check(anon401.status === 401 && noStore(anon401), "the sign-in refusal is private, no-store too", `${anon401.status} ${anon401.cache}`);
+  const lines = logged.filter((l) => l.includes("PRIV") || l.includes(A));
+  check(lines.length === 0, "no text, title or question is in a log line", lines.slice(0, 3).join(" | "));
+}
+
+if (MODE === "speed") {
+  // live size: 2,600 jobs, 60,000 events. A third are alice's by one arm or another, the rest other people's or nobody's.
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, caller, result, created_at, finished_at)
+             SELECT gen_random_uuid(), 'done', 'owui', 'speed question ' || g, 'owui-tool', '{"synthesis":"s"}', now() - g * interval '1 minute', now() FROM generate_series(1, 1900) g`);
+  await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt)
+             SELECT j.id, CASE WHEN n % 3 = 0 THEN 'sub-alice' ELSE 'sub-bob' END, 'x', 'p' FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM public.research_jobs WHERE query LIKE 'speed question %') j WHERE n <= 1600`);
+  for (let i = 0; i < 700; i++) {
+    const job = await derivedJob(`speed derived ${i}?`, { synthesis: "s" });
+    await sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, 'document', $2, 'user-start', $3, 'queued')`,
+      [i % 3 === 0 ? SUB.alice : SUB.bob, `documents/x/speed-${i}.md#s1`, job]);
+  }
+  await sql(`INSERT INTO public.research_job_events (job_id, root_job_id, step_id, type, kind, payload)
+             SELECT j.id, j.id, 'stage-' || g, 'stage', 'due_process', '{"phase":"x"}' FROM public.research_jobs j CROSS JOIN generate_series(1, 24) g LIMIT 60000`);
+  await sql(`ANALYZE`);
+  const n = (await sql(`SELECT (SELECT count(*) FROM public.research_jobs)::int AS jobs, (SELECT count(*) FROM public.research_job_events)::int AS events`))[0];
+  realLog(`seed: ${n.jobs} jobs, ${n.events} events`);
+  const runs = await import(`file://${SRC}/contracts/repo/research_runs.ts`);
+  // EXPLAIN as the workbench's own role, with the parameters the list binds (the fifth tree has one fewer)
+  const wb = new Pool({ hostname: HOST, port: 5432, database: Deno.env.get("LAB_DB_NAME") ?? "openbrain", user: "ob_workbench", password: PW, tls: { enabled: false } }, 1, true);
+  for (const who of [SUB.alice, "sub-carol"]) {
+    const args: unknown[] = [who, "lab-default", null, 1000, who];
+    if (runs.OWN_RUNS_SQL.includes("$6")) args.push(false);
+    const c = await wb.connect();
+    const times: number[] = [];
+    try {
+      for (let i = 0; i < 6; i++) {
+        const t0 = performance.now();
+        const r = await c.queryObject(runs.OWN_RUNS_SQL, args);
+        if (i > 0) times.push(performance.now() - t0);
+        if (i === 0) realLog(`${who}: ${r.rows.length} rows`);
+      }
+      const ex = await c.queryObject<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, BUFFERS) ${runs.OWN_RUNS_SQL}`, args);
+      realLog(`EXPLAIN ${who}\n${ex.rows.map((r) => r["QUERY PLAN"]).join("\n")}`);
+    } finally {
+      c.release();
+    }
+    times.sort((a, b) => a - b);
+    realLog(`TIME ${who} median_ms=${times[2].toFixed(0)} min_ms=${times[0].toFixed(0)} max_ms=${times[4].toFixed(0)}`);
+  }
+  await wb.end();
+}
+
+realLog(`RESULT ${failed === 0 ? "PASS" : "FAIL"} passed=${passed} failed=${failed}`);
+await pool.end();
+Deno.exit(failed === 0 ? 0 : 1);

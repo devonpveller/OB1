@@ -22,6 +22,7 @@ export const RunRow = z.object({
   finished_at: Iso.nullable(),
   archived: z.boolean(),
   archived_at: Iso.nullable(),
+  can_archive: z.boolean().openapi({ description: "false for a run that can't be archived (one formed from an idea, document or other inlet rather than started by the caller): asking is 409" }),
 }).openapi("ResearchRunRow");
 
 export const RunCounts = z.object({
@@ -59,7 +60,7 @@ export const RunDocument = z.object({
 export const RRX = {
   row: {
     id: RUN_ID, question: "How do the two sensors compare?", topic: "sensors", document: null, status: "done", group: "done", branches: 1,
-    created_at: FX.at, finished_at: FX.at, archived: false, archived_at: null,
+    created_at: FX.at, finished_at: FX.at, archived: false, archived_at: null, can_archive: true,
   },
   counts: { running: 0, queued: 0, done: 1, stopped: 0, archived: 0, total: 1 },
   archived: { id: RUN_ID, archived: true, archived_at: FX.at },

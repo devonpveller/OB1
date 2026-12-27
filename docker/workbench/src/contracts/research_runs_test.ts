@@ -58,7 +58,7 @@ Deno.test("the list asks the database for the identity seam's subject only, thro
   assertEquals((await listRuns(db, WHO, "active", 200)).runs.map((r) => r.id), ["a"]);
   assertEquals((await listRuns(db, WHO, "archived", 200)).runs.map((r) => r.id), ["b"]);
   // the ownership rule: prompt owner, the hand-back owner, or the ownerless default subject - and nothing else
-  assert(/p\.owner_sub = \$1/.test(OWN_RUNS_SQL) && /run_started_by\(j\.id, \$1\) = 'mine'/.test(OWN_RUNS_SQL) && !/EXISTS \(SELECT 1 FROM public\.run_handbacks_of/.test(OWN_RUNS_SQL) && /\$2::text = \$1/.test(OWN_RUNS_SQL));
+  assert(/p\.owner_sub = \$1/.test(OWN_RUNS_SQL) && /run_owned_by\(j\.id, \$1\) = 'mine'/.test(OWN_RUNS_SQL) && !/EXISTS \(SELECT 1 FROM public\.run_handbacks_of/.test(OWN_RUNS_SQL) && /\$2::text = \$1/.test(OWN_RUNS_SQL));
   assert(/request_kind <> 'derived'/.test(OWN_RUNS_SQL), "an ownerless claim never takes a derived run");
   assert(!/FROM public\.research_run_views/.test(OWN_RUNS_SQL + src("repo/research_runs.ts")), "the table is reached through slot 640's functions only");
 });
@@ -90,7 +90,7 @@ Deno.test("archive and unarchive: a run that is not the caller's is NotFound and
     const db: Db = {
       query: <T>(sql: string) => {
         if (/run_view_(un)?archive/.test(sql)) { writes.push(sql.replace(/\s+/g, " ").trim()); return Promise.resolve([{ ok: fnOk }] as T[]); }
-        return Promise.resolve((owned ? [{ id: "r", status: "done", question: "q", topic: null, created_at: new Date(), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null }] : []) as T[]);
+        return Promise.resolve((owned ? [{ id: "r", status: "done", question: "q", topic: null, created_at: new Date(), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null, can_archive: true }] : []) as T[]);
       },
       tx: (fn) => fn(db),
     };
@@ -101,6 +101,31 @@ Deno.test("archive and unarchive: a run that is not the caller's is NotFound and
   await assertRejects(() => setArchived(mk(true, false), WHO, "r", true), Conflict, "already archived");
   await assertRejects(() => setArchived(mk(true, false), WHO, "r", false), Conflict, "not archived");
   assertEquals(writes, ["SELECT public.run_view_archive($1, $2::uuid) AS ok", "SELECT public.run_view_unarchive($1, $2::uuid) AS ok"]);
+});
+
+Deno.test("rw-own-runs-complete: a run that can't be archived is refused with its own sentence, before any write; acting binds $6 and reads no owner-only text", async () => {
+  const calls: { sql: string; args: unknown[] }[] = [];
+  const db: Db = {
+    query: <T>(sql: string, args: unknown[] = []) => {
+      calls.push({ sql, args });
+      if (/FROM public\.research_jobs j\b/.test(sql)) return Promise.resolve([{ id: "r", status: "done", question: "q", topic: null, created_at: new Date(), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null, can_archive: false }] as T[]);
+      if (/FROM public\.research_jobs WHERE coalesce/.test(sql)) return Promise.resolve([{ id: "r", result: { synthesis: "SHARED TEXT" } }] as T[]);
+      return Promise.resolve([] as T[]);
+    },
+    tx: (fn) => fn(db),
+  };
+  await assertRejects(() => setArchived(db, WHO, "r", true), Conflict, "can't be archived");
+  assert(!calls.some((c) => /run_view_archive/.test(c.sql)), "nothing is written");
+  const acting = { ...WHO, actor: "lab-admin", impersonating: { reason: "x", since: "now" } } as Identity;
+  const seam = { createOwnDocument: () => Promise.resolve({ path: "documents/user-a/x.md" }) };
+  calls.length = 0;
+  await reportAsDocument(db, seam, acting, "r");
+  assert(!calls.some((c) => /inlet_private_job/.test(c.sql)), "the owner-only store is not read for a caller acting as the owner");
+  assertEquals(calls.find((c) => /FROM public\.research_jobs j\b/.test(c.sql))!.args[5], true, "$6: acting");
+  calls.length = 0;
+  await reportAsDocument(db, seam, WHO, "r");
+  assert(calls.some((c) => /inlet_private_job/.test(c.sql)), "the owner reads their own");
+  assertEquals(calls.find((c) => /FROM public\.research_jobs j\b/.test(c.sql))!.args[5], false);
 });
 
 Deno.test("the report as a document: the owner's report only, one document through the seam, nothing else written", async () => {
@@ -144,7 +169,7 @@ Deno.test("the contract document has the five routes, user-only, no MCP tool, an
   assertEquals((doc.paths[P].get.parameters ?? []).map((x: any) => x.name).sort(), ["limit", "view"]);
   assert(USER_ONLY.test(P) && USER_ONLY.test(`${P}/abc/archive`), "a service key has no runs (403)");
   const row = doc.components.schemas.ResearchRunRow;
-  assertEquals(Object.keys(row.properties).sort(), ["archived", "archived_at", "branches", "created_at", "document", "finished_at", "group", "id", "question", "status", "topic"]);
+  assertEquals(Object.keys(row.properties).sort(), ["archived", "archived_at", "branches", "can_archive", "created_at", "document", "finished_at", "group", "id", "question", "status", "topic"]);
 });
 
 Deno.test({ ignore: !haveRepo, name: "slot 640: one table, four functions, ob_workbench alone, no right on the table; revert drops them and nothing else; mounted after 420 and 480", fn: () => {

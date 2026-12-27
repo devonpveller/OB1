@@ -7,7 +7,7 @@ import type { Db } from "../db.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
-import { adminSeesOwnerless, FOREIGN_JOB, hiddenSessionIds, PRIVATE_RUN_OF_OTHER } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_JOB, hiddenSessionIds, OR_PRIVATE_WHILE_ACTING, PRIVATE_RUN_OF_OTHER } from "../../documents/ownership.ts";
 import { type Caller, derivedUnlinked, type DerivedUnlinked, maskSevered } from "./derived_unlinked.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 import { hiddenSourceIds } from "./sources.ts";
@@ -507,10 +507,10 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
          FROM public.source_revisions r
        UNION ALL
        SELECT j.created_at, 'session_started', j.id::text, left(${OWN_QUERY("j", "$5", who, "$6")}, 120), NULL FROM public.research_jobs j
-        WHERE NOT ${PRIVATE_RUN_OF_OTHER("j", "$5", "$8")}
+        WHERE NOT (${PRIVATE_RUN_OF_OTHER("j", "$5", "$8")}${OR_PRIVATE_WHILE_ACTING("j", who)})
        UNION ALL
        SELECT j.finished_at, 'session_finished', j.id::text, j.status || ': ' || left(${OWN_QUERY("j", "$5", who, "$6")}, 100), NULL
-         FROM public.research_jobs j WHERE j.finished_at IS NOT NULL AND NOT ${PRIVATE_RUN_OF_OTHER("j", "$5", "$8")}
+         FROM public.research_jobs j WHERE j.finished_at IS NOT NULL AND NOT (${PRIVATE_RUN_OF_OTHER("j", "$5", "$8")}${OR_PRIVATE_WHILE_ACTING("j", who)})
        UNION ALL
        SELECT c.created_at, 'claim_created', c.id::text, left(c.text, 120), NULL FROM public.claims c
         WHERE ${claimVisibleTo("c", "$7")} AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})

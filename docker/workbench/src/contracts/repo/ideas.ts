@@ -11,7 +11,7 @@ import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { hiddenSourceIds, tombstoneAs, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
-import { adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB, actsForAnother, PRIVATE_REPORT_RUN, PRIVATE_REPORT_WITHHELD } from "../../documents/ownership.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 
@@ -75,10 +75,12 @@ export async function ideas(db: Db, limit: number, owner: string) {
 
 // The refinery's sessions: jobs stamped with the refinery (research_jobs.refinery_id, set by
 // the idea_revisions inlet trigger) and the jobs the aggregate itself points at.
-async function sessionsOf(db: Db, i: IdeaRow) {
+async function sessionsOf(db: Db, i: IdeaRow, acting: boolean) {
+  // withheld: the run's report is private and the caller acts as its owner - its question is the report's title, so the run is
+  // not listed to them (its shared sources and claims still count in produced)
   return await db.query<{ id: string; status: string; origin: string; query: string; refinery_id: string | null;
-    created_at: string; finished_at: string | null; session_id: string | null }>(
-    `SELECT j.id, j.status, j.origin, j.query, j.refinery_id, j.created_at, j.finished_at, j.session_id
+    created_at: string; finished_at: string | null; session_id: string | null; withheld?: boolean }>(
+    `SELECT j.id, j.status, j.origin, j.query, j.refinery_id, j.created_at, j.finished_at, j.session_id${acting ? `, ${PRIVATE_REPORT_RUN("j")} AS withheld` : ""}
        FROM public.research_jobs j
       WHERE j.refinery_id = $1
          OR j.id::text = $2
@@ -321,8 +323,10 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwner:
     `SELECT revision, summary, research_job_id, created_at FROM public.idea_revisions WHERE idea_id = $1 ORDER BY revision`,
     [id],
   );
-  const sessions = await sessionsOf(db, row);
-  const sessionPoolIds = sessions.map((s) => s.session_id).filter((x): x is string => !!x);
+  const acting = actsForAnother(viewer);
+  const allSessions = await sessionsOf(db, row, acting);
+  const sessionPoolIds = allSessions.map((s) => s.session_id).filter((x): x is string => !!x);
+  const sessions = allSessions.filter((s) => !s.withheld);
   const doc = (await db.query<{ path: string; title: string; outbound_links: Link[] }>(
     `SELECT d.path, d.title, ${RESOLVED_LINKS("d")} AS outbound_links FROM public.user_document_listings d WHERE d.refinery_id = $1`, [id],
   ))[0] ?? null;
@@ -342,7 +346,9 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwner:
   const dossier = dossierRaw && reduceIfHidden(dossierRaw, isHiddenLifecycle(dossierRaw.lifecycle), seesHiddenSources(viewerIn), ["source_id", "lifecycle"], { title: "" });
   // rw-report-isolation (operator 2026-11-02): the idea's research report is PRIVATE to its owner - filed in
   // research_private_reports (slot 390), never a shared source; the latest one is the dossier's report
-  const reportRow = (await db.query<{ job_id: string | null; title: string; content: string; prose: string | null; claims: number; updated_at: string }>(
+  // operator 2026-12-17: an admin acting as the owner is told only that there is a private report - no title, text, id, date or count
+  const reportWithheld = acting && (await db.query(`SELECT 1 FROM public.research_private_reports p WHERE p.idea_id = $1::uuid AND p.owner_sub = $2 LIMIT 1`, [id, owner])).length > 0;
+  const reportRow = acting ? null : (await db.query<{ job_id: string | null; title: string; content: string; prose: string | null; claims: number; updated_at: string }>(
     `SELECT p.job_id::text AS job_id, p.title, p.content, p.metadata ->> 'prose_synthesis' AS prose, p.updated_at,
             -- rw-private-claim-d2-dossier: the count of the report's claims is itself a signal that private claims exist, so a refused
             -- caller ($3 NULL: not the D2 subject) is counted only the shared ones (a claim a shared synthesis also filed, "mixed")
@@ -381,9 +387,10 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwner:
     id: row.id, title: row.title, state: "current", state_detail: {}, status: row.status, summary: row.summary,
     current_revision: row.current_revision, created_at: row.created_at, updated_at: row.updated_at,
     revisions,
-    sessions: sessions.map(({ session_id: _s, ...rest }) => rest),
+    sessions: sessions.map(({ session_id: _s, withheld: _w, ...rest }) => rest),
     dossier,
     report: reportRow,
+    report_withheld: reportWithheld ? PRIVATE_REPORT_WITHHELD : null,
     draft: { state: roomRow?.draft ? "current" : "empty", text: roomRow?.draft ?? "", updated_at: roomRow?.draft_updated_at ?? null },
     room: {
       state: roomRow ? "current" : "not_opened", room_id: roomRow?.id ?? null, thread_root: row.thread_root,

@@ -10,7 +10,7 @@
 //            caller there, and a refusal is the one "no such <kind>" 404 whatever the cause (never an existence oracle)
 import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
-import { PRIVATE_RUN_OF_OTHER } from "../documents/ownership.ts";
+import { DOSSIER_BODY, OR_PRIVATE_WHILE_ACTING, PRIVATE_REPORT_WITHHELD, PRIVATE_RUN_OF_OTHER } from "../documents/ownership.ts";
 import type { ContextPassage } from "./chat.ts";
 import { actingAsAnother, checkSubject, LIBRARY_ID, NEW_KINDS, SUBJECT_KINDS, SubjectRefused, type SubjectKind } from "./subjects.ts";
 
@@ -97,7 +97,7 @@ export async function openRoom(db: Db, subject: { kind: SubjectKind; id: string 
     const own = await db.query<{ id: string }>(`SELECT id::text FROM public.ideas WHERE id = $1::uuid AND owner_sub = $2`, [subject.id, who.sub]);
     if (!own.length) throw new RoomError(404, "no such idea");
   } else {
-    const job = await db.query<{ id: string }>(`SELECT j.id::text FROM public.research_jobs j WHERE j.id = $1::uuid AND NOT ${PRIVATE_RUN_OF_OTHER("j", "$2", "$3")}`, [subject.id, who.sub, who.key]);
+    const job = await db.query<{ id: string }>(`SELECT j.id::text FROM public.research_jobs j WHERE j.id = $1::uuid AND NOT (${PRIVATE_RUN_OF_OTHER("j", "$2", "$3")}${OR_PRIVATE_WHILE_ACTING("j", who)})`, [subject.id, who.sub, who.key]);
     if (!job.length) throw new RoomError(404, "no such session");
   }
   const made = await db.query<{ id: string }>(
@@ -138,11 +138,11 @@ export async function listRooms(db: Db, who: Identity, limit = 100): Promise<Roo
 
 export async function entries(db: Db, roomId: string, who: Identity, limit = 500): Promise<EntryRow[]> {
   const rows = await db.query<EntryRow>(
-    `SELECT e.id::text AS id, e.seq, e.kind, e.body, e.context, e.meta, e.created_at, (e.actor_sub = $3) AS mine
+    `SELECT e.id::text AS id, e.seq, e.kind, ${DOSSIER_BODY("e", 5, 6)} AS body, e.context, e.meta, e.created_at, (e.actor_sub = $3) AS mine
        FROM public.workspace_room_entries e JOIN public.workspace_rooms r ON r.id = e.room_id
       WHERE e.room_id = $1::uuid AND r.owner_sub = $2 AND ${NOT_PRIVATE_WHEN_ACTING(5)}
       ORDER BY e.seq DESC LIMIT $4`,
-    [roomId, who.sub, who.actor, Math.max(1, Math.min(limit, 2000)), actingAsAnother(who)],
+    [roomId, who.sub, who.actor, Math.max(1, Math.min(limit, 2000)), actingAsAnother(who), PRIVATE_REPORT_WITHHELD],
   );
   return rows.reverse().map((r) => ({ ...r, seq: Number(r.seq) }));
 }
