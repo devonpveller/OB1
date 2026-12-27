@@ -9,7 +9,7 @@ import { render, screen, fireEvent, cleanup, act, waitFor } from "@testing-libra
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState, setLockedDocumentSaved, getLockedDocument } from "../src/lib/state";
 import {
-  KEPT_BOXES, MAX_LEN, MAX_RECENT, MAX_SLOTS, clearQuery, keepQuery, keepable, keptKey, keptOf, keptSettled, loadKept, peekCached, rememberCached, resetKept, useKeptQuery, currentSlot,
+  KEPT_BOXES, MAX_LEN, MAX_RECENT, MAX_SLOTS, clearQuery, keepQuery, keepable, keptKey, keptOf, keptSettled, loadKept, markUsed, peekCached, rememberCached, resetKept, useKeptQuery, currentSlot,
   type KeptBox,
 } from "../src/lib/kept-query";
 import { KeptBox as KeptBoxView } from "../src/components/kept/KeptBox";
@@ -466,6 +466,42 @@ describe("another person signed in before the page noticed", () => {
     resetKept(); setPageSubject("u-alice"); who = "u-alice"; wire();
     expect(await keepQuery("documents", "general", "alice words")).toBe(true);
     expect(sent.map((r) => r.method)).toEqual(["GET", "PUT"]);
+  });
+});
+
+// Review 1: the order of use is the Find sources box's alone, and a conflict never takes words from either side.
+describe("the order of use and the other boxes", () => {
+  const body = () => server.seen.filter((r) => r.method === "PUT").at(-1)!.body.value;
+  it.each(KEPT_BOXES.filter((b) => b !== "find").map((b) => [b] as const))("%s sends the same bytes as before: no use counter", async (box) => {
+    await keepQuery(box, "documents/d.md", "one"); await keepQuery(box, "general", "two"); await keepQuery(box, "documents/d.md", "one");
+    expect(JSON.stringify(body())).toBe(JSON.stringify({ slots: { general: { q: "two", recent: ["two"] }, "documents/d.md": { q: "one", recent: ["one"] } } }));
+    expect(server.seen.filter((r) => r.method === "PUT").length).toBe(2);
+    expect(await markUsed(box, "general")).toBe(false);
+  });
+  it("find: the same words kept again after another slot was used count as a use", async () => {
+    await keepQuery("find", "documents/a.md", "one"); await keepQuery("find", "documents/b.md", "two"); await keepQuery("find", "documents/a.md", "one");
+    const s = server.stored("find")!.slots as any;
+    expect(s["documents/a.md"].u).toBeGreaterThan(s["documents/b.md"].u);
+  });
+  it("find: what the other tab kept for a slot is shown once a conflict has read it", async () => {
+    render(<Harness box="find" />);
+    await settle();
+    await act(async () => { await keepQuery("find", "general", "mine"); });
+    expect(input().value).toBe("mine");
+    const row = server.mine().get(keptKey("find")) as any;
+    server.mine().set(keptKey("find"), { value: { slots: { general: { q: "theirs", recent: ["theirs"], u: 2 } } }, version: row.version + 1 });
+    await act(async () => { await keepQuery("find", "documents/b.md", "elsewhere"); });
+    expect(input().value).toBe("theirs");
+  });
+  it("find: a second write still queued when the first is refused as stale keeps its words", async () => {
+    await keepQuery("find", "documents/x.md", "x");
+    const row = server.mine().get(keptKey("find"))!;
+    server.mine().set(keptKey("find"), { value: { slots: { "documents/x.md": { q: "x", recent: ["x"], u: 1 }, "documents/other-tab.md": { q: "theirs", recent: ["theirs"], u: 2 } } }, version: row.version + 1 });
+    const one = keepQuery("find", "documents/a.md", "first");
+    const two = keepQuery("find", "documents/b.md", "second");
+    await one; await two;
+    const slots = server.stored("find")!.slots;
+    expect([slots["documents/a.md"]?.q, slots["documents/b.md"]?.q, slots["documents/other-tab.md"]?.q, slots["documents/x.md"]?.q]).toEqual(["first", "second", "theirs", "x"]);
   });
 });
 

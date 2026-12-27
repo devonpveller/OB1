@@ -943,6 +943,155 @@ describe("round 4: after each wait, Add, the count and the search look again", (
   });
 });
 
+// ── the four documents used last (review 1, R1). The fake stores the keys in the database's order, so only the stored counter can say which was used last. ──
+const DOCS = ["a", "bb", "ccc", "a-long-name", "e"].map((n) => `documents/k-a/${n}.md`);
+const [A1, B2, C3, LONG, E5] = DOCS;
+const newPage = () => { cleanup(); act(() => { resetState(); }); forgetSettingsRead(); };
+const openDoc = async (path: string) => { mount(path); await loaded(); await settle(); };
+const useDoc = async (path: string, q: string) => { newPage(); await openDoc(path); await search(q); await waitFor(() => expect(kept.stored("find")?.slots[path]?.q).toBe(q)); };
+const storedDocs = () => Object.keys(kept.stored("find")!.slots).sort();
+const findPuts = () => kept.puts("find").length;
+// another tab (or browser) of the same person writes: the server's copy and version move, this page's memory does not
+const otherTab = (change: (slots: Record<string, any>) => void) => {
+  const row = kept.mine().get(keptKey("find")) as { value: { slots: Record<string, any> }; version: number };
+  const slots = JSON.parse(JSON.stringify(row.value.slots));
+  change(slots);
+  kept.mine().set(keptKey("find"), { value: { slots }, version: row.version + 1 });
+};
+const uses = () => Object.fromEntries(Object.entries(kept.stored("find")!.slots).map(([k, s]: [string, any]) => [k, s.u]));
+const fourUsed = async () => { for (const [d, q] of [[A1, "qa"], [B2, "qb"], [C3, "qc"], [LONG, "yesterday"]]) await useDoc(d, q); };
+
+describe("the four documents used last", () => {
+  it("a fifth document after a reload each time replaces the oldest, not the longest path", async () => {
+    await fourUsed();
+    await useDoc(E5, "today");
+    expect(storedDocs()).toEqual([B2, C3, LONG, E5].sort());
+    newPage(); await openDoc(LONG);
+    await waitFor(() => expect(boxValue()).toBe("yesterday"));
+  });
+  it("opening a document whose query is put back is a use: one write, none when it is already the one used last", async () => {
+    await fourUsed();
+    newPage(); const before = findPuts();
+    await openDoc(A1); await waitFor(() => expect(boxValue()).toBe("qa")); await settle();
+    expect(findPuts()).toBe(before + 1);
+    expect(uses()[A1]).toBeGreaterThan(uses()[LONG]);
+    newPage(); await openDoc(A1); await waitFor(() => expect(boxValue()).toBe("qa")); await settle();
+    expect(findPuts()).toBe(before + 1);
+    await useDoc(E5, "today");
+    expect(storedDocs()).toEqual([A1, C3, LONG, E5].sort()); // bb, not the one just opened
+  });
+  it("without a reload: opened, then a fifth is searched", async () => {
+    await fourUsed();
+    newPage(); await openDoc(A1); await waitFor(() => expect(boxValue()).toBe("qa"));
+    cleanup(); await openDoc(E5); await search("today");
+    expect(storedDocs()).toEqual([A1, C3, LONG, E5].sort());
+  });
+  it("the kept words typed again before they were read, then searched: that counts as a use", async () => {
+    await fourUsed();
+    newPage();
+    const h = holding(SETTINGS);
+    mount(A1); await held(h); type("qa");   // typed first, so nothing is restored
+    await h.release(); await loaded(); await go();
+    await useDoc(E5, "today");
+    expect(storedDocs()).toContain(A1);
+  });
+  it("a value kept before there was an order is accepted, and an open gives it one", async () => {
+    const slot = (q: string) => ({ q, recent: [q] });
+    kept.mine().set(keptKey("find"), { value: { slots: { [A1]: slot("qa"), [B2]: slot("qb"), [C3]: slot("qc"), [LONG]: slot("yesterday") } }, version: 1 });
+    await openDoc(LONG); await waitFor(() => expect(boxValue()).toBe("yesterday")); await settle();
+    expect(uses()[LONG]).toBe(1);
+    await useDoc(E5, "today");
+    expect(storedDocs()).toContain(LONG);
+    expect(storedDocs()).toContain(E5);
+    expect(storedDocs().length).toBe(4);
+  });
+  it("two tabs: an open in one does not replace newer words the other kept for the same document, or for another", async () => {
+    await useDoc(A1, "qa"); await useDoc(B2, "qb"); // this page holds both
+    otherTab((s) => { s[A1] = { q: "newer in the other tab", recent: ["newer in the other tab"], u: 3 }; s[C3] = { q: "third", recent: ["third"], u: 4 }; });
+    cleanup(); mount(A1); await settle();
+    await waitFor(() => expect(kept.stored("find")!.slots[A1] as any).toMatchObject({ q: "newer in the other tab", u: 5 }));
+    expect(kept.stored("find")!.slots[C3]?.q).toBe("third");
+    expect(kept.stored("find")!.slots[B2]?.q).toBe("qb");
+    await waitFor(() => expect(boxValue()).toBe("newer in the other tab"));
+  });
+  it("two tabs: after this page's own write went through, an open still takes the other tab's newer words", async () => {
+    await useDoc(A1, "qa");
+    cleanup(); await openDoc(B2); await search("qb");   // same page: nothing is dropped from memory between
+    otherTab((s) => { s[A1] = { ...s[A1], q: "newer in the other tab" }; });
+    cleanup(); mount(A1); await settle();
+    await waitFor(() => expect((kept.stored("find")!.slots[A1] as any).u).toBeGreaterThan(uses()[B2] as number));
+    expect(kept.stored("find")!.slots[A1]?.q).toBe("newer in the other tab");
+  });
+  it("two tabs: an open of a document the other tab has since replaced puts it back as used", async () => {
+    await useDoc(A1, "qa"); await useDoc(B2, "qb");
+    otherTab((s) => { delete s[A1]; });
+    cleanup(); mount(A1); await settle();
+    await waitFor(() => expect(kept.stored("find")!.slots[A1]?.q).toBe("qa"));
+    expect(kept.stored("find")!.slots[B2]?.q).toBe("qb");
+  });
+  it("two tabs: after a repeated search that wrote nothing, a later write keeps what the other tab added", async () => {
+    await useDoc(A1, "qa");
+    const before = findPuts();
+    await go(); expect(findPuts()).toBe(before);
+    otherTab((s) => { s[C3] = { q: "third", recent: ["third"], u: 9 }; });
+    forgetSettingsRead(); await loaded();
+    await search("changed");
+    await waitFor(() => expect(kept.stored("find")!.slots[A1]?.q).toBe("changed"));
+    expect(kept.stored("find")!.slots[C3]?.q).toBe("third");
+  });
+  it("two tabs: after a write that failed, a later write keeps what the other tab added", async () => {
+    await useDoc(A1, "qa");
+    kept.down = 500; await search("not saved"); await settle(); kept.down = 0;
+    otherTab((s) => { s[C3] = { q: "third", recent: ["third"], u: 9 }; });
+    forgetSettingsRead(); await loaded();
+    await search("saved now");
+    await waitFor(() => expect(kept.stored("find")!.slots[A1]?.q).toBe("saved now"));
+    expect(kept.stored("find")!.slots[C3]?.q).toBe("third");
+  });
+  it("another person signed in: opening a document writes nothing", async () => {
+    await fourUsed();
+    newPage(); const before = findPuts(), was = JSON.stringify(kept.stored("find"));
+    whoMode = "other";
+    mount(A1); await loaded(); await settle(); await flush();
+    expect(findPuts()).toBe(before);
+    expect(JSON.stringify(kept.stored("find"))).toBe(was);
+    expect(candidateCalls.length).toBe(0);
+  });
+});
+
+describe("review 1: nothing untrue on the screen", () => {
+  const first = async () => { mount(); await search("unrated"); await waitFor(() => expect(rows()).toEqual([S_BARE])); };
+  const add = () => fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+  const card = () => screen.getByTestId(`find-fail-${S_BARE}`);
+  it.each([["the cites cannot be read", () => { holdersFail = true; }], ["who is signed in cannot be read", () => { whoMode = "fail"; }], ["the write is refused", () => { postMode = { status: 400 }; }]] as const)(
+    "after a lost answer, a retry where %s never says that nothing was added", async (_n, broken) => {
+      await first(); fastFor(); postMode = "drop";
+      add();
+      await waitFor(() => expect(within(card()).getByTestId("fc-what").textContent).toMatch(/does not show it yet, so this may or may not have been added/), { timeout: 3000 });
+      expect(card().textContent).not.toMatch(/Nothing was added|Not added/);
+      postMode = "ok"; broken();
+      fireEvent.click(within(card()).getByTestId("fc-retry"));
+      await waitFor(() => expect(within(card()).getByTestId("fc-what").textContent).toMatch(/could not be checked since, so this may or may not have been added/));
+      expect(card().textContent).not.toMatch(/Nothing was added|Not added/);
+    });
+  it("a repeated search fails and the box then changes: the old list still says which words it belongs to", async () => {
+    mount(); await search("ALPHA"); await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    searchFail = "500"; await go(); await screen.findByTestId("find-failure-card");
+    type("Memory");
+    expect(screen.getByTestId("find-for").textContent).toMatch(/These results are for “ALPHA”/);
+  });
+  it("Search pressed before the kept query was read, on a box an earlier mount filled: the words are searched once", async () => {
+    const h = holding(SETTINGS);
+    mount(); await held(h); type("vrm");
+    await waitFor(() => expect(whoAsks()).toBeGreaterThan(0), { timeout: 3000 });
+    cleanup(); candidateCalls = [];
+    mount(); expect(boxValue()).toBe("vrm");
+    await go();
+    await h.release(); await loaded(); await settle();
+    expect(candidateCalls.filter((q) => q === "vrm").length).toBe(1);
+  });
+});
+
 describe("house rules", () => {
   it("a private title is never in the page title or in browser storage", async () => {
     const MARK = "PRIVATE-FIND-TITLE-7731";

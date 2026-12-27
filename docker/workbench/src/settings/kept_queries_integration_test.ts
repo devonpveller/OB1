@@ -64,7 +64,7 @@ t("K1: the catalog - eight keys, user tier, section ui, type kept_query, tag onl
     assertEquals([r.tier, r.section, r.type, r.tag, r.editable, r.default_value], ["user", "ui", "kept_query", "only_you", true, null], r.key);
     const caps = { max_slots: 4, max_recent: 5, max_len: 80, max_slot_len: 200 };
     // rwr-search-scope: Ctrl K alone lists the scope words its slots may carry (s)
-    assertEquals(r.validation, r.key === "ui.kept_query.ctrl_k" ? { ...caps, scopes: ["document", "library", "library+mine"] } : caps, r.key);
+    assertEquals(r.validation, r.key === "ui.kept_query.ctrl_k" ? { ...caps, scopes: ["document", "library", "library+mine"] } : r.key === "ui.kept_query.find" ? { ...caps, ordered: true } : caps, r.key);
   }
   assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.settings_keys WHERE tag IS NULL`))[0].n, 0, "slot 550's rule: no key without a tag");
   // the registry holds no result column: nothing but text queries are kept
@@ -324,4 +324,15 @@ t("K9: the scope word s (rwr-search-scope) - Ctrl K's slots accept one of the th
   assert((await direct(k, val({ general: { q: "", recent: [], s: "everything" } }))) !== "", "a direct insert of an unknown scope word is refused");
   assert((await direct(KEYS[1], val({ general: { q: "", recent: [], s: "library" } }))) !== "", "a direct insert of s into another box is refused");
   assertEquals(await direct(k, val({ general: { q: "", recent: [], s: "document" } })), "", "a good scope goes through the guard");
+});
+
+t("rwr-doc-find-tool: the find box stores the order of use; no other box takes it, and a bad one is refused", async () => {
+  const k = "ui.kept_query.find";
+  const u = (n: unknown) => val({ [DOC]: { q: "x299", recent: ["x299"], u: n }, general: slot("no order") });
+  const set = async (key: string, v: unknown) => (await put(A, key, v)).status;
+  await call("DELETE", `${S}/${k}`, undefined, A);
+  assertEquals(await set(k, u(7)), 200);
+  assertEquals(row((await call("GET", S, undefined, A)).json.settings, k).value, u(7), "stored as sent, the slot without an order too");
+  for (const bad of [-1, 1.5, "7", null, 1e20]) assertEquals(await set(k, u(bad)), 400, JSON.stringify(bad));
+  assertEquals(await set("ui.kept_query.library", u(7)), 400);
 });

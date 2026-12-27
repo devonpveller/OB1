@@ -19,7 +19,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { ApiError } from "../../lib/api";
-import { MAX_LEN, resetKept, syncKeptSubject, useKeptQuery, whoIsThere } from "../../lib/kept-query";
+import { MAX_LEN, markUsed, resetKept, syncKeptSubject, useKeptQuery, whoIsThere } from "../../lib/kept-query";
 import { outcomeOf, readBack, untilKnown, withLimit, WRITE_LIMIT } from "../../lib/lost-answer";
 import { getLockedDocument, stateEpoch, subscribeState } from "../../lib/state";
 import { FailureCard, words } from "../../components/failure";
@@ -51,8 +51,8 @@ function RowFailure({ kind, details, onRetry, testid }: CardProps & { kind: Fail
     case "full": return <FailureCard what={words("Not added: the To place list of this document is full.")} fixable={false} noFixLine={words("Yes: place or remove some cites in References, then add it again.")} next={words("Nothing was added. The source stays in this list.")} details={d} testid={testid} />;
     case "gone": return <FailureCard what={words("Not added: that source is not available any more.")} fixable={false} noFixLine={words("No. The source was removed or hidden.")} next={words("Nothing was added. Search again to refresh the list.")} details={d} testid={testid} />;
     case "refused": return <FailureCard what={words("Not added: the server did not accept it.")} fixable={false} noFixLine={words("No. This is on the server, not in your settings.")} next={words("Nothing was added or changed. Retry asks once more.")} details={d} onRetry={onRetry} testid={testid} />;
-    case "notTaken": return <FailureCard what={words("Not added: the answer did not come back, and the To place list does not show it.")} fixable={false} noFixLine={words("Not by you: this is on the server. Trying again may work.")} next={words("Nothing was added. Retry reads the list again first, so it is never added twice.")} details={d} onRetry={onRetry} testid={testid} />;
-    case "unsure": return <FailureCard what={words("The answer did not come back, and the To place list could not be read, so this may or may not have been added.")} fixable={false} noFixLine={words("Not by you: this is on the server.")} next={words("Open References and look in To place. Retry reads the list again first, so it is never added twice.")} details={d} onRetry={onRetry} testid={testid} />;
+    case "notTaken": return <FailureCard what={words("The answer did not come back, and the To place list does not show it yet, so this may or may not have been added.")} fixable={false} noFixLine={words("Not by you: this is on the server. Trying again may work.")} next={words("It may still arrive. Retry reads the list again first, so it is never added twice.")} details={d} onRetry={onRetry} testid={testid} />;
+    case "unsure": return <FailureCard what={words("An answer did not come back and it could not be checked since, so this may or may not have been added.")} fixable={false} noFixLine={words("Not by you: this is on the server.")} next={words("Open References and look in To place. Retry reads the list again first, so it is never added twice.")} details={d} onRetry={onRetry} testid={testid} />;
   }
 }
 function SearchFailure({ why, onRetry }: { why: "cited" | "search" | "who"; onRetry: () => Promise<unknown> }) {
@@ -108,6 +108,7 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
   const [adding, setAdding] = useState<string | null>(null);
   const lock = useRef(false);   // set in the click itself: a second click never starts a second write
   const run = useRef(0);        // the search whose answer may still be used
+  const maybe = useRef(new Set<string>()); // sources whose write was sent and not answered: until the list shows one, it may or may not have been added
   const saidRef = useRef<HTMLParagraphElement | null>(null);
   const slot = useContext(ToolHeadSlot);
   const cancel = useRef<AbortController | null>(null); // the search in flight: a newer one, or closing the tool, aborts it
@@ -119,8 +120,9 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
     if (restored.current || !kept.ready) return;
     restored.current = true;
     const q = kept.query.trim();
+    if (q !== "") void markUsed("find", path); // a restored query is a use of this document's slot
     if (Array.from(q).length >= MIN_LETTERS) setAsked({ q, n: 0 });
-  }, [kept.ready, kept.query]);
+  }, [kept.ready, kept.query, path]);
   // every kept copy was dropped (another person, sign-out): what this tool holds of the old words goes with it, before anything else is sent
   const born = useRef(kept.generation);
   useEffect(() => {
@@ -169,12 +171,17 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
     if (r.ok && live.current) onQueuedRef.current?.(r.value.total);
   };
   const leave = (row: FoundRow, how: Said["how"]) => {
+    maybe.current.delete(row.id);
     setGone((g) => new Map(g).set(row.id.toLowerCase(), how === "cited" ? "cited" : "waiting"));
     setFails((f) => { const { [row.id]: _x, ...rest } = f; return rest; });
     tell(how, row.title);
     void refreshCount();
   };
-  const fail = (row: FoundRow, kind: Fail, e?: unknown) => setFails((f) => ({ ...f, [row.id]: { kind, details: detailsOf(e) } }));
+  // after an unanswered write no later failure may say "nothing was added": that write can still arrive
+  const fail = (row: FoundRow, kind: Fail, e?: unknown) => {
+    const said: Fail = maybe.current.has(row.id) && kind !== "notTaken" ? "unsure" : kind;
+    setFails((f) => ({ ...f, [row.id]: { kind: said, details: detailsOf(e) } }));
+  };
 
   // Add to references. Every await is followed by the same two checks (the page is still the one that began, the person is still the person).
   const add = async (row: FoundRow): Promise<void> => {
@@ -211,6 +218,7 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
           else fail(row, "refused", e);
           return;
         }
+        maybe.current.add(row.id);
         // the write may have landed: the queue says (read again up to three times), and only a read that never answers leaves it unknown
         const seen = await untilKnown(async (): Promise<{ kind: "queued" | "absent" | "unknown" }> => {
           const r = await readBack((s) => readPending(path, s), FIND_READ_MS.ms);
@@ -269,7 +277,7 @@ export function FindSources({ path, subject, openSource, onQueued }: FindSources
         </div>
       )}
       {!asked && !found && !search.busy && <p className="meta fs-line" data-testid="find-idle">Nothing has been searched here yet. Type what you are looking for and press Search.</p>}
-      {found && moved && !search.failed && <p className="meta fs-line" role="status" data-testid="find-for">These results are for “{found.term}”, not for what is in the box now. Press Search to look for that.</p>}
+      {found && moved && !(search.failed && staleTerm) && <p className="meta fs-line" role="status" data-testid="find-for">These results are for “{found.term}”, not for what is in the box now. Press Search to look for that.</p>}
       {found && found.topics === "unread" && <p className="meta fs-line" data-testid="find-aim">This document’s topics could not be read, so only your words were searched.</p>}
       {found && found.unanswered > 0 && <p className="meta fs-line" role="status" data-testid="find-partial">{found.unanswered} of {found.searches} topic searches did not answer, so a source or its topic may be missing. Search again to try them again.</p>}
       {found && shown && (

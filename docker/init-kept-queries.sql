@@ -11,6 +11,9 @@
 --   "s", one of its offered scope words: the scope chip last chosen in that slot; a box without "scopes" refuses an s):
 --   * at most 4 slots, at most 5 recent queries per slot, a query at most 80 characters; a slot id is "general" or a documents/ path
 --     (at most 200 characters, the same identifier rule as ui.last_document). The stored value is at most 4096 characters (slot 400's cap).
+--     (rwr-doc-find-tool: a box whose validation says "ordered" - only ui.kept_query.find - may also carry "u" on a slot, a whole number: the order
+--     of use. The database does not keep the order of the keys, so the app drops the slot with the lowest "u" when a fifth is used. Optional: a slot
+--     without it is accepted and counts as the oldest.)
 --   * a query is typed text and can be private: it is stored for its owner only, shown only to its owner (the settings routes answer for the
 --     identity seam's subject; a read of anyone else's row is a missing row), never written to a log (the registry and the audit log are
 --     admin-tier only) and never indexed. RESULTS ARE NEVER STORED: not their text, not their titles, not their ids, not a count - they are
@@ -77,11 +80,21 @@ BEGIN
         END IF;
         IF jsonb_typeof(s.value) IS DISTINCT FROM 'object' THEN RETURN 'every slot is {"q": text, "recent": [text]}'; END IF;
         -- rwr-search-scope: "s" (the scope last chosen) is allowed only where the key's validation lists its "scopes"
-        IF EXISTS (SELECT 1 FROM jsonb_object_keys(s.value) k WHERE k NOT IN ('q', 'recent') AND NOT (k = 's' AND v ? 'scopes')) THEN
+        -- rwr-doc-find-tool: "u" (the order of use) is allowed only where the key's validation says "ordered"
+        IF EXISTS (SELECT 1 FROM jsonb_object_keys(s.value) k WHERE k NOT IN ('q', 'recent') AND NOT (k = 's' AND v ? 'scopes')
+                   AND NOT (k = 'u' AND COALESCE(v->'ordered' = 'true'::jsonb, false))) THEN
             RETURN CASE WHEN v ? 'scopes' THEN 'a slot holds only "q", "recent" and "s"' ELSE 'a slot holds only "q" and "recent"' END;
         END IF;
         IF s.value ? 's' AND (jsonb_typeof(s.value->'s') IS DISTINCT FROM 'string' OR jsonb_typeof(v->'scopes') IS DISTINCT FROM 'array' OR NOT ((v->'scopes') ? (s.value->>'s'))) THEN
             RETURN 'a slot''s scope "s" is one of the offered scope words';
+        END IF;
+        IF s.value ? 'u' THEN
+            -- the nested CASE: a text "u" must be answered, not cast
+            IF NOT (CASE WHEN jsonb_typeof(s.value->'u') = 'number'
+                         THEN (s.value->>'u')::numeric BETWEEN 0 AND 9007199254740991 AND (s.value->>'u')::numeric = trunc((s.value->>'u')::numeric)
+                         ELSE false END) THEN   -- the brackets: plpgsql ends an IF's condition at the first THEN outside them
+                RETURN 'a slot''s order "u" is a whole number';
+            END IF;
         END IF;
         IF jsonb_typeof(s.value->'q') IS DISTINCT FROM 'string' THEN RETURN 'every slot has a "q" (text, empty when cleared)'; END IF;
         IF jsonb_typeof(s.value->'recent') IS DISTINCT FROM 'array' THEN RETURN 'every slot has a "recent" list'; END IF;
@@ -261,7 +274,7 @@ INSERT INTO public.settings_keys (key, tier, type, section, position, label, hel
         NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search', '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200}', true, 'settings', 'only_you'),
     ('ui.kept_query.find', 'user', 'kept_query', 'ui', 68, 'Kept search: Find sources',
         'The last search and the recent searches of the Find sources tool of a document, per open document (the four used last). Typed text, yours only; results are never kept.',
-        NULL, NULL, 'openbrain-workbench-app, when the Find sources tool opens and when you search', '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200}', true, 'settings', 'only_you')
+        NULL, NULL, 'openbrain-workbench-app, when the Find sources tool opens and when you search', '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200,"ordered":true}', true, 'settings', 'only_you')
 ON CONFLICT (key) DO UPDATE SET
     tier = EXCLUDED.tier, type = EXCLUDED.type, section = EXCLUDED.section, position = EXCLUDED.position,
     label = EXCLUDED.label, help = EXCLUDED.help, default_value = EXCLUDED.default_value, env_name = EXCLUDED.env_name,

@@ -35,7 +35,13 @@ UNION ALL SELECT 'rwr-search-scope: Ctrl K lists its three scope words and no ot
        AND (SELECT count(*) = 0 FROM public.settings_keys WHERE type = 'kept_query' AND key <> 'ui.kept_query.ctrl_k' AND validation ? 'scopes')
 UNION ALL SELECT 'setting_problem refuses a slot that is neither general nor a documents/ path',
        public.setting_problem('check', 'ui.kept_query.ctrl_k', '{"slots":{"other":{"q":"","recent":[]}}}'::jsonb) IS NOT NULL
-UNION ALL SELECT 'rwr-doc-find-tool: ui.kept_query.find is a plain box (no scopes, position 68), keeps a document slot, and refuses "s"',
-       (SELECT validation = '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200}'::jsonb AND "position" = 68 FROM public.settings_keys WHERE key = 'ui.kept_query.find')
+UNION ALL SELECT 'rwr-doc-find-tool: ui.kept_query.find is a box with no scopes (position 68) whose slots are ordered, keeps a document slot, and refuses "s"',
+       (SELECT validation = '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200,"ordered":true}'::jsonb AND "position" = 68 FROM public.settings_keys WHERE key = 'ui.kept_query.find')
        AND public.setting_problem('check', 'ui.kept_query.find', '{"slots":{"documents/d.md":{"q":"vrm thermals","recent":["vrm thermals"]},"general":{"q":"","recent":[]}}}'::jsonb) IS NULL
-       AND public.setting_problem('check', 'ui.kept_query.find', '{"slots":{"documents/d.md":{"q":"","recent":[],"s":"library"}}}'::jsonb) IS NOT NULL;
+       AND public.setting_problem('check', 'ui.kept_query.find', '{"slots":{"documents/d.md":{"q":"","recent":[],"s":"library"}}}'::jsonb) IS NOT NULL
+UNION ALL SELECT 'rwr-doc-find-tool: the find box keeps the order of use "u" (a whole number, optional); no other box takes it',
+       public.setting_problem('check', 'ui.kept_query.find', '{"slots":{"documents/d.md":{"q":"a","recent":["a"],"u":7},"documents/e.md":{"q":"","recent":[]}}}'::jsonb) IS NULL
+       AND public.setting_problem('check', 'ui.kept_query.find', '{"slots":{"documents/d.md":{"q":"","recent":[],"u":-1}}}'::jsonb) IS NOT NULL
+       AND public.setting_problem('check', 'ui.kept_query.find', '{"slots":{"documents/d.md":{"q":"","recent":[],"u":1.5}}}'::jsonb) IS NOT NULL
+       AND public.setting_problem('check', 'ui.kept_query.find', '{"slots":{"documents/d.md":{"q":"","recent":[],"u":"7"}}}'::jsonb) IS NOT NULL
+       AND public.setting_problem('check', 'ui.kept_query.library', '{"slots":{"documents/d.md":{"q":"","recent":[],"u":7}}}'::jsonb) IS NOT NULL;

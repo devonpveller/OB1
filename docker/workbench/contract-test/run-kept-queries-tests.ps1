@@ -292,7 +292,7 @@ try {
     Check ($rOrig -ne $rPre) 'slot 808 changes the registry rows (they differ from the chain without 808)'
     $co = @((Dk exec $db psql -U postgres -d openbrain -X -tA -F '|' -v ON_ERROR_STOP=1 -f /tmp/check-kept-queries.sql) -split "`n" | Where-Object { $_ -ne '' })
     Save 'check-kept-queries.log' ($co -join "`n")
-    Check ($script:rc -eq 0 -and @($co | Where-Object { $_ -match '\|t$' }).Count -eq 11 -and @($co | Where-Object { $_ -match '\|f$' }).Count -eq 0) '[5b] check-kept-queries.sql (read-only) reports eleven checks, all true'
+    Check ($script:rc -eq 0 -and @($co | Where-Object { $_ -match '\|t$' }).Count -eq 12 -and @($co | Where-Object { $_ -match '\|f$' }).Count -eq 0) '[5b] check-kept-queries.sql (read-only) reports twelve checks, all true'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
     Check ($script:rc -eq 0) 'init-kept-queries.sql re-run on a migrated database: no error'
     Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Get-Dump $db $dump)) -eq $dOrig) 'forward twice changes nothing (rows and schema identical)'
@@ -345,7 +345,7 @@ try {
     # find values loses nothing (same text, same version); (2) revert-kept-queries-find.sql removes this key alone: its stored values, tombstones and registry
     # row go, every other key's registry row, the others' stored values and the schema stay byte for byte; (3) it is idempotent; (4) forward restores the catalog.
     $null = Dk cp (Join-Path $dockerDir 'revert-kept-queries-find.sql') "${db}:/tmp/revert-kept-queries-find.sql"
-    $fv = '{"slots":{"documents/a.md":{"q":"vrm thermals","recent":["vrm thermals"]}}}'
+    $fv = '{"slots":{"documents/a.md":{"q":"vrm thermals","recent":["vrm thermals"],"u":3},"documents/old.md":{"q":"no order","recent":[]}}}'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('kq-fd-a-$rand', 'ui.kept_query.find', '$fv'), ('kq-fd-b-$rand', 'ui.kept_query.find', '$fv'), ('kq-fd-a-$rand', 'ui.kept_query.library', '{`"slots`":{`"general`":{`"q`":`"lib`",`"recent`":[]}}}'); SELECT public.user_setting_clear('kq-fd-b-$rand', 'ui.kept_query.find')"
     Check ($script:rc -eq 0) '[find] two stored find values, one deleted again (a tombstone), and a Library value'
     $fA0 = & $vOf "kq-fd-a-$rand" 'ui.kept_query.find'; $fL0 = & $vOf "kq-fd-a-$rand" 'ui.kept_query.library'

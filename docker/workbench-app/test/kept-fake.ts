@@ -6,16 +6,19 @@ type Row = { value: unknown; version: number };
 // the server: one store per identity (the seam's business), the registry's caps as 400s (the same rules init-kept-queries.sql enforces)
 const BAD = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁤⁦-⁩﻿]/;
 const CRED = /(^|[^A-Za-z0-9])(sk-|sk_|ghp_|gho_|github_pat_|xox[abpr]-|AKIA|AIza|ya29\.|eyJ)|(^|[^a-z0-9])bearer\s/i;
-export function problem(v: any): string | null {
+// what the database does to the keys of a stored object (jsonb): shorter first, then by bytes. The order a value was sent in is lost.
+const asStored = (v: any) => ({ ...v, slots: Object.fromEntries(Object.entries(v.slots).sort(([a], [b]) => Buffer.byteLength(a) - Buffer.byteLength(b) || Buffer.compare(Buffer.from(a), Buffer.from(b)))) });
+export function problem(v: any, key?: string): string | null {
   if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).some((k) => k !== "slots") || !v.slots || typeof v.slots !== "object" || Array.isArray(v.slots)) return "must be {slots}";
   const ids = Object.keys(v.slots);
   if (ids.length > 4) return "at most 4 slots";
   for (const id of ids) {
     const s = v.slots[id];
     if (id !== "general" && (!id.startsWith("documents/") || id.length > 200 || BAD.test(id) || id.includes("\\"))) return "slot id";
-    if (!s || typeof s !== "object" || Object.keys(s).some((k) => k !== "q" && k !== "recent" && k !== "s") || typeof s.q !== "string" || !Array.isArray(s.recent)) return "slot shape";
+    if (!s || typeof s !== "object" || Object.keys(s).some((k) => k !== "q" && k !== "recent" && k !== "s" && !(k === "u" && key === keptKey("find"))) || typeof s.q !== "string" || !Array.isArray(s.recent)) return "slot shape";
     // rwr-search-scope: an optional s, one of the three scope words (kept_query_problem() in init-kept-queries.sql)
     if ("s" in s && (typeof s.s !== "string" || !["document", "library", "library+mine"].includes(s.s))) return "slot scope";
+    if ("u" in s && !(Number.isSafeInteger(s.u) && s.u >= 0)) return "slot order";
     if (s.recent.length > 5) return "at most 5 recent";
     for (const t of [s.q, ...s.recent]) if (typeof t !== "string" || t.length > 80 || BAD.test(t) || CRED.test(t)) return "query";
   }
@@ -45,11 +48,11 @@ export function fakeServer() {
     if (m && method === "PUT") {
       const key = decodeURIComponent(m[1]);
       if (acting) return json(403, { error: "kept searches are not kept while acting as another person" });
-      const why = problem(body.value);
+      const why = problem(body.value, key);
       if (why) return json(400, { error: `${key}: ${why}` });
       const cur = mine().get(key)?.version ?? 0;
       if (body.version !== undefined && body.version !== cur) return json(409, { error: `the setting changed since it was read (version ${cur}, not ${body.version})` });
-      mine().set(key, { value: body.value, version: cur + 1 });
+      mine().set(key, { value: asStored(body.value), version: cur + 1 });
       return json(200, { key, value: body.value, version: cur + 1 });
     }
     return null;
