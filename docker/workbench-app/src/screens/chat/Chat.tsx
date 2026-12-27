@@ -25,7 +25,7 @@ import { READ_FIX, readDetails, readKindOf, readWithin, type ReadKind } from "..
 import { isLost, WRITE_LIMIT } from "../../lib/lost-answer";
 import { UnreadableAnswer } from "../../lib/failure-text";
 import { AskFailure } from "./AskFailure";
-import { chatAskStore, peekAskStore } from "./ask-store";
+import { chatAskStore, listChatRead, newChatRead, peekAskStore } from "./ask-store";
 import {
   backTo, canSee, docFact, findDocument, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
   readSourceTitle, Refused, saveRevision, NoPoint, steer, steerPoint, steerProblem, type Cite, type Entry, type IdeaDocState, type Kind, type Room, type RoomRow,
@@ -102,31 +102,44 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
   const roomId = clean.current ? params().get("room") : null;
   const about = clean.current ? params().get("about") : null;
 
+  // EVERY READ THAT DRAWS IS NUMBERED, and only the newest one of its kind may change what is on the screen, whether it succeeds, fails or runs out of
+  // time (the rule of Home's useCard). Kinds: the list of chats, the open chat; the pickers' lists number theirs below.
+  const listTurn = useRef(0);
+  const viewTurn = useRef(0);
   // A list that fails never replaces a list already known (a refresh after an ask keeps what is on the screen). One that never answers is cancelled at the
   // read limit, and the card says so.
-  const loadList = useCallback((): Promise<void> => readWithin((sig) => readRooms(sig)).then(
-    (rows) => { if (!stale()) setList({ state: "ok", data: rows }); },
-    (e) => { if (!stale()) setList((l) => (l.state === "ok" ? l : { state: "failed", kind: readKindOf(e), details: readDetails(e) })); },
+  const loadList = useCallback((): Promise<void> => {
+    const mine = ++listTurn.current;
+    const latest = () => mine === listTurn.current && !stale();
+    return readWithin((sig) => readRooms(sig)).then(
+      (rows) => { if (latest()) setList({ state: "ok", data: rows }); },
+      (e) => { if (latest()) setList((l) => (l.state === "ok" ? l : { state: "failed", kind: readKindOf(e), details: readDetails(e) })); },
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), []);
+  }, []);
   const listFocus = useRetryFocus(list.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="chat-row"]') ?? document.querySelector<HTMLElement>('[data-testid="new-chat"]'));
   useEffect(() => { live.current = true; loadList(); return () => { live.current = false; }; }, [loadList]);
 
   // each chat in the list says what it is about: the kind at once (it is in the list), the title once the chat has been read
   const rows = list.state === "ok" ? list.data : [];
   const rowsKey = rows.map((r) => r.id).join(",");
+  const naming = useRef(new Set<string>()); // the chats whose title is being read: never two title reads of one chat
   useEffect(() => {
-    const todo = rows.filter((r) => !names[r.id]).slice(0, LIST_CAP);
+    const todo = rows.filter((r) => !names[r.id] && !naming.current.has(r.id)).slice(0, LIST_CAP);
+    todo.forEach((r) => naming.current.add(r.id));
     let at = 0;
     const next = async () => {
       while (at < todo.length && !stale()) {
         const r = todo[at++];
+        const still = listChatRead(r.id); // false once the chat was read for the screen: this one is the older then
+        // the open chat's own read writes the title too, and it wins: this one only fills a title that is not there, and an old FAILURE fills nothing
         try {
-          const room = await readRoom(r.id, (es, how) => { if (!stale()) peekAskStore(r.id)?.take(es, how); });
-          if (!stale()) setNames((n) => ({ ...n, [r.id]: { title: room.subject.title, gone: room.subject.gone } }));
+          const room = await readRoom(r.id, (es, how) => { if (!stale() && still()) peekAskStore(r.id)?.take(es, how); });
+          if (!stale()) setNames((n) => (n[r.id] ? n : { ...n, [r.id]: { title: room.subject.title, gone: room.subject.gone } }));
         } catch (e) {
-          if (!stale()) setNames((n) => ({ ...n, [r.id]: { title: "", gone: e instanceof Refused } }));
+          if (!stale() && still()) setNames((n) => (n[r.id] ? n : { ...n, [r.id]: { title: "", gone: e instanceof Refused } }));
         }
+        naming.current.delete(r.id);
       }
     };
     void Promise.all([next(), next(), next()]);
@@ -134,8 +147,8 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
   }, [rowsKey]);
 
   // What went wrong when a chat did not open, as the card's state. A READ that failed is a read (Retry reads again); opening a chat on a subject is a WRITE
-  // that the server answers with the one chat already there when it was opened before, so repeating it never makes a second one: a lost answer to it is
-  // said with the shared words, and Retry opens it again (find-or-create).
+  // that the server answers with the one chat already there when it was opened before, so repeating it never makes a second one: a lost answer to it gets
+  // the open's own words (OPEN_UNSURE, OPEN_LOST_FIX), and Retry opens it again (find-or-create).
   const failedOpen = (e: unknown, again: () => Promise<void>, wrote: boolean): OpenFailed =>
     ({ state: "failed", kind: readKindOf(e), details: readDetails(e), again, lost: wrote && (isLost(e) || e instanceof UnreadableAnswer), blocked: null });
 
@@ -214,13 +227,20 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
   }, [about]);
 
   // `quiet` is the card's Retry: the card stays while it reads, and the keyboard is moved when the read ENDS (not before: the card's button is locked then)
+  // Only the newest read of the open chat changes anything. An older one that ends late (also of the SAME chat: a row clicked again, another chat and back,
+  // Retry then the row) changes no view, card, keyboard or typed text, and hands its entries to nobody.
   const loadRoom = useCallback((id: string, quiet = false): Promise<void> => {
+    const mine = ++viewTurn.current;
+    const latest = () => mine === viewTurn.current && !stale() && params().get("room") === id;
+    const newest = newChatRead(id);
     if (!quiet) setView({ state: "loading" });
     const ended = () => { settled.current = id; if (quiet) land.current = "chat"; };
+    // the card's Retry asks who is signed in first: it reads only while nothing newer was read, so it can never take the screen from a later read
+    const again = () => (mine === viewTurn.current ? loadRoom(id, true) : Promise.resolve());
     // every read of the open chat hands its entries to the chat's store, which judges them against the sent question before the chat is drawn
-    return readWithin((sig) => readRoom(id, (es, how) => { if (!stale()) chatAskStore(subject, id).take(es, how); }, sig)).then(
-      (room) => { if (!stale() && params().get("room") === id) { ended(); setView({ state: "ok", room }); setNames((n) => ({ ...n, [id]: { title: room.subject.title, gone: room.subject.gone } })); } },
-      (e) => { if (!stale() && params().get("room") === id) { ended(); setView(e instanceof Refused ? { state: "refused" } : failedOpen(e, () => loadRoom(id, true), false)); } },
+    return readWithin((sig) => readRoom(id, (es, how) => { if (!stale() && newest() && !sig.aborted) chatAskStore(subject, id).take(es, how); }, sig)).then(
+      (room) => { if (latest()) { ended(); setView({ state: "ok", room }); setNames((n) => ({ ...n, [id]: { title: room.subject.title, gone: room.subject.gone } })); } },
+      (e) => { if (latest()) { ended(); setView(e instanceof Refused ? { state: "refused" } : failedOpen(e, again, false)); } },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -340,12 +360,23 @@ function AboutPicker({ subject, onChoose, onCancel }: { subject: string; onChoos
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   // each list is read with a time limit; a failure keeps its kind and its lines for the card, and Retry reads again WITHOUT blanking the card
-  const loadIdeas = (): Promise<void> => readWithin((sig) => readIdeas(sig)).then(
-    (d) => { if (live.current) setIdeas({ state: "ok", data: d }); },
-    (e) => { if (live.current) setIdeas({ state: "failed", kind: readKindOf(e), details: readDetails(e) }); });
-  const loadRuns = (): Promise<void> => readWithin((sig) => readRuns(sig)).then(
-    (d) => { if (live.current) setRuns({ state: "ok", data: d.runs }); },
-    (e) => { if (live.current) setRuns({ state: "failed", kind: readKindOf(e), details: readDetails(e) }); });
+  // only the newest read of each list may change it (another subject and back reads again while the first read is still out)
+  const ideasTurn = useRef(0);
+  const runsTurn = useRef(0);
+  const loadIdeas = (): Promise<void> => {
+    const mine = ++ideasTurn.current;
+    const latest = () => live.current && mine === ideasTurn.current;
+    return readWithin((sig) => readIdeas(sig)).then(
+      (d) => { if (latest()) setIdeas({ state: "ok", data: d }); },
+      (e) => { if (latest()) setIdeas({ state: "failed", kind: readKindOf(e), details: readDetails(e) }); });
+  };
+  const loadRuns = (): Promise<void> => {
+    const mine = ++runsTurn.current;
+    const latest = () => live.current && mine === runsTurn.current;
+    return readWithin((sig) => readRuns(sig)).then(
+      (d) => { if (latest()) setRuns({ state: "ok", data: d.runs }); },
+      (e) => { if (latest()) setRuns({ state: "failed", kind: readKindOf(e), details: readDetails(e) }); });
+  };
   useEffect(() => {
     if (which === "idea") { setIdeas({ state: "loading" }); void loadIdeas(); }
     if (which === "run") { setRuns({ state: "loading" }); void loadRuns(); }

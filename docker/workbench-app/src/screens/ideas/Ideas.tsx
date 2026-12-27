@@ -11,7 +11,7 @@ import { topicId } from "../../lib/attention";
 import { useTrackOpen } from "../../lib/use-attention";
 import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
-import { navigate } from "../../lib/router";
+import { moveCount, navigate } from "../../lib/router";
 import { stateEpoch } from "../../lib/state";
 import { focusIfFree } from "../../lib/focus";
 import { ago } from "../home/home-data";
@@ -20,7 +20,7 @@ import { PodAbout } from "../../components/about";
 import { isSamePerson, signedState } from "../document-editor/editor-data";
 import { FailureCard, words } from "../../components/failure";
 import { GuardedFailure } from "../../components/failure/GuardedFailure";
-import { ReadTimeout, readDetails, readKindOf, type ReadKind } from "../../components/failure/read-failure";
+import { ReadTimeout, readDetails, readKindOf, readWithin, type ReadKind } from "../../components/failure/read-failure";
 import { CapturePanel, type CaptureAnswer } from "./Capture";
 import {
   archive, captureIdea, createDocument, GROUPS, groupOf, isArchived, NotAvailable, readIdea, readIdeas, readResearch, reopen, researchNow, researchView,
@@ -58,14 +58,20 @@ function IdeasScreen({ subject }: { subject: string }) {
   const saving = useRef(false); // a write is on the wire: Cancel, Escape and the button do not close the panel until it answers
   const focusCapture = useRef(false); // when the panel closes the cursor goes back to its button
   // A read that fails never replaces a list already known (a re-read after a capture that fails leaves the list as it was). One that never answers is
-  // cancelled at IDEAS_READ_MS (its request is aborted, so it holds no connection) and says so.
+  // cancelled at IDEAS_READ_MS (its request is aborted, so it holds no connection) and says so. Only the newest read may change the list, however it ends.
+  const turn = useRef(0);
+  const ctl = useRef<AbortController | null>(null);
   const reload = useCallback((): Promise<void> => {
+    const mine = ++turn.current;
+    const latest = () => live.current && mine === turn.current;
+    ctl.current?.abort();
     const c = new AbortController();
+    ctl.current = c;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<never>((_, no) => { timer = setTimeout(() => { c.abort(); no(new ReadTimeout(IDEAS_READ_MS)); }, IDEAS_READ_MS); });
     return Promise.race([readIdeas(c.signal), limit]).then(
-      (rows) => { if (live.current) setList({ state: "ok", rows }); },
-      (e) => { if (live.current) setList((l) => (l.state === "ok" ? l : { state: "failed", kind: readKindOf(e), details: readDetails(e) })); },
+      (rows) => { if (latest()) setList({ state: "ok", rows }); },
+      (e) => { if (latest()) setList((l) => (l.state === "ok" ? l : { state: "failed", kind: readKindOf(e), details: readDetails(e) })); },
     ).finally(() => { if (timer) clearTimeout(timer); });
   }, []);
   useEffect(() => { live.current = true; void reload(); return () => { live.current = false; }; }, [reload]);
@@ -186,12 +192,17 @@ function IdeaView({ row, subject, onChanged }: { row: IdeaRow; subject: string; 
   // button is enabled again (it is disabled while a write is in flight, and a disabled button cannot take focus)
   const focusRevise = useRef(false);
 
+  // the idea and its research are each numbered: only the newest read of each may change the view (after a write an older read can still be out)
+  const ideaTurn = useRef(0);
+  const researchTurn = useRef(0);
   const load = useCallback(() => {
+    const mine = ++ideaTurn.current;
     readIdea(id).then(
-      (data) => { if (live.current) setD({ state: "ok", data }); },
-      (e) => { if (live.current) setD(e instanceof NotAvailable ? { state: "gone" } : { state: "failed" }); },
+      (data) => { if (live.current && mine === ideaTurn.current) setD({ state: "ok", data }); },
+      (e) => { if (live.current && mine === ideaTurn.current) setD(e instanceof NotAvailable ? { state: "gone" } : { state: "failed" }); },
     );
-    readResearch(id).then((s) => { if (live.current) setRs(s); }, () => { if (live.current) setRs(null); });
+    const r = ++researchTurn.current;
+    readResearch(id).then((s) => { if (live.current && r === researchTurn.current) setRs(s); }, () => { if (live.current && r === researchTurn.current) setRs(null); });
   }, [id]);
   useEffect(() => { live.current = true; load(); return () => { live.current = false; }; }, [load]);
   useTrackOpen(d.state === "ok" ? topicId("idea", id) : null); // attention: an idea that loaded and is shown (an opaque id, never its text)
@@ -199,7 +210,13 @@ function IdeaView({ row, subject, onChanged }: { row: IdeaRow; subject: string; 
   const waitingOn = rs?.state === "pending" || (!!rs && rs.jobs.some((j) => j.status === "queued" || j.status === "running"));
   useEffect(() => {
     if (!waitingOn) return;
-    const t = setInterval(() => { readResearch(id).then((s) => { if (live.current) setRs(s); }, () => {}); }, RESEARCH_POLL_MS);
+    let out = false; // one poll at a time (a slow server would otherwise never have a newest answer); a poll that hangs is given up at the read limit
+    const t = setInterval(() => {
+      if (out) return;
+      out = true;
+      const r = ++researchTurn.current;
+      readWithin(() => readResearch(id)).then((s) => { if (live.current && r === researchTurn.current) setRs(s); }, () => {}).finally(() => { out = false; });
+    }, RESEARCH_POLL_MS);
     return () => clearInterval(t);
   }, [waitingOn, id]);
 
@@ -239,12 +256,16 @@ function IdeaView({ row, subject, onChanged }: { row: IdeaRow; subject: string; 
   };
   // A document is addressed by its opaque id (rwr-doc-opaque-urls): the create answers with a path only, so the id is read back
   // (docs-data hrefOfPath); when it cannot be read there is no address to give, and the page says where to find the document.
+  const documentTurn = useRef(0);
   const doDocument = () => run(() => createDocument(id), (r) => {
     if (!r.path) return;
     const epoch = stateEpoch();
+    const mine = ++documentTurn.current;
+    const at = moveCount();
     void hrefOfPath(r.path).then((h) => {
-      if (stateEpoch() !== epoch) return;
-      if (h) navigate(h); else toast({ message: "Document created. Open it from Documents." });
+      if (stateEpoch() !== epoch || mine !== documentTurn.current) return;
+      // the person who has gone on (another idea, another screen) is not taken away from it: they are told where the document is
+      if (h && live.current && moveCount() === at) navigate(h); else toast({ message: "Document created. Open it from Documents." });
     });
   });
   const docHref = useDocHref(d.state === "ok" ? d.data.document?.path ?? null : null);

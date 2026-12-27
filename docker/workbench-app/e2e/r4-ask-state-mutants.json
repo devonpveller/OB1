@@ -126,8 +126,8 @@
       "id": "M-dead-look",
       "why": "a page reset during a read back is not noticed",
       "file": "src/screens/chat/ask-store.ts",
-      "find": "const read = await readAgain(this.roomId, this.take);\n    if (this.dead()) return;",
-      "replace": "const read = await readAgain(this.roomId, this.take);\n",
+      "find": "if (this.dead() || !newest()) return;",
+      "replace": "if (!newest()) return;",
       "expect": ""
     },
     {

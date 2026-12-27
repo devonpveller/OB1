@@ -125,7 +125,20 @@ export function useShellData(load: Load = loadShellData): ShellData {
       latest.current = next;
       setData(next);
     };
-    const run = () => { load(take).then((d) => { take({ ...d }); }).catch(() => {}); };
+    // The reads are numbered by poll. What a newer poll has already answered, an older one that ends late cannot change (a late who-am-I would otherwise put
+    // the person of an earlier answer back on the page). "Newest ANSWERED", not newest sent: these reads have no time limit, so a server slower than the poll
+    // would never be heard if every new poll made the one before it old.
+    let polls = 0;
+    const answered = new Map<string, number>();
+    const run = () => {
+      const mine = ++polls;
+      const newer = (p: Patch) => {
+        const keep = Object.entries(p).filter(([k]) => (answered.get(k) ?? 0) <= mine);
+        keep.forEach(([k]) => answered.set(k, mine));
+        if (keep.length) take(Object.fromEntries(keep) as Patch);
+      };
+      load(newer).then((d) => { newer({ ...d }); }).catch(() => {});
+    };
     run();
     const t = setInterval(run, POLL_MS);
     return () => { live = false; clearInterval(t); };

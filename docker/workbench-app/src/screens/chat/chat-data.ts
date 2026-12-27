@@ -284,8 +284,8 @@ export function steerProblem({ error: e }: NotStarted): string {
 }
 export const saveRevision = revise;
 
-// the same lookup for the picker, which has to SAY why it failed: "gone" = the server has no such document (a 404, or one with no id); anything else is how the
-// read itself failed (read-failure.ts), with its lines for Show details
+// The id of the person's document at `path`, for a chat about it. It has to SAY why it failed: "gone" = the server has no such document (a 404, or one with
+// no id); anything else is how the read itself failed (read-failure.ts), with its lines for Show details
 export async function findDocument(path: string): Promise<{ id: string } | { id: null; why: ReadKind | "gone"; details: string[] }> {
   try {
     const s = await readWithin((sig) => readState(path, sig));

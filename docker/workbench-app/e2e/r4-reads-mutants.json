@@ -1,0 +1,202 @@
+{
+ "_howto": "rwr-r4-home-chat round 7 mutants: only the newest read of each kind may change the screen (R-), the two leave cases (N1) and the reads that were already numbered (K-). MUTANTS=e2e/r4-reads-mutants.json node e2e/run-r4-home-chat-mutants.mjs [id ...]",
+ "tests": "test/reads-newest.test.tsx test/about-entry.test.tsx test/about.test.tsx",
+ "mutants": [
+  {
+   "id": "R-view",
+   "why": "an older read of the open chat changes the view",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "const latest = () => mine === viewTurn.current && !stale() && params().get(\"room\") === id;",
+   "replace": "const latest = () => !stale() && params().get(\"room\") === id;"
+  },
+  {
+   "id": "R-view-take",
+   "why": "an older read of the open chat hands its entries to the store",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "if (!stale() && newest() && !sig.aborted) chatAskStore",
+   "replace": "if (!stale()) chatAskStore"
+  },
+  {
+   "id": "R-card-again",
+   "why": "a card's Retry reads although the chat was asked for again",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "const again = () => (mine === viewTurn.current ? loadRoom(id, true) : Promise.resolve());",
+   "replace": "const again = () => loadRoom(id, true);"
+  },
+  {
+   "id": "R-look",
+   "why": "Check again does not make an earlier read of the chat old",
+   "file": "src/screens/chat/ask-store.ts",
+   "find": "const newest = newChatRead(this.roomId);",
+   "replace": "const newest = listChatRead(this.roomId);"
+  },
+  {
+   "id": "R-look-note",
+   "why": "an older check still says how it went",
+   "file": "src/screens/chat/ask-store.ts",
+   "find": "if (this.dead() || !newest()) return;",
+   "replace": "if (this.dead()) return;"
+  },
+  {
+   "id": "R-look-found",
+   "why": "an older check that found the question is thrown away",
+   "file": "src/screens/chat/ask-store.ts",
+   "find": "if (newest() || (s.k === \"maybe\" && landedIn(entries, s.known, s.words, s.since))) this.take",
+   "replace": "if (newest()) this.take"
+  },
+  {
+   "id": "R-title-take",
+   "why": "an older title read hands its entries to the store",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "if (!stale() && still()) peekAskStore",
+   "replace": "if (!stale()) peekAskStore"
+  },
+  {
+   "id": "R-title-over",
+   "why": "a title read writes over the title that is there",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "setNames((n) => (n[r.id] ? n : { ...n, [r.id]: { title: room.subject.title, gone: room.subject.gone } }));",
+   "replace": "setNames((n) => ({ ...n, [r.id]: { title: room.subject.title, gone: room.subject.gone } }));"
+  },
+  {
+   "id": "R-title-fail",
+   "why": "an old title read that failed writes a blank title",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "if (!stale() && still()) setNames",
+   "replace": "if (!stale()) setNames"
+  },
+  {
+   "id": "R-title-twice",
+   "why": "a chat's title is read while a read of it is out",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "!names[r.id] && !naming.current.has(r.id)",
+   "replace": "!names[r.id]"
+  },
+  {
+   "id": "R-list",
+   "why": "an older read of the chat list changes it",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "const latest = () => mine === listTurn.current && !stale();",
+   "replace": "const latest = () => !stale();"
+  },
+  {
+   "id": "R-about-ideas",
+   "why": "an older read of New chat's ideas changes them",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "const latest = () => live.current && mine === ideasTurn.current;",
+   "replace": "const latest = () => live.current;"
+  },
+  {
+   "id": "R-about-runs",
+   "why": "an older read of New chat's runs changes them",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "const latest = () => live.current && mine === runsTurn.current;",
+   "replace": "const latest = () => live.current;"
+  },
+  {
+   "id": "N1-leave",
+   "why": "a choice goes on after the screen is left",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "const latest = () => mine === turn.current && !stale();",
+   "replace": "const latest = () => mine === turn.current;"
+  },
+  {
+   "id": "R-ideas-list",
+   "why": "an older read of the Ideas list changes it",
+   "file": "src/screens/ideas/Ideas.tsx",
+   "find": "const latest = () => live.current && mine === turn.current;",
+   "replace": "const latest = () => live.current;"
+  },
+  {
+   "id": "R-idea",
+   "why": "an older read of the open idea changes it",
+   "file": "src/screens/ideas/Ideas.tsx",
+   "find": "const mine = ++ideaTurn.current;",
+   "replace": "const mine = ideaTurn.current;"
+  },
+  {
+   "id": "R-research",
+   "why": "an older read of the research line changes it",
+   "file": "src/screens/ideas/Ideas.tsx",
+   "find": "const r = ++researchTurn.current;\n    readResearch(id).then",
+   "replace": "const r = researchTurn.current;\n    readResearch(id).then"
+  },
+  {
+   "id": "R-poll",
+   "why": "a poll's late answer changes the line",
+   "file": "src/screens/ideas/Ideas.tsx",
+   "find": "readWithin(() => readResearch(id)).then((s) => { if (live.current && r === researchTurn.current) setRs(s); }",
+   "replace": "readWithin(() => readResearch(id)).then((s) => { if (live.current) setRs(s); }"
+  },
+  {
+   "id": "R-poll-one",
+   "why": "a poll starts while one is out",
+   "file": "src/screens/ideas/Ideas.tsx",
+   "find": "if (out) return;\n      out = true;",
+   "replace": "out = true;"
+  },
+  {
+   "id": "R-poll-hang",
+   "why": "a poll that hangs stops the polls",
+   "file": "src/screens/ideas/Ideas.tsx",
+   "find": "readWithin(() => readResearch(id))",
+   "replace": "readResearch(id)"
+  },
+  {
+   "id": "R-document",
+   "why": "a late document address takes the person there",
+   "file": "src/screens/ideas/Ideas.tsx",
+   "find": "if (h && live.current && moveCount() === at) navigate(h);",
+   "replace": "if (h) navigate(h);"
+  },
+  {
+   "id": "R-who",
+   "why": "an older who-am-I poll puts its person back",
+   "file": "src/lib/shell-data.ts",
+   "find": "(answered.get(k) ?? 0) <= mine",
+   "replace": "true || mine"
+  },
+  {
+   "id": "K-usecard",
+   "why": "an older read of a Home card changes it",
+   "file": "src/screens/home/home-data.ts",
+   "find": "const mine = ++turn.current;",
+   "replace": "const mine = turn.current;"
+  },
+  {
+   "id": "K-picker",
+   "why": "an older search of the picker changes the list",
+   "file": "src/components/picker/search.ts",
+   "find": "const my = ++seq.current;",
+   "replace": "const my = seq.current;"
+  },
+  {
+   "id": "K-used-ask",
+   "why": "an older document search changes the question",
+   "file": "src/screens/chat/UsedPanel.tsx",
+   "find": "(r) => { if (on && !stale()) setDocs(",
+   "replace": "(r) => { if (!stale()) setDocs(",
+   "also": [
+    {
+     "file": "src/screens/chat/UsedPanel.tsx",
+     "find": "() => { if (on && !stale()) setDocs(\"failed\"); },",
+     "replace": "() => { if (!stale()) setDocs(\"failed\"); },"
+    }
+   ]
+  },
+  {
+   "id": "K-about-dialog",
+   "why": "an older preview of the podcast dialog is kept",
+   "file": "src/components/about/PodAbout.tsx",
+   "find": "const my = ++seq.current;",
+   "replace": "const my = seq.current;",
+   "also": [
+    {
+     "file": "src/components/about/PodAbout.tsx",
+     "find": "return () => { seq.current++; };",
+     "replace": "return () => {};"
+    }
+   ]
+  }
+ ]
+}

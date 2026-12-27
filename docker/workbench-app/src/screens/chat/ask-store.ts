@@ -14,7 +14,7 @@ import { serverNow } from "../../lib/api";
 import { onStateReset, stateEpoch } from "../../lib/state";
 import { whyNotRead } from "../../components/failure/GuardedFailure";
 import { ask, readAgain, type Entry, type Take } from "./chat-data";
-import { boxAfterLanding, NONE, step, type AskState, type Ev } from "./ask-state";
+import { boxAfterLanding, landedIn, NONE, step, type AskState, type Ev } from "./ask-state";
 
 export type AskView = { ask: AskState; text: string; entries: Entry[]; landings: number; busy: boolean };
 
@@ -71,8 +71,14 @@ export class ChatAskStore {
   // read the chat for the maybe's question: `take` judges what it holds; if it is still a maybe the card learns how the read went
   private async look(): Promise<void> {
     if (this.state().k !== "maybe") return;
-    const read = await readAgain(this.roomId, this.take);
-    if (this.dead()) return;
+    const newest = newChatRead(this.roomId);
+    // Once the chat has been read again from the screen, this check is the older read: it says nothing about how it went. One thing it may still say,
+    // because it can never stop being true: the question IS in the chat (so a Send that looks first never sends it a second time).
+    const read = await readAgain(this.roomId, (entries, how) => {
+      const s = this.state();
+      if (newest() || (s.k === "maybe" && landedIn(entries, s.known, s.words, s.since))) this.take(entries, how);
+    });
+    if (this.dead() || !newest()) return;
     this.dispatch({ t: "checked", r: read ? "not-seen" : "unread" });
   }
 
@@ -118,6 +124,20 @@ export class ChatAskStore {
 
 const stores = new Map<string, ChatAskStore>(); // by chat id; only the current person's, on the current page
 onStateReset(() => stores.clear());
+
+// THE READS OF ONE CHAT ARE NUMBERED: a read that is old when it ends hands the store nothing, so it cannot change the thread or a card.
+const reads = new Map<string, number>();
+/** A read for the open chat, or a Check again: every earlier read of this chat is old from now. Ask the answer whether this one still is the newest. */
+export function newChatRead(roomId: string): () => boolean {
+  const mine = (reads.get(roomId) ?? 0) + 1;
+  reads.set(roomId, mine);
+  return () => reads.get(roomId) === mine;
+}
+/** A read for the title in the list of chats: a later read of the open chat makes it old; it makes none old. */
+export function listChatRead(roomId: string): () => boolean {
+  const seen = reads.get(roomId) ?? 0;
+  return () => (reads.get(roomId) ?? 0) === seen;
+}
 
 /** The chat's store if it has one (a read that is only for the list of chats makes none). */
 export const peekAskStore = (roomId: string): ChatAskStore | undefined => stores.get(roomId);
