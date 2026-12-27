@@ -12,7 +12,8 @@ import { DOC_TABS } from "../src/screens/document-editor/InThisDoc";
 import { ToastProvider } from "../src/shell/Toast";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { loadAccountState, resetState } from "../src/lib/state";
-import { keptSettled, KEPT_BOXES, keptKey, resetKept, setKeptActAs } from "../src/lib/kept-query";
+import { forgetSettingsRead } from "../src/lib/settings-read";
+import { keptSettled, KEPT_BOXES, keptKey, loadKept, resetKept, setKeptActAs } from "../src/lib/kept-query";
 import { SETTLE_DELAYS, WRITE_LIMIT } from "../src/lib/lost-answer";
 import { OF_ITEM_LANES } from "../src/screens/saved/saved-data";
 import { CPU, createRefsFake, PEOPLE, S_BARE, S_NEW, S_SOCKET } from "../e2e/refs-fake.mjs";
@@ -45,6 +46,7 @@ let saved: { id: string; item_kind: string; item_id: string; kind: string }[] = 
 let ofItemInFlight = 0, ofItemMax = 0;
 let savedPostStatus = 201;
 let citedExtra: string[] = [];                                     // ids the cited list holds as well
+let hold: ((method: string, path: string, url: string) => Promise<void> | null) | null = null; // a test keeps one kind of request waiting (round 4)
 
 function stub() {
   calls = []; candidateCalls = [];
@@ -55,6 +57,8 @@ function stub() {
     const path = u.split("?")[0];
     const sig = init?.signal as AbortSignal | undefined;
     const never = () => new Promise<Response>((_, rej) => { sig?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))); });
+    const held = hold?.(method, path, u);
+    if (held) await Promise.race([held, ...(sig ? [never()] : [])]); // a held request still ends when its sender gives it up
     if (path === "/workbench/workspace/whoami") {
       if (whoMode === "gate") await whoGate;
       if (whoMode === "fail") return j({ error: "down" }, 500);
@@ -126,7 +130,7 @@ const savedFrom = { settle: [...SETTLE_DELAYS.ms], write: WRITE_LIMIT.ms, read: 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); setKeptActAs(false); resetKept(); fake.reset(); kept = fakeServer();
   lists = null; hubs = []; hubsMode = "ok"; whoMode = "same"; whoGate = null; postMode = "ok"; postLanded = false; pendingGetFail = false; holdersFail = false; searchFail = "no";
-  lockedPath = null; citedExtra = []; saved = []; ofItemInFlight = 0; ofItemMax = 0; savedPostStatus = 201; opened.length = 0; queuedTotals.length = 0;
+  lockedPath = null; hold = null; citedExtra = []; saved = []; ofItemInFlight = 0; ofItemMax = 0; savedPostStatus = 201; opened.length = 0; queuedTotals.length = 0;
   window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/");
   stub();
 });
@@ -793,6 +797,149 @@ describe("round 3: star and Save, and closing the tool", () => {
     cleanup();
     await new Promise((r) => setTimeout(r, 700)); // past the read limit: an unaborted search would have started its other three reads by now
     expect(candidateCalls.length).toBe(3);
+  });
+});
+
+// Round 4: the checks made after an await, and the flag that stops a late restore. Each test holds one request, changes what the check looks at, lets
+// the request answer, and reads what left the page or what the panel says. No test here waits for a fixed time.
+const flush = async () => { for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+// hold every request that matches; `seen` counts them, `release` lets them all answer
+const holding = (match: (method: string, path: string, url: string) => boolean) => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const h = { seen: 0, release: async () => { hold = null; release(); await flush(); } };
+  hold = (m, p, u) => (match(m, p, u) ? (h.seen++, gate) : null);
+  return h;
+};
+const held = (h: { seen: number }, n = 1) => waitFor(() => expect(h.seen).toBeGreaterThanOrEqual(n));
+const SETTINGS = (m: string, p: string) => m === "GET" && p === "/workbench/settings";
+const CANDIDATES = (_m: string, p: string) => p === "/workbench/documents/candidates";
+const keptElsewhere = (q: string) => kept.mine().set(keptKey("find"), { value: { slots: { [CPU]: { q, recent: [q] } } }, version: 1 });
+const loaded = async () => { await act(async () => { await loadKept(); }); await flush(); };
+
+describe("round 4: a kept query that arrives late is not searched", () => {
+  const early = async (first: () => void) => {
+    keptElsewhere("stored words");
+    const h = holding(SETTINGS);
+    mount(); await held(h);
+    first();
+    await h.release(); await loaded();
+    expect(candidateCalls).toEqual([]);
+  };
+  it("typed before the kept query was read: the stored words are not searched", async () => {
+    await early(() => type("fresh words"));
+    expect(boxValue()).toBe("fresh words");
+  });
+  it("the page's state is reset before the kept query was read: what is read afterwards is shown, not searched", async () => {
+    await early(() => act(() => { resetState(); }));
+    expect(boxValue()).toBe("stored words");
+  });
+  it("the box opened empty and a query kept elsewhere arrives later: it is shown, not searched", async () => {
+    mount(); await loaded();
+    keptElsewhere("from another browser"); forgetSettingsRead();
+    await loaded();
+    await waitFor(() => expect(boxValue()).toBe("from another browser"));
+    expect(candidateCalls).toEqual([]);
+  });
+});
+
+describe("round 4: after each wait, Add, the count and the search look again", () => {
+  const listed = async () => { mount(); await search("unrated"); await waitFor(() => expect(rows()).toEqual([S_BARE])); };
+  const add = () => fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
+  const reset = () => act(() => { resetState(); });
+  const searchReads = () => calls.filter((c) => c.url.startsWith("/workbench/documents/candidates")).length; // requests that left, answered or not
+  it("reset while what the document cites is read: nothing is said about the old page's source, and nobody is asked who", async () => {
+    await listed();
+    citedExtra = [S_BARE];
+    const h = holding((m, p) => m === "GET" && p === "/workbench/documents/references");
+    add(); await held(h);
+    const asks = whoAsks();
+    reset(); await h.release();
+    expect(screen.queryByTestId("find-said")).toBeNull();
+    expect(whoAsks()).toBe(asks);
+  });
+  it("reset while the write is being refused as already waiting: nothing is said", async () => {
+    await listed();
+    postMode = { status: 409, body: { error: "this cite is already waiting in this document", detail: { pending_ref_id: "9e000000-0000-4000-8000-000000000001" } } };
+    const h = holding((m, p) => m === "POST" && p === "/workbench/contract/documents/pending-refs");
+    add(); await held(h);
+    reset(); await h.release();
+    expect(screen.queryByTestId("find-said")).toBeNull();
+  });
+  it("reset while a lost answer is read back: nothing is said", async () => {
+    await listed();
+    postMode = "drop"; postLanded = true;
+    const h = holding((m, p) => m === "GET" && p === "/workbench/contract/documents/pending-refs" && posts().length > 0);
+    add(); await held(h);
+    reset(); await h.release();
+    expect(screen.queryByTestId("find-said")).toBeNull();
+  });
+  it("the tool is closed while who is signed in is asked: nothing is added", async () => {
+    await listed();
+    const h = holding((_m, p) => p === "/workbench/workspace/whoami");
+    add(); await held(h);
+    cleanup(); await h.release();
+    expect(posts()).toEqual([]);
+  });
+  it("the tool is closed while the queue's number is read: the number is not reported", async () => {
+    await listed();
+    const h = holding((m, p) => m === "GET" && p === "/workbench/contract/documents/pending-refs" && posts().length > 0);
+    add(); await held(h);
+    cleanup(); await h.release();
+    expect(queuedTotals).toEqual([]);
+  });
+  it("the tool is closed while the search's first reads are out: nobody is asked who afterwards", async () => {
+    mount(); await loaded();
+    const h = holding((_m, p) => p === "/workbench/contract/documents/coverage");
+    await search("ALPHA"); await held(h);
+    await waitFor(() => expect(kept.puts("find").length).toBeGreaterThan(0));
+    await settle(); await flush();
+    const asks = whoAsks();
+    cleanup(); await flush();
+    expect(whoAsks()).toBe(asks);
+  });
+  it("a newer search while the older one is out: the older one's end is not shown as a failure", async () => {
+    mount(); await loaded();
+    const h = holding(CANDIDATES);
+    await search("ALPHA"); await held(h);
+    await search("Memory"); await flush();
+    expect(screen.queryByTestId("find-failure-card")).toBeNull();
+    expect(screen.getByTestId("find-busy")).toBeTruthy();
+    await h.release();
+  });
+  it("an older search whose typed words had answered never puts its list up while the newer one is out", async () => {
+    hubs = ["Cooling"];
+    mount(); await loaded();
+    const h = holding((_m, p, u) => p === "/workbench/documents/candidates" && u.includes("q=Cooling")); // the topic search stays out, the typed words answer
+    await search("ALPHA"); await held(h);
+    await flush();
+    await search("Memory"); await held(h, 2); await flush();
+    expect(screen.queryByTestId("find-count")).toBeNull();
+    expect(screen.getByTestId("find-busy")).toBeTruthy();
+    await h.release();
+  });
+  it("another person is found while a search is out: no further topic is searched and no failure is shown to them", async () => {
+    hubs = Array.from({ length: 5 }, (_, i) => `Topic ${i}`);
+    mount(); await loaded();
+    const h = holding(CANDIDATES);
+    await search("ALPHA"); await held(h, 3);
+    whoMode = "other";
+    type("ALPHA more");
+    await waitFor(() => expect(boxValue()).toBe(""), { timeout: 3000 });
+    await h.release();
+    expect(screen.queryByTestId("find-failure-card")).toBeNull();
+    expect(screen.queryByTestId("find-busy")).toBeNull();
+    expect(searchReads()).toBe(3);
+  });
+  it("the page's state is reset while a search is out: no further topic is searched and no failure is shown", async () => {
+    hubs = Array.from({ length: 5 }, (_, i) => `Topic ${i}`);
+    mount(); await loaded();
+    const h = holding(CANDIDATES);
+    await search("ALPHA"); await held(h, 3);
+    reset(); await h.release();
+    expect(screen.queryByTestId("find-failure-card")).toBeNull();
+    expect(screen.queryByTestId("find-row")).toBeNull();
+    expect(searchReads()).toBe(3);
   });
 });
 

@@ -9,7 +9,7 @@ import { render, screen, fireEvent, cleanup, act, waitFor } from "@testing-libra
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState, setLockedDocumentSaved, getLockedDocument } from "../src/lib/state";
 import {
-  KEPT_BOXES, MAX_LEN, MAX_RECENT, MAX_SLOTS, clearQuery, keepQuery, keepable, keptKey, keptOf, keptSettled, loadKept, resetKept, useKeptQuery, currentSlot,
+  KEPT_BOXES, MAX_LEN, MAX_RECENT, MAX_SLOTS, clearQuery, keepQuery, keepable, keptKey, keptOf, keptSettled, loadKept, peekCached, rememberCached, resetKept, useKeptQuery, currentSlot,
   type KeptBox,
 } from "../src/lib/kept-query";
 import { KeptBox as KeptBoxView } from "../src/components/kept/KeptBox";
@@ -466,5 +466,67 @@ describe("another person signed in before the page noticed", () => {
     resetKept(); setPageSubject("u-alice"); who = "u-alice"; wire();
     expect(await keepQuery("documents", "general", "alice words")).toBe(true);
     expect(sent.map((r) => r.method)).toEqual(["GET", "PUT"]);
+  });
+});
+
+// Round 4: what happens between the question "who is signed in" and its answer. The answer is held, the page changes, and then it arrives.
+describe("the page changes while who is signed in is being asked", () => {
+  let release!: (who: string) => void;
+  let asked = 0;
+  const sent: string[] = [];
+  const fetched: string[] = [];
+  const fetcher = async (q: string) => { fetched.push(q); return [q]; };
+  const wire = () => {
+    asked = 0; sent.length = 0; fetched.length = 0;
+    const answer = new Promise<string>((r) => { release = r; });
+    setFetcher(async (u, init) => {
+      const method = init?.method ?? "GET";
+      if (u === "/workbench/workspace/whoami") { asked++; return new Response(JSON.stringify({ subject_sub: await answer }), { status: 200 }); }
+      if (method !== "GET") sent.push(`${method} ${u}`);
+      return server.fetcher(u, init);
+    });
+  };
+  const answer = async (who: string) => { await act(async () => { release(who); for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); }); };
+  const asking = () => waitFor(() => expect(asked).toBeGreaterThan(0));
+  afterEach(() => { setPageSubject(null); });
+  // a box with a kept query and a fetcher: opening it asks who is there before it fetches
+  const open = async () => {
+    server.mine().set(keptKey("documents"), { value: { slots: { general: { q: "alice words", recent: [] } } }, version: 1 });
+    setPageSubject("u-alice"); wire();
+    render(<Harness box="documents" fetcher={fetcher} />);
+    await asking();
+  };
+
+  it("a kept write: the page's state is reset, and the words are not written", async () => {
+    setPageSubject("u-alice"); wire();
+    const done = keepQuery("documents", "general", "old page words");
+    await asking();
+    act(() => { resetState(); });
+    await answer("u-alice");
+    expect(await done).toBe(false);
+    expect(sent).toEqual([]);
+  });
+  it("a fetch: another person is there, and the words are not fetched with", async () => {
+    await open();
+    await answer("u-bob");
+    expect(fetched).toEqual([]);
+  });
+  it("a fetch: who is signed in cannot be read, and the words are not fetched with", async () => {
+    await open();
+    await answer("");
+    expect(fetched).toEqual([]);
+  });
+  it("a fetch: the page's state is reset, and the words are not fetched with", async () => {
+    await open();
+    act(() => { resetState(); });
+    await answer("u-alice");
+    expect(fetched).toEqual([]);
+  });
+  it("a fetch: a late 'another person' about the old page does not drop what the new page holds", async () => {
+    await open();
+    act(() => { resetState(); });
+    rememberCached("documents", "list", ["the new page's list"]);
+    await answer("u-bob");
+    expect(peekCached("documents", "list")).toEqual(["the new page's list"]);
   });
 });
