@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FailureCard } from "./FailureCard";
 import { words, type Words } from "./words";
+import { focusIfFree } from "../../lib/focus";
 import { stateEpoch } from "../../lib/state";
 import { signedState } from "../../screens/document-editor/editor-data";
 import { READ_FIX, READ_NEXT, type ReadKind } from "./read-failure";
@@ -56,9 +57,7 @@ export function useRetryFocus(failed: boolean, target: () => HTMLElement | null 
     if (failed) return;
     if (!want.current) return;
     want.current = false;
-    const el = pick.current();
-    const a = document.activeElement;
-    if (el && (!a || a === document.body)) el.focus();
+    focusIfFree(pick.current());
   }, [failed]);
   const mark = () => { want.current = !!box.current && (box.current.contains(document.activeElement) || document.activeElement === document.body); };
   return { box, mark };

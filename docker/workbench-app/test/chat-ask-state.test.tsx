@@ -9,10 +9,11 @@ import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testi
 import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
-import { LOST_UNSURE, SETTLE_DELAYS } from "../src/lib/lost-answer";
+import { SETTLE_DELAYS } from "../src/lib/lost-answer";
 import { ASK_LIMIT_MS } from "../src/screens/chat/chat-data";
 import { WHOAMI_LIMIT } from "../src/screens/document-editor/editor-data";
 import { navigate } from "../src/lib/router";
+import { ASK_UNSURE } from "../src/screens/chat/AskFailure";
 import { createChatFake, plant, type Who } from "../e2e/chat-fake.mjs";
 
 let fake = createChatFake();
@@ -192,7 +193,7 @@ describe("X4: how it was lost has its own true line", () => {
       const d = within(card()!).getByTestId("fc-details").textContent ?? "";
       if (detail) expect(d, name).toMatch(detail); else expect(d, name).toMatch(/nothing more to show/);
       for (const other of cases) if (other[0] !== name) expect(within(card()!).getByTestId("fc-fixable").textContent, name).not.toMatch(other[2]);
-      expect(cardText()).toContain(LOST_UNSURE.slice(0, 40));
+      expect(cardText()).toContain(ASK_UNSURE);
     });
   }
 });

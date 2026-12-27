@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "../../shell/Link";
 import { PickerResults } from "../../components/picker";
 import { SaveButtons } from "../../components/saved/SaveButtons";
+import { focusIfFree } from "../../lib/focus";
 import { GuardedFailure } from "../../components/failure/GuardedFailure";
 import { words, type Words } from "../../components/failure";
 import { titles } from "../../lib/recent";
@@ -36,7 +37,7 @@ function Failed({ id, subject, state, retry, back = "h2 a" }: { id: string; subj
     want.current = null;
     if (!sec) return;
     const to = sec.querySelector<HTMLElement>(back);
-    if (to && (document.activeElement === null || document.activeElement === document.body)) to.focus();
+    focusIfFree(to);
   }, [back]);
   const again = () => { want.current = box.current && (box.current.contains(document.activeElement) || document.activeElement === document.body) ? box.current.closest("section") : null; return retry(); };
   return (

@@ -13,6 +13,7 @@ import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
 import { navigate } from "../../lib/router";
 import { stateEpoch } from "../../lib/state";
+import { focusIfFree } from "../../lib/focus";
 import { ago } from "../home/home-data";
 import { hrefOfPath } from "../documents/docs-data";
 import { PodAbout } from "../../components/about";
@@ -76,10 +77,10 @@ function IdeasScreen({ subject }: { subject: string }) {
     if (list.state === "failed") retryFocus.current = false;
     if (list.state === "ok" && retryFocus.current) {
       retryFocus.current = false;
-      (document.querySelector<HTMLElement>('[data-testid="ideas-list"] button') ?? captureBtn.current)?.focus();
+      focusIfFree(document.querySelector<HTMLElement>('[data-testid="ideas-list"] button') ?? captureBtn.current);
     }
   }, [list]);
-  useEffect(() => { if (focusCapture.current && !capturing) { focusCapture.current = false; captureBtn.current?.focus(); } });
+  useEffect(() => { if (focusCapture.current && !capturing) { focusCapture.current = false; focusIfFree(captureBtn.current); } });
   const closeCapture = () => { focusCapture.current = true; setCapturing(false); };
 
   // The one write of this panel. BEFORE it: the person signed in now is still the one this screen was opened for (the server's own answer,

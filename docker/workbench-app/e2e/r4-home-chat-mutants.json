@@ -94,7 +94,7 @@
       "id": "M-focus",
       "why": "the keyboard is not handed on when a Home card's Retry works",
       "file": "src/screens/home/Home.tsx",
-      "find": "to.focus();",
+      "find": "focusIfFree(to);",
       "replace": ";",
       "expect": "keyboard goes to the card's title"
     }

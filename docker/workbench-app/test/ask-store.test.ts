@@ -2,7 +2,7 @@
 // nothing in it and sends nothing more. Driven on the store itself (ask-store.ts), one await at a time; the screen cannot see a dropped store, so these are
 // the cases that fail when a check of the page's epoch is taken out.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
+import { setFetcher, requestLog, clearRequestLog, api, resetServerClock } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { SETTLE_DELAYS } from "../src/lib/lost-answer";
 import { chatAskStore } from "../src/screens/chat/ask-store";
@@ -144,5 +144,27 @@ describe("`take`, the one door for a chat's entries", () => {
     held!.go(); await done;
     expect(s.get().ask).toEqual({ k: "landed", words: "q" });
     expect(s.get().text).toBe("");
+  });
+});
+
+// review 1: the click time is read from the SERVER's clock (serverNow), since the entry it is compared with is stamped there. With the page's own clock an hour
+// ahead, Date.now() would put the question an hour before the click and leave "may or may not" under a question that is in the chat.
+describe("the click time is the server's", () => {
+  afterEach(() => resetServerClock());
+  for (const press of ["send", "retry"] as const) it(`${press}: a page clock an hour ahead still finds the question that landed`, async () => {
+    const serverTime = () => new Date(Date.now() - 3600_000);
+    let posted = 0;
+    setFetcher(async (u, init) => {
+      const h = { date: serverTime().toUTCString() };
+      const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: h });
+      if (u.endsWith("/whoami")) return j({ subject_sub: "u-a" });
+      if ((init?.method ?? "GET") === "POST") { posted++; return press === "retry" && posted === 1 ? j({ error: "x", code: "chat-unavailable" }, 502) : j({ error: "x" }, 502); }
+      return j(roomBody(posted === (press === "retry" ? 2 : 1) ? [{ ...entry("u9", "user", "q", 1), created_at: serverTime().toISOString() }] : []));
+    });
+    await api("GET", "/workbench/workspace/whoami"); // the page has heard the server's clock
+    const s = start();
+    await s.send("q", []);
+    if (press === "retry") { expect(s.get().ask.k).toBe("refused"); await s.retry([]); }
+    expect(s.get().ask).toEqual({ k: "landed", words: "q" });
   });
 });

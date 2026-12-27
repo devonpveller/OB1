@@ -18,15 +18,15 @@ import { titles } from "../../lib/recent";
 import { itemUrl, searchMyDocuments } from "../library/library-data";
 import { readIdeas, type IdeaRow } from "../ideas/ideas-data";
 import { readRuns, type RunRow } from "../research/runs-data";
-import { words } from "../../components/failure";
+import { words, type Words } from "../../components/failure";
 import { GuardedFailure, useRetryFocus, whyNotRead, type Blocked } from "../../components/failure/GuardedFailure";
-import { readDetails, readKindOf, readWithin, type ReadKind } from "../../components/failure/read-failure";
-import { isLost, LOST_UNSURE, WRITE_LIMIT } from "../../lib/lost-answer";
+import { READ_FIX, readDetails, readKindOf, readWithin, type ReadKind } from "../../components/failure/read-failure";
+import { isLost, WRITE_LIMIT } from "../../lib/lost-answer";
 import { UnreadableAnswer } from "../../lib/failure-text";
 import { AskFailure } from "./AskFailure";
 import { chatAskStore, peekAskStore } from "./ask-store";
 import {
-  backTo, canSee, docFact, documentId, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
+  backTo, canSee, docFact, documentId, findDocument, goesToText, isKind, KIND_WORD, LIST_CAP, MAX_QUESTION, openRoom, readRoom, readRooms,
   readSourceTitle, Refused, saveRevision, NoPoint, steer, steerPoint, steerProblem, type Cite, type Entry, type IdeaDocState, type Kind, type Room, type RoomRow,
 } from "./chat-data";
 import { UsedPanel, rowDomId } from "./UsedPanel";
@@ -38,6 +38,16 @@ type Load<T> = { state: "loading" } | { state: "failed"; kind: ReadKind; details
 // a chat that did not open: a READ that failed (Retry reads again), or opening it (a write that is safe to repeat) that got no usable answer
 type OpenFailed = { state: "failed"; kind: ReadKind; details: string[]; again: () => Promise<void>; lost: boolean; blocked: Blocked | null };
 type Say = { entry: string; text: string; tone: "ok" | "err" } | null;
+
+// An open that got no usable answer: the chat may be there or not. The card's second line is picked from WHAT CAME BACK, never one cause for all of them. (The
+// kinds that are not here are the server's own refusals, which are not "lost": their line is the read table's.)
+export const OPEN_UNSURE: Words = words("No usable answer came back, so this chat may or may not have been opened.");
+export const OPEN_LOST_FIX: Partial<Record<ReadKind, Words>> = {
+  server: words("No. The server answered with an error after the request was sent; it is not something in your settings."),
+  unreachable: words("No. The connection dropped and no answer came; it is not something in your settings."),
+  timeout: words("No. The server did not answer within the time this page waits; it is not something in your settings."),
+  unreadable: words("No. What came back was not the server's usual answer (for example a sign-in page); it is not something in your settings."),
+};
 
 export function Chat({ subject, whoAnswered, onRetry = () => window.location.reload() }: { subject: string | null; whoAnswered: boolean; onRetry?: () => void }) {
   // the page's state was reset (a sign-out and back in as the SAME person raises the epoch): the screen starts afresh, as it does for a new person, so nothing
@@ -123,25 +133,32 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
 
   // opening or reusing the caller's chat on a subject. BEFORE the write the person is checked (the server's own answer, signedState) and the page's epoch must
   // not have moved; either failing sends nothing and says so. The write is cut at WRITE_LIMIT (its request is aborted).
-  const opening = useRef(false); // one open at a time, from the first click to the answer
-  const openOn = async (kind: Kind, id: string | null, quiet: boolean): Promise<void> => {
-    if (opening.current) return;
-    opening.current = true;
-    try { await openOnce(kind, id, quiet); } finally { opening.current = false; }
+  // THE LATEST CHOICE WINS. Each choice (an open, or a chat picked from the list) takes a number; an open whose number is no longer the latest, or whose person
+  // has gone to another address meanwhile, sends nothing more and takes nobody anywhere. The same subject asked for while its POST is out shares that POST.
+  const choice = useRef(0);
+  const posting = useRef(new Map<string, Promise<string>>());
+  const postOpen = (kind: Kind, id: string | null): Promise<string> => {
+    const key = kind + ":" + (id ?? "");
+    let p = posting.current.get(key);
+    if (!p) posting.current.set(key, (p = readWithin((sig) => openRoom(kind, id, sig), WRITE_LIMIT.ms).finally(() => posting.current.delete(key))));
+    return p;
   };
-  const openOnce = async (kind: Kind, id: string | null, quiet: boolean): Promise<void> => {
+  const openOn = async (kind: Kind, id: string | null, quiet: boolean): Promise<void> => {
+    const mine = ++choice.current, from = window.location.search;
+    const latest = () => mine === choice.current && window.location.search === from;
     if (!quiet) setOpen({ state: "loading" });
     const again = () => openOn(kind, id, true);
     const why = await whyNotRead(subject, epoch.current);
-    if (stale()) return;
+    if (stale() || !latest()) return;
     if (why) { setOpen({ state: "failed", kind: "refused", details: [], again, lost: false, blocked: why }); return; }
     try {
-      const rid = await readWithin((sig) => openRoom(kind, id, sig), WRITE_LIMIT.ms);
+      const rid = await postOpen(kind, id);
       if (stale()) return;
+      if (!latest()) { void loadList(); return; } // it was opened all the same: it is in the list
       if (params().get("about")) replaceUrl("/chat?room=" + encodeURIComponent(rid)); else navigate("/chat?room=" + encodeURIComponent(rid));
       void loadList();
     } catch (e) {
-      if (!stale()) setOpen(e instanceof Refused ? { state: "refused" } : failedOpen(e, again, true));
+      if (!stale() && latest()) setOpen(e instanceof Refused ? { state: "refused" } : failedOpen(e, again, true));
     }
   };
 
@@ -150,7 +167,7 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
     if (!about) return;
     const [k, ...rest] = about.split(":");
     const id = rest.join(":");
-    if (!isKind(k) || (k !== "library" && !id)) { setOpen({ state: "refused" }); return; }
+    if (!isKind(k) || (k !== "library" && !id)) { choice.current++; setOpen({ state: "refused" }); return; }
     void openOn(k, k === "library" ? null : id, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [about]);
@@ -169,7 +186,8 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
     void loadRoom(roomId);
   }, [roomId, about, loadRoom, search]);
 
-  const go = (id: string) => { setChanging(false); navigate("/chat?room=" + encodeURIComponent(id)); };
+  // picking the chat that is already in the address while an open is out changes no address, so it is read here
+  const go = (id: string) => { setChanging(false); choice.current++; const here = params().get("room") === id; navigate("/chat?room=" + encodeURIComponent(id)); if (here && open.state !== "ok") void loadRoom(id); };
   const start = async (kind: Kind, id: string | null) => { setChanging(false); await openOn(kind, id, false); };
   const openFocus = useRetryFocus(open.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="chat-row"][aria-current]') ?? document.querySelector<HTMLElement>('[data-testid="compose-text"]') ?? document.querySelector<HTMLElement>('[data-testid="new-chat"]'));
 
@@ -216,8 +234,8 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
                     fix={words("No. It is not something in your settings; reload the page if a different person is signed in.")}
                     next={words("Nothing was sent and nothing was opened. Retry checks who is signed in and opens it.")} read={() => { openFocus.mark(); return open.again(); }} retryTimeoutMs={OPEN_LOCK_MS} />
                 : open.lost
-                  ? <GuardedFailure subject={subject} what={words(LOST_UNSURE)} kind={open.kind} details={open.details}
-                      fix={words("No. The connection dropped or the server was busy; it is not something in your settings.")}
+                  ? <GuardedFailure subject={subject} what={OPEN_UNSURE} kind={open.kind} details={open.details}
+                      fix={OPEN_LOST_FIX[open.kind] ?? READ_FIX[open.kind]}
                       next={words("Retry opens the chat on the same thing again. If it was opened the first time, Retry finds that one, so nothing is doubled.")}
                       read={() => { openFocus.mark(); return open.again(); }} retryTimeoutMs={OPEN_LOCK_MS} />
                   : <GuardedFailure subject={subject} what={words("The chat could not be opened.")} kind={open.kind} details={open.details} read={() => { openFocus.mark(); return open.again(); }} retryTimeoutMs={OPEN_LOCK_MS} />}
@@ -239,7 +257,7 @@ function AboutPicker({ subject, onStart, onCancel }: { subject: string; onStart:
   const [ideas, setIdeas] = useState<Load<IdeaRow[]>>({ state: "loading" });
   const [runs, setRuns] = useState<Load<RunRow[]>>({ state: "loading" });
   // a document that could not be opened for a chat: kept so Retry can look it up again
-  const [docFail, setDocFail] = useState<PickerItem | null>(null);
+  const [docFail, setDocFail] = useState<{ item: PickerItem; why: ReadKind | "gone"; details: string[] } | null>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   // each list is read with a time limit; a failure keeps its kind and its lines for the card, and Retry reads again WITHOUT blanking the card
@@ -257,11 +275,11 @@ function AboutPicker({ subject, onStart, onCancel }: { subject: string; onStart:
   const ideasFocus = useRetryFocus(ideas.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="about-idea"]'));
   const runsFocus = useRetryFocus(runs.state === "failed", () => document.querySelector<HTMLElement>('[data-testid="about-run"]'));
   const pickDoc = async (i: PickerItem): Promise<void> => {
-    const id = await documentId(i.id);
+    const got = await findDocument(i.id);
     if (!live.current) return;
-    if (!id) { setDocFail(i); setWhich(""); return; }
+    if (got.id === null) { setDocFail({ item: i, why: got.why, details: got.details }); setWhich(""); return; }
     setDocFail(null);
-    onStart("document", id);
+    onStart("document", got.id);
   };
   const docFocus = useRetryFocus(docFail !== null, () => document.querySelector<HTMLElement>('[data-testid="about-document"]'));
   return (
@@ -278,10 +296,10 @@ function AboutPicker({ subject, onStart, onCancel }: { subject: string; onStart:
       </div>
       {docFail && (
         <div data-testid="about-doc-failed" ref={docFocus.box}>
-          <GuardedFailure subject={subject} what={words("That document could not be opened for a chat.")} kind="server" details={[]}
-            fix={words("No. It may have been moved or removed, or the server did not answer; it is not something in your settings.")}
+          <GuardedFailure subject={subject} what={words("That document could not be opened for a chat.")} kind={docFail.why === "gone" ? "refused" : docFail.why} details={docFail.details}
+            fix={docFail.why === "gone" ? words("No. It may have been moved or removed; it is not something in your settings.") : READ_FIX[docFail.why]}
             next={words("Nothing was changed and no chat was opened. Retry looks the document up again; if it is gone, choose another one.")}
-            read={() => { docFocus.mark(); return pickDoc(docFail); }} />
+            read={() => { docFocus.mark(); return pickDoc(docFail.item); }} />
         </div>
       )}
       {which === "idea" && (ideas.state === "loading" ? <p className="meta" role="status">Loading...</p> : ideas.state === "failed"

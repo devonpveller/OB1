@@ -118,6 +118,9 @@ describe("what counts as the question having landed", () => {
     expect(L([E("u2", "user", "another tab asked this")])).toBe(false);                       // another tab's different question
     expect(L([E("u2", "user", " q ")])).toBe(true);
     expect(L([E("u2", "user", "q", -60000)])).toBe(false);                                    // identical, written before the click, unknown to the page
+    expect(SINCE_SLACK_MS).toBe(2000); // pinned: 0 brings back the card under a shown question (test 3); more counts an older identical question
+    expect(L([E("u2", "user", "q", -1999)])).toBe(true);
+    expect(L([E("u2", "user", "q", -2001)])).toBe(false);
     expect(L([E("u2", "user", "q", -SINCE_SLACK_MS - 1)])).toBe(false);
     expect(L([E("u2", "user", "q", -SINCE_SLACK_MS)])).toBe(true);                             // the named ambiguity: within the slack
     expect(landedIn([{ id: "u2", kind: "user", body: "q", at: "" }], known, "q", T)).toBe(false); // no readable stamp never counts

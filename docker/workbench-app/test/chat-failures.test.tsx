@@ -8,8 +8,10 @@ import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { READ_LIMIT_MS } from "../src/components/failure/read-failure";
-import { LOST_UNSURE, SETTLE_DELAYS } from "../src/lib/lost-answer";
+import { SETTLE_DELAYS } from "../src/lib/lost-answer";
 import { ASK_LIMIT_MS } from "../src/screens/chat/chat-data";
+import { ASK_UNSURE } from "../src/screens/chat/AskFailure";
+import { OPEN_UNSURE } from "../src/screens/chat/Chat";
 import { createChatFake, plant, type Who } from "../e2e/chat-fake.mjs";
 import { advanceFake } from "./advance-fake";
 
@@ -181,7 +183,7 @@ describe("a chat that will not open, and opening a chat on a subject", () => {
     await startLibrary();
     const box = await screen.findByTestId("chat-open-failed");
     const c = card(box);
-    expect(c.what).toBe("What happened: " + LOST_UNSURE);
+    expect(c.what).toBe("What happened: " + OPEN_UNSURE);
     expect(c.next).toMatch(/Retry opens the chat on the same thing again\. If it was opened the first time, Retry finds that one, so nothing is doubled\./);
     expect(fake.rooms.size).toBe(before + 1);
     override = null;
@@ -208,7 +210,7 @@ describe("a chat that will not open, and opening a chat on a subject", () => {
     await startLibrary();
     await advanceFake(31000);
     const box = await screen.findByTestId("chat-open-failed");
-    expect(card(box).what).toBe("What happened: " + LOST_UNSURE);
+    expect(card(box).what).toBe("What happened: " + OPEN_UNSURE);
     expect(seen.find((s) => s.method === "POST" && s.url === "/workbench/rooms")!.signal?.aborted).toBe(true);
   });
   it("the person is asked BEFORE the write: a different person, nobody or an unreadable answer sends no POST", async () => {
@@ -264,7 +266,7 @@ describe("the 'what is it about' lists", () => {
     fireEvent.click(screen.getByTestId("picker-ok"));
     const box = await screen.findByTestId("about-doc-failed");
     expect(card(box).what).toBe("What happened: That document could not be opened for a chat.");
-    expect(card(box).fix).toMatch(/moved or removed, or the server did not answer/);
+    expect(card(box).fix).toMatch(/This is on the server, not in your settings/);
     override = null;
     fireEvent.click(within(box).getByTestId("fc-retry"));
     await screen.findByTestId("chat-open");
@@ -333,7 +335,7 @@ describe("an ask: what each ending says, and what it never says", () => {
       send("what fits?");
       const box = await screen.findByTestId("ask-failure");
       const c = card(box);
-      expect(c.what, String(status)).toBe("What happened: " + LOST_UNSURE);
+      expect(c.what, String(status)).toBe("What happened: " + ASK_UNSURE);
       expect(c.all, String(status)).not.toMatch(/switched on|not kept|not local|did not answer\./);
       expect(c.retry!.textContent).toBe("Check again");
       expect(nPosts(), String(status)).toBe(1);
@@ -361,7 +363,7 @@ describe("an ask: what each ending says, and what it never says", () => {
       override = (u, init) => (init?.method === "POST" && isChat(u) ? a() : null);
       send("what fits?");
       const box = await screen.findByTestId("ask-failure");
-      expect(card(box).what, name).toBe("What happened: " + LOST_UNSURE);
+      expect(card(box).what, name).toBe("What happened: " + ASK_UNSURE);
       expect(nPosts(), name).toBe(1);
     }
   });
@@ -370,7 +372,7 @@ describe("an ask: what each ending says, and what it never says", () => {
     await room();
     send("what fits?");
     const box = await screen.findByTestId("ask-failure");
-    expect(card(box).what).toBe("What happened: " + LOST_UNSURE);
+    expect(card(box).what).toBe("What happened: " + ASK_UNSURE);
     expect(card(box).next).toMatch(/Nothing is sent again on its own, so it is not asked twice\./);
     fireEvent.click(within(box).getByTestId("fc-retry"));
     await waitFor(() => expect(within(screen.getByTestId("ask-failure")).getByTestId("fc-retry").textContent).toBe("Check again"));
@@ -399,7 +401,7 @@ describe("an ask: what each ending says, and what it never says", () => {
     override = (u, init) => (isChat(u) && init?.method === "POST" ? J({ error: "x" }, 504) : u === "/workbench/rooms/" + ids.rLibrary && !init?.method ? J({ error: "x" }, 500) : null);
     send("what fits?");
     const box = await screen.findByTestId("ask-failure");
-    expect(card(box).what).toBe("What happened: " + LOST_UNSURE);
+    expect(card(box).what).toBe("What happened: " + ASK_UNSURE);
     expect(nGets(new RegExp("^/workbench/rooms/" + ids.rLibrary + "$"))).toBeGreaterThanOrEqual(3); // read back up to three times, each bounded
     expect(nPosts()).toBe(1);
   });
@@ -409,7 +411,7 @@ describe("an ask: what each ending says, and what it never says", () => {
     override = (u, init) => (init?.method === "POST" && isChat(u) ? new Promise<Response>((_, no) => init.signal?.addEventListener("abort", () => no(new DOMException("aborted", "AbortError")))) : null);
     send("what fits?");
     const box = await screen.findByTestId("ask-failure");
-    expect(card(box).what).toBe("What happened: " + LOST_UNSURE);
+    expect(card(box).what).toBe("What happened: " + ASK_UNSURE);
     expect(seen.find((s) => s.method === "POST" && isChat(s.url))!.signal?.aborted).toBe(true);
     expect((screen.getByTestId("compose-send") as HTMLButtonElement).disabled).toBe(false);
   });

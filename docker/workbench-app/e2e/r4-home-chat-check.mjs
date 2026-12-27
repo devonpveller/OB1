@@ -48,9 +48,9 @@ const enter = () => key("Enter", "Enter", 13);
 const shot = async (name, tid) => { if (tid) await ev(`${T(tid)}?.scrollIntoView({ block: "center" })`); await sleep(150); const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(OUT, name + ".png"), Buffer.from(r.result.data, "base64")); };
 const overflow = () => ev(`(() => { const m = document.querySelector('main') || document.body; const bad = []; for (const el of m.querySelectorAll('*')) { const r = el.getBoundingClientRect(); if (r.width && r.right > document.documentElement.clientWidth + 1) bad.push(el.tagName + '.' + el.className); } return document.documentElement.scrollWidth - document.documentElement.clientWidth <= 0 && bad.length === 0; })()`);
 const open = async (base, path) => { await send("Page.navigate", { url: base + path }); await sleep(400); };
-const axe = async (label) => {
+const axe = async (label, within) => { // within: a selector, to judge only the card and its note line
   await ev(AXE + ";1");
-  const r = await ev(`axe.run(document, {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice']}}).then(r=>r.violations.map(v=>({id:v.id,impact:v.impact,n:v.nodes.slice(0,3).map(n=>n.target.join(' '))})))`);
+  const r = await ev(`axe.run(${within ? `document.querySelector('${within}').parentElement` : "document"}, {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice']}}).then(r=>r.violations.map(v=>({id:v.id,impact:v.impact,n:v.nodes.slice(0,3).map(n=>n.target.join(' '))})))`);
   ok(Array.isArray(r) && r.length === 0, `axe ${label}: ${r?.length} violations ${JSON.stringify(r)}`);
 };
 const rectOf = (tid) => ev(`(() => { const e = ${T(tid)}; if (!e) return null; const r = e.getBoundingClientRect(); return [Math.round(r.left * 10) / 10, Math.round(r.top * 10) / 10, Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10]; })()`);
@@ -154,6 +154,7 @@ for (const w of [1440, 400]) {
   await ev(`${T("failed-podcasts")}.querySelector('[data-testid=fc-retry]').click()`);
   ok(await until(`!!${T("retry-blocked")}`), tag("home: Retry as another person is stopped: " + (await text("retry-blocked"))));
   ok((await countSince(n, /contract\/podcasts/)) === 0, tag("home: ... and its read was not made"));
+  await axe(tag("home: the note line under a card (a different person)"));
   await post("/__mode/alice"); await heal();
 
   // ---------- 3. a read that never answers ----------
@@ -203,10 +204,17 @@ for (const w of [1440, 400]) {
   const mA = await msgs();
   await fail(ASK, "status:502", "POST"); await type("what fits?"); await click("compose-send");
   ok(await until(`!!${T("ask-failure")}`), tag("ask: a 502 with no code is a lost answer"));
-  ok((await text("ask-failure")).includes("may or may not have been saved") && !/not kept|switched on/.test(await text("ask-failure")), tag("ask: it says 'may or may not', never 'not kept' or 'not switched on'"));
+  ok((await text("ask-failure")).includes("No usable answer came back, so your question may or may not have been saved.") && !/not kept|switched on/.test(await text("ask-failure")), tag("ask: it says 'may or may not', never 'not kept' or 'not switched on'"));
   ok((await text("fc-retry")) === null || /Check again/.test(await ev(`${T("ask-failure")}.querySelector('[data-testid=fc-retry]').textContent`)), tag("ask: Retry is 'Check again'"));
   ok((await POSTS(base0)) === 1 && (await ev(`${T("compose-text")}.value`)) === "what fits?", tag("ask: one POST and the question is still in the box"));
   ok(await overflow(), tag("ask: lost, no overflow")); await shot(`ask-lost-${w}`, "ask-failure"); await axe(tag("ask: lost"));
+  await ev(`${T("ask-failure")}.querySelector('[data-testid=fc-retry]').click()`);
+  ok(await until(`${T("ask-check-note")}?.textContent.includes('not in it yet')`), tag("ask: Check again that finds nothing says so in the note line"));
+  await axe(tag("ask: lost, with the 'not in it yet' note"));
+  await post("/__mode/bob"); await ev(`${T("ask-failure")}.querySelector('[data-testid=fc-retry]').click()`);
+  ok(await until(`${T("ask-check-note")}?.textContent.includes('different person')`), tag("ask: Check again as a different person says so in the note line"));
+  await axe(tag("ask: lost, with the 'different person' note"));
+  await post("/__mode/alice");
   // the write lands LATER (after the read-back showed the old chat): Check again shows it, still one POST from the page
   await heal();
   await fetch(STUB + ASK, { method: "POST", headers: { "x-brain-key": KEY, "content-type": "application/json" }, body: JSON.stringify({ text: "what fits?" }) });
@@ -232,6 +240,7 @@ for (const w of [1440, 400]) {
   const b1 = await POSTS(0); await post("/__mode/bob"); await type("a question"); await click("compose-send");
   ok(await until(`!!${T("ask-failure")}`) && /different person is signed in now, so this press sent nothing/.test(await text("ask-failure")), tag("ask: the person is asked before the write; a different person: nothing is sent"));
   ok((await POSTS(0)) === b1, tag("ask: ... and no POST left the page"));
+  await axe(tag("ask: the 'different person' card"), "[data-testid=ask-failure]");
   await post("/__mode/alice");
 
   // ---------- 5. Ideas ----------

@@ -264,6 +264,20 @@ for (const d of DOORS) {
       await waitFor(() => expect(win()).toBeNull());
       expect(starts().map((x) => x.body.review.state)).toEqual(["shown"]);
     });
+    for (const typing of [true, false]) it(`Try again that works ${typing ? "while the person types in the window leaves the keyboard in the box" : "gives the keyboard to the new heading"}`, async () => {
+      const b = await d.go(DIRTY);
+      mode = "500"; fireEvent.click(b);
+      await screen.findByTestId("tc-window");
+      mode = "never";
+      const retry = screen.getByTestId("tc-retry"); retry.focus(); fireEvent.click(retry);
+      await waitFor(() => expect(sent.filter((x) => x.url === "/workbench/text-check").length).toBe(2)); // the second check is out, held
+      const area = screen.getAllByTestId("tc-text")[0] as HTMLTextAreaElement;
+      if (typing) area.focus();
+      await act(async () => { late(); });
+      await waitFor(() => expect(win()!.textContent).not.toMatch(/^This text could not be checked/));
+      await settle();
+      expect(document.activeElement).toBe(typing ? area : win()!.querySelector("h2"));
+    });
     it("no answer to Start: it may have started, nothing is promised, and pressed again it sends the very same", async () => {
       await opened();
       for (const answer of [() => lost(), () => Promise.reject(new TypeError("Failed to fetch"))]) {

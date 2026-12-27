@@ -1,11 +1,10 @@
 // rwr-r4-home-chat: every way an ask can end badly, as the shared R4 failure card, drawn from the ONE value that says what happened to the question that was
 // sent (ask-state.ts). The first sentences are Chat's own wording from before (ASK_WHY), kept as they were. WHICH sentence is picked comes from the route's own
 // codes (chat-data.ts ask) and from the state: "not kept" / "sent to no one" only where no write happened; a MAYBE card (the answer was lost) says what the shared
-// rule says (lib/lost-answer.ts LOST_UNSURE) with its own true line for HOW it was lost, and has NO send action: its one button reads the chat.
+// (ASK_UNSURE below) with its own true line for HOW it was lost, and has NO send action: its one button reads the chat.
 // A blocked card speaks of THIS PRESS only ("this press sent nothing"): an earlier send of the same words may be in the chat.
 // Every sentence about "the box" is derived from comparing the box with the sent words (`boxVs`).
 import { FailureCard, words, type Words } from "../../components/failure";
-import { LOST_UNSURE } from "../../lib/lost-answer";
 import { clockOf } from "../../components/failure/read-failure";
 import type { AskWhy } from "./chat-data";
 import { boxVs, offersSend, type AskState, type LostHow, type Note, type Why } from "./ask-state";
@@ -64,6 +63,9 @@ export const ASK_SAY: Record<AskWhy, Say> = {
   },
 };
 
+// NOT the shared LOST_UNSURE: that says the answer "did not come back" (untrue for a sign-in page or a 500) and "Reload the page" (a reload drops the typed question)
+export const ASK_UNSURE: Words = words("No usable answer came back, so your question may or may not have been saved.");
+
 // HOW the answer was lost, each with its own true line (the card's "Can you fix it?")
 export const LOST_FIX: Record<LostHow, Words> = {
   dropped: words("No. The connection dropped after the question was sent; it is not something in your settings."),
@@ -120,7 +122,7 @@ export function AskFailure({ s, box, ideaId, send, check }: { s: AskState; box: 
   if (s.k === "maybe") {
     return (
       <>
-        <FailureCard {...{ ...base, what: words(LOST_UNSURE), noFixLine: LOST_FIX[s.how], next: LOST_NEXT, retryLabel: words("Check again") }} fixable={false} onRetry={check} />
+        <FailureCard {...{ ...base, what: ASK_UNSURE, noFixLine: LOST_FIX[s.how], next: LOST_NEXT, retryLabel: words("Check again") }} fixable={false} onRetry={check} />
         {s.note && <p className="meta" role="status" data-testid="ask-check-note">{noteWords(s.note)}</p>}
       </>
     );

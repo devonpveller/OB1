@@ -12,6 +12,7 @@
 // 403 are both "refused", never an empty chat; the wording is the app's own, never the server's text.
 import { api, ApiError } from "../../lib/api";
 import { UnreadableAnswer } from "../../lib/failure-text";
+import { readDetails, readKindOf, type ReadKind } from "../../components/failure/read-failure";
 import { outcomeOf, readBack, untilKnown } from "../../lib/lost-answer";
 import type { LostHow } from "./ask-state";
 import { readRun } from "../research/runs-data";
@@ -282,6 +283,17 @@ export function steerProblem({ error: e }: NotStarted): string {
   return "The steer was not added. " + (e instanceof ApiError && e.status === 409 ? "The run has moved on; try again." : "Try again.");
 }
 export const saveRevision = revise;
+
+// the same lookup for the picker, which has to SAY why it failed: "gone" = the server has no such document (a 404, or one with no id); anything else is how the
+// read itself failed (read-failure.ts), with its lines for Show details
+export async function findDocument(path: string): Promise<{ id: string } | { id: null; why: ReadKind | "gone"; details: string[] }> {
+  try {
+    const s = await readState(path);
+    return s.id ? { id: s.id } : { id: null, why: "gone", details: [] };
+  } catch (e) {
+    return { id: null, why: e instanceof ApiError && e.status === 404 ? "gone" : readKindOf(e), details: readDetails(e) };
+  }
+}
 
 // the opaque id of the person's own document at a path (a chat is opened on the listing id, never the path)
 export async function documentId(path: string): Promise<string | null> {

@@ -10,6 +10,7 @@ import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useL
 import { createPortal } from "react-dom";
 import { pageSubject } from "../../lib/page-subject";
 import { stateEpoch, subscribeState } from "../../lib/state";
+import { focusIfFree } from "../../lib/focus";
 import { signedState } from "../../screens/document-editor/editor-data";
 import { ASK_MS, askCheck, MAX_SHOWN, RESEARCH_CAP, type Review, START_MS, within } from "./check-data";
 import { cutText, type Draft, draftOf, type Part, pieces, sameWords, toggle, typed } from "./edit";
@@ -219,7 +220,10 @@ function Window({ place, open, past, busy, working, problem, change, onStart, on
     page.setAttribute("inert", "");
     return () => page.removeAttribute("inert");
   }, []);
-  useLayoutEffect(() => { document.getElementById(id + "h")?.focus(); }, [id, failed]); // before anything else can take the focus
+  useLayoutEffect(() => { document.getElementById(id + "h")?.focus(); }, [id]); // before anything else can take the focus
+  // "Try again" worked (or the check failed): the heading says something new, and takes the keyboard only if the person has not gone to a box or a button meanwhile
+  const wasFailed = useRef(failed);
+  useLayoutEffect(() => { if (wasFailed.current === failed) return; wasFailed.current = failed; focusIfFree(document.getElementById(id + "h")); }, [id, failed]);
 
   const onKeyDown = (e: KeyboardEvent) => {
     e.stopPropagation(); // the page behind has keys of its own

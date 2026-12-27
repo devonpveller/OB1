@@ -11,6 +11,7 @@ import "./failure.css";
 import { Link } from "../../shell/Link";
 import { isInAppPath } from "../../lib/fixlink";
 import { plainText, safeDetails } from "./failure-data";
+import { focusIfFree } from "../../lib/focus";
 
 export type FixLink = { label: Words; to: string };
 type Base = {
@@ -39,9 +40,9 @@ export function FailureCard(p: FailureCardProps) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const labelId = useId();
   const retryBtn = useRef<HTMLButtonElement>(null);
-  const refocus = useRef(false); // the button had the keyboard when it was pressed: it gets it back when it unlocks (a disabled button drops focus)
+  const refocus = useRef(false); // the button had the keyboard when it was pressed: it gets it back when it unlocks (a disabled button drops focus), unless the person has gone elsewhere
   const det = p.details === undefined ? null : safeDetails(p.details);
-  useEffect(() => { if (!retrying && refocus.current) { refocus.current = false; retryBtn.current?.focus(); } }, [retrying]);
+  useEffect(() => { if (!retrying && refocus.current) { refocus.current = false; focusIfFree(retryBtn.current); } }, [retrying]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); attempt.current++; }, []);
 
   const retry = () => {
