@@ -27,11 +27,15 @@ const mk = (user: string, password: string) =>
 const appPool = HOST ? mk(Deno.env.get("CONTRACT_TEST_DB_USER") ?? "postgres", Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "") : null;
 const adminPool = HOST ? mk(Deno.env.get("CR_ADMIN_USER") ?? "postgres", Deno.env.get("CR_ADMIN_PASSWORD") ?? Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "") : null;
 const admin = adminPool ? poolDb(adminPool) : null;
+// the services' own database login (ob_app_memory): it files a private report's claims, as the research service does
+const servicePool = HOST ? mk(Deno.env.get("CR_APP_USER") ?? "ob_app_memory", Deno.env.get("CR_APP_PASSWORD") ?? Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "") : null;
+const asService = servicePool ? poolDb(servicePool) : null;
 
 // every statement the route runs is counted (a transaction's too)
 let statements = 0;
+let broken: Error | null = null; // while set, every statement fails with it (CR11)
 const counted = (d: Db): Db => ({
-  query: (s: string, a?: unknown[]) => (statements++, d.query(s, a)),
+  query: (s: string, a?: unknown[]) => (statements++, broken ? Promise.reject(broken) : d.query(s, a)),
   tx: (fn) => d.tx((t) => fn(counted(t))),
 }) as Db;
 const db = appPool ? counted(poolDb(appPool)) : null;
@@ -107,7 +111,7 @@ async function reader(source: string, as: string) {
 }
 
 // ── planting ────────────────────────────────────────────────────────────────────────────────────────────────────────
-const made = { claims: [] as string[], sources: [] as string[], threads: [] as string[], pages: [] as string[], reports: [] as string[], held: [] as string[], ideas: [] as string[] };
+const made = { jobs: [] as string[], filed: [] as string[], claims: [] as string[], sources: [] as string[], threads: [] as string[], pages: [] as string[], reports: [] as string[], held: [] as string[], ideas: [] as string[] };
 
 async function source(chunks: string[], o: { title?: string; url?: string | null; type?: string; id?: string } = {}) {
   const id = o.id ?? uuid();
@@ -136,6 +140,26 @@ async function privateReportClaim(text: string) {
     [report, `cr-${report}`, A.sub, `${A.MARK} report title`, `${A.MARK} report body`, `${A.MARK} question?`]);
   await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2)`, [report, id]);
   made.reports.push(report);
+  return id;
+}
+
+// alice's private report and its claim THE WAY THE STACK FILES THEM (slot 570): the report row, then private_report_claim_file
+// and private_report_claim_edge, all as the services' login. The claim lands in the owner-only store, its edges to shared sources.
+async function filedReportClaim(text: string, idea: string, thread: string | null, edges: [string, string][]) {
+  const job = (await sql<{ id: string }>(
+    `INSERT INTO public.research_jobs (status, origin, query, refinery_id, branch_kind, finished_at) VALUES ('done', 'manual', $1, $2, 'idea', now()) RETURNING id::text AS id`,
+    [`${A.MARK} question`, idea],
+  ))[0].id;
+  made.jobs.push(job);
+  const key = `cr-filed-${uuid()}`;
+  await asService!.query(`INSERT INTO public.research_private_reports (research_key, owner_sub, idea_id, job_id, title, content) VALUES ($1, $2, $3, $4, $5, $6)`,
+    [key, A.sub, idea, job, `${A.MARK} filed report`, `${A.MARK} filed body`]);
+  const id = (await asService!.query<{ id: string }>(
+    `SELECT f.id::text AS id FROM public.private_report_claim_file($1, $2::uuid, $3, $4::uuid, 'sourced', NULL, NULL, NULL, '{}'::jsonb) f`,
+    [key, job, text, thread],
+  ))[0].id;
+  for (const [source_, type] of edges) await asService!.query(`SELECT public.private_report_claim_edge($1::uuid, $2::uuid, $3, 1.0)`, [id, source_, type]);
+  made.filed.push(id);
   return id;
 }
 
@@ -223,7 +247,15 @@ async function plant() {
   await sql(`UPDATE public.sources SET retracted_at = now(), retraction_committed_at = now(), unlinked_at = now() WHERE id = $1`, [cut]);
   await sql(`DELETE FROM public.sources WHERE id = $1`, [gone]);
 
-  Object.assign(world, { words, shared, open, hidden, cut, gone, basis, alices, synthesis, ofHidden, held, inlet, mine, parentPriv });
+  // the report claim as the stack files it, with edges to shared sources (one of them hidden), on a thread that has a page
+  const filed = await filedReportClaim(`${A.MARK} filed: the plants fell short`, idea, thread, [[open, "states"], [hidden, "corroborates"]]);
+  // a claim of a HIDDEN report that also carries alice's private link: hidden from her like from anyone who is not an administrator
+  const mixedHidden = await claim(`OFHIDDENMIXED${R} a claim of a hidden report with her link`, { synthesis });
+  await edge(mixedHidden, open);
+  await sql(`INSERT INTO public.inlet_private_claim_links (claim_id, source_id, owner_sub, batch, row_data) VALUES ($1, $2, $3, $4, '{"edge_type":"states"}')`,
+    [mixedHidden, inlet, A.sub, BATCH]);
+
+  Object.assign(world, { words, shared, open, hidden, cut, gone, basis, alices, synthesis, ofHidden, held, inlet, mine, parentPriv, filed, mixedHidden });
 }
 
 async function unplant() {
@@ -232,7 +264,11 @@ async function unplant() {
   await sql(`DELETE FROM public.inlet_private_claims WHERE inlet_batch = $1`, [BATCH]);
   await sql(`DELETE FROM public.inlet_private_sources WHERE inlet_batch = $1`, [BATCH]);
   await sql(`DELETE FROM public.user_document_listings WHERE owner_sub = $1`, [A.sub]);
-  await sql(`DELETE FROM public.research_private_reports WHERE id = ANY($1::uuid[])`, [made.reports]);
+  await sql(`DELETE FROM public.inlet_private_claim_sources WHERE claim_id = ANY($1::uuid[])`, [made.filed]);
+  await sql(`DELETE FROM public.research_private_report_claims WHERE claim_id = ANY($1::uuid[])`, [made.filed]);
+  await sql(`DELETE FROM public.inlet_private_claims WHERE id = ANY($1::uuid[])`, [made.filed]);
+  await sql(`DELETE FROM public.research_private_reports WHERE id = ANY($1::uuid[]) OR job_id = ANY($2::uuid[])`, [made.reports, made.jobs]);
+  await sql(`DELETE FROM public.research_jobs WHERE id = ANY($1::uuid[])`, [made.jobs]);
   await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [made.claims]);
   await sql(`DELETE FROM public.held_sources WHERE id = ANY($1::uuid[])`, [made.held]);
   await sql(`DELETE FROM public.ideas WHERE id = ANY($1::uuid[])`, [made.ideas]);
@@ -371,7 +407,7 @@ t("CR6 two people: bob reads nothing of alice's - related claims, totals, source
   for (const hidden of [`OFHIDDEN${R}`, `HIDDENTITLE${R}`, `HIDDENTEXT${R}`, `HIDDENURL${R}`, `CUTTITLE${R}`, `CUTTEXT${R}`, `CUTURL${R}`, `ERASEDTITLE${R}`, `ERASEDTEXT${R}`, `SYNTHTITLE${R}`, `SYNTHTEXT${R}`]) {
     assert(!b.all.includes(hidden), hidden);
   }
-  for (const id of [w.alices, w.ofHidden, w.held, w.inlet, w.gone]) assert(!b.all.includes(id), id);
+  for (const id of [w.alices, w.ofHidden, w.held, w.inlet, w.gone, w.filed, w.mixedHidden]) assert(!b.all.includes(id), id);
   assertEquals(b.json.related.map((x: any) => [x.id, x.relation]), [[w.basis, "inferred_from"]]);
   assertEquals(b.json.related_total, 1);
   assertEquals(b.json.contradicted_by_newer, false);
@@ -430,14 +466,14 @@ t("CR7 every claim the caller may not have is the one 404: body, headers and sta
   const behalf = { inject: { sub: A.sub, actor: "openbrain-mcp", kind: "on-behalf" } };
   const admin_ = { inject: { sub: ADMIN, actor: ADMIN, kind: "user", admin: true } };
   const callers: [string, string | null, Opts, string[]][] = [
-    ["openbrain-mcp's key with alice's token", null, { token: await userToken(A.sub) }, [w.alices, w.ofHidden, w.mine]],
-    ["bob", B.sub, {}, [w.alices, w.ofHidden, w.mine, w.parentPriv]],
-    ["admin", null, admin_, [w.alices, w.mine, w.parentPriv]],
-    ["admin acting as alice", null, actAs, [w.alices, w.ofHidden, w.mine]],
-    ["on behalf of alice", null, behalf, [w.alices, w.mine]],
-    ["service", null, { service: true }, [w.alices, w.ofHidden, w.mine]],
-    ["nobody", null, {}, [w.alices, w.mine]],
-    ["alice", A.sub, {}, [w.ofHidden]],
+    ["openbrain-mcp's key with alice's token", null, { token: await userToken(A.sub) }, [w.alices, w.ofHidden, w.mine, w.filed, w.mixedHidden]],
+    ["bob", B.sub, {}, [w.alices, w.ofHidden, w.mine, w.parentPriv, w.filed, w.mixedHidden]],
+    ["admin", null, admin_, [w.alices, w.mine, w.parentPriv, w.filed]],
+    ["admin acting as alice", null, actAs, [w.alices, w.ofHidden, w.mine, w.filed, w.mixedHidden]],
+    ["on behalf of alice", null, behalf, [w.alices, w.mine, w.filed, w.mixedHidden]],
+    ["service", null, { service: true }, [w.alices, w.ofHidden, w.mine, w.filed]],
+    ["nobody", null, {}, [w.alices, w.mine, w.filed]],
+    ["alice", A.sub, {}, [w.ofHidden, w.mixedHidden]],
   ];
   for (const [who, as, o, ids] of callers) {
     statements = 0;
@@ -456,6 +492,7 @@ t("CR7 every claim the caller may not have is the one 404: body, headers and sta
     assertEquals([f.status, f.text], [404, missing.text], who);
   }
   assertEquals((await read(w.ofHidden, null, admin_)).status, 200);
+  assertEquals((await read(w.mixedHidden, null, admin_)).status, 200);
   // the time: the same statements for every one of them; the medians of 25 reads are printed and may not differ by more than 25 ms
   const median = async (id: string) => {
     const ms: number[] = [];
@@ -478,15 +515,52 @@ t("CR8 the owner's private claims: private, no quote; anyone else gets the 404 (
   ok(mine);
   assertEquals(mine.json.private, true);
   assertEquals(mine.json.text, `${A.MARK} my private claim`);
-  assertEquals(mine.json.sources_total, 1);
+  assertEquals(mine.json.sources.length, 1);
   assertEquals([mine.json.sources[0].source_id, mine.json.sources[0].quote, mine.json.sources[0].content_type], [w.inlet, null, "podcast"]);
   assertEquals(mine.json.related.map((x: any) => x.id), [w.parentPriv]);
-  assertEquals([mine.json.related_total, mine.json.topics, mine.json.corroborations, mine.json.grounded], [1, [], null, null]);
+  // what the owner-only function cannot supply is null, never 0, empty or false (CR19 names every field)
+  assertEquals([mine.json.sources_total, mine.json.related_total], [null, null]);
   // from her private REPORT: still in public.claims, hers, and marked private; its sources are shared, so it is quoted
   const rep = await read(w.alices, A.sub);
   ok(rep);
   assertEquals(rep.json.private, true);
   assertEquals(rep.json.sources_total, 1);
+});
+
+t("CR19 her report claim, filed the way the stack files it: nothing the owner-only read cannot supply is made up", async () => {
+  await ready();
+  const w = world;
+  const stored = await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.inlet_private_claim_sources WHERE claim_id = $1`, [w.filed]);
+  assertEquals([stored[0].n, (await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.claims WHERE id = $1`, [w.filed]))[0].n], [2, 0]);
+  const r = await read(w.filed, A.sub);
+  ok(r);
+  const { id, text, epistemic_tag, status, private: priv, ...rest } = r.json;
+  assertEquals([id, text, epistemic_tag, status, priv], [w.filed, `${A.MARK} filed: the plants fell short`, "sourced", "active", true]);
+  assertEquals(rest, Object.fromEntries([
+    "confidence", "contradicted", "grounded", "state", "state_detail", "thread_id", "synthesis_id", "edges_by_type", "verdict",
+    "corroborations", "contradicted_by_newer", "community_only", "community_consensus", "sources", "sources_total", "related",
+    "related_total", "topics",
+  ].map((k) => [k, null])));
+  // a value the function really gives is not blanked
+  await sql(`UPDATE public.inlet_private_claims SET confidence = 0.5, contradicted = true WHERE id = $1`, [w.filed]);
+  const kept = await read(w.filed, A.sub);
+  assertEquals([kept.json.confidence, kept.json.contradicted], [0.5, true]);
+});
+
+t("CR12 a very long claim: the claim read and the source reader answer, and no line of the log holds it", async () => {
+  await ready();
+  for (const size of [20_000, 200_000]) {
+    const text = `LONGCLAIM${R} ${"the tidal plant ran for ninety days ".repeat(size / 36)}`.slice(0, size).trim();
+    const c = await claim(text);
+    const s = await source([`Intro. ${text}. End.`, "Another passage."]);
+    await edge(c, s);
+    const r = await read(c, B.sub);
+    ok(r);
+    assertEquals([r.json.sources[0].quote.exact, r.json.sources[0].quote.passage], [true, 0]);
+    const placed = (await reader(s, B.sub)).chunks.filter((k) => k.claims.some((x) => x.claim_id === c)).map((k) => k.idx);
+    assertEquals(placed, [0]);
+  }
+  assertEquals(logs.filter((l) => l.includes(`LONGCLAIM${R}`)), []);
 });
 
 t("CR9 topics: the thread's page only when it exists", async () => {
@@ -549,6 +623,25 @@ t("CR11 nothing of a claim reaches a log line; a database failure is a bare 500,
     Object.assign(console, keep);
   }
   for (const line of [...seen, ...logs]) assert(!line.includes(A.MARK) && !line.includes(world.words), line);
+  // a database (or runtime) error that quotes what it choked on: a bare 500, never cached, and the log gets no message, on both routes
+  const lines: string[] = [];
+  const keepError = console.error;
+  console.error = (...a: unknown[]) => void lines.push(a.map(String).join(" "));
+  try {
+    broken = new Error(`invalid input: ${A.MARK} the words of a claim`);
+    for (const r of [await read(world.shared, B.sub), { ...(await (async () => {
+      const x = await front!.request(`/workbench/contract/sources/${world.open}/reader`, { headers: { "X-Test-Sub": B.sub } });
+      return { status: x.status, text: await x.text(), head: JSON.stringify([...x.headers.entries()]) };
+    })()) }]) {
+      assertEquals([r.status, r.text], [500, JSON.stringify({ error: "internal" })]);
+    }
+    assert((await read(world.shared, B.sub)).head.includes('["cache-control","private, no-store"]'));
+  } finally {
+    broken = null;
+    console.error = keepError;
+  }
+  assert(lines.length >= 2, String(lines.length));
+  assert(!lines.join("\n").includes(A.MARK), lines.join("\n"));
 });
 
 t("CR99 cleanup", async () => {

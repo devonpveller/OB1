@@ -12,5 +12,12 @@
   { "name": "CR-M11 the sources total is the page's length", "edits": [ { "file": "contracts/repo/claim_read.ts", "find": "sources_total: claim.sources.length,", "replace": "sources_total: edges.length," } ] },
   { "name": "CR-M12 one statement per source", "edits": [ { "file": "contracts/repo/claim_read.ts", "find": "const quotes = new Map", "replace": "for (const s of open) await db.query(\"SELECT 1\", []);\n  const quotes = new Map" } ] },
   { "name": "CR-M13 the cloud door's filter ignored", "edits": [ { "file": "contracts/routes/claim_read.ts", "find": " && !c.req.query(\"metadata_filter\")", "replace": "" } ] },
-  { "name": "CR-M14 the answer may be cached", "edits": [ { "file": "contracts/routes/claim_read.ts", "find": "\"private, no-store\"", "replace": "\"max-age=60\"" } ] }
+  { "name": "CR-M14 the answer may be cached", "edits": [ { "file": "contracts/routes/claim_read.ts", "find": "\"private, no-store\"", "replace": "\"max-age=60\"" } ] },
+  {"name": "CR-M15 the private read takes every kind", "edits": [{"file": "contracts/repo/claim_read.ts", "find": "{ id, kind: \"private\", limit: 1 }", "replace": "{ id, kind: \"all\", limit: 1 }"}]},
+  {"name": "CR-M16 half a character left at a quote's edge", "edits": [{"file": "contracts/logic/source_reader.ts", "find": ".replace(/^[\\udc00-\\udfff]|[\\ud800-\\udbff]$/g, \"\")", "replace": ""}]},
+  {"name": "CR-M17 an unknown total of the private claim sent as 0", "edits": [{"file": "contracts/repo/claim_read.ts", "find": "sources_total: null,", "replace": "sources_total: 0,"}]},
+  {"name": "CR-M18 the claim read logs the error's message", "edits": [{"file": "contracts/routes/claim_read.ts", "find": "return fail(c, e, { quiet: true });", "replace": "return fail(c, e);"}]},
+  {"name": "CR-M19 the reader logs the error's message", "edits": [{"file": "contracts/routes/source_reader.ts", "find": "return fail(c, e, { quiet: true });", "replace": "return fail(c, e);"}]},
+  {"name": "CR-M20 refusals before the route may be cached", "edits": [{"file": "middleware/private_no_store.ts", "find": "|| CLAIM_READ.test(t)", "replace": ""}]},
+  {"name": "CR-M21 only the first piece of a long claim is matched", "edits": [{"file": "contracts/logic/source_reader.ts", "find": "for (const next of rest) {", "replace": "for (const next of rest.slice(0, 0)) {"}]}
 ]

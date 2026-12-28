@@ -15,6 +15,7 @@ WB = os.path.dirname(CT)
 DOCKER_DIR = os.path.dirname(WB)
 OB1 = os.path.dirname(DOCKER_DIR)
 TEST = "contracts/claim_read_integration_test.ts"
+TESTS = (TEST, "contracts/claim_read_app_integration_test.ts", "contracts/claim_read_test.ts")
 ap = argparse.ArgumentParser()
 ap.add_argument("--subnet", required=True)
 ap.add_argument("--owner", required=True)
@@ -23,6 +24,7 @@ ap.add_argument("--image", required=True)
 ap.add_argument("--base", default="09295d28")
 ap.add_argument("--pg-image", default="pgvector/pgvector:pg16")
 ap.add_argument("--only", default="red,check,mutants")
+ap.add_argument("--old", default="261d7e50", help="the code of the previous attempt: step 'old' runs this tree's tests over it")
 ap.add_argument("--mutant", default="")
 a = ap.parse_args()
 if not re.match(r"^\d+\.\d+\.\d+\.0/24$", a.subnet) or a.subnet.startswith(("192.168.", "172.", "10.250.97.", "10.251.88.")):
@@ -75,11 +77,11 @@ def run(src):
     psql("postgres", "-c", "ALTER DATABASE %s RENAME TO openbrain" % name)
     try:
         r = sh(["docker", "run", "--rm", "--name", tag + "-lab", "--label", label, "--network", net, "--cpus", "1.5", "--memory", "1500m",
-                "-v", src + ":/app/src:ro",
+                "-v", src + ":/app/src:ro", "-v", os.path.join(OB1, "recipes") + ":/recipes:ro",
                 "-e", "CONTRACT_TEST_DB_HOST=" + db, "-e", "CONTRACT_TEST_DB_USER=ob_workbench", "-e", "CONTRACT_TEST_DB_PASSWORD=labpw",
-                "-e", "CR_ADMIN_USER=postgres", "-e", "CR_ADMIN_PASSWORD=labpw",
-                "--entrypoint", "deno", a.image, "test", "--cached-only", "--no-check", "--allow-net", "--allow-env", "--allow-read",
-                "src/" + TEST], check=False, timeout=1200)
+                "-e", "CR_ADMIN_USER=postgres", "-e", "CR_ADMIN_PASSWORD=labpw", "-e", "CR_APP_USER=ob_app_memory", "-e", "CR_APP_PASSWORD=labpw",
+                "--entrypoint", "deno", a.image, "test", "--cached-only", "--no-check", "--allow-net", "--allow-env", "--allow-read", "--allow-write", "--allow-run",
+                *["src/" + t for t in TESTS]], check=False, timeout=1200)
     finally:
         psql("postgres", "-c", "DROP DATABASE openbrain WITH (FORCE)")
         psql("postgres", "-c", "ALTER DATABASE openbrain_template RENAME TO openbrain")
@@ -133,18 +135,30 @@ try:
         sh(["git", "-C", OB1, "archive", "--format=tar", "-o", os.path.join(tmp, "base.tar"), a.base, "docker/workbench/src"])
         shutil.unpack_archive(os.path.join(tmp, "base.tar"), base_dir)
         base_src = os.path.join(base_dir, "docker", "workbench", "src")
-        for f in (TEST, "contracts/schemas/claim_read.ts"):
+        for f in TESTS + ("contracts/schemas/claim_read.ts",):
             shutil.copy(os.path.join(WB, "src", *f.split("/")), os.path.join(base_src, *f.split("/")))
         rc, out, total, cases = run(base_src)
         save("red-base.log", out)
         print("  red on base: exit %d, passed/failed %s, failing %s" % (rc, total, " ".join(cases)))
         check(rc != 0 and bool(cases), "RED: the base tree fails the cases")
+    if "old" in steps:
+        old_dir = os.path.join(tmp, "old")
+        os.makedirs(old_dir)
+        sh(["git", "-C", OB1, "archive", "--format=tar", "-o", os.path.join(tmp, "old.tar"), a.old, "docker/workbench/src"])
+        shutil.unpack_archive(os.path.join(tmp, "old.tar"), old_dir)
+        old_src = os.path.join(old_dir, "docker", "workbench", "src")
+        for f in TESTS:
+            shutil.copy(os.path.join(WB, "src", *f.split("/")), os.path.join(old_src, *f.split("/")))
+        rc, out, total, cases = run(old_src)
+        save("red-old.log", out)
+        print("  red on %s: exit %d, passed/failed %s, failing %s" % (a.old, rc, total, " ".join(cases)))
+        check(rc != 0 and bool(cases), "RED: the previous attempt's code fails the new cases")
     if "check" in steps:
         rc, out, total, cases = run(os.path.join(WB, "src"))
         save("check.log", out)
         print(out[-6000:] if rc else "\n".join(l for l in out.splitlines() if re.match(r"CR\d|ok \||CR\d+ ", l)))
         print("  this tree: exit %d, passed/failed %s" % (rc, total))
-        check(rc == 0 and total is not None and total[0] >= 12 and total[1] == 0, "this tree passes every case")
+        check(rc == 0 and total is not None and total[0] >= 24 and total[1] == 0, "this tree passes every case")
     if "mutants" in steps:
         with open(os.path.join(CT, "claim-read-mutants.json"), encoding="utf-8") as f:
             mutants = json.load(f)

@@ -9,11 +9,18 @@ import type { Context, Next } from "hono";
 // person in the body) and requireKey answer it before the route runs
 const PRIVATE = /^\/workbench\/contract\/(?:private|podcasts\/inputs-preview)(?:[/?#%;]|$)/i;
 
+// rw-claim-read (tester attempt 1, D2): one claim by its id can be the owner's private claim, so it is one of them. Only what follows
+// "claims" is covered (the claims LIST is not this route), in any spelling: percent-encoded letters are read first.
+const CLAIM_READ = /^\/+workbench\/+contract\/+claims(?:[/;%\\]|$)./i;
+const unescaped = (s: string) => s.replace(/%([0-7][0-9a-f])/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)));
+
 export function privateNoStore() {
   return async (c: Context, next: Next) => {
     let target = "";
     try { target = new URL(c.req.url).pathname; } catch { target = c.req.path; }
-    if (PRIVATE.test(target) || PRIVATE.test(c.req.path)) c.header("cache-control", "no-store, private");
+    if ([target, c.req.path, unescaped(target)].some((t) => PRIVATE.test(t) || CLAIM_READ.test(t))) {
+      c.header("cache-control", "no-store, private");
+    }
     await next();
   };
 }

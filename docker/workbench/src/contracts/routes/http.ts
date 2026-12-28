@@ -103,7 +103,9 @@ export function send<S extends z.ZodTypeAny>(c: Context, schema: S, data: unknow
   return c.json(r.data as never, status as never);
 }
 
-export function fail(c: Context, err: unknown) {
+// `quiet`: for a route whose errors can quote a claim or a source (a runtime or database message may hold the value it choked
+// on): the log then gets the error's name and the database's code, never its message.
+export function fail(c: Context, err: unknown, opts: { quiet?: boolean } = {}) {
   if (err instanceof NotFound) return c.json({ error: err.message }, 404);
   if (err instanceof Forbidden) return c.json({ error: err.message }, 403);
   if (err instanceof Conflict) return c.json({ error: err.message, detail: err.detail }, 409);
@@ -125,7 +127,8 @@ export function fail(c: Context, err: unknown) {
   }
   // Anything else is logged here and answered without its text: the database's or the runtime's
   // message never reaches a caller (the cloud door included).
-  console.error("[contract] error:", (err as Error)?.message ?? err);
+  if (opts.quiet) console.error(`[contract] error: ${(err as Error)?.name ?? "unknown"}${pg?.code ? ` (database ${pg.code})` : ""}`);
+  else console.error("[contract] error:", (err as Error)?.message ?? err);
   return c.json({ error: "internal" }, 500);
 }
 

@@ -91,8 +91,11 @@ export async function claimRead(db: Db, id: string, o: ClaimReadOpts) {
   };
 }
 
-// The owner's private claim (slot 440 moved it out of public.claims), exactly what the owner-only function gives: it has no edge
-// kinds, thread, verdict or counts, and those read null - never a made-up zero. No quote: quotes are of shared sources.
+// The owner's private claim (moved out of public.claims by slot 440, or filed there from a private report by slot 570), exactly
+// what the owner-only function gives. It returns no edges (so no relation or lifecycle), no thread and no counts, only the PRIVATE
+// sources and parents, and nothing that says which of the two kinds a claim is. So whatever it cannot supply is null ("not known"),
+// never 0, empty or false: a report claim's edges to shared sources are not in it, and its stored confidence 0 and contradicted
+// false were never computed. No quote: quotes are of shared sources.
 async function privateClaim(db: Db, id: string, owner: string) {
   const r = (await pv.claims(db, owner, { id, kind: "private", limit: 1 }))[0];
   if (!r) return null;
@@ -100,14 +103,17 @@ async function privateClaim(db: Db, id: string, owner: string) {
     edge_id: null, source_id: s.id, edge_type: null, lifecycle: null, title: s.title, url: null, content_type: s.kind, quote: null,
   }));
   return {
-    id: r.id, text: r.text, epistemic_tag: r.epistemic_tag, status: r.status, confidence: r.confidence, contradicted: r.contradicted,
-    grounded: null, state: "current", state_detail: {}, thread_id: null, synthesis_id: null, edges_by_type: {}, verdict: null,
+    id: r.id, text: r.text, epistemic_tag: r.epistemic_tag, status: r.status,
+    confidence: r.confidence > 0 ? r.confidence : null, contradicted: r.contradicted ? true : null,
+    grounded: null, state: null, state_detail: null, thread_id: null, synthesis_id: null, edges_by_type: null, verdict: null,
     corroborations: null, contradicted_by_newer: null, community_only: null, community_consensus: null,
     private: true,
-    sources,
-    sources_total: r.private_sources.length,
-    related: r.private_parents.slice(0, CLAIM_RELATED_MAX).map((p): Related => ({ id: p.id, relation: null, text: p.text, status: null })),
-    related_total: r.private_parents.length,
-    topics: [],
+    sources: sources.length ? sources : null,
+    sources_total: null,
+    related: r.private_parents.length
+      ? r.private_parents.slice(0, CLAIM_RELATED_MAX).map((p): Related => ({ id: p.id, relation: null, text: p.text, status: null }))
+      : null,
+    related_total: null,
+    topics: null,
   };
 }

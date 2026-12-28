@@ -2,7 +2,7 @@
 // Claim), and what a claim's own page needs beside them. The fields that the owner's private claim has no value for are nullable.
 import { z } from "../deps.ts";
 import { REGISTRY, registryValue } from "../registry.ts";
-import { uuid } from "./common.ts";
+import { recordState, uuid } from "./common.ts";
 import { FX } from "./fixtures.ts";
 import { Claim } from "./knowledge.ts";
 
@@ -45,15 +45,45 @@ export const ClaimTopic = z.object({
 
 export const ClaimRead = z.object({
   ...Claim.shape,
-  grounded: z.boolean().nullable().openapi({ description: "null for the owner's private claim: the owner-only read records none" }),
-  corroborations: z.number().int().nullable().openapi({ description: "null for the owner's private claim: not counted there" }),
-  contradicted_by_newer: z.boolean().nullable().openapi({ description: "null for the owner's private claim: not known there" }),
-  sources: z.array(ClaimReadSource).openapi({ description: "at most 50, in the claims list's order" }),
-  sources_total: z.number().int().openapi({ description: "how many source edges the caller may see" }),
+  // the owner's private claim is read through the owner-only function, which gives no edges, thread, counts or derived state. What it
+  // cannot supply is null ("not known"), never 0, an empty list or false.
+  confidence: z.number().nullable().openapi({
+    description: "null for the owner's private claim when the stored value is 0: not known; else it can reflect sources the caller cannot see",
+  }),
+  contradicted: z.boolean().nullable().openapi({
+    description: "null for the owner's private claim unless it is stored as true: not known; else it can reflect sources the caller cannot see",
+  }),
+  verdict: z.string().nullable().openapi({
+    example: "supports",
+    description: "as in the claims list, and like it, it can reflect sources the caller cannot see; null = not judged, or not known " +
+      "for the owner's private claim",
+  }),
+  grounded: z.boolean().nullable().openapi({ description: "null for the owner's private claim: not known" }),
+  state: recordState("current").nullable().openapi({ description: "null for the owner's private claim: not known" }),
+  state_detail: z.record(z.string(), z.unknown()).nullable().openapi({ description: "null for the owner's private claim: not known" }),
+  thread_id: uuid(FX.thread).nullable().openapi({ description: "null when there is none, and for the owner's private claim: not known" }),
+  synthesis_id: uuid(FX.synthesis).nullable().openapi({ description: "null when there is none, and for the owner's private claim: not known" }),
+  edges_by_type: z.record(z.string(), z.number().int()).nullable().openapi({ description: "null for the owner's private claim: not known" }),
+  corroborations: z.number().int().nullable().openapi({ description: "null for the owner's private claim: not known" }),
+  contradicted_by_newer: z.boolean().nullable().openapi({ description: "null for the owner's private claim: not known" }),
+  sources: z.array(ClaimReadSource).nullable().openapi({
+    description: "at most 50, in the claims list's order; for the owner's private claim only the private sources the owner-only read " +
+      "returns (there may be more), and null when it returns none",
+  }),
+  sources_total: z.number().int().nullable().openapi({
+    description: "how many source edges the caller may see; null for the owner's private claim: not known",
+  }),
   private: z.boolean().openapi({ description: "true: a claim of the caller's own private material - never for a title, a log or shared storage" }),
-  related: z.array(RelatedClaim).openapi({ description: "the claims it rests on or that contradict it, contradicting first, at most 50" }),
-  related_total: z.number().int().openapi({ description: "how many of them the caller may see" }),
-  topics: z.array(ClaimTopic).openapi({ description: "the topic page of the claim's thread, when that page exists" }),
+  related: z.array(RelatedClaim).nullable().openapi({
+    description: "the claims it rests on or that contradict it, contradicting first, at most 50; for the owner's private claim only the " +
+      "private parents the owner-only read returns (there may be more), and null when it returns none",
+  }),
+  related_total: z.number().int().nullable().openapi({
+    description: "how many of them the caller may see; null for the owner's private claim: not known",
+  }),
+  topics: z.array(ClaimTopic).nullable().openapi({
+    description: "the topic page of the claim's thread, when that page exists; null for the owner's private claim: not known",
+  }),
 }).openapi("ClaimRead");
 
 // what the contract fixture's first claim answers (contract-test/fixtures.sql), as Dredd reads it: its second source is suppressed, so it is

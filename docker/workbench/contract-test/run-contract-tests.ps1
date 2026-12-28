@@ -389,7 +389,7 @@ try {
   # the superuser. Red first and the mutants (claim-read-mutants.json) are run-claim-read-lab.py.
   Write-Host '[4a4] rw-claim-read: the claim read integration test (database A)'
   $crEnv = @('-e', "CONTRACT_TEST_DB_HOST=$dbA", '-e', "CONTRACT_TEST_DB_USER=$($script:wbRole[$dbA].role)", '-e', "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole[$dbA].pw)",
-    '-e', 'CR_ADMIN_USER=postgres', '-e', "CR_ADMIN_PASSWORD=$pw")
+    '-e', 'CR_ADMIN_USER=postgres', '-e', "CR_ADMIN_PASSWORD=$pw", '-e', 'CR_APP_USER=ob_app_memory', '-e', "CR_APP_PASSWORD=$appPw")
   $o = Dk run --rm --label $label --network $net @crEnv $testTag deno test --allow-net --allow-env --allow-read src/contracts/claim_read_integration_test.ts
   Save 'claim-read-integration.log' $o
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))

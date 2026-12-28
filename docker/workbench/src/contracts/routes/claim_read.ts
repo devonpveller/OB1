@@ -39,7 +39,7 @@ export function registerClaimRead(app: ContractApp, deps: ContractDeps) {
       if (!r || !usable) return c.json(CLAIM_NOT_FOUND, 404);
       return send(c, ClaimRead, r);
     } catch (e) {
-      return fail(c, e);
+      return fail(c, e, { quiet: true });
     }
   });
 }

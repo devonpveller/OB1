@@ -110,13 +110,66 @@ const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
 const OVERLAP_FLOOR = 0.6;
 const MIN_WORDS = 3;
 
+// Where a claim's own words stand in a text, ignoring case and the width of white space: the first such place at or after `from`,
+// as [start, end). It is what one pattern of all the words joined by \s+ would find, but NO PATTERN GROWS WITH THE TEXT: the engine
+// throws on a very long one, with the pattern (the claim) in the message. The words are cut into pieces of at most PIECE characters;
+// the first piece is searched for and the rest must follow it one by one. Each piece can match in one way only (white space is taken
+// whole and no word holds any), so this is the same match.
+const PIECE = 200;
+export function claimFinder(claim: string): (content: string, from?: number) => [number, number] | null {
+  const parts = claim.split(/\s+/);
+  // the shortest text that can hold it (case folding keeps a character's length)
+  const least = parts.reduce((n, w) => n + w.length, parts.length - 1);
+  const pieces: string[] = [];
+  let piece = "";
+  let held = 0;
+  parts.forEach((word, i) => {
+    let gap = i > 0 ? "\\s+" : "";
+    for (const ch of word) {
+      piece += gap + escapeRe(ch);
+      gap = "";
+      if (++held === PIECE) {
+        pieces.push(piece);
+        piece = "";
+        held = 0;
+      }
+    }
+  });
+  if (held) pieces.push(piece);
+  let first: RegExp | null = null;
+  let rest: RegExp[] = [];
+  return (content, from = 0) => {
+    if (from + least > content.length) return null;
+    if (!first) {
+      first = new RegExp(pieces[0], "giu");
+      rest = pieces.slice(1).map((p) => new RegExp(p, "iuy"));
+    }
+    first.lastIndex = from;
+    for (let m = first.exec(content); m && m.index + least <= content.length; m = first.exec(content)) {
+      let end = m.index + m[0].length;
+      let whole = true;
+      for (const next of rest) {
+        next.lastIndex = end;
+        if (!next.test(content)) {
+          whole = false;
+          break;
+        }
+        end = next.lastIndex;
+      }
+      if (whole) return [m.index, end];
+      first.lastIndex = m.index + (content.codePointAt(m.index)! > 0xffff ? 2 : 1); // on a whole character, or it matches here again
+    }
+    return null;
+  };
+}
+
 export function placeClaim(claimText: string, chunks: ReaderChunk[]): Placement | null {
   const claim = String(claimText ?? "").trim();
   if (!claim || !chunks.length) return null;
-  const re = new RegExp(claim.split(/\s+/).map(escapeRe).join("\\s+"), "iu");
+  const find = claimFinder(claim);
   for (const ch of chunks) {
-    const m = re.exec(ch.content);
-    if (m) return { idx: ch.idx, span: { start: m.index, end: m.index + m[0].length }, overlap: 1 };
+    const at = find(ch.content);
+    if (at) return { idx: ch.idx, span: { start: at[0], end: at[1] }, overlap: 1 };
   }
   const want = [...new Set(words(claim))];
   if (want.length < MIN_WORDS) return null;
@@ -229,14 +282,13 @@ export function quoteFor(claimText: string, chunks: ReaderChunk[]): Quote | null
   let exact = false;
   if (p.span) {
     let found: [number, number] = [p.span.start, p.span.end];
-    const re = new RegExp(String(claimText).trim().split(/\s+/).map(escapeRe).join("\\s+"), "giu");
-    for (let m = re.exec(content); m; m = re.exec(content)) {
-      if (wholeWords(content, m.index, m.index + m[0].length)) {
-        found = [m.index, m.index + m[0].length];
+    const find = claimFinder(String(claimText).trim());
+    for (let at = find(content); at; at = find(content, at[0] + (content.codePointAt(at[0])! > 0xffff ? 2 : 1))) {
+      if (wholeWords(content, at[0], at[1])) {
+        found = at;
         exact = true;
         break;
       }
-      re.lastIndex = m.index + (content.codePointAt(m.index)! > 0xffff ? 2 : 1); // on a whole character, or it matches here again
     }
     range = found;
   } else range = densest(content, claimText);

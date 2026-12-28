@@ -14051,73 +14051,81 @@
             "type": "string"
           },
           "confidence": {
-            "type": "number"
+            "type": "number",
+            "nullable": true,
+            "description": "null for the owner's private claim when the stored value is 0: not known; else it can reflect sources the caller cannot see"
           },
           "contradicted": {
-            "type": "boolean"
+            "type": "boolean",
+            "nullable": true,
+            "description": "null for the owner's private claim unless it is stored as true: not known; else it can reflect sources the caller cannot see"
           },
           "grounded": {
             "type": "boolean",
             "nullable": true,
-            "description": "null for the owner's private claim: the owner-only read records none"
+            "description": "null for the owner's private claim: not known"
           },
           "state": {
             "type": "string",
+            "nullable": true,
             "minLength": 1,
             "x-registry": "record_states",
             "example": "current",
-            "description": "A key of the `record_states` registry (GET /workbench/contract/registries/record_states)."
+            "description": "null for the owner's private claim: not known"
           },
           "state_detail": {
             "type": "object",
+            "nullable": true,
             "additionalProperties": {
               "nullable": true
             },
-            "example": {},
-            "description": "What the state needs to be read: reason, original context, the action a loading record is waiting on, the last-known value of an unreachable one."
+            "description": "null for the owner's private claim: not known"
           },
           "thread_id": {
             "type": "string",
             "nullable": true,
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "example": "0a000000-0000-4000-8000-0000000000a1",
-            "description": "uuid"
+            "description": "null when there is none, and for the owner's private claim: not known"
           },
           "synthesis_id": {
             "type": "string",
             "nullable": true,
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "example": "77777777-7777-4777-8777-777777777777",
-            "description": "uuid"
+            "description": "null when there is none, and for the owner's private claim: not known"
           },
           "edges_by_type": {
             "type": "object",
+            "nullable": true,
             "additionalProperties": {
               "type": "integer"
-            }
+            },
+            "description": "null for the owner's private claim: not known"
           },
           "sources": {
             "type": "array",
+            "nullable": true,
             "items": {
               "$ref": "#/components/schemas/ClaimReadSource"
             },
-            "description": "at most 50, in the claims list's order"
+            "description": "at most 50, in the claims list's order; for the owner's private claim only the private sources the owner-only read returns (there may be more), and null when it returns none"
           },
           "verdict": {
             "type": "string",
             "nullable": true,
             "example": "supports",
-            "description": "the entailment verdict (D10) on the line the claim was filed from - an entailment_verdicts key, read from the latest research job that filed THIS claim id (its curator's filed[] list); null = not judged (filed before P3a, on no judged line, or its text edited since)"
+            "description": "as in the claims list, and like it, it can reflect sources the caller cannot see; null = not judged, or not known for the owner's private claim"
           },
           "corroborations": {
             "type": "integer",
             "nullable": true,
-            "description": "null for the owner's private claim: not counted there"
+            "description": "null for the owner's private claim: not known"
           },
           "contradicted_by_newer": {
             "type": "boolean",
             "nullable": true,
-            "description": "null for the owner's private claim: not known there"
+            "description": "null for the owner's private claim: not known"
           },
           "community_only": {
             "type": "boolean",
@@ -14131,7 +14139,8 @@
           },
           "sources_total": {
             "type": "integer",
-            "description": "how many source edges the caller may see"
+            "nullable": true,
+            "description": "how many source edges the caller may see; null for the owner's private claim: not known"
           },
           "private": {
             "type": "boolean",
@@ -14139,21 +14148,24 @@
           },
           "related": {
             "type": "array",
+            "nullable": true,
             "items": {
               "$ref": "#/components/schemas/RelatedClaim"
             },
-            "description": "the claims it rests on or that contradict it, contradicting first, at most 50"
+            "description": "the claims it rests on or that contradict it, contradicting first, at most 50; for the owner's private claim only the private parents the owner-only read returns (there may be more), and null when it returns none"
           },
           "related_total": {
             "type": "integer",
-            "description": "how many of them the caller may see"
+            "nullable": true,
+            "description": "how many of them the caller may see; null for the owner's private claim: not known"
           },
           "topics": {
             "type": "array",
+            "nullable": true,
             "items": {
               "$ref": "#/components/schemas/ClaimTopic"
             },
-            "description": "the topic page of the claim's thread, when that page exists"
+            "description": "the topic page of the claim's thread, when that page exists; null for the owner's private claim: not known"
           }
         },
         "required": [

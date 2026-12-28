@@ -39,7 +39,7 @@ export function registerSourceReader(app: ContractApp, deps: ContractDeps) {
       c.header("Cache-Control", "no-store");
       return send(c, SourceReader, r);
     } catch (e) {
-      return fail(c, e);
+      return fail(c, e, { quiet: true });
     }
   });
 }

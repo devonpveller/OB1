@@ -452,25 +452,25 @@ export type ClaimRead = {
   text: string;
   epistemic_tag: string;
   status: string;
-  confidence: number;
-  contradicted: boolean;
+  confidence: number | null;
+  contradicted: boolean | null;
   grounded: boolean | null;
-  state: string; /** registry: record_states */
-  state_detail: Record<string, unknown>;
+  state: string | null; /** registry: record_states */
+  state_detail: Record<string, unknown> | null;
   thread_id: string | null;
   synthesis_id: string | null;
-  edges_by_type: Record<string, number>;
-  sources: Array<ClaimReadSource>;
+  edges_by_type: Record<string, number> | null;
+  sources: Array<ClaimReadSource> | null;
   verdict: string | null;
   corroborations: number | null;
   contradicted_by_newer: boolean | null;
   community_only?: boolean | null;
   community_consensus?: boolean | null;
-  sources_total: number;
+  sources_total: number | null;
   private: boolean;
-  related: Array<RelatedClaim>;
-  related_total: number;
-  topics: Array<ClaimTopic>;
+  related: Array<RelatedClaim> | null;
+  related_total: number | null;
+  topics: Array<ClaimTopic> | null;
 };
 
 export type ClaimReadSource = {
