@@ -18,6 +18,7 @@ import { unavailableScorer } from "./logic/reopen.ts";
 import { chunkText } from "../util/chunk.ts";
 import { identitySeam, seamDeps } from "../middleware/identity.ts";
 import { ClaimRead } from "./schemas/claim_read.ts";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 const HOST = Deno.env.get("CONTRACT_TEST_DB_HOST");
 const ignore = !HOST;
@@ -37,6 +38,14 @@ const db = appPool ? counted(poolDb(appPool)) : null;
 
 const logs: string[] = [];
 const SERVICE_KEY = "claim-read-service-key-0123456789";
+// openbrain-mcp's lane, the real one: its service key plus the user's own signed access token (middleware/identity.ts)
+const MCP_KEY = "claim-read-mcp-key-0123456789abcdef";
+const OIDC = { iss: "https://auth.lab.invalid/application/o/owui/", aud: "owui-lab" };
+const rsa = await generateKeyPair("RS256", { extractable: true });
+const jwk = { ...(await exportJWK(rsa.publicKey)), kid: "lab", use: "sig", alg: "RS256" };
+const userToken = (sub: string) =>
+  new SignJWT({}).setProtectedHeader({ alg: "RS256", kid: "lab" }).setIssuer(OIDC.iss).setAudience(OIDC.aud)
+    .setSubject(sub).setIssuedAt().setExpirationTime("1h").sign(rsa.privateKey);
 const front = db
   ? (() => {
     const app = createContractApp({
@@ -45,7 +54,10 @@ const front = db
       privateView: { signIn: true, defaultSub: "" },
     });
     const h = new Hono();
-    const env = (k: string) => ({ WORKSPACE_SERVICE_KEYS: `cr-test=${SERVICE_KEY}`, WORKSPACE_IDENTITY_HEADER: "X-Test-Sub" } as Record<string, string>)[k];
+    const env = (k: string) => ({
+      WORKSPACE_SERVICE_KEYS: `cr-test=${SERVICE_KEY};mcp=${MCP_KEY}`, WORKSPACE_IDENTITY_HEADER: "X-Test-Sub",
+      MCP_OWUI_OIDC_ISSUER: OIDC.iss, MCP_OWUI_OIDC_AUDIENCE: OIDC.aud, MCP_OWUI_OIDC_JWKS: JSON.stringify({ keys: [jwk] }),
+    } as Record<string, string>)[k];
     h.use("*", identitySeam(seamDeps(null, env)));
     h.use("*", async (c, next) => {
       const inj = c.req.header("x-test-inject");
@@ -68,11 +80,12 @@ const B = { sub: `lab-cr-bob-${R}` };
 const ADMIN = `lab-cr-admin-${R}`;
 const BATCH = uuid();
 
-type Opts = { service?: boolean; inject?: Record<string, unknown>; query?: string };
+type Opts = { service?: boolean; token?: string; inject?: Record<string, unknown>; query?: string };
 async function read(id: string, as: string | null, o: Opts = {}) {
   const r = await front!.request(`/workbench/contract/claims/${id}${o.query ?? ""}`, {
     headers: {
       ...(as ? { "X-Test-Sub": as } : {}), ...(o.service ? { "x-brain-key": SERVICE_KEY } : {}),
+      ...(o.token ? { "x-brain-key": MCP_KEY, "x-ob-user-token": o.token } : {}),
       ...(o.inject ? { "x-test-inject": JSON.stringify(o.inject) } : {}),
     },
   });
@@ -200,9 +213,9 @@ async function plant() {
     await claim(text, { id });
     await move("claims", "inlet_private_claims", id);
   }
-  await sql(`INSERT INTO public.inlet_private_claim_sources (claim_id, edge_ref, owner_sub, batch, source_id, row_data) VALUES ($1, md5($1::text || 's'), $2, $3, $4, '{"edge_type":"states"}')`,
+  await sql(`INSERT INTO public.inlet_private_claim_sources (claim_id, edge_ref, owner_sub, batch, source_id, row_data) VALUES ($1::uuid, md5($1::text || 's'), $2, $3, $4, '{"edge_type":"states"}')`,
     [mine, A.sub, BATCH, inlet]);
-  await sql(`INSERT INTO public.inlet_private_claim_sources (claim_id, edge_ref, owner_sub, batch, parent_claim_id, row_data) VALUES ($1, md5($1::text || 'p'), $2, $3, $4, '{"edge_type":"inferred_from"}')`,
+  await sql(`INSERT INTO public.inlet_private_claim_sources (claim_id, edge_ref, owner_sub, batch, parent_claim_id, row_data) VALUES ($1::uuid, md5($1::text || 'p'), $2, $3, $4, '{"edge_type":"inferred_from"}')`,
     [mine, A.sub, BATCH, parentPriv]);
 
   // only now hide, cut loose, erase and suppress: the edges exist, as for a source that was used and then withdrawn
@@ -391,7 +404,10 @@ t("CR6 two people: bob reads nothing of alice's - related claims, totals, source
   assertEquals(bySource(ad.json, w.hidden).content_type, "paper");
 
   // acting as alice, on behalf of alice, a service, nobody: bob's view
+  const real = await userToken(A.sub);
+  assertEquals((await read(w.shared, null, { token: `${real.slice(0, -6)}AAAAAA` })).status, 401); // the token is verified
   const others: Opts[] = [
+    { token: real },
     { inject: { sub: A.sub, actor: ADMIN, kind: "user", admin: true, impersonating: true } },
     { inject: { sub: A.sub, actor: "openbrain-mcp", kind: "on-behalf" } },
     { service: true },
@@ -414,6 +430,7 @@ t("CR7 every claim the caller may not have is the one 404: body, headers and sta
   const behalf = { inject: { sub: A.sub, actor: "openbrain-mcp", kind: "on-behalf" } };
   const admin_ = { inject: { sub: ADMIN, actor: ADMIN, kind: "user", admin: true } };
   const callers: [string, string | null, Opts, string[]][] = [
+    ["openbrain-mcp's key with alice's token", null, { token: await userToken(A.sub) }, [w.alices, w.ofHidden, w.mine]],
     ["bob", B.sub, {}, [w.alices, w.ofHidden, w.mine, w.parentPriv]],
     ["admin", null, admin_, [w.alices, w.mine, w.parentPriv]],
     ["admin acting as alice", null, actAs, [w.alices, w.ofHidden, w.mine]],

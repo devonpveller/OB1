@@ -14058,7 +14058,8 @@
           },
           "grounded": {
             "type": "boolean",
-            "nullable": true
+            "nullable": true,
+            "description": "null for the owner's private claim: the owner-only read records none"
           },
           "state": {
             "type": "string",
@@ -14110,11 +14111,13 @@
           },
           "corroborations": {
             "type": "integer",
-            "nullable": true
+            "nullable": true,
+            "description": "null for the owner's private claim: not counted there"
           },
           "contradicted_by_newer": {
             "type": "boolean",
-            "nullable": true
+            "nullable": true,
+            "description": "null for the owner's private claim: not known there"
           },
           "community_only": {
             "type": "boolean",
@@ -36665,11 +36668,15 @@
                   "contradicted": false,
                   "grounded": true,
                   "state": "current",
-                  "state_detail": {},
+                  "state_detail": {
+                    "suppressed_edges": 1,
+                    "note": "suppressed sources lend no credit (D5 stage 1)"
+                  },
                   "thread_id": "0a000000-0000-4000-8000-0000000000a1",
                   "synthesis_id": "77777777-7777-4777-8777-777777777777",
                   "edges_by_type": {
-                    "states": 1
+                    "states": 1,
+                    "corroborates": 1
                   },
                   "sources": [
                     {
@@ -36680,11 +36687,17 @@
                       "title": "Active fixture source",
                       "url": "https://example.org/active",
                       "content_type": "web_article",
-                      "quote": {
-                        "text": "Alpha fixture text about contract retrieval.",
-                        "exact": false,
-                        "passage": 0
-                      }
+                      "quote": null
+                    },
+                    {
+                      "edge_id": 2,
+                      "source_id": "22222222-2222-4222-8222-222222222222",
+                      "edge_type": "corroborates",
+                      "lifecycle": "suppressed",
+                      "title": "",
+                      "url": null,
+                      "content_type": null,
+                      "quote": null
                     }
                   ],
                   "verdict": null,
@@ -36692,23 +36705,11 @@
                   "contradicted_by_newer": false,
                   "community_only": false,
                   "community_consensus": false,
-                  "sources_total": 1,
+                  "sources_total": 2,
                   "private": false,
-                  "related": [
-                    {
-                      "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
-                      "relation": "contradicts",
-                      "text": "Fixture claim: states are optional.",
-                      "status": "active"
-                    }
-                  ],
-                  "related_total": 1,
-                  "topics": [
-                    {
-                      "id": "content/notebooks/fixture-notebook/fixture-notebook",
-                      "title": "Fixture notebook"
-                    }
-                  ]
+                  "related": [],
+                  "related_total": 0,
+                  "topics": []
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ClaimRead"

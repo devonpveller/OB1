@@ -45,9 +45,9 @@ export const ClaimTopic = z.object({
 
 export const ClaimRead = z.object({
   ...Claim.shape,
-  grounded: z.boolean().nullable(),
-  corroborations: z.number().int().nullable(),
-  contradicted_by_newer: z.boolean().nullable(),
+  grounded: z.boolean().nullable().openapi({ description: "null for the owner's private claim: the owner-only read records none" }),
+  corroborations: z.number().int().nullable().openapi({ description: "null for the owner's private claim: not counted there" }),
+  contradicted_by_newer: z.boolean().nullable().openapi({ description: "null for the owner's private claim: not known there" }),
   sources: z.array(ClaimReadSource).openapi({ description: "at most 50, in the claims list's order" }),
   sources_total: z.number().int().openapi({ description: "how many source edges the caller may see" }),
   private: z.boolean().openapi({ description: "true: a claim of the caller's own private material - never for a title, a log or shared storage" }),
@@ -56,19 +56,21 @@ export const ClaimRead = z.object({
   topics: z.array(ClaimTopic).openapi({ description: "the topic page of the claim's thread, when that page exists" }),
 }).openapi("ClaimRead");
 
+// what the contract fixture's first claim answers (contract-test/fixtures.sql), as Dredd reads it: its second source is suppressed, so it is
+// state only; no passage is stored for the fixture sources (quote null), it has no related claim and no topic page
 export const CLAIM_READ_EXAMPLE = {
   id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", text: "Fixture claim: contracts own record states.", epistemic_tag: "sourced",
-  status: "active", confidence: 0.765, contradicted: false, grounded: true, state: "current", state_detail: {},
+  status: "active", confidence: 0.765, contradicted: false, grounded: true, state: "current",
+  state_detail: { suppressed_edges: 1, note: "suppressed sources lend no credit (D5 stage 1)" },
   thread_id: "0a000000-0000-4000-8000-0000000000a1", synthesis_id: "77777777-7777-4777-8777-777777777777",
-  edges_by_type: { states: 1 },
+  edges_by_type: { states: 1, corroborates: 1 },
   sources: [{
     edge_id: 1, source_id: "11111111-1111-4111-8111-111111111111", edge_type: "states", lifecycle: "active",
-    title: "Active fixture source", url: "https://example.org/active", content_type: "web_article",
-    quote: { text: "Alpha fixture text about contract retrieval.", exact: false, passage: 0 },
+    title: "Active fixture source", url: "https://example.org/active", content_type: "web_article", quote: null,
+  }, {
+    edge_id: 2, source_id: "22222222-2222-4222-8222-222222222222", edge_type: "corroborates", lifecycle: "suppressed",
+    title: "", url: null, content_type: null, quote: null,
   }],
   verdict: null, corroborations: 0, contradicted_by_newer: false, community_only: false, community_consensus: false,
-  sources_total: 1, private: false,
-  related: [{ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", relation: "contradicts", text: "Fixture claim: states are optional.", status: "active" }],
-  related_total: 1,
-  topics: [{ id: "content/notebooks/fixture-notebook/fixture-notebook", title: "Fixture notebook" }],
+  sources_total: 2, private: false, related: [], related_total: 0, topics: [],
 };
