@@ -125,4 +125,9 @@ reviewed-upstream: 33c07f4774ff8b7fc672fd6f2d72ab04c9874e9a
 # (877787b5), not the intake schema, role, service or path listed above; nothing of the list above changes. Accepted by the V16
 # integrator; independent testers follow.
 reviewed-upstream: 877787b5be0b917a5b8f6b9218b5a652dc55541d
+# rw-own-runs-complete (2026-12-27): reviewed by the item's developer, to be confirmed by its tester / reviewer. Not upstream -
+# the fork's own work/rw-leads-one-source (846c52c7) merged into work/rw-own-runs-complete (the merge's second parent). Its 3
+# hits are all this file and the V16 integrator's review note just above (the path, and two of its lines), which that branch
+# carries from the other of the two merge bases; nothing of the list above changes.
+reviewed-upstream: 846c52c72bbd244a02ed06e09c2e76419930aee5
 ```
