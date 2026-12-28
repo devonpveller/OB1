@@ -1,10 +1,11 @@
 // deno test --allow-read src/contracts/claim_read_test.ts - no database (rw-claim-read): the quote of a claim in a source.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Hono } from "hono";
-import { claimFinder, placeClaim, quoteFor, QUOTE_MAX } from "./logic/source_reader.ts";
+import * as reader from "./logic/source_reader.ts";
 import { fail } from "./routes/http.ts";
 import { privateNoStore } from "../middleware/private_no_store.ts";
 
+const { claimFinder, placeClaim, quoteFor, QUOTE_MAX } = reader;
 const one = (content: string) => [{ idx: 7, content }];
 
 Deno.test("exact only for a word-for-word match: not inside a word or a number", () => {
