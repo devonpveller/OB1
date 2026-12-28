@@ -179,9 +179,13 @@ t("CR13 every answer is private and never cached, the refusals made before the r
     if (!noStore(r)) bad.push(`${name}: cache-control ${r.cache}`);
   }
   assertEquals(bad, []);
-  // the neighbours are as they were: the claims LIST and the source reader set no such header, signed in or not
+  // the neighbours are as they were: the claims LIST and the source reader get neither header from this item (the reader
+  // answers its own "no-store")
   for (const url of [`${BASE}/claims?q=${R}`, `${BASE}/claims`, `${BASE}/sources/${w.open}/reader`]) {
-    for (const as of ["bob", "nobody"] as const) assertEquals((await w.call(url, as)).cache, null, `${url} ${as}`);
+    for (const as of ["bob", "nobody"] as const) {
+      const cc = (await w.call(url, as)).cache;
+      assert(cc === null || cc === "no-store", `${url} ${as}: ${cc}`);
+    }
   }
 });
 

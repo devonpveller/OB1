@@ -11,7 +11,7 @@ const PRIVATE = /^\/workbench\/contract\/(?:private|podcasts\/inputs-preview)(?:
 
 // rw-claim-read (tester attempt 1, D2): one claim by its id can be the owner's private claim, so it is one of them. Only what follows
 // "claims" is covered (the claims LIST is not this route), in any spelling: percent-encoded letters are read first.
-const CLAIM_READ = /^\/+workbench\/+contract\/+claims(?:[/;%\\]|$)./i;
+const CLAIM_READ = /^\/+workbench\/+contract\/+claims[/;%\\]/i;
 const unescaped = (s: string) => s.replace(/%([0-7][0-9a-f])/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)));
 
 export function privateNoStore() {
