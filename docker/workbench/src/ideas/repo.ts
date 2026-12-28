@@ -87,8 +87,8 @@ export async function editIdea(
   // Operator decision 2026-11-02: ideas are completely user isolated - the revision carries NO corpus thought (the
   // shared thought corpus is searchable by other users' tools). idea_edit() writes it as a PRIVATE revision of its owner
   // (idea_revisions.private_owner), read through its own owner-established policy (slot 370), not through a thought.
-  return await withoutPrivateRunId(db, who, refuse(await fn(db, `SELECT public.idea_edit($1::uuid, $2, $3, $4, $5, $6, NULL) AS o`,
-    [id, who.sub, who.actor, input.summary, input.title, vec])), null);
+  return refuse(await fn(db, `SELECT public.idea_edit($1::uuid, $2, $3, $4, $5, $6, NULL) AS o`,
+    [id, who.sub, who.actor, input.summary, input.title, vec]));
 }
 
 export interface Captured {

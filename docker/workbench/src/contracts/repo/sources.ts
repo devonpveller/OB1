@@ -7,10 +7,10 @@ import { sourceRecordState } from "../logic/state.ts";
 import { refineryScopedScore, termDef } from "../logic/credibility.ts";
 import { safeReasonText, safeSignals } from "../logic/scholarly_reason.ts";
 import type { RegistryReader } from "../registry.ts";
-import { FOREIGN_IDEA, hiddenSessionIds, type Viewer } from "../../documents/ownership.ts";
+import { FOREIGN_IDEA, hiddenSessionIds, type Viewer, actsForAnother, NOT_OF_HIDDEN_RUN } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 import { derivedUnlinked } from "./derived_unlinked.ts";
-import { CLAIM_OF_HIDDEN_SYNTHESIS, CORROBORATION_LINE_OF_HIDDEN, isHiddenLifecycle, reduceIfHidden, reduceReference, reducedStateDetail, seesHiddenSources } from "../logic/hidden.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, CORROBORATION_LINE_OF_HIDDEN, SEEN_ROLLING_TOTAL, isHiddenLifecycle, reduceIfHidden, reduceReference, reducedStateDetail, seesHiddenSources } from "../logic/hidden.ts";
 
 export interface SourceRow {
   id: string;
@@ -425,13 +425,14 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
     return heldQuality(h, userTerm);
   }
   const cred = (s.metadata?.credibility ?? null) as Record<string, unknown> | null;
+  const acting = actsForAnother(who);
   const mf = f ? JSON.stringify(f) : null;
   const [c] = await db.query<CredRow>(
-    `WITH k AS (SELECT COALESCE($2::text, public.credibility_fallback_kind()) AS kind)
+    `/*limit:scan*/ WITH k AS (SELECT COALESCE($2::text, public.credibility_fallback_kind()) AS kind)
      SELECT sc.family, sc.score, sc.is_primary, sc.basis, k.kind,
-            public.source_rolling_total($1::uuid, k.kind, $3::jsonb) AS total, public.credibility_model_version() AS model
+            ${SEEN_ROLLING_TOTAL("$1::uuid", "k.kind", "$3::jsonb", (job) => NOT_OF_HIDDEN_RUN(job, "$4", "$5", acting))} AS total, public.credibility_model_version() AS model
        FROM k LEFT JOIN LATERAL public.source_credibility($1::uuid) sc ON TRUE`,
-    [id, typeof cred?.claim_kind === "string" ? cred.claim_kind : null, mf],
+    [id, typeof cred?.claim_kind === "string" ? cred.claim_kind : null, mf, who.sub, who.key],
   );
   const corroborated = await db.query<QSourceRow>(
     `SELECT g.id AS source_id, g.title, g.url, gc.family,
@@ -448,7 +449,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
        JOIN public.sources g ON g.id = sc.from_source_id AND g.retraction_committed_at IS NULL
             AND ($2::jsonb IS NULL OR g.metadata @> $2::jsonb)
        LEFT JOIN LATERAL public.source_credibility(g.id) gc ON TRUE
-      WHERE sc.to_source_id = $1::uuid
+      WHERE sc.to_source_id = $1::uuid AND ${NOT_OF_HIDDEN_RUN("sc.job_id", "$5", "$6", acting)}
      UNION ALL
      SELECT DISTINCT ON (o.id) o.id, o.title, o.url, oc.family, 'co-grounds a claim' AS relation, NULL::float, cl.text
        FROM public.claim_sources mine
@@ -461,7 +462,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
             AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("cl")}) /* D1 co-grounds */
        LEFT JOIN LATERAL public.source_credibility(o.id) oc ON TRUE
       WHERE mine.source_id = $1::uuid AND mine.edge_type IN ('states', 'corroborates')`,
-    [id, mf, claimOwner, seeHidden],
+    [id, mf, claimOwner, seeHidden, who.sub, who.key],
   );
   const contradicted = await db.query<QSourceRow>(
     `SELECT DISTINCT ON (o.id) o.id AS source_id, o.title, o.url, oc.family,
@@ -509,8 +510,9 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
                                  AND e.key = substring(h.model_version from ' paper ([a-z0-9][a-z0-9._-]*)$'))
                  THEN h.model_version END AS model_version,
             h.computed_at
-       FROM public.source_credibility_history h WHERE h.source_id = $1::uuid ORDER BY h.computed_at DESC, h.id DESC LIMIT 50`,
-    [id],
+       FROM public.source_credibility_history h WHERE h.source_id = $1::uuid AND ${NOT_OF_HIDDEN_RUN("h.job_id", "$2", "$3", acting)}
+      ORDER BY h.computed_at DESC, h.id DESC LIMIT 50`,
+    [id, who.sub, who.key],
   );
   const family = c?.family ?? sourceFamily(s.content_type, s.metadata);
   const reasons = Array.isArray(cred?.reasons) ? (cred!.reasons as unknown[]).map(safeReasonText) : [];

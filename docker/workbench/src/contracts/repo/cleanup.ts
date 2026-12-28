@@ -20,7 +20,7 @@ import { ACTION_COLS, ACTION_REF, type ActionRow, OWNS_REF, recordAction } from 
 import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts";
 import { Conflict, dependence, erase, FOREIGN_CONNECTION, liftTombstoneAs, NotFound, sever } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
-import { adminSeesOwnerless, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
+import { eyesOf, HIDDEN_EVENTS_CTE, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
 import { derivedUnlinked } from "./derived_unlinked.ts";
 import { DEPENDENCE_OF_SET, noJit } from "./dependence_set.ts";
 import { reduceIfHidden, seesHiddenSources } from "../logic/hidden.ts";
@@ -54,12 +54,13 @@ interface ListedRow {
 // rw-hidden-source-reads: `seeHidden` - only an admin reads a hidden source's title and link here; the state, reason and counts stay
 export async function listSources(db: Db, reg: RegistryReader, limit: number, who: Identity, claimOwner: string | null = null, seeHidden = false) {
   const defs = kindDefs(await reg.entries("dependence_kinds"));
-  const adminSees = adminSeesOwnerless(who);
+  const eyes = eyesOf(who);
   // rw-cleanup-sources-speed: the connections of every listed source are read ONCE (dependence_set.ts), not once per row, so the work does
   // not grow with the number of sources set aside; the foreign test and the count per kind then run over that one set. `dep` is MATERIALIZED:
   // inlined it would be evaluated again for every listed row.
   const rows = await noJit(db, (d) => d.query<ListedRow>(
-    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)},
+    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", eyes)},
+     ${HIDDEN_EVENTS_CTE("$2", "$3", eyes.acting, "ev_te.source_id IN (SELECT es.id FROM public.sources es WHERE es.retraction_committed_at IS NOT NULL)")},
      page AS (
        SELECT s.id, s.title, s.url,
               public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle,
@@ -71,7 +72,7 @@ export async function listSources(db: Db, reg: RegistryReader, limit: number, wh
      dep AS MATERIALIZED (${DEPENDENCE_OF_SET("(SELECT array_agg(p.id) FROM page p)")}),
      kept AS (
        SELECT d.source_id, d.kind, count(*)::int AS n FROM dep d
-        WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", adminSees)} GROUP BY d.source_id, d.kind),
+        WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", eyes)} GROUP BY d.source_id, d.kind),
      tally AS (SELECT k.source_id, jsonb_object_agg(k.kind, k.n) AS counts FROM kept k GROUP BY k.source_id)
      SELECT p.id, p.title, p.url, p.lifecycle, p.reason, p.suppressed_at, p.unlinked_at, COALESCE(t.counts, '{}'::jsonb) AS counts
        FROM page p LEFT JOIN tally t ON t.source_id = p.id
@@ -260,7 +261,7 @@ interface CandRow {
 export async function candidates(db: Db, reg: RegistryReader, who: Identity, limit: number) {
   const seeHidden = seesHiddenSources(who);
   const seen = `NOT EXISTS (SELECT 1 FROM hidden_sessions hs WHERE hs.id = a.session_id)`;
-  const sql = `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$1", "$4", adminSeesOwnerless(who))}
+  const sql = `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$1", "$4", eyesOf(who))}
        SELECT t.id, t.source_id, t.url, t.title, t.reason_type, t.note, t.eraser_kind, t.eraser_user,
             (t.eraser_kind = 'user' AND ${OWNS_REF("t.eraser_user", "$1")}) AS erased_by_you,
             t.erased_at, t.lifted_at, t.readmitted_source_id, t.confidence, t.score_version,

@@ -271,20 +271,37 @@ export const FOREIGN_RUN = (j: string, sub: string, key: string, adminSees = fal
 // never changes what the caller sees, and a session tied to no job at all (a legacy manual session, the research_jobs.session_id
 // column nothing writes) is shared, as before this item. The doors that SHOW a session and the counts a user is told use this
 // one rule.
-export const JOB_SEEN = (j: string, sub: string, key: string, adminSees = false) => `NOT coalesce(${FOREIGN_RUN(j, sub, key, adminSees)}, true)`;
+// rw-own-runs-complete: how a caller looks at runs - an admin who reads the ownerless ones, and whether they act as someone else.
+export interface Eyes {
+  adminSees: boolean;
+  acting: boolean;
+}
+export const eyesOf = (who: { sub: string; actor?: string; admin?: boolean; impersonating?: unknown }): Eyes => ({ adminSees: adminSeesOwnerless(who), acting: actsForAnother(who) });
+export const JOB_SEEN = (j: string, sub: string, key: string, eyes: Eyes) => {
+  const seen = `NOT coalesce(${FOREIGN_RUN(j, sub, key, eyes.adminSees)}, true)`;
+  return eyes.acting ? `(${seen} AND NOT ${PRIVATE_REPORT_RUN(j)})` : seen;
+};
+
+// job `j` is, to this caller, a run that does not exist: another person's private run, and - while the caller acts as someone -
+// any run whose report is private. What such a run wrote on a shared thing is not shown, counted or summed to them.
+export const HIDDEN_RUN = (j: string, sub: string, key: string, acting: boolean) =>
+  `(${PRIVATE_RUN_OF_OTHER(j, sub, key)}${acting ? ` OR ${PRIVATE_REPORT_RUN(j)}` : ""})`;
+// no run at `jobCol`, or one that is not hidden (the column of a stored row that names its run)
+export const NOT_OF_HIDDEN_RUN = (jobCol: string, sub: string, key: string, acting: boolean) =>
+  `NOT EXISTS (SELECT 1 FROM public.research_jobs hr_j WHERE hr_j.id = ${jobCol} AND ${HIDDEN_RUN("hr_j", sub, key, acting)})`;
 // `set` (a JOBS_OF_* fragment) is tied to a job and no job in it is seen by the caller
-export const SET_ONLY_FOREIGN_RUNS = (set: string, sub: string, key: string, adminSees = false) =>
+export const SET_ONLY_FOREIGN_RUNS = (set: string, sub: string, key: string, eyes: Eyes) =>
   `(EXISTS (SELECT 1 FROM ${set} fs(id) JOIN public.research_jobs fj ON fj.id = fs.id)
-    AND NOT EXISTS (SELECT 1 FROM ${set} ms(id) JOIN public.research_jobs mj ON mj.id = ms.id WHERE ${JOB_SEEN("mj", sub, key, adminSees)}))`;
-export const FOREIGN_SESSION = (s: string, sub: string, key: string, adminSees = false) => SET_ONLY_FOREIGN_RUNS(JOBS_OF_SESSION(s), sub, key, adminSees);
-export const FOREIGN_SYNTHESIS = (y: string, sub: string, key: string, adminSees = false) => SET_ONLY_FOREIGN_RUNS(JOBS_OF_SYNTHESIS(y), sub, key, adminSees);
+    AND NOT EXISTS (SELECT 1 FROM ${set} ms(id) JOIN public.research_jobs mj ON mj.id = ms.id WHERE ${JOB_SEEN("mj", sub, key, eyes)}))`;
+export const FOREIGN_SESSION = (s: string, sub: string, key: string, eyes: Eyes) => SET_ONLY_FOREIGN_RUNS(JOBS_OF_SESSION(s), sub, key, eyes);
+export const FOREIGN_SYNTHESIS = (y: string, sub: string, key: string, eyes: Eyes) => SET_ONLY_FOREIGN_RUNS(JOBS_OF_SYNTHESIS(y), sub, key, eyes);
 
 // The same rule for a whole LISTING, once per request (review 1, F3): the per-row JOBS_OF_* lookups above read TOASTed result
 // JSON, event payloads and an unindexed admission-trail column for every row. These CTEs read each of the three links once, find
 // the jobs the caller sees once, and leave two small sets: the sessions and the reports (syntheses) HIDDEN from the caller.
 // A row is excluded with `d.ref::text IN (SELECT id FROM hidden_sessions)` (a hashed uncorrelated subplan). Same rule as
 // FOREIGN_SESSION / FOREIGN_SYNTHESIS: tied to a job and no tied job is seen; a tie to a missing job is no tie.
-export const HIDDEN_RUN_SETS_CTE = (sub: string, key: string, adminSees = false) => `
+export const HIDDEN_RUN_SETS_CTE = (sub: string, key: string, eyes: Eyes) => `
   tie_s(job_id, id) AS (
     SELECT j.id, j.result -> 'curator' -> 'persist' ->> 'session_id' FROM public.research_jobs j WHERE j.result -> 'curator' -> 'persist' ->> 'session_id' IS NOT NULL
     UNION SELECT e.job_id, e.payload ->> 'session_id' FROM public.research_job_events e JOIN public.research_jobs j ON j.id = e.job_id
@@ -298,7 +315,7 @@ export const HIDDEN_RUN_SETS_CTE = (sub: string, key: string, adminSees = false)
     UNION SELECT ts.job_id, rs.source_id::text FROM public.session_sources rs JOIN tie_s ts ON ts.id = rs.session_id::text),
   seen_job(job_id) AS (
     SELECT mj.id FROM public.research_jobs mj
-     WHERE mj.id IN (SELECT job_id FROM tie_s UNION SELECT job_id FROM tie_y) AND ${JOB_SEEN("mj", sub, key, adminSees)}),
+     WHERE mj.id IN (SELECT job_id FROM tie_s UNION SELECT job_id FROM tie_y) AND ${JOB_SEEN("mj", sub, key, eyes)}),
   hidden_sessions(id) AS (
     SELECT t.id FROM tie_s t LEFT JOIN seen_job m ON m.job_id = t.job_id GROUP BY t.id HAVING count(m.job_id) = 0),
   hidden_reports(id) AS (
@@ -308,18 +325,78 @@ export const HIDDEN_RUN_SETS_CTE = (sub: string, key: string, adminSees = false)
 // user's private work by the same one rule, on the job that FOUND it - the job(s) whose admission trail names `x` as the admitted
 // source. A lead tied to a job and to no job the caller sees is hidden; a lead tied to no job (a manual import, a legacy row) is
 // shared. `x` is a SQL expression for the lead's source id (text or uuid).
-export const FOREIGN_LEAD = (x: string, sub: string, key: string, adminSees = false) =>
+export const FOREIGN_LEAD = (x: string, sub: string, key: string, eyes: Eyes) =>
   `(EXISTS (SELECT 1 FROM public.research_admission_trail la JOIN public.research_jobs lj ON lj.id = la.job_id WHERE la.source_id::text = (${x})::text)
     AND NOT EXISTS (SELECT 1 FROM public.research_admission_trail lb JOIN public.research_jobs mj ON mj.id = lb.job_id
-                     WHERE lb.source_id::text = (${x})::text AND ${JOB_SEEN("mj", sub, key, adminSees)}))`;
+                     WHERE lb.source_id::text = (${x})::text AND ${JOB_SEEN("mj", sub, key, eyes)}))`;
+
+// TRAIL EVENTS (rw-own-runs-complete). A stored trail event points at the run that wrote it from inside its JSON detail (job_id, a
+// session id, an admission-trail id). The pointers are found by VALUE, under any key, so a key a later writer adds is covered
+// without a change here. Appended after HIDDEN_RUN_SETS_CTE (it reads tie_s); `of` limits the events read (on alias ev_te).
+//   hidden_ptrs    the pointers in those events that name only runs hidden from the caller
+//   hidden_events  the events that name such a pointer and are not a visible run's own (its job_id): that run wrote them
+const UUID_IN_TEXT = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+export const HIDDEN_EVENTS_CTE = (sub: string, key: string, acting: boolean, of = "true") => `
+  ev_ptr(ev, p) AS (
+    SELECT ev_te.id, lower(m[1]) FROM public.source_trail_events ev_te
+      CROSS JOIN LATERAL regexp_matches(ev_te.detail::text, '(${UUID_IN_TEXT})', 'gi') m
+     WHERE ${of}),
+  ev_named(p) AS (SELECT DISTINCT p FROM ev_ptr),
+  ptr_job(p, job_id) AS (
+    SELECT n.p, j.id FROM ev_named n JOIN public.research_jobs j ON j.id = n.p::uuid
+    UNION SELECT n.p, t.job_id FROM ev_named n JOIN public.research_admission_trail t ON t.id = n.p::uuid
+    UNION SELECT n.p, ts.job_id FROM ev_named n JOIN tie_s ts ON ts.id = n.p),
+  hidden_ptrs(p) AS (
+    SELECT pj.p FROM ptr_job pj JOIN public.research_jobs ptr_j ON ptr_j.id = pj.job_id
+     GROUP BY pj.p HAVING bool_and(coalesce(${HIDDEN_RUN("ptr_j", sub, key, acting)}, true))),
+  hidden_events(id) AS (
+    SELECT DISTINCT e.ev::text FROM ev_ptr e JOIN hidden_ptrs h ON h.p = e.p JOIN public.source_trail_events own_e ON own_e.id = e.ev
+     -- what a person's cleanup step writes is not the run's arriving: the event stays, its pointer is masked by the reader
+     WHERE own_e.kind NOT IN ('erased', 'lifted', 'readmitted', 'restored', 'severed', 'suppressed', 'unlinked')
+       AND NOT EXISTS (SELECT 1 FROM public.research_jobs oj WHERE oj.id::text = own_e.detail ->> 'job_id'
+                        AND oj.id::text NOT IN (SELECT p FROM hidden_ptrs)))`;
+
+// Of the run pointers written anywhere in `values` (ids inside JSON, a topic, a ref), the ones that name only runs hidden from the
+// caller: run ids, admission-trail ids and session ids. For a read that answers stored JSON and cannot join them in its own SQL.
+export async function hiddenRunPointers(
+  db: Db,
+  who: { sub: string; key: string; actor?: string; impersonating?: unknown },
+  values: unknown[],
+): Promise<Set<string>> {
+  const found = JSON.stringify(values).toLowerCase().match(new RegExp(UUID_IN_TEXT, "g"));
+  if (!found) return new Set();
+  const acting = actsForAnother(who);
+  const rows = await db.query<{ p: string }>(
+    `/*limit:scan*/ WITH named(p) AS (SELECT DISTINCT unnest($3::text[])),
+       ptr_job(p, job_id) AS (
+         SELECT n.p, j.id FROM named n JOIN public.research_jobs j ON j.id = n.p::uuid
+         UNION SELECT n.p, t.job_id FROM named n JOIN public.research_admission_trail t ON t.id = n.p::uuid
+         UNION SELECT n.p, t.job_id FROM named n JOIN public.research_admission_trail t ON t.session_id = n.p::uuid
+         UNION SELECT n.p, j.id FROM named n JOIN public.research_jobs j ON j.result -> 'curator' -> 'persist' ->> 'session_id' = n.p
+         UNION SELECT n.p, e.job_id FROM named n JOIN public.research_job_events e ON e.type = 'filed' AND e.payload ->> 'session_id' = n.p)
+     SELECT pj.p FROM ptr_job pj JOIN public.research_jobs ptr_j ON ptr_j.id = pj.job_id
+      GROUP BY pj.p HAVING bool_and(coalesce(${HIDDEN_RUN("ptr_j", "$1", "$2", acting)}, true))`,
+    [who.sub, who.key, [...new Set(found)]],
+  );
+  return new Set(rows.map((r) => r.p));
+}
+
+// `v` with every string that holds one of `hidden` answered null, at any depth
+export function withoutPointers(v: unknown, hidden: Set<string>): unknown {
+  if (!hidden.size) return v;
+  if (typeof v === "string") return [...hidden].some((h) => v.toLowerCase().includes(h)) ? null : v;
+  if (Array.isArray(v)) return v.map((x) => withoutPointers(x, hidden));
+  if (v && typeof v === "object" && !(v instanceof Date)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutPointers(x, hidden)]));
+  return v;
+}
 
 // Of these session ids (text), the ones HIDDEN from the caller (HIDDEN_RUN_SETS_CTE's rule, read once). For a read that carries a
 // session id out as a field - a tombstone's attempts, a trail event's detail - and so cannot join the CTE in its own SQL.
-export async function hiddenSessionIds(db: Db, who: { sub: string; key: string; admin?: boolean; impersonating?: unknown }, ids: string[]): Promise<Set<string>> {
+export async function hiddenSessionIds(db: Db, who: { sub: string; key: string; actor?: string; admin?: boolean; impersonating?: unknown }, ids: string[]): Promise<Set<string>> {
   const want = [...new Set(ids.filter((i) => typeof i === "string" && i !== ""))];
   if (!want.length) return new Set();
   const rows = await db.query<{ id: string }>(
-    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSeesOwnerless(who))} SELECT id FROM hidden_sessions WHERE id = ANY($3::text[])`,
+    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", eyesOf(who))} SELECT id FROM hidden_sessions WHERE id = ANY($3::text[])`,
     [who.sub, who.key, want],
   );
   return new Set(rows.map((r) => r.id));

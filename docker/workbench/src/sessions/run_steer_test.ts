@@ -135,7 +135,8 @@ Deno.test("S22 GET /jobs (contract_jobs), GET /timeline and GET /sessions/{id}/c
   const t = recorder();
   await timeline(t.db, null, null, null, 50, null, { sub: "bob", key: "bob" } as never);
   const tq = t.seen.find((x) => x.includes("session_started")) ?? "";
-  assertEquals(tq.split(PRIV_ARM).length - 1, 2, "both session_started and session_finished are filtered");
+  // counted from the first run branch on: the statement's CTEs (which events and sessions are hidden) carry the rule too
+  assertEquals(tq.slice(tq.indexOf("'session_started'")).split(PRIV_ARM).length - 1, 2, "both session_started and session_finished are filtered");
   const c = recorder();
   await sessionCoverage(c.db, crypto.randomUUID(), { sub: "bob", key: "bob" });
   const cq = c.seen.find((x) => x.includes("research_jobs")) ?? "";

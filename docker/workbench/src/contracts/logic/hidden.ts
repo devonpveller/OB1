@@ -160,3 +160,16 @@ export function reduceReference(r: Record<string, unknown> | null): Record<strin
 function stripRecord(rec: Record<string, unknown>): Record<string, unknown> {
   return maskSourceRow(rec, ["id", "source_id", "scope", "provenance", "state", "created_by", "created_at"]);
 }
+
+// rw-own-runs-complete: a source's rolling total as this caller may see it. A corroboration a hidden run recorded is not summed:
+// the total is then the source's own figure (every giver left out) plus the lines the caller may see, capped as the function caps
+// it. Figures only: no claim text is read here. `seen(jobColumn)` is the caller's run rule.
+export const SEEN_ROLLING_TOTAL = (id: string, kind: string, mf: string, seen: (job: string) => string) =>
+  `CASE WHEN EXISTS (SELECT 1 FROM public.source_corroborations hc WHERE hc.to_source_id = ${id} AND NOT ${seen("hc.job_id")})
+        THEN LEAST(1::float8, public.source_rolling_total(${id}, ${kind}, ${mf},
+               ARRAY(SELECT ac.from_source_id FROM public.source_corroborations ac WHERE ac.to_source_id = ${id}))
+             + COALESCE((SELECT sum(vc.amount ORDER BY vc.amount DESC) FROM public.source_corroborations vc
+                           JOIN public.sources vg ON vg.id = vc.from_source_id AND vg.retraction_committed_at IS NULL
+                                AND (${mf} IS NULL OR vg.metadata @> ${mf})
+                          WHERE vc.to_source_id = ${id} AND vc.from_source_id <> ${id} AND ${seen("vc.job_id")}), 0::float8))
+        ELSE public.source_rolling_total(${id}, ${kind}, ${mf}) END`;

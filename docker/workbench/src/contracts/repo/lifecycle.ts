@@ -11,7 +11,7 @@ import type { RegistryReader } from "../registry.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle, seesHiddenSources } from "../logic/hidden.ts";
 import { hiddenSourceIds, maskHistoricConfidence, SCORE_VERSION, tombstoneAs, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import {
-  adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, HIDDEN_RUN_SETS_CTE, type Viewer,
+  type Eyes, eyesOf, FOREIGN_HELD_TARGET, FOREIGN_IDEA, HIDDEN_EVENTS_CTE, HIDDEN_RUN_SETS_CTE, type Viewer,
 } from "../../documents/ownership.ts";
 import { ERASE_HELD_ELSEWHERE } from "../logic/cleanup.ts";
 import { type Caller, derivedUnlinked, FOREIGN_CONNECTION } from "./derived_unlinked.ts";
@@ -77,11 +77,12 @@ const SCOPED_DEPENDENCE = `
 // (F5b): a document_link from a document whose owner cannot see a HELD target is not a connection either. `who` null is the
 // INTERNAL view (the write gates decide on it; never returned). The ref and detail of a kept row are the real ones.
 const INTERNAL_DEPENDENCE = `/*limit:scan*/ SELECT d.kind, d.ref, d.detail FROM (SELECT s.*, row_number() OVER () AS n FROM (${SCOPED_DEPENDENCE}) s) d ORDER BY d.n`;
-const scopedDependence = (adminSees: boolean) => `/*limit:scan*/ 
-  WITH ${HIDDEN_RUN_SETS_CTE("$3", "$4", adminSees)}
+const scopedDependence = (eyes: Eyes) => `/*limit:scan*/ 
+  WITH ${HIDDEN_RUN_SETS_CTE("$3", "$4", eyes)},
+  ${HIDDEN_EVENTS_CTE("$3", "$4", eyes.acting, "ev_te.source_id = $1::uuid")}
   SELECT d.kind, d.ref, d.detail
     FROM (SELECT s.*, row_number() OVER () AS n FROM (${SCOPED_DEPENDENCE}) s) d
-   WHERE NOT ${FOREIGN_CONNECTION("d", "$3", "$4", "$5", adminSees)}
+   WHERE NOT ${FOREIGN_CONNECTION("d", "$3", "$4", "$5", eyes)}
      AND NOT (d.kind = 'document_link' AND EXISTS (
            SELECT 1 FROM public.user_document_listings hl WHERE hl.path = d.ref AND ${FOREIGN_HELD_TARGET("$1::uuid", "hl.owner_sub")}))
    ORDER BY d.n`;
@@ -118,7 +119,7 @@ export async function dependence(db: Db, reg: RegistryReader, id: string, f: Met
     return { source_id: id, lifecycle: real, ...aggregateDependence([], defs), erase_allowed: false };
   }
   const rows = who
-    ? await db.query<DependenceRow>(scopedDependence(adminSeesOwnerless(who)), [id, mf, who.sub, who.key, claimOwner])
+    ? await db.query<DependenceRow>(scopedDependence(eyesOf(who)), [id, mf, who.sub, who.key, claimOwner])
     : await db.query<DependenceRow>(INTERNAL_DEPENDENCE, [id, mf]);
   // O2 / R2 (rw-cleanup-doors-scope, operator option A): a suppressed source held ONLY by other users' private work reads to this caller as
   // the null world reads it - ONE derived state shared by every door (repo/derived_unlinked.ts): lifecycle unlinked and the read-time

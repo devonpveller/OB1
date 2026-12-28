@@ -220,7 +220,7 @@
   "name": "N13-gap-run-id",
   "what": "the gaps list names the private run",
   "file": "contracts/routes/gaps.ts",
-  "find": "gaps: await withoutPrivateRunIds(deps.db, who, r.gaps, null) });",
+  "find": "gaps: await gp.gapsAsSeen(deps.db, who, r.gaps) });",
   "replace": "gaps: r.gaps });"
  },
  {
@@ -243,5 +243,159 @@
   "file": "documents/ownership.ts",
   "find": "AND NOT EXISTS (SELECT 1 FROM public.workspace_room_entries gone_e WHERE gone_e.room_id = r.id))`",
   "replace": ")`"
+ },
+ {
+  "name": "U2-claim-of-a-run-passes",
+  "file": "documents/ownership.ts",
+  "what": "a claim `run#n` is shared whatever the run",
+  "find": "'#') > 0 THEN ${SHARED_RUN(`split_part(${x} ->> 'id', '#', 1)`)}",
+  "replace": "'#') > 0 THEN true"
+ },
+ {
+  "name": "U3-gone-source-passes",
+  "file": "documents/ownership.ts",
+  "what": "a source part that is gone is shared",
+  "find": "WHEN 'source' THEN EXISTS (SELECT 1 FROM public.sources si_s WHERE si_s.id = ${uuidOrNull(`${x} ->> 'id'`)})",
+  "replace": "WHEN 'source' THEN true"
+ },
+ {
+  "name": "U5-named-run-not-asked",
+  "file": "documents/ownership.ts",
+  "what": "the named private run is not asked when its parts are shared",
+  "find": "AND (${i} -> 'source' ->> 'kind' <> 'run' OR ${SHARED_RUN(`${i} -> 'source' ->> 'id'`)})",
+  "replace": ""
+ },
+ {
+  "name": "U6-named-not-among-parts",
+  "file": "documents/ownership.ts",
+  "what": "the named thing need not be among the parts",
+  "find": "EXISTS (SELECT 1 FROM jsonb_array_elements(${i} -> 'source' -> 'items') bos_h WHERE bos_h ->> 'type' = ${i} -> 'source' ->> 'kind')",
+  "replace": "true"
+ },
+ {
+  "name": "R1-session-rule-ignores-acting",
+  "file": "documents/ownership.ts",
+  "what": "a tombstone's attempts of a private run are read while acting",
+  "find": "return eyes.acting ? `(${seen} AND NOT ${PRIVATE_REPORT_RUN(j)})` : seen;",
+  "replace": "return seen;"
+ },
+ {
+  "name": "R2-found-via-acting",
+  "file": "contracts/repo/ideas.ts",
+  "what": "the idea names what was found through a private run",
+  "find": " AND NOT ${HIDDEN_RUN(\"j\", \"$2\", \"$3\", acting)}",
+  "replace": ""
+ },
+ {
+  "name": "R3-trail-events",
+  "file": "contracts/repo/knowledge.ts",
+  "what": "the trail tells a hidden run's events",
+  "find": "AND (te.kind = 'reopen_attempt' OR te.id::text NOT IN (SELECT id FROM hidden_events))",
+  "replace": ""
+ },
+ {
+  "name": "R4-trail-pointers",
+  "file": "contracts/repo/knowledge.ts",
+  "what": "a pointer at a hidden run stays in a shared entry",
+  "find": "withoutPointers(maskHistoricContext(r.context), pointers) as Record<string, unknown>",
+  "replace": "maskHistoricContext(r.context)"
+ },
+ {
+  "name": "R5-timeline-events",
+  "file": "contracts/repo/knowledge.ts",
+  "what": "the timeline tells a hidden run's events",
+  "find": "WHERE te.kind = 'reopen_attempt' OR te.id::text NOT IN (SELECT id FROM hidden_events)\n",
+  "replace": "\n"
+ },
+ {
+  "name": "R6-dependence-events",
+  "file": "contracts/repo/derived_unlinked.ts",
+  "what": "dependence counts a hidden run's events",
+  "find": "\n  OR (${d}.kind = 'trail_event' AND ${d}.ref::text IN (SELECT id FROM hidden_events))",
+  "replace": ""
+ },
+ {
+  "name": "R7-corroboration-line",
+  "file": "contracts/repo/sources.ts",
+  "what": "quality lists a hidden run's corroboration",
+  "find": " AND ${NOT_OF_HIDDEN_RUN(\"sc.job_id\", \"$5\", \"$6\", acting)}\n",
+  "replace": " AND ($5::text IS NOT NULL OR $6::text IS NOT NULL)\n"
+ },
+ {
+  "name": "R8-score",
+  "file": "contracts/logic/hidden.ts",
+  "what": "the score sums a hidden run's corroboration",
+  "find": "`CASE WHEN EXISTS (SELECT 1 FROM public.source_corroborations hc",
+  "replace": "`CASE WHEN false AND EXISTS (SELECT 1 FROM public.source_corroborations hc"
+ },
+ {
+  "name": "R9-history",
+  "file": "contracts/repo/sources.ts",
+  "what": "the score history tells a hidden run's row",
+  "find": " AND ${NOT_OF_HIDDEN_RUN(\"h.job_id\", \"$2\", \"$3\", acting)}",
+  "replace": " AND ($2::text IS NOT NULL OR $3::text IS NOT NULL)"
+ },
+ {
+  "name": "R10-givers",
+  "file": "contracts/repo/ideas.ts",
+  "what": "the idea's corroboration figure counts a hidden run's",
+  "find": "            AND ${NOT_OF_HIDDEN_RUN(\"sc.job_id\", \"$3\", \"$4\", acting)}\n",
+  "replace": "            AND ($3::text IS NOT NULL OR $4::text IS NOT NULL)\n"
+ },
+ {
+  "name": "R11-room-counts",
+  "file": "contracts/repo/ideas.ts",
+  "what": "the room counts the private report while acting",
+  "find": "AND e.kind = 'dossier'\n               AND ($3::boolean = false OR ",
+  "replace": "AND e.kind = 'dossier'\n               AND ($3::boolean IS NOT NULL OR "
+ },
+ {
+  "name": "R12-review-time",
+  "file": "ideas/review.ts",
+  "what": "the research state's time moves while acting",
+  "find": "acting ? r.created_at : r.updated_at",
+  "replace": "r.updated_at"
+ },
+ {
+  "name": "R13-review-state",
+  "file": "ideas/review.ts",
+  "what": "the research state says a private run was queued",
+  "find": "r.job_id && hidden.has(r.job_id) ? \"awaiting_owner\" : r.state",
+  "replace": "r.state"
+ },
+ {
+  "name": "R14-review-candidate",
+  "file": "ideas/review.ts",
+  "what": "the refused candidate is told while acting",
+  "find": "      : acting\n",
+  "replace": "      : false\n"
+ },
+ {
+  "name": "R15-gap-counts",
+  "file": "contracts/repo/gaps.ts",
+  "what": "gap filters and counts use the stored state while acting",
+  "find": "  const rows0 = actsForAnother(who)",
+  "replace": "  const rows0 = false"
+ },
+ {
+  "name": "R16-gap-read",
+  "file": "contracts/repo/gaps.ts",
+  "what": "a gap says it is covered by a run that is not there",
+  "find": "g.job_id && hidden.has(g.job_id)",
+  "replace": "false && g.job_id && hidden.has(g.job_id)"
+ },
+ {
+  "name": "R17-attention-topics",
+  "file": "contracts/repo/attention.ts",
+  "what": "a hidden run's topic is read",
+  "find": "return [...await hiddenRunPointers(db, who, t.map((x) => x.topic))];",
+  "replace": "return t.length < 0 ? [...await hiddenRunPointers(db, who, [])] : [];"
+ },
+ {
+  "name": "R18-source-states",
+  "file": "contracts/repo/knowledge.ts",
+  "what": "an address a hidden run recorded names the source",
+  "find": " AND ${seenTrail})",
+  "replace": " AND ($3::text IS NOT NULL OR $4::text IS NOT NULL))"
  }
 ]

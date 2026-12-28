@@ -72,6 +72,8 @@ def lab(src, mode):
     psql("postgres", "-c", "CREATE DATABASE %s TEMPLATE openbrain" % name)
     args = ["docker", "run", "--rm", "--name", tag + "-lab", "--label", label, "--network", net, "--cpus", "1.5", "--memory", "1500m",
             "-v", src + ":/app/src:ro", "-v", CT + ":/ct:ro", "-v", os.path.join(OB1, "recipes") + ":/recipes:ro",
+            "-v", os.path.join(OB1, "integrations", "research-service") + ":/rs:ro",
+            "-v", os.path.join(OB1, "integrations", "kubernetes-deployment") + ":/kd:ro",
             "-e", "LAB_DB_HOST=" + db, "-e", "LAB_DB_PASSWORD=labpw", "-e", "LAB_DB_NAME=" + name,
             "--entrypoint", "deno", a.image, "run", "--cached-only", "--no-check", "-A",
             "--config", "/app/deno.json", "/ct/own-runs-lab.ts", mode, "/app/src"]

@@ -5,6 +5,7 @@
 // other person's row is ever selected, counted or deleted. Nothing here reads a shared table, and nothing outside this file
 // names these tables (attention_test.ts A11 checks that): no model call, no shared view, no other person's suggestions.
 // The tables hold no text: a topic is a slug and the time is the database's.
+import { hiddenRunPointers } from "../../documents/ownership.ts";
 import type { Db } from "../db.ts";
 import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts";
 import type { Identity } from "../../middleware/identity.ts";
@@ -19,12 +20,24 @@ export interface AttentionView {
   untracked: string[];
 }
 
+// rw-own-runs-complete: a topic naming a run hidden from the caller (`run:<id>`, or the id under any other spelling) is not read:
+// not listed, not counted, not ranked. Kept in the store; `NOT_HIDDEN($n)` is in every read below, $n = hiddenTopics().
+async function hiddenTopics(db: Db, who: Identity): Promise<string[]> {
+  const t = await db.query<{ topic: string }>(
+    `SELECT DISTINCT topic FROM public.attention_events WHERE owner_sub = $1
+     UNION SELECT topic FROM public.attention_untracked WHERE owner_sub = $1`, [who.sub],
+  );
+  return [...await hiddenRunPointers(db, who, t.map((x) => x.topic))];
+}
+const NOT_HIDDEN = (col: string, n: number) => `NOT EXISTS (SELECT 1 FROM unnest($${n}::text[]) hid(p) WHERE strpos(lower(${col}), hid.p) > 0)`;
+
 export async function getAttention(db: Db, who: Identity): Promise<AttentionView> {
+  const hid = await hiddenTopics(db, who);
   const prefs = await db.query<{ state: string }>(`SELECT state FROM public.attention_prefs WHERE owner_sub = $1`, [who.sub]);
   const untracked = await db.query<{ topic: string }>(
-    `SELECT topic FROM public.attention_untracked WHERE owner_sub = $1 ORDER BY topic`, [who.sub],
+    `SELECT topic FROM public.attention_untracked WHERE owner_sub = $1 AND ${NOT_HIDDEN("topic", 2)} ORDER BY topic`, [who.sub, hid],
   );
-  const n = (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.attention_events WHERE owner_sub = $1`, [who.sub]))[0]?.n ?? 0;
+  const n = (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.attention_events WHERE owner_sub = $1 AND ${NOT_HIDDEN("topic", 2)}`, [who.sub, hid]))[0]?.n ?? 0;
   return { state: prefs[0]?.state ?? "off", asked: prefs.length > 0, rows: n, untracked: untracked.map((r) => r.topic) };
 }
 
@@ -94,9 +107,10 @@ export interface InsightState { state: string; asked: boolean; untracked: string
 // The switch, the don't-track list and the oldest held row. Insights show anything only while state is 'on'.
 export async function insightState(db: Db, who: Identity): Promise<InsightState> {
   const prefs = await db.query<{ state: string }>(`SELECT state FROM public.attention_prefs WHERE owner_sub = $1`, [who.sub]);
-  const untracked = await db.query<{ topic: string }>(`SELECT topic FROM public.attention_untracked WHERE owner_sub = $1 ORDER BY topic`, [who.sub]);
+  const hid = await hiddenTopics(db, who);
+  const untracked = await db.query<{ topic: string }>(`SELECT topic FROM public.attention_untracked WHERE owner_sub = $1 AND ${NOT_HIDDEN("topic", 2)} ORDER BY topic`, [who.sub, hid]);
   const ev = await db.query<{ n: number; oldest: Date | string | null }>(
-    `SELECT count(*)::int AS n, min(at) AS oldest FROM public.attention_events WHERE owner_sub = $1`, [who.sub],
+    `SELECT count(*)::int AS n, min(at) AS oldest FROM public.attention_events WHERE owner_sub = $1 AND ${NOT_HIDDEN("topic", 2)}`, [who.sub, hid],
   );
   const o = ev[0]?.oldest;
   return {
@@ -116,8 +130,8 @@ export async function insightCounts(
             COALESCE(sum(count) FILTER (WHERE at >= $4::timestamptz AND at < $5::timestamptz), 0)::int AS trend_n,
             COALESCE(sum(count) FILTER (WHERE at >= $6::timestamptz AND at < $7::timestamptz), 0)::int AS prior_n,
             max(at) AS last_at
-       FROM public.attention_events WHERE owner_sub = $1 GROUP BY topic, kind ORDER BY topic, kind LIMIT 5000`,
-    [who.sub, w.rank ? iso(w.rank.from) : null, w.rank ? iso(w.rank.to) : null, iso(w.trend.from), iso(w.trend.to), iso(w.prior.from), iso(w.prior.to)],
+       FROM public.attention_events WHERE owner_sub = $1 AND ${NOT_HIDDEN("topic", 8)} GROUP BY topic, kind ORDER BY topic, kind LIMIT 5000`,
+    [who.sub, w.rank ? iso(w.rank.from) : null, w.rank ? iso(w.rank.to) : null, iso(w.trend.from), iso(w.trend.to), iso(w.prior.from), iso(w.prior.to), await hiddenTopics(db, who)],
   );
   return r.map((x) => ({
     topic: x.topic, kind: x.kind, rank_n: x.rank_n ?? 0, trend_n: x.trend_n ?? 0, prior_n: x.prior_n ?? 0,
@@ -133,9 +147,9 @@ export async function insightBuckets(
     `/*limit:scan*/ SELECT topic, kind, to_char(date_trunc($4, at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS bucket, sum(count)::int AS n
        FROM public.attention_events
       WHERE owner_sub = $1 AND at >= $2::timestamptz AND at < $3::timestamptz
-        AND ($5::text[] IS NULL OR topic = ANY($5::text[]))
+        AND ($5::text[] IS NULL OR topic = ANY($5::text[])) AND ${NOT_HIDDEN("topic", 6)}
       GROUP BY 1, 2, 3 ORDER BY 3, 1, 2 LIMIT 20000`,
-    [who.sub, new Date(from).toISOString(), new Date(to).toISOString(), bucket, topics],
+    [who.sub, new Date(from).toISOString(), new Date(to).toISOString(), bucket, topics, await hiddenTopics(db, who)],
   );
   return r;
 }
@@ -145,8 +159,8 @@ export async function insightLastActions(db: Db, who: Identity, topics: string[]
   if (topics.length === 0) return new Map();
   const r = await db.query<{ topic: string; kind: string; at: Date | string; days_ago: number }>(
     `SELECT DISTINCT ON (topic) topic, kind, at, floor(extract(epoch FROM (now() - at)) / 86400)::int AS days_ago
-       FROM public.attention_events WHERE owner_sub = $1 AND topic = ANY($2::text[]) ORDER BY topic, at DESC, id DESC`,
-    [who.sub, topics],
+       FROM public.attention_events WHERE owner_sub = $1 AND topic = ANY($2::text[]) AND ${NOT_HIDDEN("topic", 3)} ORDER BY topic, at DESC, id DESC`,
+    [who.sub, topics, await hiddenTopics(db, who)],
   );
   return new Map(r.map((x) => [x.topic, { action: x.kind, at: x.at instanceof Date ? x.at.toISOString() : String(x.at), days_ago: x.days_ago }]));
 }
@@ -159,8 +173,8 @@ export async function openedSince(db: Db, who: Identity, topics: string[], since
   const r = await db.query<{ topic: string }>(
     `SELECT DISTINCT e.topic FROM public.attention_events e
       WHERE e.owner_sub = $1 AND e.kind = 'open' AND e.at >= $3::timestamptz AND e.topic = ANY($2::text[])
-        AND NOT EXISTS (SELECT 1 FROM public.attention_untracked u WHERE u.owner_sub = $1 AND u.topic = e.topic)`,
-    [who.sub, topics, sinceIso],
+        AND NOT EXISTS (SELECT 1 FROM public.attention_untracked u WHERE u.owner_sub = $1 AND u.topic = e.topic) AND ${NOT_HIDDEN("e.topic", 4)}`,
+    [who.sub, topics, sinceIso, await hiddenTopics(db, who)],
   );
   return new Set(r.map((x) => x.topic));
 }

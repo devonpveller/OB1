@@ -11,7 +11,7 @@ import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { hiddenSourceIds, tombstoneAs, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
-import { adminSeesOwnerless, NOT_PRIVATE_WHEN_ACTING, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB, actsForAnother, BUILT_ON_SHARED, EPISODE_BUILT_ON_SHARED, PRIVATE_REPORT_RUN, PRIVATE_REPORT_WITHHELD, SHARED_RUN, withheldRunIds } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, HIDDEN_RUN, NOT_OF_HIDDEN_RUN, NOT_PRIVATE_WHEN_ACTING, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB, actsForAnother, BUILT_ON_SHARED, EPISODE_BUILT_ON_SHARED, PRIVATE_REPORT_RUN, PRIVATE_REPORT_WITHHELD, SHARED_RUN, withheldRunIds } from "../../documents/ownership.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 
@@ -186,6 +186,7 @@ interface UserSourceRow {
 }
 export async function userSources(db: Db, refineryId: string, viewerIn: IdeaViewer) {
   const viewer = viewerOf(viewerIn);
+  const acting = actsForAnother(viewer);
   const rows = await db.query<UserSourceRow>(
     `SELECT rus.source_id, rus.refinery_id, rus.status,
             COALESCE(CASE WHEN h.id IS NOT NULL THEN 'held' END,
@@ -203,6 +204,7 @@ export async function userSources(db: Db, refineryId: string, viewerIn: IdeaView
            -- figure nothing; an admin keeps the full count
            LEFT JOIN public.sources gs ON gs.id = sc.from_source_id
           WHERE sc.to_source_id = rus.source_id
+            AND ${NOT_OF_HIDDEN_RUN("sc.job_id", "$3", "$4", acting)}
             AND ($2::boolean OR (gs.id IS NOT NULL
                  AND public.source_lifecycle_state(gs.retraction_committed_at, gs.unlinked_at) NOT IN ('suppressed', 'unlinked', 'erased')))
             AND (sc.from_source_id IN (SELECT ss.source_id FROM public.session_sources ss
@@ -211,7 +213,7 @@ export async function userSources(db: Db, refineryId: string, viewerIn: IdeaView
        ) c ON s.id IS NOT NULL
       WHERE rus.refinery_id = $1
       ORDER BY rus.added_at`,
-    [refineryId, seesHiddenSources(viewerIn)],
+    [refineryId, seesHiddenSources(viewerIn), viewer.sub, viewer.key],
   );
   const ids = rows.map((r) => r.source_id);
   // review RV1: an admission recorded by ANOTHER user's research tree is withheld (FOREIGN_JOB, the leads() rule of
@@ -219,7 +221,7 @@ export async function userSources(db: Db, refineryId: string, viewerIn: IdeaView
   // the lead it was found through are judged.
   const admin = adminSeesOwnerless(viewer);
   const mine = (jobCol: string) => `(${jobCol} IS NULL OR EXISTS (SELECT 1 FROM public.research_jobs j
-      WHERE j.id = ${jobCol} AND NOT ${FOREIGN_JOB("j", "$2", "$3", admin)}))`;
+      WHERE j.id = ${jobCol} AND NOT ${FOREIGN_JOB("j", "$2", "$3", admin)} AND NOT ${HIDDEN_RUN("j", "$2", "$3", acting)}))`;
   const via = ids.length ? await db.query<{ from_id: string; trail_id: string; url: string; source_id: string | null; at: string }>(
     `/*limit:scan*/ SELECT COALESCE(l.source_id, a.found_via)::text AS from_id, a.id::text AS trail_id, a.url, a.source_id::text AS source_id, a.created_at AS at
        FROM public.research_admission_trail a
@@ -382,10 +384,13 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwner:
   // accreting draft a field on it; the Mattermost thread (thread_root) is the room's inlet, linked, never a mirror
   const roomRow = (await db.query<{ id: string; draft: string; draft_updated_at: string | null; entries: number; dossiers: number }>(
     `SELECT r.id::text AS id, r.draft, r.draft_updated_at,
-            (SELECT count(*)::int FROM public.workspace_room_entries e WHERE e.room_id = r.id) AS entries,
-            (SELECT count(*)::int FROM public.workspace_room_entries e WHERE e.room_id = r.id AND e.kind = 'dossier') AS dossiers
+            -- rw-own-runs-complete: while acting, a private report's copy is not counted (the room shows its one sentence there)
+            (SELECT count(*)::int FROM public.workspace_room_entries e WHERE e.room_id = r.id
+               AND ($3::boolean = false OR e.kind <> 'dossier' OR ${SHARED_RUN("e.meta ->> 'job_id'")})) AS entries,
+            (SELECT count(*)::int FROM public.workspace_room_entries e WHERE e.room_id = r.id AND e.kind = 'dossier'
+               AND ($3::boolean = false OR ${SHARED_RUN("e.meta ->> 'job_id'")})) AS dossiers
        FROM public.workspace_rooms r WHERE r.subject_kind = 'idea' AND r.subject_id = $1::uuid AND r.owner_sub = $2`,
-    [id, owner],
+    [id, owner, acting],
   ))[0] ?? null;
   // every chat engaged from inside the refinery: its own room, and this user's rooms on the refinery's sessions
   const chats = await db.query<{ id: string }>(

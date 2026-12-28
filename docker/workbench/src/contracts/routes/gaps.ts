@@ -11,7 +11,7 @@ import { ErrorBody, limit, pathParam, queryParam } from "../schemas/common.ts";
 import { parseLimit as lim } from "../logic/scope.ts";
 import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
-import { withoutPrivateRunId, withoutPrivateRunIds } from "../../documents/ownership.ts";
+import { withoutPrivateRunId } from "../../documents/ownership.ts";
 import { reviewOf, RuleRefused } from "../../textcheck/rule.ts";
 import { isStartAnswer, NOT_STARTED } from "../../textcheck/start.ts";
 import { REGISTRY, requireRegistered } from "../registry.ts";
@@ -64,7 +64,7 @@ export function registerGaps(app: ContractApp, deps: ContractDeps, minSim = gp.p
   }), async (c) => {
     try {
       const who = await identityOf(c);
-      return send(c, Gap, await withoutPrivateRunId(deps.db, who, await gp.createGap(deps.db, deps.registry, who, c.req.valid("json")), null), 201);
+      return send(c, Gap, (await gp.gapsAsSeen(deps.db, who, [await gp.createGap(deps.db, deps.registry, who, c.req.valid("json"))]))[0], 201);
     } catch (e) {
       return fail(c, e);
     }
@@ -89,7 +89,7 @@ export function registerGaps(app: ContractApp, deps: ContractDeps, minSim = gp.p
       if (q.state) await requireRegistered(deps.registry, REGISTRY.gapStates, q.state);
       await settle(who);
       const r = await gp.listGaps(deps.db, who, { limit: lim(q.limit, 100, 500), path: q.path, state: q.state });
-      return send(c, Gaps, { ...r, gaps: await withoutPrivateRunIds(deps.db, who, r.gaps, null) });
+      return send(c, Gaps, { ...r, gaps: await gp.gapsAsSeen(deps.db, who, r.gaps) });
     } catch (e) {
       return fail(c, e);
     }
@@ -111,7 +111,7 @@ export function registerGaps(app: ContractApp, deps: ContractDeps, minSim = gp.p
       const who = await identityOf(c);
       const b = c.req.valid("json");
       const r = await gp.researchGaps(deps.db, deps.queueGapResearch, who, b.ids, reviewOf(b.review), b.texts);
-      const answer = { ...r, gaps: await withoutPrivateRunIds(deps.db, who, r.gaps, null) };
+      const answer = { ...r, gaps: await gp.gapsAsSeen(deps.db, who, r.gaps) };
       return send(c, GapResearchStarted, await withoutPrivateRunId(deps.db, who, answer, ""), 202);
     } catch (e) {
       if (e instanceof RuleRefused || isStartAnswer(e)) return c.json(e.body, e.status);
@@ -130,7 +130,7 @@ export function registerGaps(app: ContractApp, deps: ContractDeps, minSim = gp.p
       const who = await identityOf(c);
       await settle(who);
       const g = await gp.getGap(deps.db, who, c.req.valid("param").id);
-      return g ? send(c, Gap, await withoutPrivateRunId(deps.db, who, g, null)) : c.json(NO_SUCH, 404);
+      return g ? send(c, Gap, (await gp.gapsAsSeen(deps.db, who, [g]))[0]) : c.json(NO_SUCH, 404);
     } catch (e) {
       return fail(c, e);
     }
@@ -145,7 +145,7 @@ export function registerGaps(app: ContractApp, deps: ContractDeps, minSim = gp.p
     try {
       const who = await identityOf(c);
       const g = await gp.updateGap(deps.db, deps.registry, who, c.req.valid("param").id, c.req.valid("json"));
-      return g ? send(c, Gap, await withoutPrivateRunId(deps.db, who, g, null)) : c.json(NO_SUCH, 404);
+      return g ? send(c, Gap, (await gp.gapsAsSeen(deps.db, who, [g]))[0]) : c.json(NO_SUCH, 404);
     } catch (e) {
       return fail(c, e);
     }

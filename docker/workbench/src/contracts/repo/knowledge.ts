@@ -7,7 +7,7 @@ import type { Db } from "../db.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
-import { adminSeesOwnerless, FOREIGN_JOB, HANDED_BACK_BY_OTHER, hiddenSessionIds, OR_PRIVATE_WHILE_ACTING, PRIVATE_RUN_OF_OTHER } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, eyesOf, FOREIGN_JOB, HANDED_BACK_BY_OTHER, HIDDEN_EVENTS_CTE, HIDDEN_RUN_SETS_CTE, hiddenRunPointers, hiddenSessionIds, NOT_OF_HIDDEN_RUN, OR_PRIVATE_WHILE_ACTING, PRIVATE_RUN_OF_OTHER, withoutPointers } from "../../documents/ownership.ts";
 import { type Caller, derivedUnlinked, type DerivedUnlinked, maskSevered } from "./derived_unlinked.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 import { hiddenSourceIds } from "./sources.ts";
@@ -500,8 +500,11 @@ async function searchHeld(db: Db, q: string, refineryId: string, limit: number, 
 export async function timeline(db: Db, from: string | null, to: string | null, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" },
   claimOwner: string | null = null, seeHidden = false) { // rw-private-claim-d2: the D2 subject for claim_created; $5 stays the session subject
   if (f) return { from, to, events: [] };
+  const eyes = eyesOf(who);
   const stored = await db.query<{ at: string; kind: string; ref: string; summary: string; sid: string | null; lifecycle: string | null }>(
-    `/*limit:scan*/ SELECT e.*, CASE WHEN e.sid IS NOT NULL THEN ${LIFECYCLE_OF("e.sid")} END AS lifecycle FROM (
+    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$5", "$8", eyes)},
+     ${HIDDEN_EVENTS_CTE("$5", "$8", eyes.acting, "($3::uuid IS NULL OR ev_te.source_id = $3)")}
+     SELECT e.*, CASE WHEN e.sid IS NOT NULL THEN ${LIFECYCLE_OF("e.sid")} END AS lifecycle FROM (
        SELECT r.edited_at AS at, 'source_revision' AS kind, r.source_id::text || '@' || r.revision AS ref,
               'revision ' || r.revision || ' by ' || r.edited_by AS summary, r.source_id AS sid
          FROM public.source_revisions r
@@ -516,6 +519,8 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
         WHERE ${claimVisibleTo("c", "$7")} AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})
        UNION ALL
        SELECT te.created_at, 'trail', te.source_id::text, te.kind, te.source_id FROM public.source_trail_events te
+        -- rw-own-runs-complete: an event a hidden run wrote is not there (a reopen_attempt stays, as on /trail)
+        WHERE te.kind = 'reopen_attempt' OR te.id::text NOT IN (SELECT id FROM hidden_events)
      ) e
      WHERE ($1::timestamptz IS NULL OR e.at >= $1) AND ($2::timestamptz IS NULL OR e.at <= $2)
        AND ($3::uuid IS NULL OR e.sid = $3)
@@ -562,9 +567,12 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
 export async function trail(db: Db, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" },
   claimOwner: string | null = null, seeHidden = false) { // V6 integration: (..., who, claimOwner, seeHidden) - rw-hidden-source-reads
   if (f) return { entries: [], leads: [] };
+  const eyes = eyesOf(who);
   const rows0 = await db.query<{ kind: string; source_id: string; tombstone_id: string | null; state: string;
     reason: string | null; context: Record<string, unknown>; at: string; lifecycle: string | null }>(
-    `/*limit:scan*/ SELECT x.*, ${LIFECYCLE_OF("x.source_id")} AS lifecycle FROM (
+    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$3", "$4", eyes)},
+     ${HIDDEN_EVENTS_CTE("$3", "$4", eyes.acting, "($1::uuid IS NULL OR ev_te.source_id = $1)")}
+     SELECT x.*, ${LIFECYCLE_OF("x.source_id")} AS lifecycle FROM (
        SELECT 'suppressed' AS kind, s.id AS source_id, NULL::uuid AS tombstone_id,
               public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS state,
               COALESCE(s.suppression_reason, 'retracted (legacy, no reason recorded)') AS reason,
@@ -583,14 +591,18 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
        UNION ALL
        SELECT te.kind, te.source_id, te.tombstone_id, 'current', NULL, ${trailEventDetailSql("te")}, te.created_at
          FROM public.source_trail_events te WHERE te.kind NOT IN ('suppressed', 'erased')
+          -- rw-own-runs-complete: an event a hidden run wrote is not there; a reopen_attempt stays, its session masked below
+          AND (te.kind = 'reopen_attempt' OR te.id::text NOT IN (SELECT id FROM hidden_events))
      ) x
      WHERE ($1::uuid IS NULL OR x.source_id = $1)
      ORDER BY x.at DESC LIMIT $2`,
-    [sourceId, limit],
+    [sourceId, limit, who.sub, who.key],
   );
   // rw-trail-score-shared: a pre-fix score_at_removal (version v1, private claims counted in) reads null to everyone; it runs FIRST, so every
   // later step (reopen mask, maskSevered, keptTrailClaims, derived lifecycle, V6 reduction) sees the masked context
-  const rows = rows0.map((r) => ({ ...r, context: maskHistoricContext(r.context) }));
+  // rw-own-runs-complete: and a pointer at a hidden run left anywhere in an entry that stays (under any key) reads null
+  const pointers = await hiddenRunPointers(db, who, rows0.map((r) => r.context));
+  const rows = rows0.map((r) => ({ ...r, context: withoutPointers(maskHistoricContext(r.context), pointers) as Record<string, unknown> }));
   // rw-cleanup-doors-scope: a reopen_attempt event carries the session of the research run that met the tombstoned URL; when that run
   // is another person's (the session rule, documents/ownership.ts) the event stays - its kind, time and order - and its session_id is
   // masked on this read (null). Read-time only; the stored events are not rewritten.
@@ -775,6 +787,8 @@ export async function sourceStates(db: Db, ids: string[], urls: string[], who?: 
   const okIds = [...new Set(ids.filter((x) => typeof x === "string" && UUIDRX.test(x)).map((x) => x.toLowerCase()))].slice(0, 200);
   const okUrls = [...new Set(urls.filter((x) => typeof x === "string" && x.length > 0 && x.length < 4096))].slice(0, 200);
   if (!okIds.length && !okUrls.length) return { by_id: {}, by_url: {} };
+  // rw-own-runs-complete: an address a hidden run alone recorded for a source does not name it to this caller
+  const seenTrail = who ? NOT_OF_HIDDEN_RUN("a.job_id", "$3", "$4", eyesOf(who).acting) : "true";
   const rows = await db.query<{ q: string; by: string; id: string; url: string | null; lifecycle: string; tombstone_id: string | null }>(
     `WITH qi AS (SELECT DISTINCT unnest($1::text[]) AS q),
           qu AS (SELECT q, public.contract_url_key(q) AS k FROM (SELECT DISTINCT unnest($2::text[]) AS q) u)
@@ -794,9 +808,9 @@ export async function sourceStates(db: Db, ids: string[], urls: string[], who?: 
          -- indexed only: the exact URL (idx_sources_url), or the source the admission trail recorded for the URL's key
          SELECT * FROM public.sources s WHERE s.id IN (
            SELECT s1.id FROM public.sources s1 WHERE s1.url = qu.q
-           UNION SELECT a.source_id FROM public.research_admission_trail a WHERE a.url_key = qu.k AND a.source_id IS NOT NULL)
+           UNION SELECT a.source_id FROM public.research_admission_trail a WHERE a.url_key = qu.k AND a.source_id IS NOT NULL AND ${seenTrail})
           ORDER BY s.created_at LIMIT 1) s`,
-    [okIds, okUrls],
+    who ? [okIds, okUrls, who.sub, who.key] : [okIds, okUrls],
   );
   const derived = await derivedFor(db, who, claimOwner, rows.filter((r) => r.lifecycle === "suppressed").map((r) => r.id));
   const by_id: Record<string, { id: string; url: string | null; lifecycle: string; tombstone_id: string | null }> = {};

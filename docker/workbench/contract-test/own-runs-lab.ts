@@ -563,6 +563,207 @@ if (MODE === "check") {
     check(`${r.status} ${text}` === bobBefore.get(p), `bob: ${p} is byte for byte what it was before alice's rows were made`, `${bobBefore.get(p)} -> ${r.status} ${r.text}`);
   }
 
+  // ── what a private run leaves behind on shared and own things (round 3): the DATA side ──────────────────────
+  // Every place the product stores a pointer at a run gets one row of a private run, written by the product's own writers where
+  // one can be called from here. Every read of those things is taken before and after, for four callers: to anyone who is not
+  // the owner in their own name the answers must not move.
+  realLog("== the data side: what one private run leaves behind, read by four callers before and after it arrives");
+  {
+    const kb = await import("file:///rs/kb.ts"), filed = await import("file:///kd/research-filed.ts");
+    const T = mk("ALICE"), Q = (s: string) => `PRIV${s}${T}`;
+    const D = await idea(SUB.alice, `data idea ${T}`, `data idea words ${T}`);
+    const room = (await alice("POST", "/workbench/rooms", { subject_kind: "idea", subject_id: D.id })).json?.room?.id as string;
+    const src = async (t: string, meta: unknown = {}) => {
+      const id = crypto.randomUUID();
+      await sql(`INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata) VALUES ($1, $2, $3, $4, 'web_article', 'example.org', $5::jsonb)`,
+        [id, `https://example.org/${t}-${T}`, `title ${t} ${T}`, `content ${t} ${T}`, JSON.stringify(meta)]);
+      return id;
+    };
+    const stamp = { family: "general", claim_kind: "general_theory", signals: { primary: false }, score: 0.4, total: 0.4, reasons: ["lab"], model_version: "d15 weights v0 paper lab", admission: { path: "search", floor: null, total: 0.4, trail_id: null } };
+    const sUser = await src("user"), sFound = await src("found"), sShare = await src("share"), sTomb = crypto.randomUUID();
+    await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status) VALUES ($1, $2, 'folded'), ($1, $3, 'folded'), ($1, $4, 'folded')`, [D.id, sUser, sShare, sFound]);
+    // her waiting question has a refused candidate (the decision to run privately deletes it)
+    await sql(`UPDATE public.research_handbacks SET owner_view = '{"candidate":"refused candidate","failing":["name"],"code":"c1"}'::jsonb, verdict = '{"refusal":"private detail"}'::jsonb WHERE id = $1`, [D.hb]);
+    const admUrl = `https://example.org/found-${Q("ADMURL")}`;
+    const tombUrl = `https://example.org/tomb-${T}`;
+    const tomb = (await sql<{ id: string }>(`INSERT INTO public.source_tombstones (source_id, url, url_key, title, reason_type, eraser_kind) VALUES ($1, $2, public.contract_url_key($2), 'erased title', 'user_removed', 'user') RETURNING id::text AS id`, [sTomb, tombUrl]))[0].id;
+    // the sources as a SHARED run left them: the stamp, one corroboration and their history rows
+    const jobShared = await derivedJob(`A shared question ${T}?`, runResult(`shared-${T}`));
+    const client = { queryObject: async (text: string, args?: unknown[]) => ({ rows: await sql(text, args ?? []) }) };
+    for (const s of [sUser, sFound]) await kb.stampSourceCredibility(client, s, stamp, null, jobShared);
+    await kb.recordCorroboration(client, { from: sShare, to: sUser, strength: "weak", amount: 0.05, claim: `shared line ${T}`, kind: "general_theory", verdict: "supports", model: stamp.model_version }, jobShared);
+    const docD = `documents/${SUB.alice}/data-${T}.md`;
+    const gap = (await sql<{ id: string }>(`INSERT INTO public.document_gaps (owner_sub, actor_sub, doc_path, text, text_norm) VALUES ($1, $1, $2, $3, $3) RETURNING id::text AS id`, [SUB.alice, docD, `data gap ${T}`]))[0].id;
+    const D2 = await idea(SUB.alice, `data idea two ${T}`, `data idea two words ${T}`);
+    const gap2 = (await sql<{ id: string }>(`INSERT INTO public.document_gaps (owner_sub, actor_sub, doc_path, text, text_norm) VALUES ($1, $1, $2, $3, $3) RETURNING id::text AS id`, [SUB.alice, docD, `data gap two ${T}`]))[0].id;
+    const held = crypto.randomUUID();
+    await sql(`INSERT INTO public.held_sources (id, refinery_id, url, title, content, content_type) VALUES ($1, $2, $3, $4, 'held content', 'manual')`, [held, D2.id, `https://example.org/held-${T}`, `held ${T}`]);
+    await alice("PUT", "/attention/state", { state: "on" });
+    await alice("POST", "/attention/events", { events: [{ topic: `idea:${D.id}`, kind: "open", count: 3 }] });
+
+    const reads: string[] = [
+      "/trail?limit=500", "/timeline?limit=1000", `/tombstones/${tomb}`, "/cleanup/reopen-candidates?limit=200", "/cleanup/sources?limit=200", "/cleanup/suggestions",
+      "/ideas?limit=200", `/ideas/${D.id}`, "/gaps?limit=500", `/gaps?path=${encodeURIComponent(docD)}`, "/gaps?state=researching", "/gaps?state=open", "/gaps?state=covered", `/gaps/${gap}`, `/gaps/${gap2}`,
+      "/attention", ...["adjacent", "days", "drifting", "heatmap", "inlets", "interests", "library", "shifted", "tracked", "warming"].map((x) => `/attention/insights/${x}`),
+      "/workbench/rooms", `/workbench/rooms/${room}`, `/workbench/ideas/${D.id}/research`,
+    ];
+    for (const s of [sUser, sFound, sTomb, held]) {
+      reads.push(`/trail?source_id=${s}&limit=200`, `/timeline?source_id=${s}&limit=200`, `/sources/${s}/dependence`, `/sources/${s}/quality`, `/references/${s}`, `/workbench/sources/${s}`);
+    }
+    // the folded source did not exist before the run: its own pages are compared by its trail and timeline alone
+    const urls = reads.filter((u) => !u.includes(held) || u.startsWith("/trail") || u.startsWith("/timeline"));
+
+    // what may differ, and why (test plan, known limits): an item's own updated_at; the owner's "there is a private report"; a
+    // tombstoned address met again keeps its kind and time on the trail with no session; the room shows the one sentence
+    const WITHHELD = "There is a private report here. It can't be read while acting as another person.";
+    // the folded held source is a shared source from then on, so the shared-sources figure of the library panel is left out; two
+    // events of one instant have no order, so lists of events are compared as sets in time order
+    // the research state's time is the run's to move, so it is kept where the research state is read
+    const norm = (v: any, keepTime = false): any => {
+      if (Array.isArray(v)) {
+        const list = v.filter((x) => !(x && typeof x === "object" && ((x.kind === "reopen_attempt" && x.context?.session_id == null) || (x.kind === "trail" && x.summary === "reopen_attempt") || x.body === WITHHELD))).map((x) => norm(x, keepTime));
+        return list.length && list[0]?.at !== undefined ? list.sort((a: any, b: any) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1) : list;
+      }
+      if (v && typeof v === "object") {
+        if (v.shared && typeof v.shared.sources === "number") v = { ...v, shared: { ...v.shared, sources: null } };
+        return Object.fromEntries(Object.entries(v).filter(([k]) => !(keepTime ? [] : ["updated_at"]).concat(["report_withheld", "generated_at", "computed_at", "now", "as_of", "draft_updated_at", "days_ago", "since", "oldest_at"]).includes(k)).map(([k, x]) => [k, norm(x, keepTime)]));
+      }
+      return v;
+    };
+    const snap = async (who: Caller) => {
+      const m = new Map<string, { raw: string; n: string }>();
+      for (const u of urls) {
+        const r = await who("GET", u);
+        m.set(u, { raw: `${r.status} ${r.text}`, n: `${r.status} ${r.json === null ? r.text : JSON.stringify(norm(r.json, u.endsWith("/research")))}` });
+      }
+      const st = await who("POST", "/source-states", { urls: [admUrl] });
+      m.set("POST /source-states", { raw: `${st.status} ${st.text.replace(admUrl, "")}`, n: `${st.status} ${st.text}` });
+      return m;
+    };
+    const acting = async <V>(f: () => Promise<V>): Promise<V> => {
+      await actingStart();
+      try {
+        return await f();
+      } finally {
+        await actingEnd();
+      }
+    };
+    const all = async () => ({ alice: await snap(alice), acting: await acting(() => snap(actingAdmin)), "on-behalf": await snap(onBehalf), bob: await snap(bob) });
+    await snap(alice); // first-read effects are over
+    const pre = await all();
+
+    // ── the private run, by the owner's own door, and what the product writes for a run ──
+    const job = (await sql<{ j: string }>(`SELECT public.idea_handback_run_private($1, $1, $2::uuid, $3)::text AS j`, [SUB.alice, D.hb, `data private question ${Q("QUESTION")}?`]))[0].j;
+    const ses = crypto.randomUUID();
+    await sql(`INSERT INTO public.sessions (id, origin_tool, query_text) VALUES ($1, 'owui', $2)`, [ses, `data session ${Q("SESSION")}`]);
+    await finish(job, { ...runResult(Q("RESULT")), curator: { persist: { session_id: ses, source_ids: [sFound] } } });
+    await filed.recordFiledEvent(client, { jobId: job, researchKey: `rk-${T}`, synthesisId: null, sourcesWritten: 1, threadId: null, sessionId: ses });
+    const lead = crypto.randomUUID(), admitted = crypto.randomUUID();
+    const row = { claim_kind: "general_theory", family: "general", score: 0.4, total: 0.4, floor: null, model_version: stamp.model_version, signals: {}, reasons: [], path: [] };
+    await kb.recordAdmissionTrail(client, [
+      { ...row, id: lead, url: `https://example.org/user-${T}`, kind: "lead", found_via: null, source_id: sUser },
+      { ...row, id: admitted, url: admUrl, kind: "admitted", found_via: lead, source_id: sFound },
+    ], job, ses);
+    await kb.stampSourceCredibility(client, sFound, { ...stamp, admission: { path: "found_via", floor: null, total: 0.4, trail_id: admitted }, found_via: lead, found_via_kind: "lead" }, null, job);
+    await kb.recordCorroboration(client, { from: sFound, to: sUser, strength: "weak", amount: 0.1, claim: `corroborated line ${Q("LINE")}`, kind: "general_theory", verdict: "supports", model: stamp.model_version }, job);
+    await sql(`SELECT public.contract_record_query_hit($1, $2, $3)`, [tombUrl, ses, `attempt note ${Q("NOTE")}`]);
+    await sql(`SELECT public.fold_held_source($1::uuid, '{}'::jsonb, $2::uuid)`, [held, job]);
+    // a kind no writer has today, naming the run under a key no reader knows
+    await sql(`INSERT INTO public.source_trail_events (source_id, kind, detail) VALUES ($1::uuid, 'lab_new_kind', $2::jsonb)`, [sUser, JSON.stringify({ research_job: job, note: Q("NEWKEY") })]);
+    await sql(`INSERT INTO public.research_private_reports (research_key, owner_sub, idea_id, job_id, title, content, research_query) VALUES ($1, $2, $3, $4, $5, $6, 'q')`, [`rk-${T}`, SUB.alice, D.id, job, `report ${Q("TITLE")}`, `report ${Q("TEXT")}`]);
+    await sql(`SELECT public.idea_deliver_dossier($1::uuid, $2, $3, '{}'::jsonb)`, [D.id, job, `dossier ${Q("DOSSIER")}`]);
+    await sql(`SELECT f.id FROM public.private_report_claim_file($1, $2::uuid, $3, NULL) f`, [`rk-${T}`, job, `claim ${Q("CLAIM")}`]);
+    await sql(`UPDATE public.idea_revisions SET research_job_id = $2 WHERE idea_id = $1`, [D.id, job]);
+    // one gap the run covered, and one a second private run of hers is still researching
+    await sql(`UPDATE public.document_gaps SET state = 'covered', job_id = $2, covered_at = now(), updated_at = now() WHERE id = $1`, [gap, job]);
+    const job2 = (await sql<{ j: string }>(`SELECT public.idea_handback_run_private($1, $1, $2::uuid, $3)::text AS j`, [SUB.alice, D2.hb, `second private question ${Q("QUESTION2")}?`]))[0].j;
+    await sql(`UPDATE public.document_gaps SET state = 'researching', job_id = $2, updated_at = now() WHERE id = $1`, [gap2, job2]);
+    await alice("POST", "/attention/events", { events: [{ topic: `run:${job}`, kind: "open", count: 2 }] });
+    await alice("POST", "/workbench/rooms", { subject_kind: "session", subject_id: job });
+
+    const post = await all();
+    const pointers: Record<string, string> = { job, job2, session: ses, lead, admitted };
+    // two equal failures would compare as "did not move": every compared read is answered
+    const broken = [pre, post].flatMap((s) => Object.entries(s).flatMap(([w, m]) => [...m].filter(([u, v]) => v.n.startsWith("5") || (u === "POST /source-states" && !v.n.startsWith("200") && !(w === "on-behalf" && v.n.startsWith("403")))).map(([u, v]) => `${w} ${u} ${v.n.slice(0, 120)}`)));
+    check(broken.length === 0, "no compared read fails", broken.slice(0, 4).join(" | "));
+    for (const who of ["acting", "on-behalf", "bob"] as const) {
+      const moved: string[] = [], named: string[] = [];
+      for (const u of [...urls, "POST /source-states"]) {
+        const b = pre[who].get(u)!, a = post[who].get(u)!;
+        if (b.n !== a.n) {
+          moved.push(u.replace(T, "T"));
+          let at = 0;
+          while (at < b.n.length && b.n[at] === a.n[at]) at++;
+          realLog(`    moved ${who} ${u}\n      before ..${b.n.slice(Math.max(0, at - 200), at + 300)}\n      after  ..${a.n.slice(Math.max(0, at - 200), at + 300)}`);
+        }
+        const m = [...Object.entries(pointers).filter(([, v]) => a.raw.includes(v) && !u.includes(v)).map(([k]) => k), ...(a.raw.match(/PRIV[A-Z]+(?=ALICE)/g) ?? [])];
+        // the one thing that is not the run's: a document she started it from is hers, and documents stay as they are
+        if (m.length) named.push(`${u} ${[...new Set(m)].join(",")}`);
+      }
+      check(moved.length === 0, `${who}: no read moves when the private run arrives (${urls.length} reads)`, `${moved.length}: ${moved.join(" ")}`);
+      check(named.length === 0, `${who}: no read names the private run, its session, its trail rows or its words`, named.slice(0, 6).join(" | "));
+    }
+    // the owner in their own name loses nothing: each thing planted is there for her
+    const her = (u: string) => post.alice.get(u)!.raw;
+    for (const [what, u, needle] of [
+      ["the folded event", `/trail?source_id=${held}&limit=200`, '"folded"'],
+      ["the found_via event", `/trail?source_id=${sFound}&limit=200`, lead],
+      ["the event of the new kind", `/trail?source_id=${sUser}&limit=200`, "lab_new_kind"],
+      ["the tombstone's attempt", `/tombstones/${tomb}`, ses],
+      ["the reopen event's session", `/trail?source_id=${sTomb}&limit=200`, ses],
+      ["the corroboration the run recorded", `/sources/${sUser}/quality`, sFound],
+      ["the trail connections", `/sources/${sUser}/dependence`, "trail_event"],
+      ["the found-through address", `/ideas/${D.id}`, admitted],
+      ["the gap's run", `/gaps/${gap}`, job],
+      ["the gap being researched", "/gaps?state=researching", gap2],
+      ["the covered gap", "/gaps?state=covered", gap],
+      ["the run topic's row", "/attention", '"rows":2'],
+      ["the hand-back decided", `/workbench/ideas/${D.id}/research`, job],
+      ["the dossier in the room", `/workbench/rooms/${room}`, "DOSSIER"],
+    ] as const) {
+      check(her(u).includes(needle), `alice herself: ${what} is in ${u.split("?")[0].replace(/[0-9a-f-]{36}/, "{id}")}`, her(u).slice(0, 300));
+    }
+    check(pre.alice.get(`/workbench/ideas/${D.id}/research`)!.raw.includes("refused candidate"), "alice herself: while it waits, the refused candidate is there");
+    // counts are made from what the caller sees: the room's two counts for the acting caller, and the gap counts
+    const c = async (who: Caller) => (await who("GET", `/ideas/${D.id}`)).json?.room;
+    const mine = await c(alice), theirs = await acting(() => c(actingAdmin));
+    check(mine?.dossiers === 1 && theirs?.dossiers === 0 && theirs?.entries === 0, "the idea's room counts: 1 report for her, none counted while acting", JSON.stringify([mine, theirs]));
+    // a shared run's event that points at the private run's trail row: the event stays, the pointer is not told
+    await sql(`INSERT INTO public.source_trail_events (source_id, kind, detail) VALUES ($1::uuid, 'found_via', $2::jsonb)`, [sShare, JSON.stringify({ found_via: lead, kind: "lead", job_id: jobShared })]);
+    const b = (await bob("GET", `/trail?source_id=${sShare}&limit=200`)).json?.entries ?? [];
+    const e = b.find((x: any) => x.kind === "found_via");
+    check(!!e && e.context.job_id === jobShared && e.context.found_via === null, "bob: a shared run's event stays, its pointer at the private run's lead reads null", JSON.stringify(b).slice(0, 300));
+    // shared things stay readable
+    check(post.bob.get(`/sources/${sUser}/quality`)!.raw.includes("shared line"), "bob: the shared run's corroboration is still read");
+  }
+
+  // ── what a request records it is made of: every part is asked, and so is the thing it names (round 3, the tester's mutants) ──
+  realLog("== made-from parts, while acting");
+  {
+    const gone = crypto.randomUUID();
+    const mkReq = async (kind: string, id: string, items: unknown[]) =>
+      (await sql<{ id: string }>(`INSERT INTO public.podcast_render_requests (requester_sub, actor_sub, team_id, title, input, state) VALUES ($1, $1, $2, 'made from parts', $3::jsonb, 'failed') RETURNING id::text AS id`,
+        [SUB.alice, aliceTeam, JSON.stringify({ source: { kind, id, title: "t", text: "m", items } })]))[0].id;
+    const idea1 = { type: "idea", id: ideaA.id };
+    const shown = {
+      "a claim of a shared run": await mkReq("idea", ideaA.id, [idea1, { type: "claim", id: `${jobA}#0` }]),
+      "a shared run named and among the parts": await mkReq("run", jobA, [{ type: "run", id: jobA }]),
+    };
+    const hidden = {
+      "a claim of a private run": await mkReq("idea", ideaA.id, [idea1, { type: "claim", id: `${jobB}#0` }]),
+      "a source part that is gone": await mkReq("idea", ideaA.id, [idea1, { type: "source", id: gone }]),
+      "a private run named over shared parts": await mkReq("run", jobB, [{ type: "run", id: jobA }]),
+      "a named thing that is not among the parts": await mkReq("run", jobA, [idea1]),
+    };
+    const listed = async (who: Caller) => (await who("GET", "/podcasts/requests?limit=200")).text;
+    const herList = await listed(alice);
+    await actingStart();
+    const theirs = await listed(actingAdmin);
+    await actingEnd();
+    for (const [what, id] of Object.entries(shown)) check(theirs.includes(id), `acting: a request made from ${what} is listed`);
+    for (const [what, id] of Object.entries(hidden)) check(herList.includes(id) && !theirs.includes(id), `acting: a request made from ${what} is not listed; alice has it`);
+  }
+
   realLog("== headers and logs");
   check(caches.length === 0, "every answer of these routes is private, no-store", caches.slice(0, 5).join(" | "));
   const anon401 = await anon("GET", "/research/runs");

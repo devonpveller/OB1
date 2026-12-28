@@ -19,6 +19,7 @@
 //   A run that ended without covering the gap (done but no such claim, or error / cancelled) returns it to open, its
 //   job_id kept; the person may research it again. The settle happens when the caller reads (list / get), for the
 //   caller's own researching gaps only - there is no background writer.
+import { actsForAnother, SHARED_RUN, withheldRunIds } from "../../documents/ownership.ts";
 import type { Db } from "../db.ts";
 import { type RegistryReader, REGISTRY, requireRegistered } from "../registry.ts";
 import { BadRequest } from "../logic/scope.ts";
@@ -146,7 +147,20 @@ export async function createGap(db: Db, reg: RegistryReader, who: Identity, b: G
 
 export interface ListOpts { limit: number; path?: string; state?: string }
 
+// rw-own-runs-complete: while acting as the owner, a gap being researched by (or covered by) a run whose report is private reads as
+// the run not existing: open, no run id, not covered. A dismissed gap stays dismissed (the person's own act). The stored row is not touched.
+const HIDDEN_GAP = `(job_id IS NOT NULL AND NOT ${SHARED_RUN("job_id::text")})`;
+export async function gapsAsSeen<T extends { state: string; job_id?: string | null; covered_at?: string | null }>(db: Db, who: Identity, gaps: T[]): Promise<T[]> {
+  const hidden = await withheldRunIds(db, who, gaps.map((g) => g.job_id));
+  return gaps.map((g) =>
+    g.job_id && hidden.has(g.job_id) ? { ...g, state: g.state === "dismissed" ? "dismissed" : "open", job_id: null, covered_at: null } : g);
+}
+
 export async function listGaps(db: Db, who: Identity, o: ListOpts) {
+  // the state the caller sees: the filter and the counts are made from it, so they do not move when a hidden run takes a gap
+  const rows0 = actsForAnother(who)
+    ? `(SELECT ${COLS.replace("state,", () => `CASE WHEN state <> 'dismissed' AND ${HIDDEN_GAP} THEN 'open' ELSE state END AS state,`)}, owner_sub FROM public.document_gaps) g`
+    : "public.document_gaps";
   const args: unknown[] = [who.sub];
   const where = [`owner_sub = $1`];
   if (o.path) { args.push(o.path.replace(/\\/g, "/")); where.push(`doc_path = $${args.length}`); }
@@ -154,13 +168,13 @@ export async function listGaps(db: Db, who: Identity, o: ListOpts) {
   const f = [...where];
   if (o.state) { args.push(o.state); f.push(`state = $${args.length}`); } else f.push(`state <> 'dismissed'`);
   const fw = f.join(" AND ");
-  const total = (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.document_gaps WHERE ${fw}`, args))[0].n;
+  const total = (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${rows0} WHERE ${fw}`, args))[0].n;
   const counts = await db.query<{ state: string; n: number }>(
-    `SELECT state, count(*)::int AS n FROM public.document_gaps WHERE ${base} GROUP BY state`, args.slice(0, o.path ? 2 : 1));
+    `SELECT state, count(*)::int AS n FROM ${rows0} WHERE ${base} GROUP BY state`, args.slice(0, o.path ? 2 : 1));
   const c = { open: 0, researching: 0, covered: 0, dismissed: 0 } as Record<string, number>;
   for (const r of counts) if (r.state in c) c[r.state] = r.n;
   args.push(o.limit);
-  const rows = await db.query<Raw>(`SELECT ${COLS} FROM public.document_gaps WHERE ${fw} ORDER BY created_at DESC, id LIMIT $${args.length}`, args);
+  const rows = await db.query<Raw>(`SELECT ${COLS} FROM ${rows0} WHERE ${fw} ORDER BY created_at DESC, id LIMIT $${args.length}`, args);
   return { gaps: rows.map(shape), total, counts: c };
 }
 

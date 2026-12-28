@@ -112,7 +112,7 @@ Deno.test("dependence NULL trap: the claim visibility test reads $5, never $3 (t
   const body = f.slice(i, f.indexOf("// R2 (operator decision", i));
   assertStringIncludes(body, "claimIdVisibleTo(`(${d}.detail ->> 'claim_id')::uuid`, claimOwner)");
   assert(!/claimIdVisibleTo\([^)]*"\$3"\)/.test(body), "no claim visibility test binds $3");
-  assertStringIncludes(l, `FOREIGN_CONNECTION("d", "$3", "$4", "$5", adminSees)`);
+  assertStringIncludes(l, `FOREIGN_CONNECTION("d", "$3", "$4", "$5", eyes)`);
   const j = l.slice(l.indexOf("export async function dependence("));
   const fn = j.slice(0, j.indexOf("\n}\n"));
   assert(fn.includes("who.sub, who.key, claimOwner]"), "$3 is the viewer's subject; the claim owner is its own $5");
@@ -245,6 +245,6 @@ Deno.test("dependence: a NULL viewer (the write gates) runs the INTERNAL query, 
   const internal = l.slice(l.indexOf("const INTERNAL_DEPENDENCE"), l.indexOf("const scopedDependence"));
   assert(!internal.includes("FOREIGN_") && !internal.includes("hidden_sessions"), "the internal view drops nothing");
   const fn = l.slice(l.indexOf("export async function dependence("));
-  assert(/const rows = who\s+\? await db\.query<DependenceRow>\(scopedDependence\(adminSeesOwnerless\(who\)\)/.test(fn), "a viewer runs the scoped query");
+  assert(/const rows = who\s+\? await db\.query<DependenceRow>\(scopedDependence\(eyesOf\(who\)\)/.test(fn), "a viewer runs the scoped query");
   assert(/: await db\.query<DependenceRow>\(INTERNAL_DEPENDENCE, \[id, mf\]\)/.test(fn), "no viewer = the internal query");
 });

@@ -157,5 +157,5 @@ Deno.test("dependence for a user: a private-report claim's edge that is not the 
   const body = f.slice(i, f.indexOf("// R2 (operator decision", i));
   assert(body.includes("claimIdVisibleTo("), "FOREIGN_CONNECTION tests the claim edge's claim id");
   assert(!body.includes("'private-claim:'") && !body.includes("'a private claim'"), "no placeholder row: the edge is not in the answer (it was counted but masked before)");
-  assert(l.includes(`WHERE NOT \${FOREIGN_CONNECTION("d", "$3", "$4", "$5", adminSees)}`), "the scoped read drops the foreign rows before they are counted");
+  assert(l.includes(`WHERE NOT \${FOREIGN_CONNECTION("d", "$3", "$4", "$5", eyes)}`), "the scoped read drops the foreign rows before they are counted");
 });

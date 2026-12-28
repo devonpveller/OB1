@@ -31,7 +31,7 @@ import { fullCounts, eraseOffered, tallyCounts } from "./logic/cleanup.ts";
 import { kindDefs } from "./logic/dependence.ts";
 import { reduceIfHidden, seesHiddenSources } from "./logic/hidden.ts";
 import { FOREIGN_CONNECTION } from "./repo/derived_unlinked.ts";
-import { adminSeesOwnerless, FOREIGN_HELD_TARGET, HIDDEN_RUN_SETS_CTE } from "../documents/ownership.ts";
+import { eyesOf, FOREIGN_HELD_TARGET, HIDDEN_EVENTS_CTE, HIDDEN_RUN_SETS_CTE } from "../documents/ownership.ts";
 import type { Identity } from "../middleware/identity.ts";
 
 const HOST = Deno.env.get("CONTRACT_TEST_DB_HOST");
@@ -81,9 +81,10 @@ async function oracleDerived(d: Db, who: Identity, claimOwner: string | null, id
   const want = [...new Set(ids)];
   const out = new Map<string, { at: Date; at_json: string; anchor_id: string | null }>();
   if (!want.length) return out;
-  const adminSees = adminSeesOwnerless(who);
+  const eyes = eyesOf(who);
   const rows = await d.query<{ id: string; at: Date; at_json: string; anchor_id: string | null }>(
-    `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)},
+    `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", eyes)},
+     ${HIDDEN_EVENTS_CTE("$1", "$2", eyes.acting, "ev_te.source_id = ANY($4::uuid[])")},
      cand AS (SELECT s.id, s.retraction_committed_at AS rc FROM public.sources s
                WHERE s.id = ANY($4::uuid[]) AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'suppressed'
                  AND public.source_blocking_dependence(s.id) > 0)
@@ -97,7 +98,7 @@ async function oracleDerived(d: Db, who: Identity, claimOwner: string | null, id
         SELECT 1 FROM public.source_dependence(c.id) d
           LEFT JOIN public.contract_registry_entries k ON k.registry = 'dependence_kinds' AND k.key = d.kind
          WHERE COALESCE((k.definition ->> 'blocks_erase')::boolean, true)
-           AND NOT ${FOREIGN_CONNECTION("d", "$1", "$2", "$3", adminSees)}
+           AND NOT ${FOREIGN_CONNECTION("d", "$1", "$2", "$3", eyes)}
            AND NOT (d.kind = 'document_link' AND EXISTS (
                  SELECT 1 FROM public.user_document_listings hl WHERE hl.path = d.ref AND ${FOREIGN_HELD_TARGET("c.id", "hl.owner_sub")})))`,
     [who.sub, who.key, claimOwner, want],
@@ -107,15 +108,16 @@ async function oracleDerived(d: Db, who: Identity, claimOwner: string | null, id
 }
 async function oracleListSources(d: Db, reg: RegistryReader, limit: number, who: Identity, claimOwner: string | null = null, seeHidden = false) {
   const defs = kindDefs(await reg.entries("dependence_kinds"));
-  const adminSees = adminSeesOwnerless(who);
+  const eyes = eyesOf(who);
   const rows = await d.query<ListedRow>(
-    `WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)}
+    `WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", eyes)},
+     ${HIDDEN_EVENTS_CTE("$2", "$3", eyes.acting, "ev_te.source_id IN (SELECT es.id FROM public.sources es WHERE es.retraction_committed_at IS NOT NULL)")}
      SELECT s.id, s.title, s.url,
             public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle,
             s.suppression_reason AS reason, s.retraction_committed_at AS suppressed_at, s.unlinked_at,
             COALESCE((SELECT jsonb_object_agg(x.kind, x.n)
                         FROM (SELECT d.kind, count(*)::int AS n FROM public.source_dependence(s.id) d
-                               WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", adminSees)} GROUP BY d.kind) x),
+                               WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", eyes)} GROUP BY d.kind) x),
                      '{}'::jsonb) AS counts
        FROM public.sources s
       WHERE s.retraction_committed_at IS NOT NULL
@@ -424,7 +426,7 @@ async function profile(c: Caller) {
   // the per-statement fixed cost both statements share (the hidden-run sets, read once per statement): each set alone
   for (const set of ["tie_s", "tie_y", "seen_job", "hidden_sessions", "hidden_reports"]) {
     const t0 = performance.now();
-    await db.query(`WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSeesOwnerless(c.who))} SELECT count(*) FROM ${set}`, [c.who.sub, c.who.key]);
+    await db.query(`WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", eyesOf(c.who))} SELECT count(*) FROM ${set}`, [c.who.sub, c.who.key]);
     console.log(`T   ${c.name}: the hidden-run set ${set} alone: ${Math.round(performance.now() - t0)} ms`);
   }
 }

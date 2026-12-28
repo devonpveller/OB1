@@ -20,7 +20,7 @@
 import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { IdeaError, NOT_FOUND } from "./repo.ts";
-import { withheldRunIds, withoutPrivateRunId } from "../documents/ownership.ts";
+import { actsForAnother, withheldRunIds, withoutPrivateRunId } from "../documents/ownership.ts";
 
 export const MAX_QUESTION = 2000;
 const NOT_WAITING = "this idea's research question is not waiting for you (it was decided, or the idea changed since)";
@@ -78,11 +78,17 @@ export async function researchState(db: Db, id: string, who: Identity) {
   // on the idea, the one sentence say there is something private)
   const jobs = r.job_id ? await jobsOf(db, id, who, r) : [];
   const hidden = await withheldRunIds(db, who, [r.job_id, ...jobs.map((j) => j.job_id)]);
+  // While acting, the answer is made only of what a private run does not change: a hand-back decided to a private run still reads
+  // as waiting, its time is the hand-back's own, and the refused candidate (which the decision deletes) is never told
+  const acting = actsForAnother(who);
+  const state = r.job_id && hidden.has(r.job_id) ? "awaiting_owner" : r.state;
   return {
-    idea_id: id, state: r.state, revision: r.revision, job_id: r.job_id && hidden.has(r.job_id) ? null : r.job_id, updated_at: r.updated_at,
-    review: r.state === "awaiting_owner"
-      ? { candidate: r.candidate ?? "", failing: r.failing ?? [], code: r.code ?? r.refusal, refusal: r.refusal }
-      : null,
+    idea_id: id, state, revision: r.revision, job_id: r.job_id && hidden.has(r.job_id) ? null : r.job_id, updated_at: acting ? r.created_at : r.updated_at,
+    review: state !== "awaiting_owner"
+      ? null
+      : acting
+      ? { candidate: "", failing: [], code: r.refusal, refusal: r.refusal }
+      : { candidate: r.candidate ?? "", failing: r.failing ?? [], code: r.code ?? r.refusal, refusal: r.refusal },
     jobs: jobs.filter((j) => !hidden.has(j.job_id)),
   };
 }

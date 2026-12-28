@@ -27,7 +27,7 @@ import {
 import type { AdmissionScorer } from "../logic/reopen.ts";
 import type { GateFetch } from "../../fetch-gate/client.ts";
 import { GATE_LOOKUP_REASON, GateRefusal, GateUnavailable } from "../../fetch-gate/client.ts";
-import { adminSeesOwnerless, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
+import { eyesOf, HIDDEN_EVENTS_CTE, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
 import { claimIdVisibleTo, claimNotPrivate, claimVisibleTo } from "./private_claims.ts";
 import { type Caller, FOREIGN_CONNECTION } from "./derived_unlinked.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS } from "../logic/hidden.ts";
@@ -99,13 +99,14 @@ export async function scopedCounts(db: Db, who: Caller, claimOwner: string | nul
   const out = new Map<string, Record<string, number>>();
   const want = [...new Set(ids)];
   if (!want.length) return out;
-  const adminSees = adminSeesOwnerless(who);
+  const eyes = eyesOf(who);
   const rows = await db.query<{ id: string; counts: Record<string, number> | null }>(
-    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)}
+    `/*limit:scan*/ WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", eyes)},
+     ${HIDDEN_EVENTS_CTE("$2", "$3", eyes.acting, "ev_te.source_id = ANY($1::uuid[])")}
      SELECT s.id::text AS id,
             COALESCE((SELECT jsonb_object_agg(x.kind, x.n)
                         FROM (SELECT d.kind, count(*)::int AS n FROM public.source_dependence(s.id) d
-                               WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", adminSees)} GROUP BY d.kind) x), '{}'::jsonb) AS counts
+                               WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", eyes)} GROUP BY d.kind) x), '{}'::jsonb) AS counts
        FROM public.sources s WHERE s.id = ANY($1::uuid[])`,
     [want, who.sub, who.key, claimOwner],
   );
