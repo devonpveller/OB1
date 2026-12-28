@@ -11,8 +11,7 @@ import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { hiddenSourceIds, tombstoneAs, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
-import { adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB, actsForAnother, BUILT_ON_SHARED, EPISODE_BUILT_ON_SHARED, PRIVATE_REPORT_RUN, PRIVATE_REPORT_WITHHELD, SHARED_RUN, withheldRunIds } from "../../documents/ownership.ts";
-import { NOT_PRIVATE_WHEN_ACTING } from "../../rooms/repo.ts";
+import { adminSeesOwnerless, NOT_PRIVATE_WHEN_ACTING, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB, actsForAnother, BUILT_ON_SHARED, EPISODE_BUILT_ON_SHARED, PRIVATE_REPORT_RUN, PRIVATE_REPORT_WITHHELD, SHARED_RUN, withheldRunIds } from "../../documents/ownership.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 

@@ -170,7 +170,7 @@
  {
   "name": "N6-run-room-while-acting",
   "what": "the room on the private run while acting",
-  "file": "rooms/repo.ts",
+  "file": "documents/ownership.ts",
   "find": "r.subject_kind <> 'session' OR ",
   "replace": "true OR "
  },
@@ -236,5 +236,12 @@
   "file": "documents/ownership.ts",
   "find": "!!who.impersonating || (who.actor !== undefined && who.actor !== who.sub)",
   "replace": "!!who.impersonating"
+ },
+ {
+  "name": "N15-gone-run-room-with-entries",
+  "what": "a room with entries on a run that is gone is listed while acting",
+  "file": "documents/ownership.ts",
+  "find": "AND NOT EXISTS (SELECT 1 FROM public.workspace_room_entries gone_e WHERE gone_e.room_id = r.id))`",
+  "replace": ")`"
  }
 ]

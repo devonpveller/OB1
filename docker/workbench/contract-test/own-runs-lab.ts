@@ -459,6 +459,21 @@ if (MODE === "check") {
   check(!ad.json?.sessions?.some((s: any) => s.id === jobB) && !ad.json?.refinery?.members?.sessions?.includes(jobB), "and does not list its run");
   const adA = await get(actingAdmin, "acting", `/ideas/${ideaA.id}`);
   check(adA.json?.report_withheld === null && adA.json.sessions.some((s: any) => s.id === jobA), "an idea with a shared run and no private report is as before", adA.text);
+  // a session room whose run is gone: with entries nothing says it was not a private run's, so it is refused; empty, it quotes nothing
+  const goneRoom = async (entry: string | null) => {
+    const [r] = await sql<{ id: string }>(`INSERT INTO public.workspace_rooms (owner_sub, subject_kind, subject_id) VALUES ($1, 'session', gen_random_uuid()) RETURNING id::text`, [SUB.alice]);
+    if (entry) await sql(`INSERT INTO public.workspace_room_entries (room_id, actor_sub, kind, body) VALUES ($1, $2, 'user', $3)`, [r.id, SUB.alice, entry]);
+    return r.id;
+  };
+  const goneFull = await goneRoom("a question about a run that is gone"), goneEmpty = await goneRoom(null);
+  const goneList = (await get(actingAdmin, "acting", "/workbench/rooms")).text;
+  check(!goneList.includes(goneFull) && goneList.includes(goneEmpty), "acting: a room with entries on a run that is gone is not listed, an empty one is", goneList.slice(0, 300));
+  const goneRead = await get(actingAdmin, "acting", `/workbench/rooms/${goneFull}`);
+  check(goneRead.status === 404, "acting: nor is it read", `${goneRead.status} ${goneRead.text}`);
+  const goneOwn = (await get(alice, "alice", "/workbench/rooms")).text;
+  check(goneOwn.includes(goneFull) && goneOwn.includes(goneEmpty), "alice herself has both", goneOwn.slice(0, 300));
+  await sql(`DELETE FROM public.workspace_room_entries WHERE room_id = $1`, [goneFull]);
+  await sql(`DELETE FROM public.workspace_rooms WHERE id = ANY($1::uuid[])`, [[goneFull, goneEmpty]]);
   const aroom = await get(actingAdmin, "acting", `/workbench/rooms/${roomId}`);
   check(aroom.status === 200 && !priv(aroom) && /can't be read while acting/.test(aroom.text), "the idea's room shows the one sentence where the report was", aroom.text);
   if (sroom.json?.room) {

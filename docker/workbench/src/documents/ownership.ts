@@ -158,6 +158,20 @@ const uuidOrNull = (text: string) => `(CASE WHEN lower(${text}) ~ '${UUID_PATTER
 // the run named by the text expression `id` exists and its report is not private
 export const SHARED_RUN = (id: string) =>
   `EXISTS (SELECT 1 FROM public.research_jobs sr_j WHERE sr_j.id = ${uuidOrNull(id)} AND NOT ${PRIVATE_REPORT_RUN("sr_j")})`;
+// ROOMS. Declared here, not in rooms/repo.ts: the ideas repo asks it too, and that module reaches the database pool, which reads its
+// settings when it is first imported
+// rwr-chat-actas-refuse (operator 2026-12-06): while the caller acts as another person, a document or choice room is not theirs to see.
+// rw-own-runs-complete: and so is the room on a run whose report is private (its chat was answered about that run), or on a run that
+// can't be found. The clause is in every read of a room or its transcript (by id, the list, the entries, the history, the write lock)
+// so the room is unreachable as one thing; the refusal is the one a room that does not exist gets. $n is the "acting as another
+// person" flag.
+// a session room whose run is gone and that holds nothing has nothing to quote; one with entries can't be told apart from a
+// private run's, so it is refused
+const EMPTY_ROOM_OF_NO_RUN = `(NOT EXISTS (SELECT 1 FROM public.research_jobs gone_j WHERE gone_j.id = r.subject_id)
+     AND NOT EXISTS (SELECT 1 FROM public.workspace_room_entries gone_e WHERE gone_e.room_id = r.id))`;
+export const NOT_PRIVATE_WHEN_ACTING = (n: number) =>
+  `($${n}::boolean = false OR r.subject_kind NOT IN ('document', 'choice'))
+     AND ($${n}::boolean = false OR r.subject_kind <> 'session' OR ${SHARED_RUN("r.subject_id::text")} OR ${EMPTY_ROOM_OF_NO_RUN})`;
 // one recorded part `x` (jsonb {type, id}) of an input. An idea and its document are what the person wrote (documents stay
 // readable while acting, operator 2026-12-06), a topic page and an added source are shared knowledge; a claim is shared only
 // when its run is, or when it is a shared claim (an idea's claims come from its private reports). "report" is not here.

@@ -10,7 +10,7 @@
 //            caller there, and a refusal is the one "no such <kind>" 404 whatever the cause (never an existence oracle)
 import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
-import { DOSSIER_BODY, OR_PRIVATE_WHILE_ACTING, PRIVATE_REPORT_WITHHELD, PRIVATE_RUN_OF_OTHER, SHARED_RUN } from "../documents/ownership.ts";
+import { DOSSIER_BODY, OR_PRIVATE_WHILE_ACTING, PRIVATE_REPORT_WITHHELD, PRIVATE_RUN_OF_OTHER, NOT_PRIVATE_WHEN_ACTING, SHARED_RUN } from "../documents/ownership.ts";
 import type { ContextPassage } from "./chat.ts";
 import { actingAsAnother, checkSubject, LIBRARY_ID, NEW_KINDS, SUBJECT_KINDS, SubjectRefused, type SubjectKind } from "./subjects.ts";
 
@@ -113,15 +113,6 @@ export async function openRoom(db: Db, subject: { kind: SubjectKind; id: string 
   if (!rows.length) throw new RoomError(409, "the room could not be opened");
   return { room: rows[0], created: made.length > 0 };
 }
-
-// rwr-chat-actas-refuse (operator 2026-12-06): while the caller acts as another person, a document or choice room is not theirs to see.
-// rw-own-runs-complete: and so is the room on a run whose report is private (its chat was answered about that run), or on a run that
-// can't be found. The clause is in every read of a room or its transcript (by id, the list, the entries, the history, the write lock)
-// so the room is unreachable as one thing; the refusal is the one a room that does not exist gets. $n is the "acting as another
-// person" flag.
-export const NOT_PRIVATE_WHEN_ACTING = (n: number) =>
-  `($${n}::boolean = false OR r.subject_kind NOT IN ('document', 'choice'))
-     AND ($${n}::boolean = false OR r.subject_kind <> 'session' OR ${SHARED_RUN("r.subject_id::text")})`;
 
 export async function roomOf(db: Db, id: string, who: Identity): Promise<RoomRow> {
   if (!UUID_RE.test(id)) throw new RoomError(404, "no such room");
