@@ -11,7 +11,7 @@
   {"name": "CR-M10 a malformed id answers without reading", "edits": [{"file": "contracts/routes/claim_read.ts", "find": "const r = await claimRead(", "replace": "const r = !usable ? null : await claimRead("}]},
   {"name": "CR-M11 the sources total is the page's length", "edits": [{"file": "contracts/repo/claim_read.ts", "find": "sources_total: claim.sources.length,", "replace": "sources_total: edges.length,"}]},
   {"name": "CR-M12 one statement per source", "edits": [{"file": "contracts/repo/claim_read.ts", "find": "const quotes = new Map", "replace": "for (const s of open) await db.query(\"SELECT 1\", []);\n  const quotes = new Map"}]},
-  {"name": "CR-M13 the cloud door's filter ignored", "edits": [{"file": "contracts/routes/claim_read.ts", "find": " && !c.req.query(\"metadata_filter\")", "replace": ""}]},
+  {"name": "CR-M13 the cloud door's filter ignored", "edits": [{"file": "contracts/routes/claim_read.ts", "find": " && !new URL(c.req.url).searchParams.has(\"metadata_filter\")", "replace": ""}]},
   {"name": "CR-M14 the answer may be cached", "edits": [{"file": "contracts/routes/claim_read.ts", "find": "\"private, no-store\"", "replace": "\"max-age=60\""}]},
   {"name": "CR-M15 the private read takes every kind", "edits": [{"file": "contracts/repo/claim_read.ts", "find": "{ id, kind: \"private\", limit: 1 }", "replace": "{ id, kind: \"all\", limit: 1 }"}]},
   {"name": "CR-M16 half a character left at a quote's edge", "edits": [{"file": "contracts/logic/source_reader.ts", "find": ".replace(/^[\\udc00-\\udfff]|[\\ud800-\\udbff]$/g, \"\")", "replace": ""}]},
@@ -66,5 +66,7 @@
   {"name": "CR-M66 the private parents not cut at 50", "edits": [{"file": "contracts/repo/claim_read.ts", "find": "r.private_parents.slice(0, CLAIM_RELATED_MAX)", "replace": "r.private_parents"}]},
   {"name": "CR-M67 an untitled topic page has no name", "edits": [{"file": "contracts/repo/claim_read.ts", "find": "meta.title || meta.page.split(\"/\").pop()!", "replace": "meta.title ?? \"\""}]},
   {"name": "CR-M68 the quote's search steps into the middle of a two-unit character", "edits": [{"file": "contracts/logic/source_reader.ts", "find": "find(content, at[0] + (content.codePointAt(at[0])! > 0xffff ? 2 : 1))", "replace": "find(content, at[0] + 1)"}]},
-  {"name": "CR-M69 no-store: encoded letters read by the router only", "edits": [{"file": "middleware/private_no_store.ts", "find": "[target, c.req.path, unescaped(target)]", "replace": "[target, c.req.path]"}]}
+  {"name": "CR-M69 no-store: encoded letters read by the router only", "edits": [{"file": "middleware/private_no_store.ts", "find": "[target, c.req.path, unescaped(target)]", "replace": "[target, c.req.path]"}]},
+  {"name": "V-M20 the cloud door's filter refused only when it is JSON", "edits": [{"file": "contracts/routes/claim_read.ts", "find": "!new URL(c.req.url).searchParams.has(\"metadata_filter\")", "replace": "!new URL(c.req.url).searchParams.get(\"metadata_filter\")?.startsWith(\"{\")"}]},
+  {"name": "CR-M70 an empty filter is no filter (the truthiness check)", "edits": [{"file": "contracts/routes/claim_read.ts", "find": "!new URL(c.req.url).searchParams.has(\"metadata_filter\")", "replace": "!c.req.query(\"metadata_filter\")"}]}
 ]

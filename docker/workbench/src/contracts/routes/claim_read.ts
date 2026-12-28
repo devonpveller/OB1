@@ -31,8 +31,9 @@ export function registerClaimRead(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       const given = c.req.valid("param").id;
-      // this read takes no scope parameters: a caller that sends the cloud door's filter gets nothing, never an unscoped claim
-      const usable = UUID_RE.test(given) && !c.req.query("metadata_filter");
+      // this read takes no scope parameters: a caller that sends the cloud door's filter gets nothing, never an unscoped claim.
+      // The parameter being THERE is enough, empty or repeated or with its name percent-encoded (the list reads empty as none).
+      const usable = UUID_RE.test(given) && !new URL(c.req.url).searchParams.has("metadata_filter");
       const r = await claimRead(deps.db, usable ? given.toLowerCase() : NO_ID, {
         owner: claimOwner(c), seeHidden: seesHiddenSources(await identityOf(c)),
       });

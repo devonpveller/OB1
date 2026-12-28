@@ -33,10 +33,11 @@ const asService = servicePool ? poolDb(servicePool) : null;
 
 // every statement the route runs is counted (a transaction's too)
 let statements = 0;
+const asked: string[] = []; // their text, in order (CR31)
 let broken: Error | null = null; // while set, every statement fails with it (CR11)
 let brokenSql: string | null = null; // while set, the database itself is asked this instead, and raises (CR28)
 const counted = (d: Db): Db => ({
-  query: (s: string, a?: unknown[]) => (statements++, broken ? Promise.reject(broken) : brokenSql ? d.query(brokenSql) : d.query(s, a)),
+  query: (s: string, a?: unknown[]) => (statements++, asked.push(s), broken ? Promise.reject(broken) : brokenSql ? d.query(brokenSql) : d.query(s, a)),
   tx: (fn) => d.tx((t) => fn(counted(t))),
 }) as Db;
 const db = appPool ? counted(poolDb(appPool)) : null;
@@ -694,6 +695,38 @@ t("CR30 a topic page with no title is named by the last part of its address", as
   made.pages.push(page);
   const c = await claim(`Untitled topic claim ${R}`, { thread });
   assertEquals((await read(c, B.sub)).json.topics, [{ id: page, title: slug }]);
+});
+
+t("CR31 a metadata_filter that is there at all, whatever its value or how often: the missing id's 404, to a caller who reads the claim", async () => {
+  await ready();
+  const w = world;
+  const json = "%7B%22share%22%3A%22cloud%22%7D";
+  const queries = [
+    "?metadata_filter=", "?metadata_filter", "?metadata_filter=x", `?metadata_filter=&metadata_filter=${json}`,
+    `?metadata_filter=${json}&metadata_filter=`, "?a=1&metadata_filter",
+    // the name percent-encoded is the same parameter
+    "?%6Detadata_filter=", "?metadata%5Ffilter", `?%6D%65tadata_filter=${json}`,
+  ];
+  const bad: string[] = [];
+  for (const as of [B.sub, A.sub]) {
+    assertEquals((await read(w.shared, as)).status, 200);
+    asked.length = 0;
+    const missing = await read(uuid(), as);
+    const ran = [...asked];
+    assertEquals(missing.status, 404);
+    for (const query of queries) {
+      asked.length = 0;
+      const r = await read(w.shared, as, { query });
+      if (r.status !== 404 || r.text !== missing.text || r.head !== missing.head || JSON.stringify(asked) !== JSON.stringify(ran)) {
+        bad.push(`${as === A.sub ? "alice" : "bob"} ${query}: ${r.status}`);
+      }
+    }
+    // another parameter's name or value is not this one
+    for (const query of ["?metadata_filters=x", "?q=metadata_filter", "?Metadata_Filter="]) {
+      assertEquals((await read(w.shared, as, { query })).status, 200, query);
+    }
+  }
+  assertEquals(bad, []);
 });
 
 t("CR99 cleanup", async () => {
