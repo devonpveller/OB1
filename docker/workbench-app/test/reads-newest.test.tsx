@@ -9,6 +9,7 @@ import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { navigate } from "../src/lib/router";
 import { SETTLE_DELAYS } from "../src/lib/lost-answer";
+import { chatAskStore } from "../src/screens/chat/ask-store";
 import { POLL_MS, useShellData, type Load } from "../src/lib/shell-data";
 import { READ_LIMIT_MS } from "../src/components/failure/read-failure";
 import { RESEARCH_POLL_MS } from "../src/screens/ideas/Ideas";
@@ -37,6 +38,7 @@ function hold(match: Held["match"], unsent = false, skip = 0) {
     reached,
     fail: () => send(DOWN()),
     ok: () => send(h.own!),
+    answer: (r: Response) => send(r),
     /** its own answer, changed: what an older read of older data would bring */
     older: async (change: (body: any) => unknown) => send(J(change(await h.own!.json()))),
     out: () => !!h.res,
@@ -45,8 +47,10 @@ function hold(match: Held["match"], unsent = false, skip = 0) {
 /** the next matching request fails at once */
 const failNext = (match: Held["match"]) => { let used = false; answers.push({ match: (u, m) => !used && match(u, m) && (used = true), make: DOWN }); };
 
+let signals: { url: string; signal?: AbortSignal | null }[] = [];
 function stub() {
   setFetcher((u, init) => {
+    signals.push({ url: u, signal: init?.signal });
     const m = (init?.method ?? "GET").toUpperCase();
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const i = answers.findIndex((a) => a.match(u, m));
@@ -106,7 +110,7 @@ const fake = () => vi.useFakeTimers({ shouldAdvanceTime: true });
 const pass = async (ms: number) => { await act(async () => { await advanceFake(ms); }); };
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); holds = []; answers = []; screenOf = "chat";
+  cleanup(); clearRequestLog(); resetState(); holds = []; answers = []; signals = []; screenOf = "chat";
   chat = createChatFake(); ids = plant(chat) as Record<string, string>; ideasFake = createIdeas(); stub();
   SETTLE_DELAYS.ms = [0, 5, 5];
   window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/");
@@ -261,11 +265,11 @@ describe("the list's title reads", () => {
     const h = await namedByOpen(); await h.older((b) => ({ ...b, subject: { ...b.subject, title: "AN OLDER TITLE" } }));
     expect(rowTitle(ids.rIdea)).toBe("ALPHA Plan the CPU upgrade");
   });
-  it("an older one that FAILS while the open chat's read is still out writes no blank title", async () => {
+  it("an older one that FAILS while the open chat's read is still out: the fallback, then the good title", async () => {
     const h = hold(room(ids.rIdea)); await boot(); await h.reached(); await waitFor(() => expect(row(ids.rIdea)).toBeTruthy());
     const open = hold(room(ids.rIdea)); fireEvent.click(row(ids.rIdea)); await open.reached();
     await h.fail();
-    expect(rowTitle(ids.rIdea)).toBe("...");
+    expect(rowTitle(ids.rIdea)).toBe("");
     await open.ok();
     expect(rowTitle(ids.rIdea)).toBe("ALPHA Plan the CPU upgrade");
   });
@@ -275,6 +279,59 @@ describe("the list's title reads", () => {
     fireEvent.click(screen.getByTestId("new-chat")); fireEvent.click(await screen.findByTestId("about-library"));
     await waitFor(() => expect(row(ids.rDoc)).toBeUndefined()); await pause();
     expect(count(room(ids.rIdea))).toBe(1);
+  });
+});
+
+// Round 8 (test 7 D1): a row's title ends in a title, the fallback label or "No longer available", whichever read settles last and in whatever order;
+// a later good title wins.
+describe("a chat row's title, in every order of the two reads that can give it", () => {
+  const GOOD = "ALPHA Plan the CPU upgrade";
+  const GONE = () => J({ error: "no such room" }, 404);
+  type End = "ok" | "fails" | "refused";
+  async function both() {
+    const title = hold(room(ids.rIdea)); await boot(); await title.reached(); await waitFor(() => expect(row(ids.rIdea)).toBeTruthy());
+    const screenRead = hold(room(ids.rIdea)); fireEvent.click(row(ids.rIdea)); await screenRead.reached();
+    return { title, screenRead };
+  }
+  const end = (h: ReturnType<typeof hold>, how: End) => (how === "ok" ? h.ok() : how === "fails" ? h.fail() : h.answer(GONE()));
+  for (const where of ["on the chat", "gone to another chat"] as const) {
+    for (const a of ["ok", "fails", "refused"] as End[]) {
+      for (const b of ["ok", "fails", "refused"] as End[]) {
+        for (const first of ["title", "screen"] as const) {
+          it(`${where}: the title read ${a}, the chat's read ${b}, ${first} first`, async () => {
+            const { title, screenRead } = await both();
+            if (where !== "on the chat") { fireEvent.click(row(ids.rLibrary)); await opened(); }
+            if (first === "title") { await end(title, a); await end(screenRead, b); } else { await end(screenRead, b); await end(title, a); }
+            const want = a === "ok" || b === "ok" ? [GOOD] : a === "refused" ? ["No longer available"] : [""];
+            expect(want).toContain(rowTitle(ids.rIdea));
+          });
+        }
+      }
+    }
+  }
+  it("a later read's good title wins over the one the list's read gave", async () => {
+    const { title, screenRead } = await both(); fireEvent.click(row(ids.rLibrary)); await opened();
+    await title.ok();
+    await screenRead.older((x) => ({ ...x, subject: { ...x.subject, title: "THE LATER TITLE" } }));
+    expect(rowTitle(ids.rIdea)).toBe("THE LATER TITLE");
+  });
+  it("an earlier read's title, arriving after a later one failed, replaces the fallback", async () => {
+    const { title, screenRead } = await both(); await title.fail();
+    fireEvent.click(row(ids.rLibrary)); await opened();
+    failNext(room(ids.rIdea)); fireEvent.click(row(ids.rIdea)); await waitFor(() => expect(byId("chat-open-card")).not.toBeNull());
+    await screenRead.ok();
+    expect(rowTitle(ids.rIdea)).toBe(GOOD);
+  });
+});
+
+describe("the open chat: a read given up at the time limit", () => {
+  it("hands the thread nothing when its answer arrives anyway", async () => {
+    await booted(); fake();
+    const h = hold(room(ids.rIdea)); fireEvent.click(row(ids.rIdea)); await h.reached();
+    await pass(READ_LIMIT_MS + 1000);
+    expect(byId("chat-open-card")).not.toBeNull();
+    await h.older((x) => ({ ...x, entries: [...x.entries, { id: "late-1", seq: 999, kind: "user", body: "too late", context: [], meta: {}, created_at: new Date().toISOString() }] }));
+    expect(chatAskStore(chat.people.alice.sub, ids.rIdea).get().entries.map((e) => e.id)).not.toContain("late-1");
   });
 });
 
@@ -409,6 +466,11 @@ describe("the Ideas list: an older read of it ends late", () => {
     await second.ok();
     expect(ideaRows().length).toBe(3);
   });
+  it("the older read is aborted when the newer one starts (it holds no connection)", async () => {
+    await twoOut();
+    const reads = signals.filter((x) => /\/contract\/ideas\?/.test(x.url));
+    expect(reads.map((x) => x.signal?.aborted)).toEqual([true, false]);
+  });
   it("it SUCCEEDS late with the older list: the newer list stays", async () => {
     const { first, second } = await twoOut();
     await second.ok();
@@ -441,6 +503,32 @@ describe("the open idea: an older read of it ends late", () => {
       expect(byId("research-state")?.textContent).toBe(line);
     });
   }
+  it("the newer research read after a write FAILS and the older one SUCCEEDS: the line is there", async () => {
+    await open();
+    const h = hold(RESEARCH); await again(); await h.reached();
+    failNext(RESEARCH); await again();
+    await h.ok();
+    expect(byId("research-state")?.textContent).toMatch(/queued/i);
+  });
+  it("a research read that FAILS leaves the line that was there", async () => {
+    await open(); await again();
+    const was = byId("research-state")!.textContent;
+    failNext(RESEARCH); await again();
+    expect(byId("research-state")?.textContent).toBe(was);
+  });
+  it("a new document's older address, read late, does not take the person there", async () => {
+    await open();
+    const was = title();
+    fireEvent.click(ideaRows().find((r) => r.textContent!.includes(was!))!); // chosen, so it stays the open one when creating its document moves it
+    const address = get(/^\/workbench\/documents\/state/);
+    const h = hold(address), reread = hold(DETAIL);
+    fireEvent.click(screen.getByTestId("act-document")); await h.reached(); await reread.reached(); await pause();
+    failNext(address); fireEvent.click(screen.getByTestId("act-document")); await pause(); await pause();
+    expect(document.body.textContent).toContain("Document created. Open it from Documents.");
+    expect(title()).toBe(was); // the same idea's view is still on screen
+    await h.ok();
+    expect(window.location.pathname).toBe("/ideas");
+  });
   it("a poll that ends after a newer read changes nothing", async () => {
     fake(); await open(); await again();
     const poll = hold(RESEARCH); await pass(RESEARCH_POLL_MS); await poll.reached();
@@ -489,6 +577,42 @@ describe("the shell's who-am-I: an older poll ends late", () => {
   it("FAILS after a newer poll answered: the newer person stays", async () => {
     const { emits, h } = await polls();
     act(() => emits[1](who("alice"))); act(() => emits[0]({ who: null, whoDone: true }));
+    expect(h.result.current.who?.subject).toBe("alice");
+  });
+  // Round 8 (test 7 D2): newness is for the PERSON, not per key.
+  async function three() {
+    const x = await polls();
+    act(() => x.emits[0]({ ...who("alice"), running: { n: 7, more: false } }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_MS); });
+    expect(x.emits.length).toBe(3);
+    return x;
+  }
+  it("after a newer poll says signed out, an older who-am-I does not put the person back", async () => {
+    const { emits, h } = await three();
+    act(() => emits[2]({ signedOut: true }));
+    expect(h.result.current.who).toBeNull();
+    act(() => emits[1](who("alice"))); act(() => emits[1]({ running: { n: 7, more: false } }));
+    expect(h.result.current.who).toBeNull();
+    expect(h.result.current.running).toBeUndefined();
+  });
+  it("after a newer poll says another person, an older poll's other keys do not draw", async () => {
+    const { emits, h } = await three();
+    act(() => emits[2](who("bob")));
+    expect(h.result.current.running).toBeUndefined();
+    act(() => emits[1]({ running: { n: 7, more: false }, failedJobs: { n: 3, more: false }, cleanup: { n: 2, more: false }, logout: "/alice-out", defaultSubject: true }));
+    expect(h.result.current.who?.subject).toBe("bob");
+    expect([h.result.current.running, h.result.current.failedJobs, h.result.current.cleanup, h.result.current.logout, h.result.current.defaultSubject]).toEqual([undefined, undefined, undefined, undefined, false]);
+    act(() => emits[2]({ running: { n: 1, more: false } }));
+    expect(h.result.current.running).toEqual({ n: 1, more: false });
+  });
+  it("the END of an older load draws nothing a newer poll made old", async () => {
+    const ends: ((d: any) => void)[] = [], emits: Parameters<Load>[0][] = [];
+    const load: Load = (emit) => { emits.push(emit); return new Promise((res) => { ends.push(res); }); };
+    vi.useFakeTimers();
+    const h = renderHook(() => useShellData(load));
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_MS); });
+    act(() => emits[1](who("alice")));
+    await act(async () => { ends[0]({ loaded: true, ...who("bob"), defaultSubject: false, running: { n: 9, more: false } }); });
     expect(h.result.current.who?.subject).toBe("alice");
   });
   it("an older poll that answers before the newer one is heard (a server slower than the poll is not starved)", async () => {

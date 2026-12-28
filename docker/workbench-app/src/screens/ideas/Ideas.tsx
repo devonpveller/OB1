@@ -192,9 +192,14 @@ function IdeaView({ row, subject, onChanged }: { row: IdeaRow; subject: string; 
   // button is enabled again (it is disabled while a write is in flight, and a disabled button cannot take focus)
   const focusRevise = useRef(false);
 
-  // the idea and its research are each numbered: only the newest read of each may change the view (after a write an older read can still be out)
+  // the idea and its research are each numbered (after a write an older read can still be out). The idea: only the newest read may change the view.
+  // The research line: a read that fails writes nothing, so an older answer is still drawn after it; it is dropped once a later read has answered.
   const ideaTurn = useRef(0);
   const researchTurn = useRef(0);
+  const researchShown = useRef(0);
+  const showResearch = useCallback((r: number, s: ResearchState) => {
+    if (live.current && r > researchShown.current) { researchShown.current = r; setRs(s); }
+  }, []);
   const load = useCallback(() => {
     const mine = ++ideaTurn.current;
     readIdea(id).then(
@@ -202,8 +207,8 @@ function IdeaView({ row, subject, onChanged }: { row: IdeaRow; subject: string; 
       (e) => { if (live.current && mine === ideaTurn.current) setD(e instanceof NotAvailable ? { state: "gone" } : { state: "failed" }); },
     );
     const r = ++researchTurn.current;
-    readResearch(id).then((s) => { if (live.current && r === researchTurn.current) setRs(s); }, () => { if (live.current && r === researchTurn.current) setRs(null); });
-  }, [id]);
+    readResearch(id).then((s) => showResearch(r, s), () => {});
+  }, [id, showResearch]);
   useEffect(() => { live.current = true; load(); return () => { live.current = false; }; }, [load]);
   useTrackOpen(d.state === "ok" ? topicId("idea", id) : null); // attention: an idea that loaded and is shown (an opaque id, never its text)
   // while a request is being prepared or its questions run, the state moves by itself: read it again
@@ -215,10 +220,10 @@ function IdeaView({ row, subject, onChanged }: { row: IdeaRow; subject: string; 
       if (out) return;
       out = true;
       const r = ++researchTurn.current;
-      readWithin(() => readResearch(id)).then((s) => { if (live.current && r === researchTurn.current) setRs(s); }, () => {}).finally(() => { out = false; });
+      readWithin(() => readResearch(id)).then((s) => showResearch(r, s), () => {}).finally(() => { out = false; });
     }, RESEARCH_POLL_MS);
     return () => clearInterval(t);
-  }, [waitingOn, id]);
+  }, [waitingOn, id, showResearch]);
 
   // A write is answered whenever it is answered: the list is ALWAYS read again (the idea may have moved group even if the
   // person has opened another idea meanwhile). Only what belongs to this view (busy, error, the form, this idea's detail)

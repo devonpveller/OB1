@@ -1,5 +1,5 @@
 {
- "_howto": "rwr-r4-home-chat round 7 mutants: only the newest read of each kind may change the screen (R-), the two leave cases (N1) and the reads that were already numbered (K-). MUTANTS=e2e/r4-reads-mutants.json node e2e/run-r4-home-chat-mutants.mjs [id ...]",
+ "_howto": "rwr-r4-home-chat rounds 7 and 8 mutants: only the newest read of each kind may change the screen (R-), the two leave cases (N1) and the reads that were already numbered (K-). MUTANTS=e2e/r4-reads-mutants.json node e2e/run-r4-home-chat-mutants.mjs [id ...]",
  "tests": "test/reads-newest.test.tsx test/about-entry.test.tsx test/about.test.tsx",
  "mutants": [
   {
@@ -55,15 +55,8 @@
    "id": "R-title-over",
    "why": "a title read writes over the title that is there",
    "file": "src/screens/chat/Chat.tsx",
-   "find": "setNames((n) => (n[r.id] ? n : { ...n, [r.id]: { title: room.subject.title, gone: room.subject.gone } }));",
-   "replace": "setNames((n) => ({ ...n, [r.id]: { title: room.subject.title, gone: room.subject.gone } }));"
-  },
-  {
-   "id": "R-title-fail",
-   "why": "an old title read that failed writes a blank title",
-   "file": "src/screens/chat/Chat.tsx",
-   "find": "if (!stale() && still()) setNames",
-   "replace": "if (!stale()) setNames"
+   "find": "(!newest && all[id] && (n.unread || !all[id].unread) ? all",
+   "replace": "(false ? all"
   },
   {
    "id": "R-title-twice",
@@ -118,15 +111,15 @@
    "id": "R-research",
    "why": "an older read of the research line changes it",
    "file": "src/screens/ideas/Ideas.tsx",
-   "find": "const r = ++researchTurn.current;\n    readResearch(id).then",
-   "replace": "const r = researchTurn.current;\n    readResearch(id).then"
+   "find": "if (live.current && r > researchShown.current)",
+   "replace": "if (live.current)"
   },
   {
    "id": "R-poll",
    "why": "a poll's late answer changes the line",
    "file": "src/screens/ideas/Ideas.tsx",
-   "find": "readWithin(() => readResearch(id)).then((s) => { if (live.current && r === researchTurn.current) setRs(s); }",
-   "replace": "readWithin(() => readResearch(id)).then((s) => { if (live.current) setRs(s); }"
+   "find": "readWithin(() => readResearch(id)).then((s) => showResearch(r, s)",
+   "replace": "readWithin(() => readResearch(id)).then((s) => setRs(s)"
   },
   {
    "id": "R-poll-one",
@@ -197,6 +190,83 @@
      "replace": "return () => {};"
     }
    ]
+  },
+  {
+   "id": "D1-fail",
+   "why": "an old title read that failed leaves the row waiting",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "if (!stale()) nameRow(r.id, { title: \"\",",
+   "replace": "if (!stale() && still()) nameRow(r.id, { title: \"\","
+  },
+  {
+   "id": "D1-superseded",
+   "why": "a good title that arrives after the person moved on is thrown away",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "if (!stale()) nameRow(id, {",
+   "replace": "if (latest()) nameRow(id, {"
+  },
+  {
+   "id": "D1-later-wins",
+   "why": "the newest read's title does not replace the list's",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "gone: room.subject.gone }, newest());",
+   "replace": "gone: room.subject.gone }, false);"
+  },
+  {
+   "id": "D1-unread",
+   "why": "a good title does not replace the fallback",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": "(n.unread || !all[id].unread)",
+   "replace": "true"
+  },
+  {
+   "id": "D2-person",
+   "why": "an older poll draws its other keys after the person changed",
+   "file": "src/lib/shell-data.ts",
+   "find": "if (mine < personSince) return;",
+   "replace": ""
+  },
+  {
+   "id": "D2-signedout",
+   "why": "signing out does not make an older poll old",
+   "file": "src/lib/shell-data.ts",
+   "find": "patch.signedOut === true || ",
+   "replace": ""
+  },
+  {
+   "id": "N7-research-fail",
+   "why": "a research read that failed takes the line away",
+   "file": "src/screens/ideas/Ideas.tsx",
+   "find": "readResearch(id).then((s) => showResearch(r, s), () => {});",
+   "replace": "readResearch(id).then((s) => showResearch(r, s), () => { if (live.current) setRs(null); });"
+  },
+  {
+   "id": "T-aborted",
+   "why": "a timed-out read still hands entries",
+   "file": "src/screens/chat/Chat.tsx",
+   "find": " && newest() && !sig.aborted)",
+   "replace": " && newest())"
+  },
+  {
+   "id": "T-doc-turn",
+   "why": "an older document create navigates",
+   "file": "src/screens/ideas/Ideas.tsx",
+   "find": " || mine !== documentTurn.current) return;",
+   "replace": ") return;"
+  },
+  {
+   "id": "T-who-final",
+   "why": "the end of a load applies unfiltered",
+   "file": "src/lib/shell-data.ts",
+   "find": "newer({ ...d });",
+   "replace": "take({ ...d });"
+  },
+  {
+   "id": "T-ideas-abort",
+   "why": "an older list read is not aborted",
+   "file": "src/screens/ideas/Ideas.tsx",
+   "find": "ctl.current?.abort();",
+   "replace": ""
   }
  ]
 }

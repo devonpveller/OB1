@@ -89,7 +89,11 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
   useEffect(() => { if (switched) replaceUrl("/chat"); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!clean.current && window.location.search === "") clean.current = true;
   const [list, setList] = useState<Load<RoomRow[]>>({ state: "loading" });
-  const [names, setNames] = useState<Record<string, { title: string; gone: boolean }>>({});
+  // the title of each row. `unread`: a read of it failed or was refused, so the row shows the fallback or "No longer available"
+  const [names, setNames] = useState<Record<string, { title: string; gone: boolean; unread?: boolean }>>({});
+  // A title that was read always replaces an unread one. It replaces a title already read only when it comes from the newest read of that chat.
+  const nameRow = useCallback((id: string, n: { title: string; gone: boolean; unread?: boolean }, newest: boolean) =>
+    setNames((all) => (!newest && all[id] && (n.unread || !all[id].unread) ? all : { ...all, [id]: n })), []);
   // `view` is the chat the address names (read by loadRoom); `pending` is the choice that is out, drawn in its place
   const [view, setView] = useState<{ state: "none" } | { state: "loading" } | { state: "refused" } | OpenFailed | { state: "ok"; room: Room }>({ state: "none" });
   const [pending, setPending] = useState<Pending>(null);
@@ -123,7 +127,7 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
   // each chat in the list says what it is about: the kind at once (it is in the list), the title once the chat has been read
   const rows = list.state === "ok" ? list.data : [];
   const rowsKey = rows.map((r) => r.id).join(",");
-  const naming = useRef(new Set<string>()); // the chats whose title is being read: never two title reads of one chat
+  const naming = useRef(new Set<string>()); // the chats whose title was asked for: one title read per chat
   useEffect(() => {
     const todo = rows.filter((r) => !names[r.id] && !naming.current.has(r.id)).slice(0, LIST_CAP);
     todo.forEach((r) => naming.current.add(r.id));
@@ -132,14 +136,14 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
       while (at < todo.length && !stale()) {
         const r = todo[at++];
         const still = listChatRead(r.id); // false once the chat was read for the screen: this one is the older then
-        // the open chat's own read writes the title too, and it wins: this one only fills a title that is not there, and an old FAILURE fills nothing
+        // Its entries go to nobody once it is the older one. Its TITLE (or that it has none) is always written where there is none yet: the screen's read
+        // writes no title when it fails, so a row must not be left waiting for it.
         try {
           const room = await readRoom(r.id, (es, how) => { if (!stale() && still()) peekAskStore(r.id)?.take(es, how); });
-          if (!stale()) setNames((n) => (n[r.id] ? n : { ...n, [r.id]: { title: room.subject.title, gone: room.subject.gone } }));
+          if (!stale()) nameRow(r.id, { title: room.subject.title, gone: room.subject.gone }, false);
         } catch (e) {
-          if (!stale() && still()) setNames((n) => (n[r.id] ? n : { ...n, [r.id]: { title: "", gone: e instanceof Refused } }));
+          if (!stale()) nameRow(r.id, { title: "", gone: e instanceof Refused, unread: true }, false);
         }
-        naming.current.delete(r.id);
       }
     };
     void Promise.all([next(), next(), next()]);
@@ -239,7 +243,11 @@ function ChatScreen({ switched, subject }: { switched: boolean; subject: string 
     const again = () => (mine === viewTurn.current ? loadRoom(id, true) : Promise.resolve());
     // every read of the open chat hands its entries to the chat's store, which judges them against the sent question before the chat is drawn
     return readWithin((sig) => readRoom(id, (es, how) => { if (!stale() && newest() && !sig.aborted) chatAskStore(subject, id).take(es, how); }, sig)).then(
-      (room) => { if (latest()) { ended(); setView({ state: "ok", room }); setNames((n) => ({ ...n, [id]: { title: room.subject.title, gone: room.subject.gone } })); } },
+      (room) => {
+        // the row's title is not the view: a good answer names its row also when the person has moved to another chat meanwhile
+        if (!stale()) nameRow(id, { title: room.subject.title, gone: room.subject.gone }, newest());
+        if (latest()) { ended(); setView({ state: "ok", room }); }
+      },
       (e) => { if (latest()) { ended(); setView(e instanceof Refused ? { state: "refused" } : failedOpen(e, again, false)); } },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps

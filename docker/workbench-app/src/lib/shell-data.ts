@@ -128,14 +128,21 @@ export function useShellData(load: Load = loadShellData): ShellData {
     // The reads are numbered by poll. What a newer poll has already answered, an older one that ends late cannot change (a late who-am-I would otherwise put
     // the person of an earlier answer back on the page). "Newest ANSWERED", not newest sent: these reads have no time limit, so a server slower than the poll
     // would never be heard if every new poll made the one before it old.
+    // And newness is for the PERSON, not only per key: once a poll has said that somebody else is signed in, or nobody, nothing of an older poll is drawn,
+    // whatever its key (its counts and addresses were read for the person before).
     let polls = 0;
+    let personSince = 0; // the poll that last changed who is on the page
     const answered = new Map<string, number>();
     const run = () => {
       const mine = ++polls;
       const newer = (p: Patch) => {
+        if (mine < personSince) return;
         const keep = Object.entries(p).filter(([k]) => (answered.get(k) ?? 0) <= mine);
         keep.forEach(([k]) => answered.set(k, mine));
-        if (keep.length) take(Object.fromEntries(keep) as Patch);
+        if (!keep.length) return;
+        const patch = Object.fromEntries(keep) as Patch;
+        if (patch.signedOut === true || (patch.who && lastSubject.current !== null && patch.who.subject !== lastSubject.current)) personSince = mine;
+        take(patch);
       };
       load(newer).then((d) => { newer({ ...d }); }).catch(() => {});
     };
