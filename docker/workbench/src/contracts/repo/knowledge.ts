@@ -600,9 +600,7 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
   );
   // rw-trail-score-shared: a pre-fix score_at_removal (version v1, private claims counted in) reads null to everyone; it runs FIRST, so every
   // later step (reopen mask, maskSevered, keptTrailClaims, derived lifecycle, V6 reduction) sees the masked context
-  // rw-own-runs-complete: and a pointer at a hidden run left anywhere in an entry that stays (under any key) reads null
-  const pointers = await hiddenRunPointers(db, who, rows0.map((r) => r.context));
-  const rows = rows0.map((r) => ({ ...r, context: withoutPointers(maskHistoricContext(r.context), pointers) as Record<string, unknown> }));
+  const rows = rows0.map((r) => ({ ...r, context: maskHistoricContext(r.context) }));
   // rw-cleanup-doors-scope: a reopen_attempt event carries the session of the research run that met the tombstoned URL; when that run
   // is another person's (the session rule, documents/ownership.ts) the event stays - its kind, time and order - and its session_id is
   // masked on this read (null). Read-time only; the stored events are not rewritten.
@@ -625,7 +623,10 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
   // rw-claim-actas-trail (F2): a severed event's claim ids are kept only when visible to the D2 subject (fail closed), on top of
   // the T7 masking and derived lifecycle above. V7 integration: runs on rw-trail-doors-scope's maskSevered output (`shown`), never on raw rows
   const kept = await keptTrailClaims(db, shown.flatMap((r) => claimIdsOf(r.context)), claimOwner);
-  const keptRows = shown.map((r) => ({ ...r, context: withKeptClaims(r.context, kept) }));
+  // rw-own-runs-complete: and a pointer at a hidden run left anywhere in an entry that stays (under any key) reads null. It runs
+  // LAST: maskSevered above recognises another person's ref by its value, so the value must still be there when it runs
+  const pointers = await hiddenRunPointers(db, who, rows0.map((r) => r.context));
+  const keptRows = shown.map((r) => ({ ...r, context: withoutPointers(withKeptClaims(r.context, kept), pointers) as Record<string, unknown> }));
   const entries: any[] = rows.map((r, i) => ({ ...seen(r, i), counts_as_evidence: false }));
   // The null world's 'unlinked' event is the NEWEST stored event of its source (written by the settle after the event it follows), so among
   // entries of the same time it comes AFTER them all (the sources-row 'suppressed' entry and the event rows ahead of it). The synthetic
