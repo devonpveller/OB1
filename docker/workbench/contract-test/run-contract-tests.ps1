@@ -386,8 +386,8 @@ try {
   Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[2].Value -eq '2' -and $sum.Groups[3].Value -eq '0') "triage listing SQL over database A (d5-consumers.test.ts): $($sum.Value)"
 
   # rw-claim-read: one claim by its id (contract/claims/{id}) over database A - the workbench side as ob_workbench, the planting as
-  # the superuser - then the mutants (claim-read-mutants.json), each a patched copy of src/ that the same test must FAIL on.
-  Write-Host '[4a4] rw-claim-read: the claim read integration test + its mutants (database A)'
+  # the superuser. Red first and the mutants (claim-read-mutants.json) are run-claim-read-lab.py.
+  Write-Host '[4a4] rw-claim-read: the claim read integration test (database A)'
   $crEnv = @('-e', "CONTRACT_TEST_DB_HOST=$dbA", '-e', "CONTRACT_TEST_DB_USER=$($script:wbRole[$dbA].role)", '-e', "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole[$dbA].pw)",
     '-e', 'CR_ADMIN_USER=postgres', '-e', "CR_ADMIN_PASSWORD=$pw")
   $o = Dk run --rm --label $label --network $net @crEnv $testTag deno test --allow-net --allow-env --allow-read src/contracts/claim_read_integration_test.ts
@@ -395,27 +395,6 @@ try {
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))
   $crGreen = ($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0' -and [int]$sum.Groups[2].Value -ge 12
   Check $crGreen "claim read integration tests: $($sum.Value)"
-  $crMutants = if ($crGreen) { Get-Content -Raw (Join-Path $ct 'claim-read-mutants.json') | ConvertFrom-Json } else { @() }
-  $crLog = @()
-  foreach ($m in $crMutants) {
-    $mdir = Join-Path $env:TEMP "rwp0-crmut-$rand"
-    if (Test-Path $mdir) { Remove-Item -Recurse -Force $mdir }
-    Copy-Item -Recurse -Force (Join-Path $wb 'src') $mdir
-    $applied = $true
-    foreach ($e in $m.edits) {
-      $f = Join-Path $mdir ($e.file -replace '/', '\')
-      $txt = [System.IO.File]::ReadAllText($f) -replace "`r`n", "`n"
-      if (-not $txt.Contains($e.find)) { $applied = $false; break }
-      [System.IO.File]::WriteAllText($f, $txt.Replace($e.find, $e.replace), (New-Object System.Text.UTF8Encoding $false))
-    }
-    if (-not $applied) { Fail "$($m.name): the mutation did not apply (the text it replaces is gone)"; continue }
-    $o = Dk run --rm --label $label --network $net @crEnv -v "${mdir}:/app/src:ro" $testTag deno test --no-check --allow-net --allow-env --allow-read src/contracts/claim_read_integration_test.ts
-    $vd = Get-MutantVerdict $script:rc $o
-    $crLog += "$($m.name) => $($vd.Kind); killed by: $($vd.Failed -join ' | ')"
-    Check ($vd.Kind -eq 'killed') "mutant $($vd.Kind) - $($m.name) ($($vd.Failed.Count) test(s) red)"
-    Remove-Item -Recurse -Force $mdir
-  }
-  Save 'claim-read-mutants.log' ($crLog -join "`n")
 
   }   # (end of -not HsOnly: [4], [4a], [4a2])
 
