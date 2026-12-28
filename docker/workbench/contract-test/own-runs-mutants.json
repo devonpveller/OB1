@@ -297,8 +297,8 @@
   "name": "R4-trail-pointers",
   "file": "contracts/repo/knowledge.ts",
   "what": "a pointer at a hidden run stays in a shared entry",
-  "find": "withoutPointers(withKeptClaims(r.context, kept), pointers) as Record<string, unknown>",
-  "replace": "withKeptClaims(r.context, kept)"
+  "find": "withoutPointers(r.context, pointers) as Record<string, unknown>",
+  "replace": "r.context"
  },
  {
   "name": "R5-timeline-events",
