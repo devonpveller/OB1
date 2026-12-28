@@ -14140,7 +14140,7 @@
           "sources_total": {
             "type": "integer",
             "nullable": true,
-            "description": "how many source edges the caller may see; null for the owner's private claim: not known"
+            "description": "how many source edges the caller may see (for a shared claim that also has the caller's private link, that link is not counted); null for the owner's private claim: not known"
           },
           "private": {
             "type": "boolean",

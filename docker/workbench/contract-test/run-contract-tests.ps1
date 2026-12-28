@@ -393,7 +393,7 @@ try {
   $o = Dk run --rm --label $label --network $net @crEnv $testTag deno test --allow-net --allow-env --allow-read src/contracts/claim_read_integration_test.ts
   Save 'claim-read-integration.log' $o
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))
-  $crGreen = ($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0' -and [int]$sum.Groups[2].Value -ge 12
+  $crGreen = ($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0' -and [int]$sum.Groups[2].Value -ge 17
   Check $crGreen "claim read integration tests: $($sum.Value)"
 
   }   # (end of -not HsOnly: [4], [4a], [4a2])

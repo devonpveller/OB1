@@ -34,8 +34,9 @@ const asService = servicePool ? poolDb(servicePool) : null;
 // every statement the route runs is counted (a transaction's too)
 let statements = 0;
 let broken: Error | null = null; // while set, every statement fails with it (CR11)
+let brokenSql: string | null = null; // while set, the database itself is asked this instead, and raises (CR28)
 const counted = (d: Db): Db => ({
-  query: (s: string, a?: unknown[]) => (statements++, broken ? Promise.reject(broken) : d.query(s, a)),
+  query: (s: string, a?: unknown[]) => (statements++, broken ? Promise.reject(broken) : brokenSql ? d.query(brokenSql) : d.query(s, a)),
   tx: (fn) => d.tx((t) => fn(counted(t))),
 }) as Db;
 const db = appPool ? counted(poolDb(appPool)) : null;
@@ -642,6 +643,57 @@ t("CR11 nothing of a claim reaches a log line; a database failure is a bare 500,
   }
   assert(lines.length >= 2, String(lines.length));
   assert(!lines.join("\n").includes(A.MARK), lines.join("\n"));
+});
+
+t("CR28 a database error that quotes a claim: a bare 500 on both routes, and the log gets its name and code only", async () => {
+  await ready();
+  const lines: string[] = [];
+  const keep = console.error;
+  console.error = (...a: unknown[]) => void lines.push(a.map(String).join(" "));
+  try {
+    for (const code of ["P0001", "XX000"]) {
+      brokenSql = `DO $x$ BEGIN RAISE EXCEPTION '${A.MARK} the words of a claim' USING ERRCODE = '${code}', DETAIL = '${A.MARK} detail', HINT = '${A.MARK} hint'; END $x$`;
+      lines.length = 0;
+      const claimAnswer = await read(world.shared, B.sub);
+      const x = await front!.request(`/workbench/contract/sources/${world.open}/reader`, { headers: { "X-Test-Sub": B.sub } });
+      assertEquals([claimAnswer.status, claimAnswer.text, x.status, await x.text()], [500, '{"error":"internal"}', 500, '{"error":"internal"}']);
+      const line = `[contract] error: PostgresError (database ${code})`;
+      assertEquals(lines, [line, line]);
+    }
+  } finally {
+    brokenSql = null;
+    console.error = keep;
+  }
+});
+
+t("CR29 a private claim with 60 private sources and 60 private parents: 50 of each, and no total said", async () => {
+  await ready();
+  const many = await claim(`${A.MARK} many-sided private claim ${R}`);
+  await move("claims", "inlet_private_claims", many);
+  for (let i = 0; i < 60; i++) {
+    const s = await source([], { title: `${A.MARK} private source ${i}` });
+    await move("sources", "inlet_private_sources", s);
+    const p = await claim(`${A.MARK} private parent ${i} ${R}`);
+    await move("claims", "inlet_private_claims", p);
+    await sql(`INSERT INTO public.inlet_private_claim_sources (claim_id, edge_ref, owner_sub, batch, source_id, row_data) VALUES ($1::uuid, md5($4::text || 's'), $2, $3, $4::uuid, '{"edge_type":"states"}')`,
+      [many, A.sub, BATCH, s]);
+    await sql(`INSERT INTO public.inlet_private_claim_sources (claim_id, edge_ref, owner_sub, batch, parent_claim_id, row_data) VALUES ($1::uuid, md5($4::text || 'p'), $2, $3, $4::uuid, '{"edge_type":"inferred_from"}')`,
+      [many, A.sub, BATCH, p]);
+  }
+  const r = await read(many, A.sub);
+  ok(r);
+  assertEquals([r.json.private, r.json.sources.length, r.json.sources_total, r.json.related.length, r.json.related_total], [true, 50, null, 50, null]);
+});
+
+t("CR30 a topic page with no title is named by the last part of its address", async () => {
+  await ready();
+  const thread = uuid(), slug = `cr-untitled-${R}`, page = `content/notebooks/${slug}/${slug}`;
+  await sql(`INSERT INTO public.threads (id, name, slug) VALUES ($1, $2, $3)`, [thread, `Untitled ${R}`, slug]);
+  made.threads.push(thread);
+  await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, 'note', '', 'hub', '[]'::jsonb)`, [page]);
+  made.pages.push(page);
+  const c = await claim(`Untitled topic claim ${R}`, { thread });
+  assertEquals((await read(c, B.sub)).json.topics, [{ id: page, title: slug }]);
 });
 
 t("CR99 cleanup", async () => {

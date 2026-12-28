@@ -158,6 +158,7 @@ t("CR13 every answer is private and never cached, the refusals made before the r
     ["a user token from another service", at, "service", { headers: { "x-ob-user-token": "a.b.c" } }, [403]],
     ["a subdirectory", `${at}%2F..`, "bob", {}, [400, 404]],
     ["id with ;", `${at};x`, "bob", {}, [400, 404]],
+    ["; straight after claims", `${BASE}/claims;x/${w.shared}`, "bob", {}, [400]],
     ["bad Host", at, "bob", { headers: { host: "a/b" } }, [400]],
     ["another person's document in the query", `${at}?x=documents/${A}/secret.md`, "bob", {}, [404]],
     ["POST", at, "bob", { method: "POST", headers: { "content-type": "application/json", origin: "http://wb.lab" }, body: "{}" }, [403, 404, 405]],

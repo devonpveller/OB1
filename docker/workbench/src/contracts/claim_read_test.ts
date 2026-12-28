@@ -1,6 +1,9 @@
 // deno test --allow-read src/contracts/claim_read_test.ts - no database (rw-claim-read): the quote of a claim in a source.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { placeClaim, quoteFor, QUOTE_MAX } from "./logic/source_reader.ts";
+import { Hono } from "hono";
+import { claimFinder, placeClaim, quoteFor, QUOTE_MAX } from "./logic/source_reader.ts";
+import { fail } from "./routes/http.ts";
+import { privateNoStore } from "../middleware/private_no_store.ts";
 
 const one = (content: string) => [{ idx: 7, content }];
 
@@ -128,4 +131,182 @@ Deno.test("CR18 a quote never begins or ends with half of a two-unit character",
     }
   }
   assert(n >= 144, String(n));
+});
+
+// ── rw-claim-read round 3 (tester attempt 2): the searches, limits and branches no case could tell from a changed one ──
+const one7 = (content: string) => [{ idx: 0, content }];
+
+// the finder steps through a text with exec: a step that lands inside a two-unit character finds the same place again for
+// ever, so the calls are counted and the case fails instead of hanging
+function bounded<T>(run: () => T): T {
+  const real = RegExp.prototype.exec;
+  let calls = 0;
+  RegExp.prototype.exec = function (this: RegExp, s: string) {
+    if (++calls > 100_000) throw new Error("the search does not move on");
+    return real.call(this, s);
+  };
+  try {
+    return run();
+  } finally {
+    RegExp.prototype.exec = real;
+  }
+}
+
+Deno.test("CR20 after a failed try the search goes on one character, not behind what it tried", () => {
+  // an ordinary claim whose sentence repeats, in a passage that repeats it once more
+  const row = "The pump was checked and signed off by the duty engineer. ";
+  const claim = row.repeat(5) + "Then it failed.";
+  const content = "Log. " + row.repeat(6) + "Then it failed. End.";
+  const at = 5 + row.length;
+  assertEquals(placeClaim(claim, one7(content))?.span, { start: at, end: at + claim.length });
+  assertEquals(quoteFor(claim, one7(content))?.exact, true);
+  // the quote's own search for a whole-word place: the second place overlaps the first, which is glued to a letter
+  const q = quoteFor("ha ha", one7("aha ha ha."));
+  assertEquals([q?.exact, q?.text], [true, "aha ha ha."]);
+  // two-unit characters: each step is over a whole one
+  const rocket = "\u{1F680}";
+  const line = `${rocket} the pump was checked and signed off by the duty engineer. `;
+  const claim2 = line.repeat(5) + "Then it failed."; // over 200 letters before the words that differ
+  bounded(() => assertEquals(claimFinder(claim2)(line.repeat(6) + "Then it failed."), [line.length, line.length + claim2.length]));
+  bounded(() => assertEquals(quoteFor(`${rocket} go`, one7(`x ${rocket} gone, then ${rocket} go.`))?.exact, true));
+});
+
+Deno.test("CR21 claims around the length of a piece, and every character a pattern reads specially", () => {
+  const letters = (n: number) => Array.from({ length: n }, (_, i) => "abcdefghijklm"[(i * 7) % 13]).join("");
+  for (const n of [1, 199, 200, 201, 399, 400, 401, 601]) {
+    for (const claim of [letters(n), `${letters(n)} tail`, `head ${letters(n)}`]) {
+      const find = claimFinder(claim);
+      assertEquals(find(claim), [0, claim.length], `${n}: the whole text`);
+      assertEquals(find(`__${claim}`), [2, 2 + claim.length], `${n}: at the end`);
+      assertEquals(find(claim.slice(0, -1) + "!"), null, `${n}: the last character differs`);
+      assertEquals(find(claim.slice(0, -1) + "!" + " zzz".repeat(200)), null, `${n}: the last character differs, more text behind`);
+      assertEquals(find(claim.replace(" ", " \t\n ")), [0, claim.length + (claim.includes(" ") ? 3 : 0)], `${n}: wider white space`);
+      assertEquals(find(claim, 1), null, `${n}: from`);
+    }
+  }
+  const signs = "a.b * c+d? ^e$ {2} (f) |g| [h] \\i";
+  assertEquals(claimFinder(signs)(`: ${signs}`), [2, 2 + signs.length]);
+  for (const [claim, other] of [["a.b", "aXb"], ["ab+c", "abbc"], ["ab?c", "ac"], ["x|y", "x"], ["[h]", "h"], ["a{2}", "aa"], ["b*c", "bbbc"]]) {
+    assertEquals(claimFinder(claim)(other), null, claim);
+  }
+});
+
+Deno.test("CR22 word for word only when the match is not glued to more of a word or a number", () => {
+  const joiners = ["-", "\u2010", "\u2011", "'", "\u2019", ".", ","];
+  const cases: [string, string, boolean][] = [
+    ...joiners.map((j): [string, string, boolean] => ["toxic waste", `non${j}toxic waste`, false]),
+    ...joiners.map((j): [string, string, boolean] => ["toxic waste", `non${j} toxic waste`, true]),
+    ...joiners.map((j): [string, string, boolean] => ["we can", `we can${j}t`, false]),
+    ...joiners.map((j): [string, string, boolean] => ["we can", `we can${j} t`, true]),
+    ...["x", "7", "_", "e\u0301"].map((c): [string, string, boolean] => ["toxic waste", `${c}toxic waste`, false]),
+    ...["x", "7", "_", "\u0301"].map((c): [string, string, boolean] => ["we can", `we can${c}`, false]),
+    ...["-", "\u2212", "$", "\u20ac", "\u00a3"].map((c): [string, string, boolean] => ["5 degrees", `it is ${c}5 degrees`, false]),
+    ["toxic waste", "it is $toxic waste", true],
+    ["rates rose 5", "rates rose 5%", false],
+    ["rates rose 5", "rates rose 5\u00b0", false],
+    ["rates rose fast", "rates rose fast%", true],
+    ["rates rose 5.", "rates rose 5.5", false],
+    ["rates rose 5,", "rates rose 5,000", false],
+    ["rates rose 5.", "rates rose 5. 5 times", true],
+    ["(rose)", "x(rose)", true],
+    ["rose!", "it rose!x", true],
+  ];
+  for (const [claim, text, exact] of cases) assertEquals(quoteFor(claim, one7(text))?.exact, exact, JSON.stringify([claim, text]));
+});
+
+Deno.test("CR23 the quote is the sentence that holds the words, whatever ends a sentence", () => {
+  const words = "the second harbour was dredged";
+  for (const end of [".", "!", "?", '."', ".'", ".\u201d", ".\u2019", ".)", ".]", "\n"]) {
+    const q = quoteFor(words, one7(`Earlier text${end} So ${words}${end} Later text.`));
+    assertEquals(q?.text, `So ${words}${end}`.trim(), JSON.stringify(end));
+  }
+  assertEquals(quoteFor(words, one7(`Depth 3.5 m: ${words} there. Later.`))?.text, `Depth 3.5 m: ${words} there.`);
+});
+
+Deno.test("CR24 a sentence longer than the limit: the words in the middle of it, cut between words", () => {
+  const w = (from: number, n: number) => Array.from({ length: n }, (_, i) => `w${String(from + i).padStart(3, "0")}`).join(" ");
+  const claim = "zulu yankee xray";
+  const whole = (text: string, content: string) => {
+    const at = content.indexOf(text);
+    assert(at === 0 || content[at - 1] === " ", `begins inside a word: ${text.slice(0, 12)}`);
+    assert(at + text.length === content.length || content[at + text.length] === " ", `ends inside a word: ${text.slice(-12)}`);
+  };
+  for (const shift of [0, 1, 2, 3, 4]) {
+    const content = `${"q".repeat(shift)} ${w(0, 100)} ${claim} ${w(100, 100)}`;
+    const q = quoteFor(claim, one7(content))!;
+    assert(q.text.length <= QUOTE_MAX && q.text.length >= QUOTE_MAX - 12, String(q.text.length));
+    whole(q.text, content);
+    const before = q.text.indexOf(claim), after = q.text.length - before - claim.length;
+    assert(Math.abs(before - after) <= 12, `${before} before, ${after} after`);
+  }
+  for (const content of [`${claim} ${w(0, 200)}`, `${w(0, 200)} ${claim}`]) {
+    const q = quoteFor(claim, one7(content))!;
+    assert(q.text.includes(claim) && q.text.length <= QUOTE_MAX && q.text.length >= QUOTE_MAX - 6, String(q.text.length));
+    whole(q.text, content);
+  }
+  // words longer than the limit: the quote starts where they do
+  const big = w(0, 120);
+  const q = quoteFor(big, one7(`${w(500, 50)} ${big} ${w(600, 50)}`))!;
+  assert(big.startsWith(q.text) && q.text.length >= QUOTE_MAX - 6, q.text.slice(0, 40));
+  // one very long word behind the words: cut inside it, not back to nothing
+  assertEquals(quoteFor("zq zq", one7(`zq zq${"y".repeat(1000)}`))!.text.length, QUOTE_MAX);
+  // the last word found stays whole when the word goes on past the limit
+  const long = `${w(0, 59)} sea`;
+  assertEquals(quoteFor(long, one7(`${long}${"z".repeat(600)}`))!.text, long);
+});
+
+Deno.test("CR25 words found only loosely: the stretch of at most 400 characters with the most of them, the first of equals", () => {
+  const pad = (n: number) => "mmm ".repeat(n / 4);
+  const claim = "alpha bravo charlie delta echo";
+  const most = quoteFor(claim, one7(`alpha nn bravo. ${pad(800)}echo nn delta nn charlie. ${pad(800)}`))!;
+  assert(!most.exact && most.text.includes("charlie") && !most.text.includes("bravo"), most.text.slice(0, 60));
+  const first = quoteFor(claim, one7(`alpha nn bravo nn charlie. ${pad(800)}echo nn delta nn charlie. ${pad(800)}`))!;
+  assert(first.text.includes("bravo") && !first.text.includes("echo"), first.text.slice(0, 60));
+  // a fourth word within 400 characters counts with the three, further off it does not
+  const three = "echo nn delta nn charlie. ";
+  const near = quoteFor(claim, one7(`${three}${pad(800)}alpha nn bravo nn charlie ${pad(360)}delta. ${pad(800)}`))!;
+  assert(near.text.includes("alpha"), near.text.slice(0, 60));
+  const far = quoteFor(claim, one7(`${three}${pad(800)}alpha nn bravo nn charlie ${pad(400)}delta. ${pad(800)}`))!;
+  assert(far.text.includes("echo"), far.text.slice(0, 60));
+});
+
+Deno.test("CR26 no-store on every spelling of the claim's address, and on nothing beside it", async () => {
+  const app = new Hono();
+  app.use("*", privateNoStore());
+  app.all("*", (c) => c.text("ok"));
+  const cc = async (path: string) => (await app.fetch(new Request(`http://wb.lab${path}`))).headers.get("cache-control");
+  const covered = [
+    "/workbench/contract/claims/1", "/workbench/contract/claims/", "/workbench/contract/claims;x/1", "/workbench/contract/claims%80",
+    "/workbench/contract/claims%2F1", "/workbench/contract/claims%3Bx/1", "/workbench/contract/%63laims%5C1", "/workbench/contract/%63%6C%61%69%6D%73/1",
+    "/workbench/contract/claim%73%ff", "/workbench/contract/CLAIMS/1", "/Workbench/Contract/claims/1", "//workbench/contract/claims/1", "/workbench//contract/claims/1", "/workbench/contract//claims/1",
+  ];
+  for (const p of covered) assertEquals(await cc(p), "no-store, private", p);
+  for (
+    const p of ["/workbench/contract/claims", "/workbench/contract/claims?x=/1", "/workbench/contract/claimsx", "/workbench/contract/claims-foo/1",
+      "/x/workbench/contract/claims/1", "/workbench/contract/x/claims/1"]
+  ) assertEquals(await cc(p), null, p);
+});
+
+Deno.test("CR27 the quiet error line: the error's name and the database's code, never a message", async () => {
+  const lines: string[] = [];
+  const keep = console.error;
+  console.error = (...a: unknown[]) => void lines.push(a.map(String).join(" "));
+  try {
+    const c = { json: (body: unknown, status: number) => new Response(JSON.stringify(body), { status }) };
+    const named = (name: string, fields?: Record<string, string>) => Object.assign(new Error("MARKWORDS message"), { name, fields });
+    const errors: unknown[] = [
+      named("PostgresError", { code: "P0001", message: "MARKWORDS claim", detail: "MARKWORDS" }),
+      named("RangeError"),
+      { fields: { code: "XX000", message: "MARKWORDS" } },
+      "MARKWORDS thrown as text",
+    ];
+    for (const e of errors) {
+      const r = fail(c as never, e, { quiet: true });
+      assertEquals([r.status, await r.text()], [500, '{"error":"internal"}']);
+    }
+  } finally {
+    console.error = keep;
+  }
+  assertEquals(lines, ["[contract] error: PostgresError (database P0001)", "[contract] error: RangeError",
+    "[contract] error: unknown (database XX000)", "[contract] error: unknown"]);
 });

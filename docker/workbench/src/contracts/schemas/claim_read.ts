@@ -71,7 +71,8 @@ export const ClaimRead = z.object({
       "returns (there may be more), and null when it returns none",
   }),
   sources_total: z.number().int().nullable().openapi({
-    description: "how many source edges the caller may see; null for the owner's private claim: not known",
+    description: "how many source edges the caller may see (for a shared claim that also has the caller's private link, that link " +
+      "is not counted); null for the owner's private claim: not known",
   }),
   private: z.boolean().openapi({ description: "true: a claim of the caller's own private material - never for a title, a log or shared storage" }),
   related: z.array(RelatedClaim).nullable().openapi({

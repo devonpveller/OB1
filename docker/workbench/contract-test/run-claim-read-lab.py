@@ -158,7 +158,7 @@ try:
         save("check.log", out)
         print(out[-6000:] if rc else "\n".join(l for l in out.splitlines() if re.match(r"CR\d|ok \||CR\d+ ", l)))
         print("  this tree: exit %d, passed/failed %s" % (rc, total))
-        check(rc == 0 and total is not None and total[0] >= 23 and total[1] == 0, "this tree passes every case")
+        check(rc == 0 and total is not None and total[0] >= 34 and total[1] == 0, "this tree passes every case")
     if "mutants" in steps:
         with open(os.path.join(CT, "claim-read-mutants.json"), encoding="utf-8") as f:
             mutants = json.load(f)
