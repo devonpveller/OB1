@@ -233,7 +233,8 @@ export function sourceFamily(_contentType: string, metadata: Record<string, unkn
 
 // rw-cleanup-doors-scope: a tombstone's attempts as THIS viewer may see them. An attempt made from another person's research run
 // (its session is hidden from the viewer by the session rule, documents/ownership.ts) is absent - path, outcome, session id, note,
-// time; an attempt with no session, or one no job is tied to, stays. Read-time only: the stored rows are not touched.
+// time; so is one whose session no run is tied to yet (rw-own-runs-complete). An attempt with no session stays. Read-time only:
+// the stored rows are not touched.
 export async function tombstoneAs<T extends { attempts: unknown[] }>(
   db: Db, t: T, who: Viewer & { admin?: boolean; impersonating?: unknown },
 ): Promise<T> {

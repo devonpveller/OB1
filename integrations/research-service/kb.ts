@@ -127,12 +127,15 @@ export async function createStagingSession(
   query: string,
   threadId: string | null,
   origin: string,
+  // rw-own-runs-complete: the run this session belongs to, recorded from the start - until the run files or writes its
+  // admission trail nothing else ties the two, and the reads show a session only to someone who sees its run
+  jobId: string | null = null,
 ): Promise<string> {
   const ot = ["owui", "open_notebook", "manual"].includes(origin) ? origin : "manual";
   const r = await client.queryObject<{ id: string }>(
     `INSERT INTO public.sessions (origin_tool, query_text, thread_id, metadata)
      VALUES ($1, $2, $3, $4::jsonb) RETURNING id`,
-    [ot, query, threadId, JSON.stringify({ source: "research-service" })],
+    [ot, query, threadId, JSON.stringify({ source: "research-service", ...(jobId ? { job_id: jobId } : {}) })],
   );
   return r.rows[0].id;
 }

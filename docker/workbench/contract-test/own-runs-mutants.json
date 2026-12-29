@@ -397,5 +397,64 @@
   "what": "an address a hidden run recorded names the source",
   "find": " AND ${seenTrail})",
   "replace": " AND ($3::text IS NOT NULL OR $4::text IS NOT NULL))"
- }
+ },
+ {
+  "name": "F1a-any-key-tested",
+  "what": "a filter may test any key",
+  "file": "contracts/logic/scope.ts",
+  "find": "return entries.every(testable) ? v as Record<string, unknown> : { ...NOTHING };",
+  "replace": "return v as Record<string, unknown>;"
+ },
+ {
+  "name": "F1b-nested-value-tested",
+  "what": "a filter value may be an object, testing keys one level down",
+  "file": "contracts/logic/scope.ts",
+  "find": "FILTER_KEYS.has(k) && (v === null || [\"string\", \"number\", \"boolean\"].includes(typeof v));",
+  "replace": "FILTER_KEYS.has(k) && v !== undefined;"
+ },
+ {
+  "name": "F1c-one-allowed-key-is-enough",
+  "what": "one allowed key lets the rest of the filter through",
+  "file": "contracts/logic/scope.ts",
+  "find": "entries.every(testable)",
+  "replace": "entries.some(testable)"
+ },
+ {
+  "name": "F2a-untied-session-shown",
+  "what": "a session tied to nothing is shown (lists and attempts)",
+  "file": "documents/ownership.ts",
+  "find": "(SELECT s.id::text FROM public.sessions s WHERE ${RUN_SESSION(\"s\")} UNION SELECT id FROM tie_s)",
+  "replace": "(SELECT id FROM tie_s)"
+ },
+ {
+  "name": "F2b-owner-tie-unread",
+  "what": "the run a session names is not read, so the owner loses her own",
+  "file": "documents/ownership.ts",
+  "find": "    UNION SELECT j.id, ms.id::text FROM public.sessions ms JOIN public.research_jobs j ON j.id::text = ms.metadata ->> 'job_id'),",
+  "replace": "    ),"
+ },
+ {
+  "name": "F2c-untied-pointer-event-kept",
+  "what": "an event naming a session tied to nothing is listed",
+  "file": "documents/ownership.ts",
+  "find": "    UNION SELECT n.p FROM ev_named n JOIN public.sessions us ON us.id = n.p::uuid\n     WHERE ${RUN_SESSION(\"us\")} AND NOT EXISTS (SELECT 1 FROM tie_s ut WHERE ut.id = n.p)),",
+  "replace": "    ),"
+ },
+ {
+  "name": "F2d-untied-pointer-told",
+  "what": "a session tied to nothing is told from stored JSON",
+  "file": "documents/ownership.ts",
+  "find": "     UNION SELECT n.p FROM named n JOIN public.sessions us ON us.id = n.p::uuid\n      WHERE ${RUN_SESSION(\"us\")} AND NOT EXISTS (SELECT 1 FROM ptr_job pt WHERE pt.p = n.p)`,",
+  "replace": "`,"
+ },
+ {
+  "name": "K1-hidden-id-as-key",
+  "what": "a hidden run's id used as a key is told",
+  "file": "documents/ownership.ts",
+  "find": ".filter(([k]) => ![...hidden].some((h) => k.toLowerCase().includes(h)))",
+  "replace": ".filter(() => true)"
+ },
+  {"name": "F2e-manual-session-withheld", "what": "every untied session is withheld, a manual one too (lists and attempts)", "file": "documents/ownership.ts", "find": "WHERE ${RUN_SESSION(\"s\")} UNION", "replace": "UNION"},
+  {"name": "F2f-manual-event-withheld", "what": "an event naming a manual session tied to nothing is not listed", "file": "documents/ownership.ts", "find": "     WHERE ${RUN_SESSION(\"us\")} AND NOT EXISTS (SELECT 1 FROM tie_s ut", "replace": "     WHERE NOT EXISTS (SELECT 1 FROM tie_s ut"},
+  {"name": "F2g-manual-pointer-masked", "what": "a manual session named by stored JSON is masked", "file": "documents/ownership.ts", "find": "      WHERE ${RUN_SESSION(\"us\")} AND NOT EXISTS (SELECT 1 FROM ptr_job", "replace": "      WHERE NOT EXISTS (SELECT 1 FROM ptr_job"}
 ]

@@ -833,7 +833,7 @@ export async function runResearch(
   // subject of the episode.
   // rw-identity round 5: the staging session is shared (public.sessions) - it names the run, never the
   // prompt (private to its owner: research_jobs.query, research_prompts)
-  const sessionId = dryRun ? null : await createStagingSession(client, "research run (the question is private to its owner)", threadId, opts.origin || "owui");
+  const sessionId = dryRun ? null : await createStagingSession(client, "research run (the question is private to its owner)", threadId, opts.origin || "owui", jobId);
   // Seeds the contract denied were dropped above (`keptSeeds`).
   // Pages staged before web gathering (seeds + KB recalls) are exempt from the
   // relevance gate below; everything after this index came from the open web.

@@ -5,6 +5,16 @@ export type MetadataFilter = Record<string, unknown> | null;
 
 export class BadRequest extends Error {}
 
+// rw-own-runs-complete: a filter asks a record "do you hold this value", so whatever it may name is readable by guessing. A run
+// stamps its question, key and session on the pages it files (a private run too), so the keys a caller may TEST are listed, not
+// the ones it may not; a value is a plain scalar (an object or array would test keys one level down). "share" is what the cloud
+// door forces, and no caller in this code sends another key.
+export const FILTER_KEYS: ReadonlySet<string> = new Set(["share"]);
+// A filter with anything else in it matches NOTHING, whatever its values: the value is unguessable and was stored by nobody.
+const NOTHING = { share: `not-testable-${crypto.randomUUID()}` };
+const testable = ([k, v]: [string, unknown]) =>
+  FILTER_KEYS.has(k) && (v === null || ["string", "number", "boolean"].includes(typeof v));
+
 export function parseMetadataFilter(raw: string | undefined | null): MetadataFilter {
   if (raw === undefined || raw === null || raw.trim() === "") return null;
   let v: unknown;
@@ -16,7 +26,9 @@ export function parseMetadataFilter(raw: string | undefined | null): MetadataFil
   if (!v || typeof v !== "object" || Array.isArray(v)) {
     throw new BadRequest("metadata_filter must be a JSON object");
   }
-  return Object.keys(v as object).length ? v as Record<string, unknown> : null;
+  const entries = Object.entries(v as Record<string, unknown>);
+  if (!entries.length) return null;
+  return entries.every(testable) ? v as Record<string, unknown> : { ...NOTHING };
 }
 
 // For record kinds that carry no metadata (pages, sessions, ideas, documents, jobs): a present

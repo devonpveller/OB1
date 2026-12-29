@@ -256,8 +256,8 @@ interface CandRow {
 
 // rw-cleanup-doors-scope: an attempt made from another person's research run (its session is HIDDEN from the caller by the session
 // rule, HIDDEN_RUN_SETS_CTE) is not here for the caller - not its path, outcome, session id, note, time or score - and a tombstone
-// whose only attempts are such is not a candidate for the caller. An attempt with no session, or a session no job is tied to, is
-// shared knowledge and stays. The evidence, the kind and the order are computed from the attempts the caller may see.
+// whose only attempts are such is not a candidate for the caller. A session no job is tied to is hidden too
+// (rw-own-runs-complete); an attempt with no session is shared knowledge and stays. The evidence, the kind and the order are computed from the attempts the caller may see.
 export async function candidates(db: Db, reg: RegistryReader, who: Identity, limit: number) {
   const seeHidden = seesHiddenSources(who);
   const seen = `NOT EXISTS (SELECT 1 FROM hidden_sessions hs WHERE hs.id = a.session_id)`;

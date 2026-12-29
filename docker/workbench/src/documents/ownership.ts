@@ -250,7 +250,9 @@ export const JOBS_OF_SESSION = (s: string) => `(
     UNION SELECT j.id FROM public.research_job_events e JOIN public.research_jobs j ON j.id = e.job_id
            WHERE e.type = 'filed' AND e.payload ->> 'session_id' = (${s})::text
     UNION SELECT j.id FROM public.research_admission_trail t JOIN public.research_jobs j ON j.id = t.job_id
-           WHERE t.session_id = (${s})::uuid)`;
+           WHERE t.session_id = (${s})::uuid
+    UNION SELECT j.id FROM public.sessions ms JOIN public.research_jobs j ON j.id::text = ms.metadata ->> 'job_id'
+           WHERE ms.id = (${s})::uuid)`;
 export const JOBS_OF_SYNTHESIS = (y: string) => `(
     SELECT j.id FROM public.research_jobs j WHERE j.result -> 'curator' -> 'persist' ->> 'synthesis_id' = (${y})::text
     UNION SELECT j.id FROM public.research_job_events e JOIN public.research_jobs j ON j.id = e.job_id
@@ -269,8 +271,8 @@ export const FOREIGN_RUN = (j: string, sub: string, key: string, adminSees = fal
 // NO tied job is seen by the caller: it is another user's private work and nothing else. The decision is made on each job
 // alone, so another user's job tied to the same report (the same prompt, the curator's ON CONFLICT (research_key) supersede)
 // never changes what the caller sees, and a session tied to no job at all (a legacy manual session, the research_jobs.session_id
-// column nothing writes) is shared, as before this item. The doors that SHOW a session and the counts a user is told use this
-// one rule.
+// column nothing writes) is shared, as before this item - except a RUN's own session (RUN_SESSION, below). The doors that SHOW a
+// session and the counts a user is told use this one rule.
 // rw-own-runs-complete: how a caller looks at runs - an admin who reads the ownerless ones, and whether they act as someone else.
 export interface Eyes {
   adminSees: boolean;
@@ -293,7 +295,14 @@ export const NOT_OF_HIDDEN_RUN = (jobCol: string, sub: string, key: string, acti
 export const SET_ONLY_FOREIGN_RUNS = (set: string, sub: string, key: string, eyes: Eyes) =>
   `(EXISTS (SELECT 1 FROM ${set} fs(id) JOIN public.research_jobs fj ON fj.id = fs.id)
     AND NOT EXISTS (SELECT 1 FROM ${set} ms(id) JOIN public.research_jobs mj ON mj.id = ms.id WHERE ${JOB_SEEN("mj", sub, key, eyes)}))`;
-export const FOREIGN_SESSION = (s: string, sub: string, key: string, eyes: Eyes) => SET_ONLY_FOREIGN_RUNS(JOBS_OF_SESSION(s), sub, key, eyes);
+// rw-own-runs-complete: the research service's session of a run (kb.ts createStagingSession, row `a`). The run writes its pages
+// and tombstone attempts into it long before anything ties the two (the admission trail is written at the end, never for a
+// cancelled run), so it is shown only to a caller who sees a run tied to it: tied to nothing = not shown.
+export const RUN_SESSION = (a: string) => `coalesce(${a}.metadata ->> 'source' = 'research-service', false)`;
+export const FOREIGN_SESSION = (s: string, sub: string, key: string, eyes: Eyes) =>
+  `(${SET_ONLY_FOREIGN_RUNS(JOBS_OF_SESSION(s), sub, key, eyes)}
+    OR (EXISTS (SELECT 1 FROM public.sessions rs WHERE rs.id = (${s})::uuid AND ${RUN_SESSION("rs")})
+      AND NOT EXISTS (SELECT 1 FROM ${JOBS_OF_SESSION(s)} ms(id) JOIN public.research_jobs mj ON mj.id = ms.id WHERE ${JOB_SEEN("mj", sub, key, eyes)})))`;
 export const FOREIGN_SYNTHESIS = (y: string, sub: string, key: string, eyes: Eyes) => SET_ONLY_FOREIGN_RUNS(JOBS_OF_SYNTHESIS(y), sub, key, eyes);
 
 // The same rule for a whole LISTING, once per request (review 1, F3): the per-row JOBS_OF_* lookups above read TOASTed result
@@ -307,7 +316,8 @@ export const HIDDEN_RUN_SETS_CTE = (sub: string, key: string, eyes: Eyes) => `
     UNION SELECT e.job_id, e.payload ->> 'session_id' FROM public.research_job_events e JOIN public.research_jobs j ON j.id = e.job_id
            WHERE e.type = 'filed' AND e.payload ->> 'session_id' IS NOT NULL
     UNION SELECT t.job_id, t.session_id::text FROM public.research_admission_trail t JOIN public.research_jobs j ON j.id = t.job_id
-           WHERE t.session_id IS NOT NULL),
+           WHERE t.session_id IS NOT NULL
+    UNION SELECT j.id, ms.id::text FROM public.sessions ms JOIN public.research_jobs j ON j.id::text = ms.metadata ->> 'job_id'),
   tie_y(job_id, id) AS (
     SELECT j.id, j.result -> 'curator' -> 'persist' ->> 'synthesis_id' FROM public.research_jobs j WHERE j.result -> 'curator' -> 'persist' ->> 'synthesis_id' IS NOT NULL
     UNION SELECT e.job_id, e.payload ->> 'synthesis_id' FROM public.research_job_events e JOIN public.research_jobs j ON j.id = e.job_id
@@ -317,7 +327,8 @@ export const HIDDEN_RUN_SETS_CTE = (sub: string, key: string, eyes: Eyes) => `
     SELECT mj.id FROM public.research_jobs mj
      WHERE mj.id IN (SELECT job_id FROM tie_s UNION SELECT job_id FROM tie_y) AND ${JOB_SEEN("mj", sub, key, eyes)}),
   hidden_sessions(id) AS (
-    SELECT t.id FROM tie_s t LEFT JOIN seen_job m ON m.job_id = t.job_id GROUP BY t.id HAVING count(m.job_id) = 0),
+    (SELECT s.id::text FROM public.sessions s WHERE ${RUN_SESSION("s")} UNION SELECT id FROM tie_s)
+    EXCEPT SELECT t.id FROM tie_s t JOIN seen_job m ON m.job_id = t.job_id),
   hidden_reports(id) AS (
     SELECT t.id FROM tie_y t LEFT JOIN seen_job m ON m.job_id = t.job_id GROUP BY t.id HAVING count(m.job_id) = 0)`;
 
@@ -348,7 +359,9 @@ export const HIDDEN_EVENTS_CTE = (sub: string, key: string, acting: boolean, of 
     UNION SELECT n.p, ts.job_id FROM ev_named n JOIN tie_s ts ON ts.id = n.p),
   hidden_ptrs(p) AS (
     SELECT pj.p FROM ptr_job pj JOIN public.research_jobs ptr_j ON ptr_j.id = pj.job_id
-     GROUP BY pj.p HAVING bool_and(coalesce(${HIDDEN_RUN("ptr_j", sub, key, acting)}, true))),
+     GROUP BY pj.p HAVING bool_and(coalesce(${HIDDEN_RUN("ptr_j", sub, key, acting)}, true))
+    UNION SELECT n.p FROM ev_named n JOIN public.sessions us ON us.id = n.p::uuid
+     WHERE ${RUN_SESSION("us")} AND NOT EXISTS (SELECT 1 FROM tie_s ut WHERE ut.id = n.p)),
   hidden_events(id) AS (
     SELECT DISTINCT e.ev::text FROM ev_ptr e JOIN hidden_ptrs h ON h.p = e.p JOIN public.source_trail_events own_e ON own_e.id = e.ev
      -- what a person's cleanup step writes is not the run's arriving: the event stays, its pointer is masked by the reader
@@ -373,9 +386,13 @@ export async function hiddenRunPointers(
          UNION SELECT n.p, t.job_id FROM named n JOIN public.research_admission_trail t ON t.id = n.p::uuid
          UNION SELECT n.p, t.job_id FROM named n JOIN public.research_admission_trail t ON t.session_id = n.p::uuid
          UNION SELECT n.p, j.id FROM named n JOIN public.research_jobs j ON j.result -> 'curator' -> 'persist' ->> 'session_id' = n.p
-         UNION SELECT n.p, e.job_id FROM named n JOIN public.research_job_events e ON e.type = 'filed' AND e.payload ->> 'session_id' = n.p)
+         UNION SELECT n.p, e.job_id FROM named n JOIN public.research_job_events e ON e.type = 'filed' AND e.payload ->> 'session_id' = n.p
+         UNION SELECT n.p, j.id FROM named n JOIN public.sessions ms ON ms.id = n.p::uuid
+                                    JOIN public.research_jobs j ON j.id::text = ms.metadata ->> 'job_id')
      SELECT pj.p FROM ptr_job pj JOIN public.research_jobs ptr_j ON ptr_j.id = pj.job_id
-      GROUP BY pj.p HAVING bool_and(coalesce(${HIDDEN_RUN("ptr_j", "$1", "$2", acting)}, true))`,
+      GROUP BY pj.p HAVING bool_and(coalesce(${HIDDEN_RUN("ptr_j", "$1", "$2", acting)}, true))
+     UNION SELECT n.p FROM named n JOIN public.sessions us ON us.id = n.p::uuid
+      WHERE ${RUN_SESSION("us")} AND NOT EXISTS (SELECT 1 FROM ptr_job pt WHERE pt.p = n.p)`,
     [who.sub, who.key, [...new Set(found)]],
   );
   return new Set(rows.map((r) => r.p));
@@ -386,7 +403,12 @@ export function withoutPointers(v: unknown, hidden: Set<string>): unknown {
   if (!hidden.size) return v;
   if (typeof v === "string") return [...hidden].some((h) => v.toLowerCase().includes(h)) ? null : v;
   if (Array.isArray(v)) return v.map((x) => withoutPointers(x, hidden));
-  if (v && typeof v === "object" && !(v instanceof Date)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutPointers(x, hidden)]));
+  if (v && typeof v === "object" && !(v instanceof Date)) {
+    // a hidden id used as a KEY takes its entry with it
+    return Object.fromEntries(Object.entries(v)
+      .filter(([k]) => ![...hidden].some((h) => k.toLowerCase().includes(h)))
+      .map(([k, x]) => [k, withoutPointers(x, hidden)]));
+  }
   return v;
 }
 

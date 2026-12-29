@@ -69,6 +69,7 @@ export const metadataFilter = z.string().optional().openapi({
   param: { name: "metadata_filter", in: "query", example: "{}" },
   description: "Optional JSON object. When non-empty, only records whose metadata contains it " +
     "are returned, and a record kind that carries no metadata returns nothing (fail closed). " +
+    "Only the key \"share\" can be tested, with a plain value; a filter naming anything else matches nothing. " +
     "The cloud gateway forces {\"share\":\"cloud\"} here.",
 });
 

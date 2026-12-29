@@ -733,8 +733,187 @@ if (MODE === "check") {
     const b = (await bob("GET", `/trail?source_id=${sShare}&limit=200`)).json?.entries ?? [];
     const e = b.find((x: any) => x.kind === "found_via");
     check(!!e && e.context.job_id === jobShared && e.context.found_via === null, "bob: a shared run's event stays, its pointer at the private run's lead reads null", JSON.stringify(b).slice(0, 300));
+    // the same pointer used as a KEY of a shared run's event: the entry goes, the event stays
+    await sql(`INSERT INTO public.source_trail_events (source_id, kind, detail) VALUES ($1::uuid, 'lab_keyed', $2::jsonb)`, [sShare, JSON.stringify({ job_id: jobShared, seen: { [lead]: "keyed" }, other: "kept" })]);
+    const k = ((await bob("GET", `/trail?source_id=${sShare}&limit=200`)).json?.entries ?? []).find((x: any) => x.kind === "lab_keyed");
+    check(!!k && k.context.other === "kept" && !JSON.stringify(k).includes(lead), "bob: a hidden run's id used as a key is not told; the rest of the shared event is", JSON.stringify(k));
     // shared things stay readable
     check(post.bob.get(`/sources/${sUser}/quality`)!.raw.includes("shared line"), "bob: the shared run's corroboration is still read");
+  }
+
+  // ── attempt 4: a private run that has not finished, and what a filter can be made to say ────────────────────
+  // A run stores its pages, and its tombstone hits, long before it files or writes its admission trail; and the filing stamps
+  // the question, the key and the session on the shared pages a private report cites. One private run per state (still running,
+  // failed, cancelled, finished) is made by the owner's door, and one failed run whose session does not name it (a session stored
+  // before this change). Every read is taken before and after all of them, for four callers.
+  realLog("== unfinished private runs, and filtered reads, before and after");
+  {
+    const kb = await import("file:///rs/kb.ts");
+    const client = { queryObject: async (text: string, args?: unknown[]) => ({ rows: await sql(text, args ?? []) }) };
+    const T = mk("ALICE"), Q = (s: string) => `PRIV${s}${T}`, emb = Array(1024).fill(0.01);
+    const STATES = ["running", "error", "cancelled", "done", "untied"] as const;
+    // the library as it was: each run will meet one old page (dedup) and one erased address
+    const old: Record<string, string> = {}, tombs: Record<string, string> = {}, tombUrls: Record<string, string> = {};
+    const ideas: Record<string, { id: string; hb: string }> = {};
+    for (const s of STATES) {
+      const url = `https://example.org/old-${s}-${T}`;
+      old[s] = (await sql<{ id: string }>(`INSERT INTO public.sources (url, title, content, content_type, domain, metadata) VALUES ($1, $2, $3, 'web_article', 'example.org', $4::jsonb) RETURNING id::text AS id`,
+        [url, `old ${s} ${T}`, `old content ${s} ${T}`, JSON.stringify(s === "done" ? { share: "cloud" } : s === "error" ? { share: { x: 1 } } : {})]))[0].id;
+      tombUrls[s] = `https://example.org/erased-${s}-${T}`;
+      tombs[s] = (await sql<{ id: string }>(`INSERT INTO public.source_tombstones (source_id, url, url_key, title, reason_type, eraser_kind) VALUES ($1, $2, public.contract_url_key($2), 'erased title', 'user_removed', 'user') RETURNING id::text AS id`, [crypto.randomUUID(), tombUrls[s]]))[0].id;
+      ideas[s] = await idea(SUB.alice, `unfinished idea ${s} ${T}`, `unfinished words ${s} ${T}`);
+    }
+    const acting = async <V>(f: () => Promise<V>): Promise<V> => {
+      await actingStart();
+      try {
+        return await f();
+      } finally {
+        await actingEnd();
+      }
+    };
+    // what a filter may be asked with: the stamps a run writes, by the values these runs will write (made before them: a caller
+    // can compute or note them), and the cloud door's own filter
+    const jobs: Record<string, string> = {}, sessions: Record<string, string> = {};
+    for (const s of STATES) {
+      jobs[s] = (await sql<{ j: string }>(`SELECT public.idea_handback_run_private($1, $1, $2::uuid, $3)::text AS j`, [SUB.alice, ideas[s].hb, `unfinished question ${s} ${Q("QUESTION")}?`]))[0].j;
+      sessions[s] = crypto.randomUUID();
+    }
+    const key = `rs-${T}key`, question = `unfinished question ${Q("QUESTION")}`;
+    // the ids of the sessions the product makes are the database's: a filter by one is asked after the run, below
+    const filters: Array<[string, Record<string, unknown>]> = [
+      ["research_key", { research_key: key }], ["originating_query", { originating_query: question }],
+      ["source (stage)", { source: "research-stage" }], ["source (persist)", { source: "deep-research-source" }],
+      ["model", { model: "lab-model" }], ["found_via", { found_via: jobs.done }], ["folded_job", { folded_job: jobs.done }],
+      ["refinery_id", { refinery_id: ideas.done.id }], ["credibility", { credibility: { admission: {} } }],
+      ["share nested", { share: { x: 1 } }], ["share with a second key", { share: "cloud", research_key: key }],
+    ];
+    const word = T;
+    const filtered = (f: Record<string, unknown>, id: string) => {
+      const q = `metadata_filter=${encodeURIComponent(JSON.stringify(f))}`;
+      return [`/search?q=${word}&kinds=source&limit=200&${q}`, `/references/${id}?${q}`, `/sources/${id}/quality?${q}`, `/sources/${id}/dependence?${q}`];
+    };
+    const urls: string[] = ["/trail?limit=500", "/timeline?limit=1000", "/cleanup/reopen-candidates?limit=200", "/cleanup/sources?limit=200", "/cleanup/suggestions", "/ideas?limit=200"];
+    for (const s of STATES) urls.push(`/tombstones/${tombs[s]}`, `/sources/${old[s]}/dependence`, `/sources/${old[s]}/quality`, `/references/${old[s]}`, `/workbench/sources/${old[s]}`, `/trail?source_id=${old[s]}&limit=200`);
+    for (const [, f] of filters) urls.push(...filtered(f, old.done));
+    urls.push(...filtered({ share: "cloud" }, old.done));
+    const TIMES = ["updated_at", "generated_at", "computed_at", "now", "as_of", "fetched_at", "days_ago", "since", "oldest_at"];
+    // the differences the known limits name: a reopen event with no session, items' own times, and the rows of the pages the
+    // runs newly stored (a new shared page is in the library for everyone)
+    const fresh: string[] = [];
+    const norm = (v: any): any => {
+      if (Array.isArray(v)) {
+        const list = v.filter((x) => !(x && typeof x === "object" && (fresh.some((f) => JSON.stringify(x).includes(f)) || (x.kind === "reopen_attempt" && x.context?.session_id == null) || (x.kind === "trail" && x.summary === "reopen_attempt")))).map(norm);
+        return list.length && list[0]?.at !== undefined ? list.sort((a: any, b: any) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1) : list;
+      }
+      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).filter(([k]) => !TIMES.includes(k)).map(([k, x]) => [k, norm(x)]));
+      return v;
+    };
+    const snap = async (who: Caller) => {
+      const m = new Map<string, { raw: string; n: string }>();
+      for (const u of urls) {
+        const r = await who("GET", u);
+        m.set(u, { raw: `${r.status} ${r.text}`, n: `${r.status} ${r.json === null ? r.text : JSON.stringify(norm(r.json))}` });
+      }
+      return m;
+    };
+    // a snapshot taken before the runs is compared as it was taken; the one after is read with the new pages' ids known
+    const all = async () => ({ alice: await snap(alice), acting: await acting(() => snap(actingAdmin)), "on-behalf": await snap(onBehalf), bob: await snap(bob) });
+    await snap(alice);
+    const pre = await all();
+
+    // ── the runs, as far as each got, by the research service's own statements ──
+    const newUrl = (s: string) => `https://example.org/new-${s}-${Q("URL")}`;
+    for (const s of STATES) {
+      const job = jobs[s];
+      await sql(`UPDATE public.research_jobs SET status = 'running', started_at = now() WHERE id = $1`, [job]);
+      // the session: harness.ts gives createStagingSession the job; the untied one is what a session stored earlier looks like
+      sessions[s] = await kb.createStagingSession(client, "research run (the question is private to its owner)", null, "owui", s === "untied" ? null : job);
+      await kb.dropTombstoned(client, [{ url: tombUrls[s] }], sessions[s]);
+      // the old page is met again (dedup) and a new one stored; both are linked to the session
+      await kb.stageSource(client, sessions[s], { url: `https://example.org/old-${s}-${T}`, title: `old ${s} ${T}`, content: `old content ${s} ${T}` }, emb);
+      await kb.stageSource(client, sessions[s], { url: newUrl(s), title: `new ${s}`, content: `new content ${s}` }, emb);
+      // the stamps /research/persist writes on the pages a report cites (index.ts, provMeta)
+      await sql(`UPDATE public.sources SET research_key = $2, research_query = $3, metadata = COALESCE(metadata, '{}'::jsonb) || $4::jsonb WHERE id = $1`,
+        [old[s], key, question, JSON.stringify({ source: "deep-research-source", research_key: key, originating_query: question, model: "lab-model", session_id: sessions[s],
+          found_via: jobs.done, folded_job: jobs.done, refinery_id: ideas.done.id, credibility: { admission: { path: "search" } } })]);
+    }
+    await sql(`UPDATE public.research_jobs SET status = 'error', finished_at = now(), error = 'lab' WHERE id = ANY($1::uuid[])`, [[jobs.error, jobs.untied]]);
+    await sql(`UPDATE public.research_jobs SET status = 'cancelled', finished_at = now() WHERE id = $1`, [jobs.cancelled]);
+    await finish(jobs.done, { ...runResult(Q("RESULT")), curator: { persist: { session_id: sessions.done, source_ids: [old.done] } } });
+
+    fresh.push(...(await sql<{ id: string }>(`SELECT id::text AS id FROM public.sources WHERE url = ANY($1::text[])`, [STATES.map(newUrl)])).map((r) => r.id));
+    check(fresh.length === STATES.length, "unfinished: each run stored its new page", String(fresh.length));
+    const post = await all();
+    const broken = [pre, post].flatMap((s) => Object.entries(s).flatMap(([w, m]) => [...m].filter(([, v]) => v.n.startsWith("5")).map(([u, v]) => `${w} ${u} ${v.n.slice(0, 120)}`)));
+    check(broken.length === 0, "unfinished: no compared read fails", broken.slice(0, 4).join(" | "));
+    for (const who of ["acting", "on-behalf", "bob"] as const) {
+      const moved: string[] = [], named: string[] = [];
+      for (const u of urls) {
+        const b = pre[who].get(u)!, a = post[who].get(u)!;
+        if (b.n !== a.n) {
+          moved.push(u.replace(T, "T"));
+          let at = 0;
+          while (at < b.n.length && b.n[at] === a.n[at]) at++;
+          realLog(`    moved ${who} ${u}\n      before ..${b.n.slice(Math.max(0, at - 200), at + 300)}\n      after  ..${a.n.slice(Math.max(0, at - 200), at + 300)}`);
+        }
+        const m = [...Object.entries({ ...Object.fromEntries(STATES.map((s) => [`${s} job`, jobs[s]])), ...Object.fromEntries(STATES.map((s) => [`${s} session`, sessions[s]])) })
+          .filter(([, v]) => a.raw.includes(v) && !u.includes(v)).map(([k]) => k), ...(a.raw.match(/PRIV(QUESTION|RESULT)(?=ALICE)/g) ?? [])];
+        if (m.length) named.push(`${u} ${[...new Set(m)].join(",")}`);
+      }
+      check(moved.length === 0, `unfinished ${who}: no read moves (${urls.length} reads)`, `${moved.length}: ${moved.slice(0, 12).join(" ")}`);
+      check(named.length === 0, `unfinished ${who}: no read names a private run or its session`, named.slice(0, 8).join(" | "));
+    }
+    // a filter by a stamped key answers the same whether the value exists or not, for every caller, the owner too
+    const callers: Array<[string, (u: string) => Promise<Res>]> = [
+      ["alice", (u) => alice("GET", u)], ["acting", (u) => acting(() => actingAdmin("GET", u))], ["on-behalf", (u) => onBehalf("GET", u)], ["bob", (u) => bob("GET", u)]];
+    const asked: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
+      ...filters.map(([k, f]) => [k, f, JSON.parse(JSON.stringify(f).replace(/"[^"]*"(?=[,}])/g, '"no-such-value"'))] as [string, Record<string, unknown>, Record<string, unknown>]),
+      ...STATES.map((s) => [`session_id (${s})`, { session_id: sessions[s] }, { session_id: crypto.randomUUID() }] as [string, Record<string, unknown>, Record<string, unknown>]),
+    ];
+    for (const [who, call] of callers) {
+      const told: string[] = [];
+      for (const [k, real, none] of asked) {
+        const r = await call(filtered(real, old.done)[0]), n = await call(filtered(none, old.done)[0]);
+        if (r.status !== 200 || r.json?.results?.length !== 0 || n.json?.results?.length !== 0) told.push(`${k} search ${r.status} ${r.json?.results?.length}/${n.json?.results?.length}`);
+        for (let i = 1; i < 4; i++) {
+          const x = await call(filtered(real, old.done)[i]), y = await call(filtered(none, old.done)[i]);
+          if (x.status !== y.status || JSON.stringify(norm(x.json)) !== JSON.stringify(norm(y.json))) told.push(`${k} ${filtered(real, old.done)[i].split("?")[0]} ${x.status}/${y.status}`);
+        }
+      }
+      check(told.length === 0, `${who}: a filter on a stamped key finds nothing and answers as for a value nobody stored (${asked.length} filters)`, told.slice(0, 6).join(" | "));
+      const cloud = (await call(filtered({ share: "cloud" }, old.done)[0])).json?.results?.map((h: any) => h.id) ?? [];
+      check(cloud.length === 1 && cloud[0] === old.done, `${who}: the cloud door's filter finds the share=cloud page and no other`, JSON.stringify(cloud));
+    }
+    // the owner in their own name: the attempt and the session of each run whose session names it, finished or not
+    for (const s of ["running", "error", "cancelled", "done"] as const) {
+      check(post.alice.get(`/tombstones/${tombs[s]}`)!.raw.includes(sessions[s]), `alice herself: the attempt of the ${s} run is on the tombstone`);
+      check(post.alice.get(`/sources/${old[s]}/dependence`)!.raw.includes(sessions[s]), `alice herself: the session of the ${s} run is in the page's dependence`);
+    }
+    // a session stored before this change names no run: nobody can be told whose it is, so it is shown to nobody
+    check(!post.alice.get(`/tombstones/${tombs.untied}`)!.raw.includes(sessions.untied), "a session tied to nothing is shown to no one, the owner too (a known limit)");
+    for (const who of ["acting", "on-behalf", "bob"] as const) {
+      check(STATES.every((s) => post[who].get(`/tombstones/${tombs[s]}`)!.raw.includes('"attempts":[]')), `unfinished ${who}: no tombstone lists an attempt of these runs`);
+    }
+    // a session tied to nothing, named by stored JSON: an event that is no visible run's own is not there at all, and one
+    // that is keeps its place with the pointer null
+    const shared = await derivedJob(`Another shared question ${T}?`, runResult(`shared-two-${T}`));
+    await sql(`INSERT INTO public.source_trail_events (source_id, kind, detail) VALUES ($1::uuid, 'lab_unowned', $2::jsonb), ($1::uuid, 'lab_pointing', $3::jsonb)`,
+      [old.done, JSON.stringify({ at_session: sessions.untied }), JSON.stringify({ job_id: shared, at_session: sessions.untied, other: "kept" })]);
+    const entries = (await bob("GET", `/trail?source_id=${old.done}&limit=200`)).json?.entries ?? [];
+    const pointing = entries.find((x: any) => x.kind === "lab_pointing");
+    check(!entries.some((x: any) => x.kind === "lab_unowned"), "bob: an event that only names a session tied to nothing is not there");
+    check(!!pointing && pointing.context.at_session === null && pointing.context.other === "kept", "bob: a shared run's event naming a session tied to nothing reads it null", JSON.stringify(pointing));
+    // a session that is no run's (a manual one) stays shared as before, tied to nothing or not: only a RUN's session is withheld
+    const plain = crypto.randomUUID();
+    await sql(`INSERT INTO public.sessions (id, origin_tool, query_text) VALUES ($1, 'manual', 'a manual session')`, [plain]);
+    await sql(`INSERT INTO public.source_tombstone_attempts (tombstone_id, path, outcome, session_id) VALUES ($1, 'intake', 'refused', $2)`, [tombs.running, plain]);
+    await sql(`INSERT INTO public.source_trail_events (source_id, kind, detail) VALUES ($1::uuid, 'lab_plain', $2::jsonb), ($1::uuid, 'lab_plain_pointing', $3::jsonb)`,
+      [old.done, JSON.stringify({ at_session: plain }), JSON.stringify({ job_id: shared, at_session: plain })]);
+    check((await bob("GET", `/tombstones/${tombs.running}`)).text.includes(plain), "bob: the attempt of a manual session tied to nothing is listed, as before");
+    const again = (await bob("GET", `/trail?source_id=${old.done}&limit=200`)).json?.entries ?? [];
+    for (const kind of ["lab_plain", "lab_plain_pointing"]) {
+      check(again.find((x: any) => x.kind === kind)?.context?.at_session === plain, `bob: ${kind} keeps the manual session it names`);
+    }
   }
 
   // ── what a request records it is made of: every part is asked, and so is the thing it names (round 3, the tester's mutants) ──
