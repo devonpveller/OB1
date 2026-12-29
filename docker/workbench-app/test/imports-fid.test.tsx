@@ -89,7 +89,7 @@ describe("Who sees it: Only me until Everyone is ticked (acceptance: the default
     await openAdd();
     fireEvent.click(screen.getByTestId("mode-links"));
     fireEvent.change(screen.getByTestId("add-paste"), { target: { value: "https://a.example/1\nsee the thread\nhttps://a.example/1\nhttps://a.example/2" } });
-    expect(screen.getByTestId("paste-summary").textContent).toMatch(/4 lines: 2 to import, 1 repeated, 1 that is not a web link/);
+    expect(screen.getByTestId("paste-summary").textContent).toMatch(/^4 lines: 2 to import \u00b7 1 not a link \u00b7 1 repeat$/);
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added 2 of 4/));
     expect(screen.getByTestId("imp-note").textContent).toMatch(/1 left out: That is not a web link\. 1 skipped: It was already earlier in what you pasted\./);

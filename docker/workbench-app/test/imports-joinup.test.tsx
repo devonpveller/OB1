@@ -24,14 +24,14 @@ let override: Record<string, { status: number; body: any }> = {};
 
 const outcome = (over: Record<string, any> = {}) => ({
   job_id: "x", status: "done", batch: null, who_sees: "everyone", landed: { kind: "shared", id: UUID_A, title: "Pump manual" }, reading: "complete",
-  passages: 12, claims: 3, topics: 4, names: 6, matched: 2, duplicates: 1,
+  passages: 12, claims: 3, topics: 4, names: 6, matched: 2, links: 5, duplicates: 1,
   quality: { outcome: "shared", reason_code: "cleared", reason: "shared with Everyone: it cleared the bar", score: 0.81, floor: 0.6, version: "v7", factors: [], rescored: 0, can_rescore: false },
-  connections: { gaps: [], sources: [{ kind: "shared", id: "bbbbbbbb-0000-4000-8000-000000000001", title: "Pump maintenance guide" }] },
+  connections: { gaps: [], sources: [{ kind: "shared", id: "bbbbbbbb-0000-4000-8000-000000000001", title: "Pump maintenance guide" }], topics: [{ name: "Pump maintenance", links: 4 }, { name: "Pump seals", links: 1 }] },
   ...over,
 });
 const privateOutcome = (over: Record<string, any> = {}) => outcome({
-  who_sees: "only_me", landed: { kind: "own_private", id: UUID_A, title: "My notes" }, reading: null, passages: null, claims: null, topics: null, names: null, matched: null,
-  duplicates: 0, quality: null, connections: { gaps: [], sources: [{ kind: "own_private", id: "cccccccc-0000-4000-8000-000000000001", title: "My other notes" }] }, ...over,
+  who_sees: "only_me", landed: { kind: "own_private", id: UUID_A, title: "My notes" }, reading: null, passages: null, claims: null, topics: null, names: null, matched: null, links: 1,
+  duplicates: 0, quality: null, connections: { gaps: [], sources: [{ kind: "own_private", id: "cccccccc-0000-4000-8000-000000000001", title: "My other notes" }], topics: [] }, ...over,
 });
 
 function seedAll() {
@@ -44,8 +44,8 @@ function seedAll() {
   fake.outcomes.set(a.id, outcome({ job_id: a.id }));
   fake.outcomes.set(p.id, privateOutcome({ job_id: p.id }));
   fake.outcomes.set(h.id, outcome({
-    job_id: h.id, who_sees: null, landed: { kind: "held", id: UUID_A, title: "Held page" }, reading: null, passages: 5, claims: null, topics: null, names: null, matched: null, quality: null,
-    connections: { gaps: [{ id: "dddddddd-0000-4000-8000-000000000001", text: "how the pump seal is replaced", state: "open" }], sources: [] },
+    job_id: h.id, who_sees: null, landed: { kind: "held", id: UUID_A, title: "Held page" }, reading: null, passages: 5, claims: null, topics: null, names: null, matched: null, links: 0, quality: null,
+    connections: { gaps: [{ id: "dddddddd-0000-4000-8000-000000000001", text: "how the pump seal is replaced", state: "open" }], sources: [], topics: [] },
   }));
   fake.outcomes.set(b.id, privateOutcome({ job_id: b.id, landed: { kind: "own_private", id: UUID_A, title: "BOBSECRETTITLE" } }));
   ids = { shared: a.id, priv: p.id, held: h.id, bob: b.id };
@@ -79,7 +79,7 @@ const open = async () => {
 };
 const pickRow = (t: string) => fireEvent.click(screen.getAllByTestId("imp-row").find((r) => r.textContent!.includes(t))!);
 const outcomeReads = () => requestLog().filter((r) => r.method === "GET" && r.url.includes("/workbench/intake/outcomes/")).map((r) => r.url);
-const figs = () => ["passages", "claims", "topics", "names", "matched", "duplicates"].map((k) => screen.getByTestId("fig-" + k).textContent);
+const figs = () => ["passages", "claims", "topics", "links", "matched", "duplicates"].map((k) => screen.getByTestId("fig-" + k).textContent);
 
 beforeEach(() => { cleanup(); clearRequestLog(); resetState(); who = "alice"; window.localStorage.clear(); window.sessionStorage.clear(); seedAll(); stub(); });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -89,7 +89,9 @@ describe("what it turned into (the server's row counts, drawn as they come)", ()
     await open();
     pickRow("a-shared");
     await waitFor(() => expect(screen.getByTestId("imp-outcome")).toBeTruthy());
-    expect(figs()).toEqual(["12", "3", "4", "6", "2", "1"]);
+    expect(figs()).toEqual(["12", "3", "10", "5", "2", "1"]); // topics and names are one tile
+    expect([...screen.getByTestId("imp-figs").querySelectorAll("dt")].map((x) => x.textContent)).toEqual(["passages", "claims", "topics and names", "new links", "matched to what you had", "duplicates found"]);
+    expect([...screen.getByTestId("imp-topics").children].map((x) => x.textContent)).toEqual(["Pump maintenance +4", "Pump seals +1"]);
     expect(screen.getByTestId("imp-quality").textContent).toBe("Quality check Passed score 0.81, 0.60 needed, so everyone here can see it");
     expect(screen.getByTestId("imp-conn-sources").textContent).toMatch(/Shared page: Pump maintenance guide/);
     expect(outcomeReads()).toEqual([`/workbench/intake/outcomes/jobs/${ids.shared}`]);
@@ -98,7 +100,8 @@ describe("what it turned into (the server's row counts, drawn as they come)", ()
     await open();
     pickRow("a-private");
     await waitFor(() => expect(screen.getByTestId("imp-outcome")).toBeTruthy());
-    expect(figs()).toEqual(["–", "–", "–", "–", "–", "0"]);
+    expect(figs()).toEqual(["–", "–", "–", "1", "–", "0"]);
+    expect(screen.queryByTestId("imp-topics")).toBeNull();
     expect(screen.getByTestId("imp-outcome-note").textContent).toMatch(/Kept as text for you only: it is not cut into passages/);
     expect(screen.queryByTestId("imp-quality")).toBeNull();
     expect(screen.getByTestId("imp-quality-none").textContent).toMatch(/^No quality check was made: it is for you only\.$/);
@@ -113,7 +116,7 @@ describe("what it turned into (the server's row counts, drawn as they come)", ()
     expect(screen.getByTestId("imp-outcome-note").textContent).toMatch(/^Kept for you only, as a source of your document or idea: it is cut into passages, and nothing else is taken from it\.$/);
   });
   it("a withdrawn page shows its note and 'nothing to connect'; a reading that is still going says figures can grow", async () => {
-    fake.outcomes.set(ids.shared, outcome({ job_id: ids.shared, landed: { kind: "withdrawn", id: null, title: null }, passages: null, claims: null, topics: null, names: null, matched: null, duplicates: 0, quality: null, connections: { gaps: [], sources: [] } }));
+    fake.outcomes.set(ids.shared, outcome({ job_id: ids.shared, landed: { kind: "withdrawn", id: null, title: null }, passages: null, claims: null, topics: null, names: null, matched: null, links: null, duplicates: 0, quality: null, connections: { gaps: [], sources: [], topics: [] } }));
     await open();
     pickRow("a-shared");
     await waitFor(() => expect(screen.getByTestId("imp-outcome-note").textContent).toMatch(/withdrawn/));
@@ -129,7 +132,7 @@ describe("what it turned into (the server's row counts, drawn as they come)", ()
     fake.batches.set(batchId, { id: batchId, owner: "u-alice", kind: "links", who_sees: "everyone" });
     fake.jobs.get(ids.shared).batch_id = batchId;
     fake.batchOutcomes.set(batchId, { id: batchId, kind: "links", who_sees: "everyone", created_at: "2026-01-01T00:00:00.000Z",
-      totals: { lines: 4, shared: 2, kept_private: 1, skipped: 1, left_out: 0, passages: 20, claims: 5, topics: 6, names: 9, matched: 3, duplicates: 2 }, items: [] });
+      totals: { lines: 4, shared: 2, kept_private: 1, skipped: 1, left_out: 0, passages: 20, claims: 5, topics: 6, names: 9, matched: 3, links: 7, duplicates: 2 }, items: [] });
     await open();
     pickRow("a-shared");
     await waitFor(() => expect(screen.getByTestId("imp-batch-totals")).toBeTruthy());
@@ -179,7 +182,8 @@ describe("no raw server text reaches the screen: every answer that is not an out
     const ok = outcome();
     expect(() => outcomeOf(ok)).not.toThrow();
     for (const broken of [null, {}, { ...ok, job_id: 3 }, { ...ok, landed: { kind: "elsewhere" } }, { ...ok, passages: -1 }, { ...ok, claims: "3" }, { ...ok, duplicates: null },
-      { ...ok, connections: { gaps: [{ text: "no id" }], sources: [] } }, { ...ok, connections: { gaps: [], sources: [{ kind: "private", id: "x", title: "y" }] } }, { ...ok, connections: null }]) {
+      { ...ok, links: -1 }, { ...ok, connections: { gaps: [{ text: "no id" }], sources: [], topics: [] } }, { ...ok, connections: { gaps: [], sources: [{ kind: "private", id: "x", title: "y" }], topics: [] } },
+      { ...ok, connections: { gaps: [], sources: [] } }, { ...ok, connections: { gaps: [], sources: [], topics: [{ name: "n", links: "4" }] } }, { ...ok, connections: null }]) {
       expect(() => outcomeOf(broken)).toThrow(/unexpected answer/);
     }
   });

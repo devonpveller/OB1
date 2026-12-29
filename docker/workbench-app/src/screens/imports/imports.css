@@ -18,6 +18,8 @@
 .imp-stn.bad { color: var(--danger); }
 .imp-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--panel); color: var(--fg); font-size: 12px; text-decoration: none; text-align: left; overflow-wrap: anywhere; }
 .imp-chip.on, .imp-chip.on:hover { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.imp-skip { align-self: flex-start; }
+.imp-table tr.child.still { cursor: default; }
 .imp-chip.still { align-self: flex-start; color: var(--fg-2); }
 .imp-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent); overflow-wrap: anywhere; }
 
@@ -92,6 +94,8 @@
 .imp-tile dd { margin: 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .imp-quality { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .imp-conn { margin: 0; padding-left: 18px; overflow-wrap: anywhere; font-size: 13px; }
+.imp-topics { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.imp-topics .meta { font-variant-numeric: tabular-nums; }
 .imp-doc { font-size: 13px; display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .imp-doc::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--amber); flex: none; }
 .imp-see { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-width: 0; }

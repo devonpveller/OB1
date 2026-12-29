@@ -358,6 +358,10 @@ stored, so a failed import leaves none. A finished job carries `little_text_char
 `metadata.who_sees` (`only_me` or `everyone`; the latest one; absent = never asked, to be read as `only_me`). Whatever it says, a held
 source stays its owner's: no research run moves one into the shared library (the operator, 2026-12-28; `integrations/research-service/harness.ts`). Lab: `contract-test/run-any-place-tests.ps1` (`-AllLabMutants`:
 `any-place-mutants.json`).
+Once a job has shared its item (`import_batch_items.landed_kind = 'shared'`, written in the sharing transaction) every later failure of that job says it is in
+the shared library and could not be added to the place; Retry then only tries the adding, and refuses if the shared source was retracted since
+(`src/batch/after_share.ts`). `POST /workbench/intake/batch/check` answers, before a paste is sent, which of its links the shared library or the CALLER's own
+items already have; it never answers about another person's item. `skip_known` on `batch` leaves those out.
 
 #### What an import turned into and what it connected to (rwr-import-joinup; no migration)
 

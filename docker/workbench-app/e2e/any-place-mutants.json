@@ -2,8 +2,8 @@
  {
   "name": "place-dropped-links",
   "file": "src/screens/imports/imports-data.ts",
-  "from": "{ who_sees: who, text, ...placeOf(landing) }",
-  "to": "{ who_sees: who, text }"
+  "from": "{ who_sees: who, text, ...placeOf(landing), ...",
+  "to": "{ who_sees: who, text, ..."
  },
  {
   "name": "place-dropped-files",
@@ -242,13 +242,13 @@
  {
   "name": "shared-not-added-says-nothing-kept",
   "file": "src/screens/imports/Imports.tsx",
-  "from": "details: sharedAnyway(job) ? undefined : [",
-  "to": "details: ["
+  "from": "details: sharedAnyway(job) || sharedOnce(job)",
+  "to": "details: sharedOnce(job)"
  },
  {
-  "name": "one-left-item-is-a-group",
+  "name": "one-item-alone-is-a-group",
   "file": "src/screens/imports/imports-data.ts",
-  "from": "if (!j.batchId || n.get(j.batchId) === 1)",
+  "from": "if (!j.batchId || sentTogether(all) === 1)",
   "to": "if (!j.batchId)"
  },
  {
@@ -291,6 +291,126 @@
   "name": "no-text-reads-as-zero",
   "file": "src/screens/imports/Imports.tsx",
   "from": "j.littleText === 0 ? \"No text could be read from it.\" : ",
+  "to": ""
+ },
+ {
+  "name": "look-of-another-choice-shown",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "look.of === asked ? look.by",
+  "to": "true ? look.by"
+ },
+ {
+  "name": "look-failure-silent",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "() => { if (!ctl.signal.aborted) setLook(\"failed\"); }",
+  "to": "() => {}"
+ },
+ {
+  "name": "switch-not-sent",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "...(skip ? {} : { skip_known: false })",
+  "to": ""
+ },
+ {
+  "name": "known-line-counts-as-import",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "tone: \"skip\", counts: \"known\" }",
+  "to": "tone: \"skip\", counts: \"import\" }"
+ },
+ {
+  "name": "same-text-twice-is-a-repeat-of-itself",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (r[i] && !by.has(l.text))",
+  "to": "if (r[i])"
+ },
+ {
+  "name": "repeat-names-the-old-line",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "at && at < l.n ? { ...k, repeats: at } : undefined",
+  "to": "k"
+ },
+ {
+  "name": "switched-off-page-says-skipped",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "return look.will === \"skip\" ?",
+  "to": "return true ?"
+ },
+ {
+  "name": "look-asked-for-one-link",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (mode !== \"links\" || !anyLink) return;",
+  "to": "if (!anyLink && mode === \"links\") return;"
+ },
+ {
+  "name": "everyone-note-gone",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "{!skip && who === \"everyone\" &&",
+  "to": "{false &&"
+ },
+ {
+  "name": "all-known-says-no-link",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "sendable === 0 && known ?",
+  "to": "false ?"
+ },
+ {
+  "name": "left-lines-not-listed",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "{open && shown.length === jobs.length &&",
+  "to": "{false &&"
+ },
+ {
+  "name": "group-forgets-the-skipped",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "skipped: jobs[0]?.sent?.skipped ?? 0",
+  "to": "skipped: 0"
+ },
+ {
+  "name": "group-of-a-filter-speaks-of-part",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "jobs: [j], all, group: true",
+  "to": "jobs: [j], all: [j], group: true"
+ },
+ {
+  "name": "group-topics-not-added-up",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "(topics.get(x.name) ?? 0) + x.links",
+  "to": "x.links"
+ },
+ {
+  "name": "group-check-counts-everything-passed",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "i.quality && i.quality.outcome !== \"shared\"",
+  "to": "false"
+ },
+ {
+  "name": "names-left-out-of-the-tile",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "both(o.topics, o.names)",
+  "to": "o.topics"
+ },
+ {
+  "name": "not-known-is-said-as-not-added",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "j.status === \"failed\" && j.error === IN_LIBRARY[2]",
+  "to": "false"
+ },
+ {
+  "name": "withdrawn-still-reads-as-shared",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "j.status === \"failed\" && j.error === WITHDRAWN",
+  "to": "false"
+ },
+ {
+  "name": "maybe-saved-reads-as-not-shared",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "j.status === \"failed\" && j.error === MAYBE_SAVED",
+  "to": "false"
+ },
+ {
+  "name": "one-line-answers-a-question",
+  "file": "src/screens/imports/imports-words.ts",
+  "from": ".replace(/^(?:Yes|Often)\\. /, \"\")",
   "to": ""
  }
 ]

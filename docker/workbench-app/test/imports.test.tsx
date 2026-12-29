@@ -269,7 +269,7 @@ describe("one link or file lands in the chosen document through the existing rou
     fake.docs.splice(fake.docs.findIndex((d) => d.title === "ALPHA bare"), 1);
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/x" } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toBe("The document or idea it was going to is no longer there, or is archived. Yes. Choose another place under Where it lands, or the library."));
+    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toBe("The document or idea it was going to is no longer there, or is archived. Choose another place under Where it lands, or the library."));
     expect(screen.getByTestId("imp-form")).toBeTruthy();
   });
   it("a file: sent as a multipart form to the same route; over the upload limit (500 MB; above 25 MB it goes in pieces, see imports-upload.test.tsx) or not a PDF / saved page is refused before sending", async () => {
@@ -330,7 +330,7 @@ describe("the server's own retry cap", () => {
     await pickRow("refused");
     fake.jobs.get(jobIdOf("u-alice", "refused")).attempts = 2; // retried from another window after this page read it
     fireEvent.click(screen.getByTestId("fc-retry"));
-    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toBe("It was already tried a second time, and there is no third try. Yes. Import the link or file again as a new item."));
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toBe("It was already tried a second time, and there is no third try. Import the link or file again as a new item."));
     expect(fake.jobs.get(jobIdOf("u-alice", "refused"))).toMatchObject({ status: "failed", attempts: 2 });
   });
 });

@@ -14,7 +14,7 @@ const INTERNAL = /(?<!:\/\/)\b(refiner(y|ies)|held|tethered|tombston\w*|gate|gat
 // where a person's import can get a text from; `only`: the functions of a bigger file that an import goes through
 const FILES: { file: string; only?: string[] }[] = [
   { file: "intake/routes.ts" }, { file: "intake/pipeline.ts" }, { file: "intake/repo.ts" }, { file: "intake/research_fetch.ts" },
-  { file: "batch/lines.ts" }, { file: "batch/plan.ts" }, { file: "batch/runner.ts" }, { file: "batch/service.ts" }, { file: "batch/repo.ts" }, { file: "batch/target.ts" },
+  { file: "batch/lines.ts" }, { file: "batch/plan.ts" }, { file: "batch/runner.ts" }, { file: "batch/service.ts" }, { file: "batch/repo.ts" }, { file: "batch/target.ts" }, { file: "batch/after_share.ts" }, { file: "util/upload_store.ts" }, { file: "db/outcome.ts" },
   { file: "uploads/sessions.ts" }, { file: "fetch-gate/client.ts" }, { file: "middleware/body_limit.ts" }, { file: "outcome/repo.ts" },
   { file: "documents/refinery.ts", only: ["tetherRefinery", "importDocument", "preparedRefinery", "holdImport", "attachImport", "addFromDocument"] },
   { file: "contracts/repo/ideas.ts", only: ["addHeld", "requireIdea", "attachUserSource"] },
@@ -115,8 +115,18 @@ describe("the sentences themselves", () => {
   it("each says what happened and what comes next, from the app's own fields only", () => {
     for (const [, s] of SAID) {
       expect(s.what.length).toBeGreaterThan(10); expect(s.next.length).toBeGreaterThan(10);
-      expect(lineOf(s)).toBe(`${s.what} ${s.fix ?? s.next}`); // only the app's own fields: the text it was matched by is in none of them
+      expect(lineOf(s)).toBe(`${s.what} ${(s.fix ?? s.next).replace(/^(Yes|Often)\. /, "")}`); // only the app's own fields: the text it was matched by is in none of them
     }
+  });
+  it("the one-line form reads on its own, for every row, with and without Retry: whole sentences, no answer to a question nobody asked", () => {
+    for (const s of [...shown, ...shown.map(withoutRetry)]) {
+      const line = lineOf(s);
+      expect(line).not.toMatch(/(^|[.?!] )(Yes|No|Often|Sometimes|Maybe|Perhaps|Probably)\b[.,]/);
+      expect(line).toMatch(/^[A-Z].*\.$/);
+      expect(line).not.toMatch(/undefined|null| {2}|\.\.|\. [a-z]/);
+      expect(line.startsWith(s.what)).toBe(true);
+    }
+    expect(lineOf(saidOf("the document or idea it was to land in is no longer there, so nothing was added")!)).toMatch(/\. Choose another place/);
   });
   it("without a Retry button nothing speaks of Retry, and nothing is left empty", () => {
     for (const s of shown.map(withoutRetry)) { expect(`${s.what} ${s.fix} ${s.next}`).not.toMatch(/\bRetry\b/); expect(s.next.length).toBeGreaterThan(10); if (s.fix !== null) expect(s.fix.length).toBeGreaterThan(12); }
@@ -127,7 +137,7 @@ describe("the sentences themselves", () => {
       expect(s.what).toMatch(/^The site answered with an error/); expect(s.fix).toMatch(/save it as a file, and import that file/);
     }
     const ours = SAID.filter(([, s]) => /fault here|our side|this server could not|this workbench could not/i.test(s.what) && !/not a fault here/.test(s.what)).map(([m]) => String(m));
-    for (const t of ours) expect(t).toMatch(/research service|fetch gate|could not be held|could not be added to the Library/);
+    for (const t of ours) expect(t).toMatch(/research service|fetch gate|upload store|could not be held|could not be added to the Library/);
     expect(ours.length).toBeGreaterThan(3);
   });
   it("a text that is not in the table, or only starts like one that is, has no row (the screen then says GENERIC, which blames nobody)", () => {

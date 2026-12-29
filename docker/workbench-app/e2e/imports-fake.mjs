@@ -68,8 +68,14 @@ export function createFake() {
       url: j.url, filename: j.filename, content_type: j.content_type, refinery_id: j.refinery_id, doc_path: j.doc_path, held_source_id: j.held_source_id, attempts: j.attempts,
       phase: j.status, batch_id: j.batch_id ?? null, who_sees: j.batch_id ? batches.get(j.batch_id)?.who_sees ?? null : null,
       // rw-imports-any-place: what came of the check an item for Everyone goes through, and how little text could be read (null: enough, or not finished)
-      decision: j.batch_id ? j.decision ?? null : null, little_text_chars: j.status === "done" || j.status === "held" ? j.little_text_chars ?? null : null, ...actionsOf(j.status) },
+      decision: j.batch_id ? j.decision ?? null : null, little_text_chars: j.status === "done" || j.status === "held" ? j.little_text_chars ?? null : null,
+      // every line sent with it; and whether its item is in the shared library already (then there is nothing to cancel)
+      batch_totals: totalsOf(j.batch_id), landed_shared: !!j.landed_shared, ...(j.landed_shared && ACTIVE.includes(j.status) ? { actions: [], primary: "wait" } : actionsOf(j.status)) },
   });
+  const totalsOf = (batchId) => {
+    const items = batches.get(batchId)?.items;
+    return items ? { lines: items.length, skipped: items.filter((i) => i.outcome === "skipped").length, left_out: items.filter((i) => i.outcome === "left_out").length } : null;
+  };
   const mine = (who, kind, jid) => {
     const j = UUID.test(jid) ? jobs.get(String(jid).toLowerCase()) : null;
     return j && j.owner === who && j.mode === kind ? j : null;
@@ -95,6 +101,22 @@ export function createFake() {
     return d && !/(^|\/)\.(trash|archive)\//.test(dpath) ? { refinery_id: null, doc_path: dpath } : { status: 404, body: { error: "no such document" } };
   };
   const known = new Map(); // a link that is there already -> the reason the batch gives when it skips it (the test sets it)
+  const knownKind = (reason) => (/shared library/.test(reason) ? "shared" : /your ideas/.test(reason) ? "held" : "own");
+  // the paste, line by line (workbench/src/batch/plan.ts): the import and the look before it use the same rule. With skip_known false only a page
+  // that Everyone would find twice is still skipped.
+  const linePlan = (text, whoSees, skipKnown) => {
+    const seen = new Map();
+    return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l, i) => {
+      let u = null;
+      try { u = new URL(l); } catch { /* below */ }
+      if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) return { input: l, left_out: NOT_A_LINK };
+      const had = known.get(u.href), at = { input: l, known: had ? knownKind(had) : null };
+      if (seen.has(u.href)) return { ...at, skipped: "already earlier in this paste", repeats: seen.get(u.href) };
+      if (had && (skipKnown || (whoSees === "everyone" && at.known === "shared"))) return { ...at, skipped: had };
+      seen.set(u.href, i + 1);
+      return { ...at, url: l };
+    });
+  };
   const received = (u) => [...u.pieces.values()].reduce((a, p) => a + p.length, 0);
   const nextOffset = (u) => { let at = 0; const offs = new Map([...u.pieces.entries()].map(([o, p]) => [Number(o), p.length])); while (offs.has(at)) at += offs.get(at); return Math.min(at, u.size); };
   const uview = (u) => ({ id: u.id, filename: u.filename, size: u.size, sha256: u.sha256, state: u.state, received: received(u), next_offset: nextOffset(u), missing: [], missing_ranges: 0,
@@ -249,7 +271,7 @@ export function createFake() {
     if (method === "GET" && path === "/workbench/contract/attention") {
       return { status: 200, body: { state: attention.get(who) ?? "off", asked: attention.has(who), rows: 0, untracked: [], notice: {} } };
     }
-    if (method === "POST" && (path === "/workbench/intake/batch" || path === "/workbench/intake/batch/files")) {
+    if (method === "POST" && (path === "/workbench/intake/batch" || path === "/workbench/intake/batch/files" || path === "/workbench/intake/batch/check")) {
       const files = path.endsWith("/files");
       const b = form ?? json;
       if (b.who_sees !== "only_me" && b.who_sees !== "everyone") return { status: 400, body: { error: WHO_SEES_ASK } };
@@ -262,6 +284,10 @@ export function createFake() {
       if (!files && lines.length > MAX_BATCH_LINES) return { status: 400, body: { error: `at most ${MAX_BATCH_LINES} links to a batch: this paste has ${lines.length}; split it` } };
       const at = refineryId || dpath ? placed(who, refineryId, dpath) : { refinery_id: null, doc_path: null };
       if (at.status) return at;
+      if (path.endsWith("/check")) {
+        return { status: 200, body: { lines: linePlan(text, b.who_sees, b.skip_known !== false).map((l, i) => ({ position: i + 1, outcome: l.left_out ? "left_out" : l.skipped ? "skipped" : "job",
+          reason: l.left_out ?? l.skipped ?? null, repeats: l.repeats ?? null, known: l.known ?? null })) } };
+      }
       const batch = { id: id(), owner: who, kind: files ? "files" : "links", who_sees: b.who_sees };
       let items = [];
       if (files) {
@@ -271,15 +297,7 @@ export function createFake() {
           return ok ? { input: f.name, file: f.name } : { input: f.name, left_out: "a file add is a PDF or a saved web page: this file is neither" };
         });
       } else {
-        const seen = new Set();
-        items = lines.map((l) => {
-          let u = null;
-          try { u = new URL(l); } catch { /* below */ }
-          if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) return { input: l, left_out: NOT_A_LINK };
-          if (seen.has(u.href)) return { input: l, skipped: "already earlier in this paste" };
-          seen.add(u.href);
-          return known.has(u.href) ? { input: l, skipped: known.get(u.href) } : { input: l, url: l };
-        });
+        items = linePlan(text, b.who_sees, b.skip_known !== false);
       }
       batches.set(batch.id, batch);
       const out = items.map((it, i) => {
@@ -289,9 +307,15 @@ export function createFake() {
         }
         return { position: i + 1, input: it.input, outcome: it.left_out ? "left_out" : "skipped", reason: it.left_out ?? it.skipped, job: null, existing: null, landed: null, decision: null };
       });
+      batch.items = out;
       const n = (o) => out.filter((x) => x.outcome === o).length;
       return { status: 202, body: { id: batch.id, kind: batch.kind, who_sees: batch.who_sees, created_at: iso(Date.now()),
         totals: { lines: out.length, jobs: n("job"), left_out: n("left_out"), skipped: n("skipped"), queued: n("job"), running: 0, landed: 0, failed: 0, cancelled: 0 }, items: out } };
+    }
+    const bm = /^\/workbench\/intake\/batches\/([^/]+)$/.exec(path);
+    if (method === "GET" && bm) {
+      const b = UUID.test(bm[1]) ? batches.get(bm[1].toLowerCase()) : null;
+      return b && b.owner === who && b.items ? { status: 200, body: { id: b.id, kind: b.kind, who_sees: b.who_sees, created_at: iso(Date.now()), totals: totalsOf(b.id), items: b.items } } : { status: 404, body: { error: "no such batch" } };
     }
     const om = /^\/workbench\/intake\/outcomes\/(jobs|batches)\/([^/]+)$/.exec(path);
     if (method === "GET" && om) {

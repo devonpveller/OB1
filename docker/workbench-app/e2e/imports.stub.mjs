@@ -30,11 +30,11 @@ fake.seed("u-bob", { url: "https://bravo.example/own", status: "held", doc_path:
 // alice's long-address import has NO outcome row: the fake answers 500, so the screen must show its fixed sentence, never the server's words.
 const jobOf = (owner, part) => [...fake.jobs.values()].find((x) => x.owner === owner && String(x.url ?? x.filename).includes(part));
 fake.outcomes.set(jobOf("u-alice", "held-article").id, { job_id: jobOf("u-alice", "held-article").id, status: "held", batch: null, who_sees: null,
-  landed: { kind: "held", id: "aaaaaaaa-0000-4000-8000-000000000001", title: "Held article" }, reading: null, passages: 5, claims: null, topics: null, names: null, matched: null, duplicates: 1,
-  quality: null, connections: { gaps: [{ id: "dddddddd-0000-4000-8000-000000000001", text: "how the ALPHA pump seal is replaced", state: "open" }], sources: [{ kind: "own_private", id: "cccccccc-0000-4000-8000-000000000001", title: "ALPHA field notes" }] } });
+  landed: { kind: "held", id: "aaaaaaaa-0000-4000-8000-000000000001", title: "Held article" }, reading: null, passages: 5, claims: null, topics: null, names: null, matched: null, links: null, duplicates: 1,
+  quality: null, connections: { gaps: [{ id: "dddddddd-0000-4000-8000-000000000001", text: "how the ALPHA pump seal is replaced", state: "open" }], sources: [{ kind: "own_private", id: "cccccccc-0000-4000-8000-000000000001", title: "ALPHA field notes" }], topics: [] } });
 fake.outcomes.set(jobOf("u-bob", "bravo.example/own").id, { job_id: jobOf("u-bob", "bravo.example/own").id, status: "held", batch: null, who_sees: null,
-  landed: { kind: "held", id: "bbbbbbbb-0000-4000-8000-000000000001", title: "BRAVO held page" }, reading: null, passages: 2, claims: null, topics: null, names: null, matched: null, duplicates: 0,
-  quality: null, connections: { gaps: [], sources: [] } });
+  landed: { kind: "held", id: "bbbbbbbb-0000-4000-8000-000000000001", title: "BRAVO held page" }, reading: null, passages: 2, claims: null, topics: null, names: null, matched: null, links: null, duplicates: 0,
+  quality: null, connections: { gaps: [], sources: [], topics: [] } });
 
 fake.inlets.push({ owner: "u-alice", kind: "gmail", created: Date.now() - 5 * D }, { owner: "u-alice", kind: "vault", created: Date.now() - 4 * D }, { owner: "u-bob", kind: "gmail", created: Date.now() - D });
 const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
@@ -44,7 +44,8 @@ const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "l
   fake.docs.push({ owner: "u-mixed", path: doc, title: "Pump overhaul", refinery: false }, { owner: "u-mixed", path: "documents/k-m/seals.md", title: "Seals", refinery: true });
   fake.ideas.push({ owner: "u-mixed", id: "44444444-4444-4444-8444-444444444444", title: "A quieter pump", status: "open" });
   const send = (path, json, form = null) => fake.handle({ who: "u-mixed", method: "POST", path, json, form }).body.items.map((i) => i.job?.id).filter(Boolean);
-  const five = send("/workbench/intake/batch", { who_sees: "everyone", path: doc, text: ["roundup", "seal-types", "bearing-noise", "impeller"].map((x) => "https://pumps.example/" + x).join("\n") });
+  fake.known.set("https://pumps.example/start", "already a source there");
+  const five = send("/workbench/intake/batch", { who_sees: "everyone", path: doc, text: ["roundup", "seal-types", "start", "bearing-noise", "impeller"].map((x) => "https://pumps.example/" + x).join("\n") });
   fake.land(five[0], { decision: "shared" }); fake.land(five[1], { decision: "shared" }); fake.land(five[2], { decision: "kept_private", score: 0.41 }); fake.set(five[3], "failed", "error: the site answered with an HTTP error status");
   const [scan] = send("/workbench/intake/batch/files", {}, { who_sees: "everyone", files: { name: "pump-manual-scan.pdf", head: "%PDF-1.7" } });
   fake.land(scan, { decision: "kept_private", little: 71, score: 0.22 });
@@ -56,14 +57,18 @@ const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "l
   fake.land(all, { decision: "shared" });
   let k = 0;
   for (const j of fake.jobs.values()) if (j.owner === "u-mixed") { j.created = j.updated = ago((++k) * 20 * 60 * 1000); }
+  const TOPICS = [{ name: "Pump maintenance", links: 6 }, { name: "Pump seals", links: 4 }, { name: "Bearing noise", links: 1 }];
   const b0 = fake.jobs.get(five[0]).batch_id;
   fake.batchOutcomes.set(b0, { id: b0, kind: "links", who_sees: "everyone", created_at: new Date().toISOString(), items: [],
-    totals: { lines: 5, shared: 2, kept_private: 1, skipped: 1, left_out: 0, passages: 74, claims: 9, topics: 14, names: 18, matched: 23, duplicates: 1 } });
-  const one = (jid, over) => fake.outcomes.set(jid, { job_id: jid, status: "done", batch: null, who_sees: "everyone", landed: { kind: "shared", id: "aaaaaaaa-0000-4000-8000-000000000009", title: "Pump standard" }, reading: "complete",
-    passages: 74, claims: 9, topics: 14, names: 18, matched: 23, duplicates: 1, quality: { outcome: "shared", reason_code: "cleared", reason: "x", score: 0.81, floor: 0.6, version: "v7", factors: [], rescored: 0, can_rescore: false },
-    connections: { gaps: [], sources: [{ kind: "shared", id: "bbbbbbbb-0000-4000-8000-000000000009", title: "Pump maintenance guide" }] }, ...over });
+    totals: { lines: 5, shared: 2, kept_private: 1, skipped: 1, left_out: 0, passages: 74, claims: 9, topics: 14, names: 18, matched: 23, links: 31, duplicates: 1 } });
+  const fakeOutcome = (jid, over = {}) => ({ job_id: jid, status: "done", batch: null, who_sees: "everyone", landed: { kind: "shared", id: "aaaaaaaa-0000-4000-8000-000000000009", title: "Pump standard" }, reading: "complete",
+    passages: 74, claims: 9, topics: 14, names: 18, matched: 23, links: 31, duplicates: 1, quality: { outcome: "shared", reason_code: "cleared", reason: "x", score: 0.81, floor: 0.6, version: "v7", factors: [], rescored: 0, can_rescore: false },
+    connections: { gaps: [], sources: [{ kind: "shared", id: "bbbbbbbb-0000-4000-8000-000000000009", title: "Pump maintenance guide" }], topics: TOPICS }, ...over });
+  const one = (jid, over) => fake.outcomes.set(jid, fakeOutcome(jid, over));
+  fake.batchOutcomes.get(b0).items = five.slice(0, 3).map((jid, i) => ({ position: i + 1, input: "https://pumps.example/" + i, outcome: "job", reason: null, existing: null,
+    result: { ...fakeOutcome(jid), ...(i === 2 ? { landed: { kind: "own_private", id: "aaaaaaaa-0000-4000-8000-000000000007", title: "Bearing noise" }, quality: { outcome: "kept_private", reason_code: "kept_private", reason: "x", score: 0.41, floor: 0.6, version: "v7", factors: [], rescored: 0, can_rescore: true }, connections: { gaps: [], sources: [], topics: [] } } : {}) } }));
   one(all, {}); one(five[0], {}); one(five[1], {});
-  one(scan, { landed: { kind: "own_private", id: "aaaaaaaa-0000-4000-8000-000000000008", title: "x" }, reading: null, passages: null, claims: null, topics: null, names: null, matched: null, duplicates: 0, connections: { gaps: [], sources: [] },
+  one(scan, { landed: { kind: "own_private", id: "aaaaaaaa-0000-4000-8000-000000000008", title: "x" }, reading: null, passages: null, claims: null, topics: null, names: null, matched: null, links: null, duplicates: 0, connections: { gaps: [], sources: [], topics: [] },
     quality: { outcome: "kept_private", reason_code: "kept_private", reason: "x", score: 0.22, floor: 0.6, version: "v7", factors: [], rescored: 0, can_rescore: true } });
   for (const [w, n] of [["u-few", 12], ["u-many", 200]]) for (let i = 0; i < n; i++) {
     const p = `documents/k-${w}/doc-${i}.md`;

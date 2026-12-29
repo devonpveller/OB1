@@ -23,7 +23,7 @@ const NOT_PUBLIC: Said = { what: words("This link does not lead to a public web 
 const REDIRECTS: Said = { what: words("The site sent this link on from address to address too many times."), fix: words("Yes. Open the link in your browser and copy the address it ends at, or save the page as a file and import that file."), next: NOTHING };
 const WRONG_KIND: Said = { what: words("This link leads to something that cannot be read from its address."), fix: words("Yes. Download it, and import the file if it is a PDF or a saved web page."), next: NOTHING };
 const PAGE_BIG: Said = { what: words("The page or file behind this link is too big to read from its address."), fix: words("Yes. Save it to your computer and import the file."), next: NOTHING };
-const NO_TEXT: Said = { what: words("No text could be read from it."), fix: words("Yes, if you have a copy with real text in it. Pages that are pictures, such as a scan, have no text to read."), next: NOTHING };
+const NO_TEXT: Said = { what: words("No text could be read from it."), fix: words("Yes. If you have a copy with real text in it, import that copy. Pages that are pictures, such as a scan, have no text to read."), next: NOTHING };
 const BAD_FILE: Said = { what: words("The file could not be read."), fix: words("Often. Check that it opens on your computer, save it again, and import the new copy."), next: words("Nothing was kept or shared. Retry reads the same file once more.") };
 const FILE_KIND: Said = { what: words("This file is not a PDF or a saved web page, and other kinds cannot be read yet."), fix: words("Yes. Save it as a PDF, and import that."), next: NOTHING };
 const FILE_GONE: Said = { what: words("The file is no longer on the server, so it cannot be read again."), fix: words("Yes. Import the file again as a new item."), next: NOTHING };
@@ -40,7 +40,7 @@ const STOPPED: Said = { what: words("You cancelled it before it finished."), fix
 
 const NO_JOB: Said = { what: words("This item is no longer there."), fix: null, next: words("Nothing was changed. The list shows what is there now.") };
 const MOVED_ON: Said = { what: words("This item had already moved on, so nothing was done."), fix: null, next: words("The list shows where it is now.") };
-const TRIED_TWICE: Said = { what: words("It was already tried a second time, and there is no third try."), fix: words("Yes. Import the link or file again as a new item."), next: NOTHING };
+const TRIED_TWICE: Said = { what: words("It was already tried a second time, and there is no third try."), fix: words("Yes. Import the link or file again as a new item."), next: words("Nothing was changed.") };
 const ONE_PLACE: Said = { what: words("Choose one place for it: a document or an idea, not both."), fix: PICK_AGAIN, next: words("Nothing was added.") };
 const NO_LINK: Said = { what: words("That is not a web link."), fix: words("A link starts with http:// or https://. Copy it from your browser's address bar."), next: words("Nothing was added.") };
 const NOTHING_CHOSEN: Said = { what: words("There was no link and no file to import."), fix: words("Paste a link or choose a file."), next: words("Nothing was added.") };
@@ -59,7 +59,15 @@ const UP_PIECE: Said = { what: words("Part of the upload did not arrive."), fix:
 const UP_JOINED: Said = { what: words("The file arrived whole, but could not be added."), fix: words("Import the file again."), next: words("Nothing was added.") };
 const UP_MADE: Said = { what: words("This upload is finished, and the file is being read."), fix: words("Cancel it from the list instead."), next: words("Its status is in the list.") };
 
-export const SHARED_NOT_ADDED = "it is in the shared library, but adding it to your document or idea did not finish";
+const STAYS = words("It stays in the shared library.");
+// batch/after_share.ts: the item of the job is in the shared library already. The first three say so; the last one says that it was.
+export const IN_LIBRARY = [
+  "it is in the shared library, but adding it to your document or idea did not finish",
+  "it is in the shared library, but the document or idea it was also to land in is no longer there",
+  "it is in the shared library; whether it was also added to your document or idea is not known",
+] as const;
+export const WITHDRAWN = "it was shared, and has been removed from the shared library since";
+export const MAYBE_SAVED = "The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved.";
 export const SAID: readonly [string | RegExp, Said][] = [
   // intake/pipeline.ts FAILURE_TEXT
   ["the link was refused: not a public web address", NOT_PUBLIC],
@@ -80,7 +88,7 @@ export const SAID: readonly [string | RegExp, Said][] = [
   ["the file could not be read", BAD_FILE],
   ["the file is gone; add it again", FILE_GONE],
   ["it could not be held in the refinery", STORE_FAULT],
-  ["The answer did not come back, so this may or may not have been saved. Reload the page to see what is saved.", MAYBE],
+  [MAYBE_SAVED, MAYBE],
   // batch/runner.ts FAIL
   ["refused: this address was removed from the library and comes back only through its reopen rules", REMOVED],
   ["a file add is a PDF or a saved web page", FILE_KIND],
@@ -90,7 +98,10 @@ export const SAID: readonly [string | RegExp, Said][] = [
   ["its text tries to instruct a reader, so it was not added", UNSAFE],
   ["the job moved on", MOVED_ON],
   ["the document or idea it was to land in is no longer there, so nothing was added", PLACE_GONE],
-  [SHARED_NOT_ADDED, { what: words("It is in the shared library, but it was not added to your document or idea."), fix: words("Yes. Retry adds it there; it is not read or checked again."), next: words("It stays in the shared library.") }],
+  [IN_LIBRARY[0], { what: words("It is in the shared library, but it was not added to your document or idea."), fix: words("Yes. Retry adds it there; it is not read or checked again."), next: STAYS }],
+  [IN_LIBRARY[1], { what: words("It is in the shared library, but the document or idea it was also going to is no longer there, or is archived."), fix: words("Yes. Import it again and choose another place. If it is only archived, open it again and Retry."), next: STAYS }],
+  [IN_LIBRARY[2], { what: words("It is in the shared library. Whether it was also added to your document or idea is not known."), fix: words("Yes. Look for it there. Retry adds it if it is missing; it is not read or checked again."), next: STAYS }],
+  [WITHDRAWN, { what: words("It was shared with everyone, and it has been removed from the shared library since."), fix: words("Often. Import it again as a new item, and it is checked again."), next: words("Nobody finds it in the shared library now.") }],
   [/^refused by the admission gate: [^]*$/, REMOVED], // only an address that was removed gets here; the rest is a server's reason, never shown
   // the page reader (../workbench/src/*-gate): the site's side
   ["refused: the URL is not an allowed target (scheme, credentials, port, internal name or non-public address)", NOT_PUBLIC],
@@ -160,6 +171,8 @@ export const SAID: readonly [string | RegExp, Said][] = [
   // middleware/body_limit.ts
   [/^the request is too large \(at most \d+ bytes\)$/, { what: words("Together these are too big to send at one time."), fix: words("Send fewer files at a time: at most 32 MB together. A bigger file goes up on its own under One link or file."), next: words("Nothing was added.") }],
   ["the request body could not be read", { what: words("What was sent did not arrive whole."), fix: words("Send it again."), next: words("Nothing was added.") }],
+  // util/upload_store.ts
+  [/^the upload store did not answer within \d+ s and was restarted: send the file again$/, { what: words("The part of this workbench that keeps files did not answer in time. That is a fault here, not of your file."), fix: words("Import the file again."), next: words("Nothing was added.") }],
   // uploads/sessions.ts
   ["no such upload", UP_GONE],
   ["an upload needs a signed-in person", { what: words("You are not signed in, so the upload was not started."), fix: words("Sign in, then import the file again."), next: words("Nothing was added.") }],
@@ -215,12 +228,14 @@ const strip = (t: string | null): string => {
   return /^(Yes|Often)?\.?$/.test(left) ? "" : left;
 };
 const AS_NEW = words("Yes. Import it again as a new item.");
+const TELL = words("Tell an administrator which item it was."); // GENERIC knows nothing of what was kept, so it claims nothing
 export function withoutRetry(s: Said): Said {
   const fix = strip(s.fix), next = strip(s.next);
-  return { what: s.what, fix: s.fix === null ? null : (fix as Words) || AS_NEW, next: (next as Words) || NOTHING }; // both come from the literals above
+  return { what: s.what, fix: s.fix === null ? null : (fix as Words) || AS_NEW, next: (next as Words) || TELL }; // both come from the literals above
 }
-// one line of it, for the form's own message and a transfer's row: what happened, and what to do
-export const lineOf = (s: Said): string => `${s.what} ${s.fix ?? s.next}`;
+// one line of it, for the form's own message and a transfer's row: what happened, and what to do. The card asks "Can you fix it?" and `fix` starts
+// with the answer; on a line there is no question, so the answer goes.
+export const lineOf = (s: Said): string => `${s.what} ${(s.fix ?? s.next).replace(/^(?:Yes|Often)\. /, "")}`;
 
 // ── how a finished item turned out ───────────────────────────────────────────────────────────────────────────
 // Sent for Everyone and kept for the person alone: why (the server's reason_code; a code that is not here says the first).

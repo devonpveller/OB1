@@ -12,7 +12,7 @@ import { api, apiForm, ApiError, serverNow } from "../../lib/api";
 import { isLost, readBack } from "../../lib/lost-answer";
 import { stateEpoch } from "../../lib/state";
 import { signedState } from "../document-editor/editor-data";
-import { lineOf, saidFor, saidOf, SHARED_NOT_ADDED, withoutRetry, type LittleKind, type Said } from "./imports-words";
+import { IN_LIBRARY, lineOf, MAYBE_SAVED, saidFor, saidOf, WITHDRAWN, withoutRetry, type LittleKind, type Said } from "./imports-words";
 import { uploadInPieces, SINGLE_REQUEST_LIMIT, UploadLocalError, UploadRefused } from "../../lib/uploads";
 export { hrefOfPath } from "../documents/docs-data";
 
@@ -47,6 +47,7 @@ export type Job = {
   refineryId: string; docPath: string; sourceId: string; error: string; attempts: number; actions: string[];
   batchId: string; whoSees: "only_me" | "everyone" | ""; // from a batch (rwr-import-batch-api): the job detail carries batch_id and the batch's who_sees
   decision: Decision | null; // what came of the check an item sent for Everyone goes through (null: none was made, or not yet)
+  sent: { lines: number; skipped: number; leftOut: number } | null; // every line or file that was sent with it, also those that made no job
   littleText: number | null; // a finished item of which little text could be read: how many characters (the server's limit, intake/little_text.ts)
 };
 export type Decision = { outcome: string; code: string; score: number | null; floor: number | null };
@@ -69,6 +70,7 @@ function shape(j: any): Job {
     actions: Array.isArray(d.actions) ? d.actions.filter((a: unknown) => a === "retry" || a === "cancel") : [],
     batchId: str(d.batch_id), whoSees: d.who_sees === "everyone" ? "everyone" : d.who_sees === "only_me" ? "only_me" : "",
     decision: d.decision && typeof d.decision === "object" ? { outcome: str(d.decision.outcome), code: str(d.decision.reason_code), score: num(d.decision.score), floor: num(d.decision.floor) } : null,
+    sent: d.batch_totals && Number.isInteger(d.batch_totals.lines) ? { lines: d.batch_totals.lines, skipped: Number(d.batch_totals.skipped) || 0, leftOut: Number(d.batch_totals.left_out) || 0 } : null,
     littleText: Number.isInteger(d.little_text_chars) && d.little_text_chars >= 0 ? d.little_text_chars : null,
   };
 }
@@ -100,14 +102,18 @@ export const isFinished = (j: Job) => j.status === "held" || j.status === "done"
 // for Everyone: shared once it is finished and passed, private when the check kept it; until it is finished nobody else sees it, and the row says
 // only what was asked for.
 export const keptAlone = (j: Job) => j.decision?.outcome === "kept_private";
-// The one failure that leaves something behind: shared, but not added to the document or idea it was also meant for.
-export const sharedAnyway = (j: Job) => j.status === "failed" && j.error === SHARED_NOT_ADDED;
+// A failure that leaves something behind: shared, but not (or perhaps not) added to the document or idea it was also meant for.
+export const sharedAnyway = (j: Job) => j.status === "failed" && (IN_LIBRARY as readonly string[]).includes(j.error);
+export const perhapsAdded = (j: Job) => j.status === "failed" && j.error === IN_LIBRARY[2];
+export const sharedOnce = (j: Job) => j.status === "failed" && j.error === WITHDRAWN; // it was, and is not any more
+export const perhapsSaved = (j: Job) => j.status === "failed" && j.error === MAYBE_SAVED;
 export const isPrivate = (j: Job) => (j.whoSees ? j.whoSees === "only_me" : j.kind === "add") || keptAlone(j);
 export const whoSees = (j: Job): { short: string; long: string; tone: "priv" | "shared" | "skip" } =>
   keptAlone(j) ? { short: "Private to you", long: "Only you. You sent it for Everyone, and it was not shared.", tone: "priv" }
+  : sharedOnce(j) ? { short: "Nobody now", long: "Nobody now. It was shared with everyone, and it has been removed from the shared library since.", tone: "skip" }
   : isPrivate(j) ? { short: "Private to you", long: "Only you.", tone: "priv" }
   : isFinished(j) || sharedAnyway(j) ? { short: "Shared", long: "Everyone on the workbench.", tone: "shared" }
-  : { short: "For Everyone", long: isActive(j) ? "Everyone on the workbench, once it is read and passes the check. Until then nobody but you." : "You sent it for Everyone. It was not shared.", tone: "skip" };
+  : { short: "For Everyone", long: isActive(j) ? "Everyone on the workbench, once it is read and passes the check. Until then nobody but you." : perhapsSaved(j) ? "You sent it for Everyone. Whether it was shared is not known." : "You sent it for Everyone. It was not shared.", tone: "skip" };
 
 const isVideo = (j: Job) => j.contentType === "youtube_transcript" || /^https?:\/\/([a-z0-9-]+\.)*(youtube\.com|youtu\.be)\//i.test(j.url);
 export const littleKind = (j: Job): LittleKind => (j.contentType === "pdf" || /\.pdf$/i.test(j.filename) || /\.pdf(?:[?#]|$)/i.test(j.url) ? "pdf" : isVideo(j) ? "video" : "page");
@@ -173,26 +179,40 @@ export type Filter = "all" | "run" | "fail" | "mine";
 export const FILTERS: [Filter, string][] = [["all", "All"], ["run", "In progress"], ["fail", "Needs a look"], ["mine", "Private to me"]];
 export const passes = (f: Filter, j: Job) => f === "all" || (f === "run" && isActive(j)) || (f === "fail" && needsLook(j)) || (f === "mine" && isPrivate(j));
 
-// Several imported together are one row that opens to its items. Only what the list holds is grouped: one left item is an ordinary row.
-export type Row = { key: string; jobs: Job[]; group: boolean };
-export function rowsOf(jobs: Job[]): Row[] {
-  const n = new Map<string, number>();
-  for (const j of jobs) if (j.batchId) n.set(j.batchId, (n.get(j.batchId) ?? 0) + 1);
+// Several sent together are one row that opens to its items. The row speaks of all of them (`all`), also when a filter shows only some (`jobs`),
+// and of the lines that made no item: skipped, or left out.
+export type Row = { key: string; jobs: Job[]; all: Job[]; group: boolean };
+export const sentTogether = (all: Job[]): number => Math.max(all.length, all[0]?.sent?.lines ?? 0);
+export function rowsOf(shown: Job[], list: Job[] = shown): Row[] {
+  const of = new Map<string, Job[]>();
+  for (const j of list) if (j.batchId) of.set(j.batchId, [...(of.get(j.batchId) ?? []), j]);
   const out: Row[] = [], at = new Map<string, Row>();
-  for (const j of jobs) {
-    if (!j.batchId || n.get(j.batchId) === 1) { out.push({ key: j.id, jobs: [j], group: false }); continue; }
+  for (const j of shown) {
+    const all = of.get(j.batchId) ?? [j];
+    if (!j.batchId || sentTogether(all) === 1) { out.push({ key: j.id, jobs: [j], all: [j], group: false }); continue; }
     const r = at.get(j.batchId);
     if (r) r.jobs.push(j);
-    else { const made = { key: "g:" + j.batchId, jobs: [j], group: true }; at.set(j.batchId, made); out.push(made); }
+    else { const made = { key: "g:" + j.batchId, jobs: [j], all, group: true }; at.set(j.batchId, made); out.push(made); }
   }
   return out;
 }
-export const groupTitle = (jobs: Job[]): string => `${jobs.length} ${jobs.every((j) => j.filename) ? "files" : "links"} imported together`;
+export const unitOf = (jobs: Job[]): string => (jobs.every((j) => j.filename) ? "files" : "links");
+export const groupTitle = (jobs: Job[]): string => `${sentTogether(jobs)} ${unitOf(jobs)} imported together`;
+const countsOf = (jobs: Job[]) => {
+  const done = jobs.filter(isFinished).length, failed = jobs.filter(needsLook).length, off = jobs.filter((j) => j.status === "cancelled").length;
+  return { done, failed, off, run: jobs.length - done - failed - off, skipped: jobs[0]?.sent?.skipped ?? 0, left: jobs[0]?.sent?.leftOut ?? 0 };
+};
+// what was done with the lines, as one sentence for the details
+export function groupSteps(jobs: Job[]): string {
+  const c = countsOf(jobs), part = (n: number, w: string) => (n ? [`${n} ${w}`] : []);
+  return [`${sentTogether(jobs)} ${jobs.every((j) => j.filename) ? "files" : "lines"} checked`, ...part(c.skipped, "there already (skipped)"), ...part(c.left, "left out"), ...part(c.done, "read and added"),
+    ...part(c.run, "still on the way"), ...part(c.failed, "failed"), ...part(c.off, "cancelled")].join("; ") + ".";
+}
 export function groupStatus(jobs: Job[]): { label: string; tone: Tone } {
   const part = (n: number, w: string) => (n ? [`${n} ${w}`] : []);
-  const done = jobs.filter(isFinished).length, failed = jobs.filter(needsLook).length, off = jobs.filter((j) => j.status === "cancelled").length, run = jobs.length - done - failed - off;
-  const label = [...part(run, "in progress"), ...part(done, "done"), ...part(failed, "failed"), ...part(off, "cancelled")].join(" \u00b7 ");
-  return { label: done === jobs.length ? "Done" : label, tone: run ? "run" : failed === jobs.length ? "fail" : failed || off ? "wait" : "ok" };
+  const { done, failed, off, run, skipped, left } = countsOf(jobs);
+  const label = [...part(run, "in progress"), ...part(done, "done"), ...part(skipped, "skipped"), ...part(failed, "failed"), ...part(left, "left out"), ...part(off, "cancelled")].join(" \u00b7 ");
+  return { label: done === jobs.length && !skipped && !left ? "Done" : label, tone: run ? "run" : failed === jobs.length ? "fail" : failed || off ? "wait" : "ok" };
 }
 export function groupWho(jobs: Job[]): { short: string; tone: "priv" | "shared" | "skip" } {
   const all = new Set(jobs.map((j) => whoSees(j).short));
@@ -372,8 +392,38 @@ const batchOf = (data: any): BatchMade => {
   const first = (o: string): Said | null => { const i = Array.isArray(data.items) ? data.items.find((x: any) => x && x.outcome === o && typeof x.reason === "string") : null; return i ? saidFor(i.reason) : null; };
   return { id: data.id, totals: { lines: t.lines, jobs: Number(t.jobs) || 0, leftOut: Number(t.left_out) || 0, skipped: Number(t.skipped) || 0 }, firstLeftOut: first("left_out"), firstSkipped: first("skipped") };
 };
-export async function startLinks(text: string, who: WhoSees, landing: Landing, signal?: AbortSignal): Promise<BatchMade> {
-  return batchOf((await api("POST", "/workbench/intake/batch", { who_sees: who, text, ...placeOf(landing) }, { signal })).data);
+const linksBody = (text: string, who: WhoSees, landing: Landing, skip: boolean) => ({ who_sees: who, text, ...placeOf(landing), ...(skip ? {} : { skip_known: false }) });
+export async function startLinks(text: string, who: WhoSees, landing: Landing, signal?: AbortSignal, skip = true): Promise<BatchMade> {
+  return batchOf((await api("POST", "/workbench/intake/batch", linksBody(text, who, landing, skip), { signal })).data);
+}
+// The same paste looked at before it is sent: which lines are there already, and what would become of each. The server writes nothing for it, and
+// answers from the shared library and the person's own items only.
+export type LineLook = { will: "import" | "skip" | "leave"; repeats: number; known: "shared" | "own" | "held" | "" };
+export async function lookAtLinks(text: string, who: WhoSees, landing: Landing, skip: boolean, signal?: AbortSignal): Promise<LineLook[]> {
+  const { data } = await api("POST", "/workbench/intake/batch/check", linksBody(text, who, landing, skip), { signal });
+  if (!data || !Array.isArray(data.lines)) throw new Error("unexpected answer: a look at a paste");
+  return data.lines.map((l: any): LineLook => {
+    if (!l || !["job", "skipped", "left_out"].includes(l.outcome)) throw new Error("unexpected answer: a line");
+    return { will: l.outcome === "job" ? "import" : l.outcome === "skipped" ? "skip" : "leave", repeats: Number(l.repeats) || 0, known: l.known === "shared" || l.known === "own" || l.known === "held" ? l.known : "" };
+  });
+}
+// what one pasted line says beside itself; `here`: with a document or an idea chosen, "there already" means a source of that one
+export function lineMark(l: PasteLine, look: LineLook | undefined, here: boolean): { label: string; tone: Tone; counts: "import" | "wrong" | "repeat" | "known" } {
+  if (!l.ok || look?.will === "leave") return { label: l.ok ? "Not a usable link" : "Not a link", tone: "fail", counts: "wrong" };
+  const repeats = l.repeats || look?.repeats || 0;
+  if (repeats) return { label: `Repeat of line ${repeats}`, tone: "skip", counts: "repeat" };
+  if (look?.known) {
+    const where = here ? "Already there" : look.known === "held" ? "In one of your ideas" : "In the Library";
+    return look.will === "skip" ? { label: `${where}: skipped`, tone: "skip", counts: "known" } : { label: `${where}: ${here ? "added again" : "new copy"}`, tone: "wait", counts: "import" };
+  }
+  return { label: "Ready", tone: "ok", counts: "import" };
+}
+// The lines of one group that made no item (skipped, left out): read when its row is opened.
+export type LineRest = { n: number; text: string; skipped: boolean; why: string };
+export async function readRest(batchId: string, signal?: AbortSignal): Promise<LineRest[]> {
+  const { data } = await api("GET", `/workbench/intake/batches/${encodeURIComponent(batchId)}`, undefined, { signal });
+  if (!data || !Array.isArray(data.items)) throw new Error("unexpected answer: a group");
+  return data.items.filter((i: any) => i && (i.outcome === "skipped" || i.outcome === "left_out")).map((i: any) => ({ n: Number(i.position) || 0, text: str(i.input), skipped: i.outcome === "skipped", why: saidFor(str(i.reason)).what }));
 }
 export async function startFiles(files: File[], who: WhoSees, landing: Landing, signal?: AbortSignal): Promise<BatchMade> {
   const form = new FormData();
@@ -411,16 +461,19 @@ export type OutcomeLanded = "shared" | "own_private" | "held" | "withdrawn" | "n
 export type OutcomeConnections = {
   gaps: { id: string; text: string; state: string }[];
   sources: { kind: "shared" | "own_private" | "held"; id: string; title: string }[];
+  topics: OutcomeTopic[];
 };
+export type OutcomeTopic = { name: string; links: number };
 export type OutcomeQuality = { outcome: string; code: string; score: number | null; floor: number | null };
 export type Outcome = {
   jobId: string; landed: { kind: OutcomeLanded; title: string }; reading: string;
-  passages: number | null; claims: number | null; topics: number | null; names: number | null; matched: number | null; duplicates: number;
+  passages: number | null; claims: number | null; topics: number | null; names: number | null; matched: number | null; links: number | null; duplicates: number;
   quality: OutcomeQuality | null; connections: OutcomeConnections; whoSees: "only_me" | "everyone" | "";
 };
 export type OutcomeTotals = {
   lines: number; shared: number; keptPrivate: number; skipped: number; leftOut: number;
-  passages: number | null; claims: number | null; topics: number | null; names: number | null; matched: number | null; duplicates: number;
+  passages: number | null; claims: number | null; topics: number | null; names: number | null; matched: number | null; links: number | null; duplicates: number;
+  found: { topics: OutcomeTopic[]; passed: number; notPassed: number; items: number }; // added up from its items
 };
 export const OUTCOME_FAILED = "What this import turned into could not be read just now. Try again in a moment.";
 export const OUTCOME_GONE = "This item is no longer there, so there is nothing to count.";
@@ -439,28 +492,36 @@ const countOf = (v: unknown, what: string): number => (Number.isInteger(v) && (v
 export function outcomeOf(d: any): Outcome {
   if (!d || typeof d !== "object" || typeof d.job_id !== "string" || !d.landed || !LANDED.has(d.landed.kind) || !d.connections) return bad("an outcome");
   const c = d.connections;
-  if (!Array.isArray(c.gaps) || !Array.isArray(c.sources)) return bad("connections");
+  if (!Array.isArray(c.gaps) || !Array.isArray(c.sources) || !Array.isArray(c.topics)) return bad("connections");
   const q = d.quality;
   return {
     jobId: d.job_id, landed: { kind: d.landed.kind, title: str(d.landed.title) }, reading: str(d.reading),
     passages: countOrNull(d.passages, "passages"), claims: countOrNull(d.claims, "claims"), topics: countOrNull(d.topics, "topics"),
-    names: countOrNull(d.names, "names"), matched: countOrNull(d.matched, "matched"), duplicates: countOf(d.duplicates, "duplicates"),
+    names: countOrNull(d.names, "names"), matched: countOrNull(d.matched, "matched"), links: countOrNull(d.links, "links"), duplicates: countOf(d.duplicates, "duplicates"),
     whoSees: d.who_sees === "everyone" ? "everyone" : d.who_sees === "only_me" ? "only_me" : "",
     quality: q && typeof q === "object" && typeof q.reason_code === "string"
       ? { outcome: str(q.outcome), code: q.reason_code, score: typeof q.score === "number" ? q.score : null, floor: typeof q.floor === "number" ? q.floor : null } : null,
     connections: {
       gaps: c.gaps.map((g: any) => (g && typeof g.id === "string" && typeof g.text === "string" ? { id: g.id, text: g.text, state: str(g.state) } : bad("a gap"))),
       sources: c.sources.map((s: any) => (s && typeof s.id === "string" && SOURCE_KINDS.has(s.kind) && typeof s.title === "string" ? { kind: s.kind, id: s.id, title: s.title } : bad("a connected source"))),
+      topics: c.topics.map((t: any) => (t && typeof t.name === "string" ? { name: t.name, links: countOf(t.links, "a topic") } : bad("a topic"))),
     },
   };
 }
 export function outcomeTotalsOf(d: any): OutcomeTotals {
   const t = d?.totals;
-  if (!d || typeof d.id !== "string" || !t || typeof t !== "object") return bad("a batch outcome");
+  if (!d || typeof d.id !== "string" || !t || typeof t !== "object" || !Array.isArray(d.items)) return bad("a batch outcome");
+  const items: Outcome[] = d.items.filter((i: any) => i?.result).map((i: any) => outcomeOf(i.result)), topics = new Map<string, number>();
+  for (const i of items) for (const x of i.connections.topics) topics.set(x.name, (topics.get(x.name) ?? 0) + x.links);
   return {
     lines: countOf(t.lines, "lines"), shared: countOf(t.shared, "shared"), keptPrivate: countOf(t.kept_private, "kept_private"), skipped: countOf(t.skipped, "skipped"),
     leftOut: countOf(t.left_out, "left_out"), passages: countOrNull(t.passages, "passages"), claims: countOrNull(t.claims, "claims"), topics: countOrNull(t.topics, "topics"),
-    names: countOrNull(t.names, "names"), matched: countOrNull(t.matched, "matched"), duplicates: countOf(t.duplicates, "duplicates"),
+    names: countOrNull(t.names, "names"), matched: countOrNull(t.matched, "matched"), links: countOrNull(t.links, "links"), duplicates: countOf(t.duplicates, "duplicates"),
+    found: {
+      topics: [...topics].map(([name, links]) => ({ name, links })).sort((a, b) => b.links - a.links || a.name.localeCompare(b.name)).slice(0, 8),
+      passed: items.filter((i) => i.quality?.outcome === "shared").length, notPassed: items.filter((i) => i.quality && i.quality.outcome !== "shared").length,
+      items: items.filter((i) => i.quality).length,
+    },
   };
 }
 export const readOutcome = async (jobId: string, signal?: AbortSignal): Promise<Outcome> => outcomeOf((await api("GET", `/workbench/intake/outcomes/jobs/${encodeURIComponent(jobId)}`, undefined, { signal })).data);

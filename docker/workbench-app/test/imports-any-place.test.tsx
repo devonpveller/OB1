@@ -13,7 +13,7 @@ import { resetState, setLockedDocument } from "../src/lib/state";
 import { createFake, MB } from "../e2e/imports-fake.mjs";
 import { SEND_LIMIT, UPLOAD_TUNING } from "../src/screens/imports/imports-data";
 import { READ_BACK_MS } from "../src/lib/lost-answer";
-import { CHECKED, KEPT, LITTLE, SAID } from "../src/screens/imports/imports-words";
+import { CHECKED, KEPT, LITTLE, MAYBE_SAVED, SAID } from "../src/screens/imports/imports-words";
 
 const IDEA = "11111111-1111-4111-8111-111111111111", DOC = "documents/k-a/alpha-plan.md";
 let fake = createFake();
@@ -44,8 +44,8 @@ function stub() {
     return r ? j(r.body, r.status) : j({}, 404);
   });
 }
-const FIGS = { passages: 1, claims: 0, topics: 0, names: 0, matched: 0, duplicates: 0 };
-const outcomeFor = (id: string, everyone: boolean, over: any = {}) => fake.outcomes.set(id, { job_id: id, who_sees: everyone ? "everyone" : "only_me", landed: { kind: everyone ? "shared" : "own_private", id: null, title: "t" }, reading: "complete", ...FIGS, quality: null, connections: { gaps: [], sources: [] }, ...over });
+const FIGS = { passages: 1, claims: 0, topics: 0, names: 0, matched: 0, links: 0, duplicates: 0 };
+const outcomeFor = (id: string, everyone: boolean, over: any = {}) => fake.outcomes.set(id, { job_id: id, who_sees: everyone ? "everyone" : "only_me", landed: { kind: everyone ? "shared" : "own_private", id: null, title: "t" }, reading: "complete", ...FIGS, quality: null, connections: { gaps: [], sources: [], topics: [] }, ...over });
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); who = "alice"; sent = []; answers = () => undefined; onWho = null;
@@ -150,6 +150,7 @@ describe("who sees it and where it lands are two choices: every combination is w
   it("the pasted lines are numbered, so 'Repeat of line 1' can be found", async () => {
     await openAdd(); fireEvent.click(screen.getByTestId("mode-links"));
     fireEvent.change(screen.getByTestId("add-paste"), { target: { value: "https://alpha.example/1\nnot one\nhttps://alpha.example/1" } });
+    await waitFor(() => expect(screen.getByTestId("paste-lines").textContent).toContain("Ready"));
     expect([...screen.getByTestId("paste-lines").children].map((l) => [...l.children].map((c) => c.textContent))).toEqual([["1", "https://alpha.example/1", "Ready"], ["2", "not one", "Not a link"], ["3", "https://alpha.example/1", "Repeat of line 1"]]);
   });
   it("a repeat or an item that is there already is skipped, and says so; when that was all, the form stays", async () => {
@@ -386,12 +387,131 @@ describe("a finished item says on its row, and in its details, when it was kept 
   });
 });
 
+// ── after its item is in the shared library, no failure says that nothing was shared ──
+describe("a job that has shared its item, and could not finish, says where the item is", () => {
+  const seed = async (error: string, status = "failed", over: any = {}) => {
+    const id = send({ who_sees: "everyone", text: "https://alpha.example/x", place: { path: DOC } });
+    fake.set(id, status, error); Object.assign(fake.jobs.get(id), over);
+    await open(); fireEvent.click(await rowOf("/x")); return id;
+  };
+  const NOTHING = /Nothing was (kept|shared|changed|added)|Nowhere\. |stopped before anything/;
+  it("the place is gone: the shared library only; the fix does not say it was not kept", async () => {
+    await seed("it is in the shared library, but the document or idea it was also to land in is no longer there");
+    expect((await rowOf("/x")).textContent).toContain("Shared");
+    expect(screen.getByTestId("imp-landed").textContent).toBe("The shared library only.");
+    expect(screen.getByTestId("fc-what").textContent).toMatch(/It is in the shared library/);
+    expect(screen.getByTestId("imp-failure").textContent).not.toMatch(NOTHING);
+  });
+  it("whether it was added is not known: it says so, and does not claim either", async () => {
+    await seed("it is in the shared library; whether it was also added to your document or idea is not known");
+    expect((await rowOf("/x")).textContent).toContain("Shared");
+    expect(screen.getByTestId("imp-landed").textContent).toMatch(/^The shared library\. Whether also in .* is not known\.$/);
+    expect(screen.getByTestId("imp-failure").textContent).not.toMatch(NOTHING);
+  });
+  it("removed from the shared library since: nobody sees it now, and that is what it says", async () => {
+    await seed("it was shared, and has been removed from the shared library since");
+    expect((await rowOf("/x")).textContent).toContain("Nobody now");
+    expect(screen.getByTestId("imp-who-long").textContent).toBe("Nobody now. It was shared with everyone, and it has been removed from the shared library since.");
+    expect(screen.getByTestId("imp-landed").textContent).toBe("Nowhere now. It was in the shared library, and was removed there.");
+    expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
+  });
+  it("a save whose answer was lost: it may have been kept, so neither yes nor no", async () => {
+    await seed(MAYBE_SAVED);
+    expect(screen.getByTestId("imp-landed").textContent).toMatch(/^Not known\./);
+    expect(screen.getByTestId("imp-who-long").textContent).toBe("You sent it for Everyone. Whether it was shared is not known.");
+    expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
+  });
+  it("while Retry only adds it, there is no Cancel (there is nothing to stop)", async () => {
+    await seed(null as any, "fetching", { landed_shared: true });
+    expect(screen.queryByTestId("imp-cancel")).toBeNull();
+  });
+});
+
+// ── what is there already ──
+describe("many links: which ones are there already is looked up before they are sent", () => {
+  const A = "https://alpha.example/a", B = "https://alpha.example/b", C = "https://alpha.example/c", D = "https://alpha.example/d";
+  const paste = (t: string) => fireEvent.change(screen.getByTestId("add-paste"), { target: { value: t } });
+  const marks = () => [...screen.getByTestId("paste-lines").children].map((l) => l.children[2].textContent);
+  const settled = () => waitFor(() => expect(marks()).not.toContain("Checking"));
+  const checks = () => sent.filter((x) => /batch\/check$/.test(x.path));
+  const start = async () => {
+    fake.known.set(A, "already in the shared library"); fake.known.set(B, "already in your Library (only you see it)"); fake.known.set(C, "already added to one of your ideas");
+    await openAdd(); fireEvent.click(screen.getByTestId("mode-links"));
+  };
+  it("each line says where the copy is, the summary counts them, and the button counts what is left; it is asked once, after the last key", async () => {
+    await start(); paste(A); paste([A, B, C, D, "see the thread", D].join("\n"));
+    expect(marks()).toEqual(["Checking", "Checking", "Checking", "Checking", "Not a link", "Repeat of line 4"]);
+    await settled();
+    expect(marks()).toEqual(["In the Library: skipped", "In the Library: skipped", "In one of your ideas: skipped", "Ready", "Not a link", "Repeat of line 4"]);
+    expect(screen.getByTestId("paste-summary").textContent).toBe("6 lines: 1 to import \u00b7 1 not a link \u00b7 1 repeat \u00b7 3 already in the Library (skipped)");
+    expect(screen.getByTestId("add-submit").textContent).toMatch(/\b1\b/);
+    expect(checks()).toHaveLength(1); expect(checks()[0].json).toEqual({ who_sees: "only_me", text: [A, B, C, D, "see the thread", D].join("\n") });
+  });
+  it("the switch: off, they are imported as new copies and the request says so; on again, they are skipped", async () => {
+    await start(); paste([A, B, D].join("\n")); await settled();
+    const sw = screen.getByRole("switch", { name: "Skip ones already in the Library" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sw); expect(sw.getAttribute("aria-checked")).toBe("false"); await settled();
+    expect(marks()).toEqual(["In the Library: new copy", "In the Library: new copy", "Ready"]);
+    expect(screen.queryByTestId("skip-note")).toBeNull();
+    fireEvent.click(sw); await settled(); expect(marks()[0]).toBe("In the Library: skipped"); fireEvent.click(sw); await settled();
+    press(); await waitFor(() => expect(fake.jobs.size).toBe(3));
+    expect(sent[sent.length - 1].json).toEqual({ who_sees: "only_me", text: [A, B, D].join("\n"), skip_known: false });
+  });
+  it("Everyone with the switch off: one that is shared is still skipped, with the reason on the form", async () => {
+    await start(); paste([A, B].join("\n")); fireEvent.click(screen.getByTestId("who-all")); fireEvent.click(screen.getByTestId("skip-known")); await settled();
+    expect(marks()).toEqual(["In the Library: skipped", "In the Library: new copy"]);
+    expect(screen.getByTestId("skip-note").textContent).toBe("The shared library keeps one copy of a page, so one that is in it is still skipped.");
+  });
+  it("with a document chosen it is about that document: the words change, and the choice is in the question", async () => {
+    fake.known.set(A, "already a source there");
+    await openAdd(); fireEvent.click(screen.getByTestId("mode-links")); await choosePlace("ALPHA plan"); paste([A, D].join("\n")); await settled();
+    expect(marks()).toEqual(["Already there: skipped", "Ready"]);
+    expect(screen.getByTestId("skip-known").textContent).toContain("Skip ones already there");
+    expect(screen.getByTestId("paste-summary").textContent).toContain("1 already there (skipped)");
+    expect(checks().at(-1)!.json.path).toBe(DOC);
+    fireEvent.click(screen.getByTestId("skip-known")); await settled(); expect(marks()[0]).toBe("Already there: added again");
+  });
+  it("all of them there already: nothing is sent, and the form says why", async () => {
+    await start(); paste([A, B].join("\n")); await settled(); press();
+    await waitFor(() => expect(problem()).toBe("Nothing to import: every link here is there already."));
+    expect(sent.some((x) => /batch$/.test(x.path))).toBe(false);
+  });
+  it("the look fails: it says so, claims nothing about any line, and the import still works", async () => {
+    answers = (p) => (/batch\/check$/.test(p) ? j({ error: "INTERNAL-LEAK" }, 500) : undefined);
+    await start(); paste([A, D].join("\n"));
+    await waitFor(() => expect(screen.getByTestId("look-failed").textContent).toBe("Which ones are there already could not be looked up just now. They are still skipped when you import."));
+    expect(marks()).toEqual(["Ready", "Ready"]); expect(document.body.textContent).not.toMatch(/INTERNAL-LEAK/);
+    press(); await waitFor(() => expect(fake.jobs.size).toBe(1));
+  });
+  it("an answer for an older choice is not shown for the new one", async () => {
+    let go!: () => void; const gate = new Promise<void>((x) => { go = x; }); let n = 0;
+    answers = (p) => (/batch\/check$/.test(p) && ++n === 1 ? gate.then(() => j({ lines: [{ position: 1, outcome: "skipped", reason: "x", repeats: null, known: "held" }] })) : undefined);
+    await start(); paste(A); await waitFor(() => expect(n).toBe(1));
+    fireEvent.click(screen.getByTestId("who-all")); await settled();
+    go(); await new Promise((r) => setTimeout(r, 30));
+    expect(marks()).toEqual(["In the Library: skipped"]);
+  });
+  it("two spellings of one page: the repeat names the line it is on now, also after a line above went", async () => {
+    answers = (p) => (/batch\/check$/.test(p) ? j({ lines: [{ position: 1, outcome: "job", reason: null, repeats: null, known: null }, { position: 2, outcome: "job", reason: null, repeats: null, known: null }, { position: 3, outcome: "skipped", reason: "already earlier in this paste", repeats: 2, known: null }] }) : undefined);
+    await start(); paste([D, "https://b.example/p", "https://b.example/p#top"].join("\n")); await settled();
+    expect(marks()).toEqual(["Ready", "Ready", "Repeat of line 2"]);
+    paste(["https://b.example/p", "https://b.example/p#top"].join("\n")); expect(marks()).toEqual(["Ready", "Repeat of line 1"]);
+    paste("https://b.example/p#top"); expect(marks()).toEqual(["Checking"]);
+  });
+  it("one link or file asks nothing, and neither does a paste with no link in it", async () => {
+    await start(); paste("see the thread"); await new Promise((r) => setTimeout(r, 500));
+    paste(D); fireEvent.click(screen.getByTestId("mode-one")); typeLink();
+    await new Promise((r) => setTimeout(r, 500)); expect(checks()).toHaveLength(0);
+  });
+});
+
 // ── items imported together ──
 describe("items imported together are one row that opens", () => {
   const batch = (n: number) => fake.handle({ who: "u-alice", method: "POST", path: "/workbench/intake/batch", json: { who_sees: "only_me", text: Array.from({ length: n }, (_, i) => `https://a.example/${i}`).join("\n") } })!.body;
   it("folded at first; a click opens it and its details; a second click folds it; an item inside has its own details", async () => {
     const b = batch(3); b.items.forEach((x: any, i: number) => (i ? fake.land(x.job.id) : fake.set(x.job.id, "failed", "the page answered with an error"))); b.items.slice(1).forEach((x: any) => outcomeFor(x.job.id, false));
-    fake.batchOutcomes.set(b.id, { id: b.id, totals: { lines: 3, shared: 0, kept_private: 2, skipped: 0, left_out: 0, ...FIGS } });
+    fake.batchOutcomes.set(b.id, { id: b.id, totals: { lines: 3, shared: 0, kept_private: 2, skipped: 0, left_out: 0, ...FIGS }, items: [] });
     await open();
     const g = await waitFor(() => screen.getByTestId("imp-group"));
     expect(screen.queryAllByTestId("imp-row")).toHaveLength(0);
@@ -406,11 +526,42 @@ describe("items imported together are one row that opens", () => {
     fireEvent.click(screen.getByTestId("imp-group")); expect(screen.getAllByTestId("imp-row")).toHaveLength(3); // back to the group's details first
     fireEvent.click(screen.getByTestId("imp-group")); expect(screen.queryAllByTestId("imp-row")).toHaveLength(0);
   });
-  it("a filter shows the items it matched, not a folded row; one item left of several is an ordinary row", async () => {
+  it("a filter opens the group and shows the items it matched; the group's own row still speaks of all that were sent", async () => {
     const b = batch(3); fake.set(b.items[0].job.id, "failed", "the page answered with an error"); fake.land(b.items[1].job.id); fake.land(b.items[2].job.id);
     await open();
     fireEvent.click(screen.getByTestId("filter-mine")); expect(screen.getAllByTestId("imp-row")).toHaveLength(3);
-    fireEvent.click(screen.getByTestId("filter-fail")); expect(screen.queryByTestId("imp-group")).toBeNull(); expect(screen.getAllByTestId("imp-row")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("filter-fail")); expect(screen.getAllByTestId("imp-row")).toHaveLength(1);
+    expect(screen.getByTestId("imp-group").textContent).toContain("3 links imported together"); expect(screen.getByTestId("imp-group").textContent).toContain("2 done \u00b7 1 failed");
+  });
+  it("the ones that were skipped or left out are counted in the group, and listed with their reason when it is opened", async () => {
+    fake.known.set("https://a.example/had", "already in the shared library");
+    const b = fake.handle({ who: "u-alice", method: "POST", path: "/workbench/intake/batch", json: { who_sees: "only_me", text: "https://a.example/1\nhttps://a.example/had\nsee the thread" } })!.body;
+    fake.land(b.items[0].job.id); await open();
+    const g = await waitFor(() => screen.getByTestId("imp-group"));
+    expect(g.textContent).toContain("3 links imported together"); expect(g.textContent).toContain("1 done \u00b7 1 skipped \u00b7 1 left out");
+    fireEvent.click(g);
+    expect(screen.getByTestId("imp-group-steps").textContent).toBe("3 lines checked; 1 there already (skipped); 1 left out; 1 read and added.");
+    await waitFor(() => expect(screen.getAllByTestId("imp-rest").map((r) => [...r.children].slice(0, 3).map((c) => c.textContent))).toEqual([
+      ["https://a.example/had", "", "SkippedIt is already in the shared library."], ["see the thread", "", "Left outThat is not a web link."]]));
+  });
+  it("... and when they cannot be listed the group says so", async () => {
+    const b = fake.handle({ who: "u-alice", method: "POST", path: "/workbench/intake/batch", json: { who_sees: "only_me", text: "https://a.example/1\nsee the thread" } })!.body;
+    fake.land(b.items[0].job.id); answers = (p) => (/intake\/batches\//.test(p) ? j({ error: "INTERNAL-LEAK" }, 500) : undefined);
+    await open(); fireEvent.click(await waitFor(() => screen.getByTestId("imp-group")));
+    await waitFor(() => expect(screen.getByTestId("imp-rest-failed").textContent).toBe("The skipped and left out ones could not be listed just now."));
+    expect(document.body.textContent).not.toMatch(/INTERNAL-LEAK/);
+  });
+  it("the group's details add up its items: the topics with their pages, and how many passed the check", async () => {
+    const b = batch(3), q = (outcome: string) => ({ outcome, reason_code: outcome === "shared" ? "cleared" : "kept_private", score: 0.5, floor: 0.6 });
+    b.items.forEach((x: any) => { fake.land(x.job.id); outcomeFor(x.job.id, true); });
+    const of = (i: number, over: any) => ({ position: i + 1, outcome: "job", result: { ...fake.outcomes.get(b.items[i].job.id), ...over } });
+    fake.batchOutcomes.set(b.id, { id: b.id, totals: { lines: 3, shared: 2, kept_private: 1, skipped: 0, left_out: 0, ...FIGS, topics: 3, names: 4, links: 6 }, items: [
+      of(0, { quality: q("shared"), connections: { gaps: [], sources: [], topics: [{ name: "Pumps", links: 2 }, { name: "Seals", links: 3 }] } }),
+      of(1, { quality: q("shared"), connections: { gaps: [], sources: [], topics: [{ name: "Pumps", links: 4 }] } }), of(2, { quality: q("kept_private") })] });
+    await open(); fireEvent.click(await waitFor(() => screen.getByTestId("imp-group")));
+    await waitFor(() => expect(screen.getByTestId("imp-group-quality").textContent).toBe("Quality check 2 passed, 1 for you only across the 3 that were checked"));
+    expect([...screen.getByTestId("imp-topics").children].map((x) => x.textContent)).toEqual(["Pumps +6", "Seals +3"]);
+    expect([screen.getByTestId("fig-topics").textContent, screen.getByTestId("fig-links").textContent]).toEqual(["7", "6"]);
   });
   it("Cancel what is not finished acts on those only", async () => {
     const b = batch(3); fake.land(b.items[0].job.id);

@@ -294,7 +294,7 @@ await go("/imports");
   await click("[data-testid=mode-links]");
   await ev(`document.querySelector('[data-testid=add-paste]').focus()`);
   await send("Input.insertText", { text: "https://alpha.example/m1\nnot a link\nhttps://alpha.example/m2" });
-  ok(/3 lines: 2 to import, 1 that is not a web link/.test(await txt("[data-testid=paste-summary]")), "Many links: each line is checked as you paste");
+  ok(await waitFor(`document.querySelector('[data-testid=paste-summary]').textContent === '3 lines: 2 to import \u00b7 1 not a link'`), "Many links: each line is checked as you paste");
   await click("[data-testid=add-submit]");
   ok(await waitFor(`/Added 2 of 3/.test(document.querySelector('[data-testid=imp-note]').textContent)`), "Many links: two made, one left out, said in the note");
   const bp = (await stub("/__log")).filter((x) => x.method === "POST" && x.url === "/workbench/intake/batch").pop();
@@ -368,6 +368,8 @@ const inside = async (label) => { const t = await ev(`document.querySelector('ma
   ok(/Sent for Everyone, kept for you only \(score 0\.22, 0\.60 needed\)\./.test(scan) && /Only 71 characters of text could be read\. Its pages are probably pictures\./.test(scan) && /Private to you/.test(scan), "a finished scan says on its ROW that it was kept for the person alone, with the score, and that little text could be read, with the likely reason");
   await click("[data-testid=imp-group]");
   ok((await ev(`document.querySelectorAll('[data-testid=imp-row]').length`)) === 8 && /The site answered with an error instead of the page/.test(await txt("[data-testid=imp-group-failed]")), "several imported together open to their items, and say which failed and why");
+  ok(/5 links imported together/.test(await txt("[data-testid=imp-group]")) && /3 done \u00b7 1 skipped \u00b7 1 failed/.test(await txt("[data-testid=imp-group]")), "the group counts every line that was sent, with the skipped one");
+  ok(await waitFor(`/pumps\\.example\\/start/.test(document.querySelector('[data-testid=imp-rest]')?.textContent ?? '') && !!document.querySelector('[data-testid=imp-topics]')`), "the skipped one is listed in the open group, and the topics with their pages are drawn");
   const boxes = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('.imp-table .imp-pill')].map(e=>{const r=e.getBoundingClientRect(),c=e.closest('td').getBoundingClientRect();return [e.textContent,getComputedStyle(e).position,r.left>=c.left-1&&r.right<=c.right+1&&r.top>=c.top-1&&r.bottom<=c.bottom+1,Math.round(r.height)]}))`));
   ok(boxes.length >= 16 && boxes.every((b) => b[1] === "static" && b[2] && b[3] <= 36), `every status and who-sees-it pill sits inside its own cell (${boxes.length}) ${JSON.stringify(boxes.filter((b) => b[1] !== "static" || !b[2] || b[3] > 36))}`);
   await inside("the list and a group's details"); await axeBoth("Imports, several imported together"); await shot("imports-group");
@@ -376,7 +378,11 @@ const inside = async (label) => { const t = await ev(`document.querySelector('ma
   for (const p of ["panel-inlets", "panel-insights"]) { await click(`[data-testid=${p}]`); await sleep(250); await inside(p); }
   await click("[data-testid=imp-add-toggle]"); await waitFor(PLACES);
   for (const m of ["mode-one", "mode-links", "mode-files"]) for (const w of ["who-me", "who-all"]) { await click(`[data-testid=${m}]`); await click(`[data-testid=${w}]`); await inside(`${m} ${w}`); }
-  await click("[data-testid=mode-links]"); await ev(`document.querySelector('[data-testid=add-paste]').focus()`); await send("Input.insertText", { text: "https://a.example/1\nnot one\nhttps://a.example/1" });
+  await click("[data-testid=mode-links]"); await ev(`document.querySelector('[data-testid=add-paste]').focus()`); await send("Input.insertText", { text: "https://a.example/1\nnot one\nhttps://a.example/1\nhttps://pumps.example/start" });
+  ok(await waitFor(`/In the Library: skipped/.test(document.querySelector('[data-testid=paste-lines]').textContent)`) && /1 already in the Library \(skipped\)/.test(await txt("[data-testid=paste-summary]")), "Many links: a page that is there already is marked and counted");
+  await ev(`document.querySelector('[data-testid=skip-known]').focus()`); await key(" ", "Space", 32);
+  ok(await waitFor(`document.querySelector('[data-testid=skip-known]').getAttribute('aria-checked') === 'false' && /In the Library: new copy/.test(document.querySelector('[data-testid=paste-lines]').textContent)`), "the switch works from the keyboard, and the mark follows it");
+  await axeBoth("Imports, many links, the switch off"); await click("[data-testid=skip-known]"); await waitFor(`/In the Library: skipped/.test(document.querySelector('[data-testid=paste-lines]').textContent)`); await inside("many links looked up");
   await axeBoth("Imports, many links"); await shot("imports-many-links");
   await click("[data-testid=mode-files]"); await axeBoth("Imports, many files");
 }

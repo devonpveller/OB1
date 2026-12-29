@@ -10,10 +10,10 @@ import type { ScreenProps } from "../../routes";
 import { ago } from "../home/home-data";
 import {
   addInPieces, addOne, cancelUpload, canRetry, canCancel, inletName, beingSent, forgetAborted, isAbortedHere, isFinished, keptAlone, percentOf, POLL_IDLE_MS, POLL_MS, readUploads, reconcileAborted, rememberAborted, resumable, sameUpload, UPLOAD_LIMIT_BYTES,
-  cancelJob, failureSaid, fileProblem, FILE_TYPES, FILTERS, fromOf, groupStatus, groupTitle, groupWho, hrefOfPath, isActive, isLost, JOBS_LIMIT, kindOf, landedIn, landedSince, meantFor, sharedAnyway, LIBRARY, linkProblem, littleKind, mayWrite, NOT_DONE, NotSent, passes, pasteLines,
+  cancelJob, failureSaid, fileProblem, FILE_TYPES, FILTERS, fromOf, groupStatus, groupSteps, groupTitle, groupWho, hrefOfPath, isActive, isLost, JOBS_LIMIT, kindOf, landedIn, landedSince, lineMark, lookAtLinks, meantFor, perhapsAdded, perhapsSaved, readRest, sentTogether, sharedAnyway, sharedOnce, unitOf, LIBRARY, linkProblem, littleKind, mayWrite, NOT_DONE, NotSent, passes, pasteLines,
   readDocOptions, readIdeaOptions, readInlets, readJobs, reasonOf, retriedAlready, retryJob, readOutcome, readBatchOutcome, outcomeProblem, rowsOf, SEND_LIMIT, startFiles, startLinks, statusOf, stepsOf, titleOf, uploadProblem, weekOf, whoSees, within, isPrivate,
   BATCH_FILE_LIMIT_BYTES, BATCH_TOTAL_LIMIT_BYTES, MAX_BATCH_FILES, MAX_BATCH_LINES,
-  type BatchMade, type Filter, type Outcome as OutcomeRead, type OutcomeTotals, type Inlet, type Job, type JobsRead, type Landing, type LandingOption, type UploadRow, type WhoSees,
+  type BatchMade, type Filter, type Outcome as OutcomeRead, type OutcomeTopic, type OutcomeTotals, type Inlet, type Job, type JobsRead, type Landing, type LineLook, type LineRest, type LandingOption, type UploadRow, type WhoSees,
 } from "./imports-data";
 import { CHECKED, keptWords, lineOf, LITTLE } from "./imports-words";
 import { needsPieces } from "../../lib/uploads";
@@ -196,7 +196,7 @@ function ImportsBody({ subject }: { subject: string }) {
   const picked = jobs.find((j) => j.id === pick) ?? null;
   const week = weekOf(jobs);
   const count = (f: Filter) => jobs.filter((j) => passes(f, j)).length;
-  const rows = rowsOf(shown);
+  const rows = rowsOf(shown, jobs);
   const group = pick?.startsWith("g:") ? jobs.filter((j) => "g:" + j.batchId === pick) : [];
   const isOpen = (key: string) => openGroups[key] ?? filter !== "all"; // a filter shows the items it matched; the whole list keeps them folded
   const closeForm = () => { setAdding(false); setResuming(null); toggle.current?.focus(); };
@@ -304,7 +304,7 @@ function ImportsBody({ subject }: { subject: string }) {
                   <thead><tr>{["What came in", "From", "Status", "Joined up", "Who sees it", "When"].map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead>
                   <tbody>
                     {rows.map((r) => r.group ? (
-                      <GroupRows key={r.key} jobs={r.jobs} open={isOpen(r.key)} sel={pick === r.key} pick={pick}
+                      <GroupRows key={r.key} all={r.all} jobs={r.jobs} open={isOpen(r.key)} sel={pick === r.key} pick={pick}
                         onPick={() => { show(r.key); setOpenGroups((g) => ({ ...g, [r.key]: !(isOpen(r.key) && pick === r.key) })); }} onItem={show} />
                     ) : <ItemRow key={r.key} job={r.jobs[0]} sel={pick === r.key} onPick={() => show(r.key)} />)}
                   </tbody>
@@ -361,7 +361,30 @@ function ItemRow({ job: j, sel, onPick, child = false }: { job: Job; sel: boolea
     </tr>
   );
 }
-function GroupRows({ jobs, open, sel, pick, onPick, onItem }: { jobs: Job[]; open: boolean; sel: boolean; pick: string | null; onPick: () => void; onItem: (id: string) => void }) {
+// the lines of an opened group that made no item: what they were, and why
+function RestRows({ batchId }: { batchId: string }) {
+  const [rest, setRest] = useState<LineRest[] | "failed" | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void readBack((sig) => readRest(batchId, sig)).then((r) => { if (alive) setRest(r.ok ? r.value : "failed"); });
+    return () => { alive = false; };
+  }, [batchId]);
+  if (rest === null) return null;
+  if (rest === "failed") return <tr className="child"><td colSpan={6} className="meta" data-testid="imp-rest-failed">The skipped and left out ones could not be listed just now.</td></tr>;
+  return (
+    <>
+      {rest.map((l) => (
+        <tr key={l.n} className="child still" data-testid="imp-rest">
+          <td><span className="row-title">{l.text}</span></td>
+          <td data-l="From" />
+          <td data-l="Status"><span className="imp-pill t-skip">{l.skipped ? "Skipped" : "Left out"}</span><span className="imp-mark">{l.why}</span></td>
+          <td className="meta" data-l="Joined up">{"\u2013"}</td><td className="meta" data-l="Who sees it">{"\u2013"}</td><td data-l="When" />
+        </tr>
+      ))}
+    </>
+  );
+}
+function GroupRows({ jobs: shown, all: jobs, open, sel, pick, onPick, onItem }: { jobs: Job[]; all: Job[]; open: boolean; sel: boolean; pick: string | null; onPick: () => void; onItem: (id: string) => void }) {
   const s = groupStatus(jobs), w = groupWho(jobs);
   return (
     <>
@@ -370,13 +393,14 @@ function GroupRows({ jobs, open, sel, pick, onPick, onItem }: { jobs: Job[]; ope
           <button type="button" className="imp-open" aria-expanded={open} aria-current={sel ? "true" : undefined}><span className="imp-caret" aria-hidden="true">{open ? "\u25be" : "\u25b8"}</span><span className="row-title">{groupTitle(jobs)}</span></button>
           <span className="meta">{jobs.every((j) => j.filename) ? "chosen by you" : "pasted by you"}</span>
         </td>
-        <td className="meta" data-l="From">You {"\u00b7"} {jobs.length} {jobs.every((j) => j.filename) ? "files" : "links"}</td>
+        <td className="meta" data-l="From">You {"\u00b7"} {sentTogether(jobs)} {unitOf(jobs)}</td>
         <td data-l="Status"><span className={"imp-pill t-" + s.tone}>{s.label}</span></td>
         <td className="meta" data-l="Joined up">{jobs.some(isFinished) ? "In details" : "\u2013"}</td>
         <td data-l="Who sees it"><span className={"imp-pill t-" + w.tone}>{w.short}</span></td>
         <td className="meta" data-l="When">{ago(jobs[0].created)}</td>
       </tr>
-      {open && jobs.map((j) => <ItemRow key={j.id} job={j} sel={pick === j.id} onPick={() => onItem(j.id)} child />)}
+      {open && shown.map((j) => <ItemRow key={j.id} job={j} sel={pick === j.id} onPick={() => onItem(j.id)} child />)}
+      {open && shown.length === jobs.length && !!(jobs[0].sent?.skipped || jobs[0].sent?.leftOut) && <RestRows batchId={jobs[0].batchId} />}
     </>
   );
 }
@@ -386,7 +410,7 @@ const hms = (iso: string) => { const d = new Date(iso); return Number.isFinite(d
 function FailedImport({ job, onRetry }: { job: Job; onRetry?: () => Promise<unknown> }) {
   // the lines of "Show details": fixed shapes built from what the screen knows (when it stopped; that nothing was kept), never the service's sentence
   const said = failureSaid(job, !!onRetry);
-  const common = { onRetry, details: sharedAnyway(job) ? undefined : [`${hms(job.updated)}  stopped before anything was changed`], retryLabel: words("Retry"), testid: "imp-failure", what: said.what, next: said.next, ...(said.fix ? { fixableNote: said.fix } : {}) }; // typed Words: rows of the table in imports-words.ts
+  const common = { onRetry, details: sharedAnyway(job) || sharedOnce(job) || perhapsSaved(job) ? undefined : [`${hms(job.updated)}  stopped before anything was changed`], retryLabel: words("Retry"), testid: "imp-failure", what: said.what, next: said.next, ...(said.fix ? { fixableNote: said.fix } : {}) }; // typed Words: rows of the table in imports-words.ts
   return said.fix
     ? <FailureCard {...common} fixable fixes={[{ label: words("Add a different link or file"), to: "/imports?add=1" }]} />
     : <FailureCard {...common} fixable={false} noFixLine={words("No. There is nothing for you to change.")} />;
@@ -457,7 +481,8 @@ function Details({ subject, list, group, jobs, onChanged }: { subject: string; l
     <section className="card imp-panel imp-details" aria-labelledby="imp-d-h" data-testid="imp-details" tabIndex={0}>
       <div className="imp-dhead"><h2 id="imp-d-h" ref={head} tabIndex={-1}>{group ? groupTitle(list) : titleOf(job)}</h2><span className={"imp-pill t-" + s.tone}>{s.label}</span></div>
       <dl className="imp-kv">
-        <dt>From</dt><dd>{group ? `You \u00b7 ${list.length} ${list.every((j) => j.filename) ? "files" : "links"}` : fromOf(job)}</dd>
+        <dt>From</dt><dd>{group ? `You \u00b7 ${sentTogether(list)} ${unitOf(list)}` : fromOf(job)}</dd>
+        {group && <><dt>Steps</dt><dd data-testid="imp-group-steps">{groupSteps(list)}</dd></>}
         {!group && <>
           <dt>Steps</dt>
           <dd>
@@ -467,7 +492,8 @@ function Details({ subject, list, group, jobs, onChanged }: { subject: string; l
           </dd>
         </>}
         {!group && (job.status === "failed" || job.status === "cancelled")
-          ? <><dt>Landed in</dt><dd data-testid="imp-landed">{sharedAnyway(job) ? "The shared library only." : `Nowhere. It was meant for ${meantFor(job)}.`}</dd></>
+          ? <><dt>Landed in</dt><dd data-testid="imp-landed">{perhapsAdded(job) ? `The shared library. Whether also in ${meantFor(job)} is not known.` : sharedAnyway(job) ? "The shared library only."
+            : sharedOnce(job) ? "Nowhere now. It was in the shared library, and was removed there." : perhapsSaved(job) ? `Not known. It was meant for ${meantFor(job)}.` : `Nowhere. It was meant for ${meantFor(job)}.`}</dd></>
           : <><dt>Landed in</dt><dd data-testid="imp-landed">{docHref && docHref.path === job.docPath && docHref.href ? <Link to={docHref.href}>{landedIn(job)}</Link> : landedIn(job)}{!done.length && <span className="meta"> (when it finishes)</span>}</dd></>}
         <dt>Who sees it</dt><dd data-testid="imp-who-long">{group ? (w.short === "Not all the same" ? "Not the same for all of them: see each item." : whoSees(job).long) : whoSees(job).long}</dd>
       </dl>
@@ -512,10 +538,14 @@ function GroupOutcome({ batchId }: { batchId: string }) {
   }, [batchId]);
   if (st.s === "loading") return <p className="meta" data-testid="imp-outcome-loading">Counting what it turned into...</p>;
   if (st.s === "failed") return <p className="imp-why" role="status" data-testid="imp-batch-failed">{st.msg}</p>;
+  const f = st.b.found;
   return (
     <div className="imp-outcome" data-testid="imp-group-outcome">
       <h3 className="imp-lab">Joined up {"\u00b7"} all of them</h3>
       <Figures o={st.b} />
+      {f.items > 0 && <p className="imp-quality" data-testid="imp-group-quality"><span className="meta">Quality check</span> <span className={"imp-pill t-" + (f.notPassed ? "wait" : "ok")}>{[f.passed ? `${f.passed} passed` : "", f.notPassed ? `${f.notPassed} for you only` : ""].filter(Boolean).join(", ")}</span> <span className="meta">across the {f.items} that {f.items === 1 ? "was" : "were"} checked</span></p>}
+      <h3 className="imp-lab">What it connected to</h3>
+      {f.topics.length ? <TopicChips topics={f.topics} /> : <p className="meta" data-testid="imp-conn-none">No topic of these is on another shared page yet.</p>}
       <p className="meta" data-testid="imp-batch-totals">{totalsLine(st.b)}.</p>
     </div>
   );
@@ -533,11 +563,18 @@ const LANDED_NOTE: Record<string, string> = {
   withdrawn: "The shared page was withdrawn, so no figures are shown for it.",
   none: "Nothing has landed from this item, so there is nothing to count.",
 };
-type Figs = Pick<OutcomeTotals, "passages" | "claims" | "topics" | "names" | "matched" | "duplicates">;
+type Figs = Pick<OutcomeTotals, "passages" | "claims" | "topics" | "names" | "matched" | "links" | "duplicates">;
+const both = (a: number | null, b: number | null) => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
+// the topics it shares with other pages; the number is how many pages each one joins it to
+const TopicChips = ({ topics }: { topics: OutcomeTopic[] }) => (
+  <ul className="imp-topics" aria-label="Topics" data-testid="imp-topics">
+    {topics.map((t) => <li key={t.name} className="imp-chip still">{t.name} <span className="meta" aria-label={`joined to ${t.links} ${t.links === 1 ? "page" : "pages"}`}>+{t.links}</span></li>)}
+  </ul>
+);
 function Figures({ o }: { o: Figs }) {
   return (
     <dl className="imp-figs" data-testid="imp-figs">
-      {([["passages", "passages", o.passages], ["claims", "claims", o.claims], ["topics", "topics", o.topics], ["names", "names", o.names], ["matched", "matched to what you had", o.matched], ["duplicates", "other copies", o.duplicates]] as const).map(([k, label, v]) => (
+      {([["passages", "passages", o.passages], ["claims", "claims", o.claims], ["topics", "topics and names", both(o.topics, o.names)], ["links", "new links", o.links], ["matched", "matched to what you had", o.matched], ["duplicates", "duplicates found", o.duplicates]] as const).map(([k, label, v]) => (
         <div key={k} className="imp-tile"><dt>{label}</dt><dd data-testid={"fig-" + k}>{fig(v)}</dd></div>
       ))}
     </dl>
@@ -580,6 +617,7 @@ export function OutcomeCard({ jobId, batchId }: { jobId: string; batchId: string
         <p className="imp-quality" data-testid="imp-quality"><span className="meta">Quality check</span> <span className={"imp-pill t-" + (check.ok ? "ok" : "wait")}>{check.pill}</span> <span className="meta">{[scoreOf(o.quality!), check.note].filter(Boolean).join(", ")}</span></p>
       ) : o.whoSees === "only_me" ? <p className="meta" data-testid="imp-quality-none">No quality check was made: it is for you only.</p> : null}
       <h3 className="imp-lab">What it connected to</h3>
+      {c.topics.length > 0 && <TopicChips topics={c.topics} />}
       {c.gaps.length > 0 && (
         <ul className="imp-conn" data-testid="imp-gaps">{c.gaps.map((g) => <li key={g.id}>Speaks to a gap in your document: {g.text}</li>)}</ul>
       )}
@@ -669,6 +707,7 @@ function Insights() {
 // independent choices, the same for one link, one file, many links and many files. The library is always there, also when the two lists fail.
 type AddMode = "one" | "links" | "files";
 type Lists = { docs: LandingOption[] | "loading" | "failed"; ideas: LandingOption[] | "loading" | "failed"; more: boolean };
+const LOOK_DELAY = { ms: 400 };
 const sizeOf = (n: number) => (n >= 1024 * 1024 ? `${Math.round(n / 1024 / 1024)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const MB = 1024 * 1024, ACCEPT = ".pdf,.html,.htm,.xhtml,application/pdf,text/html";
 function AddForm({ subject, jobs, onClose, onAdded, onBig, resumeOf, knownUploads, heldBy }: {
@@ -681,6 +720,8 @@ function AddForm({ subject, jobs, onClose, onAdded, onBig, resumeOf, knownUpload
   const [who, setWho] = useState<WhoSees>("only_me");
   const [link, setLink] = useState("");
   const [paste, setPaste] = useState("");
+  const [skip, setSkip] = useState(true);
+  const [look, setLook] = useState<{ of: string; by: Map<string, LineLook & { first: string }> } | "failed" | null>(null); // `of`: what the look was asked for; `first`: the text of the line it repeats
   const [file, setFile] = useState<File | null>(null);
   const [many, setMany] = useState<File[]>([]);
   const [lists, setLists] = useState<Lists>({ docs: "loading", ideas: "loading", more: false });
@@ -708,11 +749,36 @@ function AddForm({ subject, jobs, onClose, onAdded, onBig, resumeOf, knownUpload
   const all = [...docs, ...ideas];
   const failed = [lists.docs === "failed" ? "documents" : "", lists.ideas === "failed" ? "ideas" : ""].filter(Boolean).join(" and ");
   const lines = pasteLines(paste);
-  const sendable = lines.filter((l) => l.ok && !l.repeats).length, wrong = lines.filter((l) => !l.ok).length, repeated = lines.filter((l) => l.repeats).length;
+  const landing: Landing = where?.landing ?? LIBRARY;
+  // which of the pasted links are there already: asked shortly after the last key, for the choices as they are now. A line keeps its answer while
+  // those choices stay; one without an answer yet says so.
+  const asked = JSON.stringify([who, landing, skip]), looked = look && look !== "failed" && look.of === asked ? look.by : null;
+  const anyLink = lines.some((l) => l.ok) && lines.length <= MAX_BATCH_LINES;
+  useEffect(() => {
+    if (mode !== "links" || !anyLink) return;
+    const ctl = new AbortController();
+    const h = setTimeout(() => {
+      void lookAtLinks(paste, who, landing, skip, ctl.signal).then(
+        (r) => { if (!ctl.signal.aborted) {
+          const was = pasteLines(paste), by = new Map<string, LineLook & { first: string }>();
+          was.forEach((l, i) => { if (r[i] && !by.has(l.text)) by.set(l.text, { ...r[i], first: r[i].repeats ? was[r[i].repeats - 1]?.text ?? "" : "" }); }); // the same text twice: the first one's
+          setLook({ of: asked, by });
+        } },
+        () => { if (!ctl.signal.aborted) setLook("failed"); });
+    }, LOOK_DELAY.ms);
+    return () => { clearTimeout(h); ctl.abort(); };
+  }, [mode, paste, asked, anyLink]);
+  const marks = lines.map((l) => {
+    let k: LineLook | undefined = looked?.get(l.text);
+    if (k?.repeats) { const at = lines.findIndex((x) => x.text === looked!.get(l.text)!.first) + 1; k = at && at < l.n ? { ...k, repeats: at } : undefined; } // the lines may have moved since
+    const m = lineMark(l, k, !!where);
+    return l.ok && !l.repeats && look !== "failed" && anyLink && !k ? { ...m, label: "Checking", tone: "wait" as const } : m;
+  });
+  const tally = (c: string) => marks.filter((m) => m.counts === c).length;
+  const sendable = tally("import"), wrong = tally("wrong"), repeated = tally("repeat"), known = tally("known");
   const fileFault = (f: File) => (!FILE_TYPES.test(f.name) ? "Can't read this type" : f.size > BATCH_FILE_LIMIT_BYTES ? "Too big to send with others" : "");
   const good = many.filter((f) => !fileFault(f)).length;
   const pickPlace = (o: LandingOption | null) => { chose.current = true; setWhere(o); if (o) setOffered(o); };
-  const landing: Landing = where?.landing ?? LIBRARY;
   const drop = (e: DragEvent) => { e.preventDefault(); if (busy || resumeOf && mode !== "one") return; const f = Array.from(e.dataTransfer?.files ?? []); if (!f.length) return; setProblem(""); if (mode === "files") addFiles(f); else setFile(f[0]); };
   const addFiles = (f: File[]) => setMany((m) => [...m, ...f.filter((x) => !m.some((y) => y.name === x.name && y.size === x.size))]);
 
@@ -721,7 +787,7 @@ function AddForm({ subject, jobs, onClose, onAdded, onBig, resumeOf, knownUpload
     if (mode === "links") {
       if (lines.length === 0) return "Paste at least one link first.";
       if (lines.length > MAX_BATCH_LINES) return `At most ${MAX_BATCH_LINES} links at a time: this paste has ${lines.length}. Split it.`;
-      return sendable === 0 ? "None of these lines is a web link. A link starts with http:// or https://." : null;
+      return sendable === 0 && known ? "Nothing to import: every link here is there already." : sendable === 0 ? "None of these lines is a web link. A link starts with http:// or https://." : null;
     }
     if (mode === "files") {
       if (many.length === 0) return "Choose at least one file first.";
@@ -764,7 +830,7 @@ function AddForm({ subject, jobs, onClose, onAdded, onBig, resumeOf, knownUpload
       onBig(file, landing, who, resumeOf?.id ?? "");
       return true;
     }
-    const sent = mode === "links" ? { links: lines.filter((l) => l.ok).map((l) => l.text), names: [] } : mode === "files" ? { links: [], names: many.map((f) => f.name) } : file ? { links: [], names: [file.name] } : { links: [link.trim()], names: [] };
+    const sent = mode === "links" ? { links: lines.filter((_l, i) => marks[i].counts === "import").map((l) => l.text), names: [] } : mode === "files" ? { links: [], names: many.map((f) => f.name) } : file ? { links: [], names: [file.name] } : { links: [link.trim()], names: [] };
     const n = sent.links.length + sent.names.length;
     const before = new Set(jobs.map((j) => j.id));
     const no = await mayWrite(subject, epoch);
@@ -778,7 +844,7 @@ function AddForm({ subject, jobs, onClose, onAdded, onBig, resumeOf, knownUpload
       }
       const b: BatchMade = sent.names.length
         ? await within((s) => startFiles(mode === "files" ? many : [file!], who, landing, s), SEND_LIMIT.fileMs)
-        : await within((s) => startLinks(mode === "links" ? paste : link.trim(), who, landing, s), SEND_LIMIT.ms);
+        : await within((s) => startLinks(mode === "links" ? paste : link.trim(), who, landing, s, mode !== "links" || skip), SEND_LIMIT.ms);
       if (!live.current) return false;
       const t = b.totals, why = b.firstLeftOut ?? b.firstSkipped;
       if (t.jobs === 0) { setProblem(why ? `Nothing was imported. ${lineOf(why)}` : "Nothing was imported."); return false; }
@@ -827,13 +893,15 @@ function AddForm({ subject, jobs, onClose, onAdded, onBig, resumeOf, knownUpload
             <div className="imp-many-l">
               <label htmlFor={id + "p"}>One link per line. Each line is checked as you paste.</label>
               <textarea id={id + "p"} className="imp-area" spellCheck={false} autoComplete="off" disabled={busy} value={paste} onChange={(e) => setPaste(e.target.value)} data-testid="add-paste" />
-              <span className="imp-chip still" data-testid="skip-known">{"\u2713"} Skips the ones already there</span>
+              <button type="button" role="switch" aria-checked={skip} className={"imp-chip imp-skip" + (skip ? " on" : "")} disabled={busy} onClick={() => setSkip((x) => !x)} data-testid="skip-known">{skip && <span aria-hidden="true">{"\u2713"}</span>} {where ? "Skip ones already there" : "Skip ones already in the Library"}</button>
+              {!skip && who === "everyone" && <span className="meta" data-testid="skip-note">The shared library keeps one copy of a page, so one that is in it is still skipped.</span>}
             </div>
             <div className="imp-many-r">
-              <p className="meta" data-testid="paste-summary">{lines.length === 0 ? "Nothing pasted yet." : `${lines.length} ${lines.length === 1 ? "line" : "lines"}: ${[`${sendable} to import`, ...(repeated ? [`${repeated} repeated`] : []), ...(wrong ? [`${wrong} that ${wrong === 1 ? "is" : "are"} not a web link`] : [])].join(", ")}.`}</p>
+              <p className="meta" data-testid="paste-summary">{lines.length === 0 ? "Nothing pasted yet." : `${lines.length} ${lines.length === 1 ? "line" : "lines"}: ${[`${sendable} to import`, ...(wrong ? [`${wrong} not a link`] : []), ...(repeated ? [`${repeated} ${repeated === 1 ? "repeat" : "repeats"}`] : []), ...(known ? [`${known} already ${where ? "there" : "in the Library"} (skipped)`] : [])].join(" \u00b7 ")}`}</p>
+              {look === "failed" && anyLink && <p className="meta" role="status" data-testid="look-failed">Which ones are there already could not be looked up just now. {skip ? "They are still skipped when you import." : ""}</p>}
               {lines.length > 0 && (
                 <ul className="imp-lines" data-testid="paste-lines" tabIndex={0} aria-label="The lines you pasted">
-                  {lines.slice(0, 200).map((l) => <li key={l.n}><span className="mono imp-n">{l.n}</span><span className="mono imp-what">{l.text}</span><span className={"imp-pill t-" + (!l.ok ? "fail" : l.repeats ? "skip" : "ok")}>{!l.ok ? "Not a link" : l.repeats ? `Repeat of line ${l.repeats}` : "Ready"}</span></li>)}
+                  {lines.slice(0, 200).map((l, i) => <li key={l.n}><span className="mono imp-n">{l.n}</span><span className="mono imp-what">{l.text}</span><span className={"imp-pill t-" + marks[i].tone}>{marks[i].label}</span></li>)}
                 </ul>
               )}
             </div>

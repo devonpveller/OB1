@@ -142,12 +142,17 @@ describe.skipIf(!existsSync(resolve(BATCH, "service.ts")))("the fake and the scr
     const route = readFileSync(resolve(__dirname, "../../workbench/src/contracts/routes/import_batch.ts"), "utf8");
     expect(route).toContain('path: `${P}/batch`');
     expect(route).toContain('path: `${P}/batch/files`');
+    expect(route).toContain('path: `${P}/batch/check`');
+    const fake = readFileSync(resolve(__dirname, "../e2e/imports-fake.mjs"), "utf8");
+    const schema = readFileSync(resolve(__dirname, "../../workbench/src/contracts/schemas/import_batch.ts"), "utf8");
+    for (const k of ["position", "outcome", "reason", "repeats", "known"]) { expect(schema).toMatch(new RegExp(`ImportBatchCheck = [\\s\\S]*?\\b${k}: z\\.`)); expect(fake).toMatch(new RegExp(`\\b${k}: `)); }
+    expect(schema).toContain("skip_known: z.boolean().optional()");
     expect(route).toContain('const P = "/workbench/intake"');
     expect(route).toMatch(/form\.fields\["who_sees"\]/);
   });
   it("a job's detail carries batch_id, who_sees, the decision and the little-text count (what a row says)", () => {
     const repo = readFileSync(resolve(SERVER, "repo.ts"), "utf8");
-    expect(repo).toMatch(/'batch_id', COALESCE\(j\.batch_id, bb\.id\), 'who_sees'/);
+    for (const k of ["'batch_id', COALESCE(j.batch_id, bb.id)", "'who_sees', COALESCE(bb.who_sees", "'batch_totals'", "'landed_shared', (bi.landed_kind = 'shared') IS TRUE"]) expect(repo).toContain(k);
     expect(repo).toContain("jsonb_build_object('outcome', bi.decision, 'reason_code', bi.reason_code, 'score', bi.score_value, 'floor', bi.score_floor)");
     expect(repo).toContain("'little_text_chars'");
   });

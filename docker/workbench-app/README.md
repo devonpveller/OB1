@@ -161,6 +161,8 @@ EVERY write; an answer that is lost is looked up in the list and never sent agai
 its row when it was sent for Everyone and kept for the person alone, and when little text could be read (the server's `little_text_chars`).
 No text of the server or of a site is printed: `src/screens/imports/imports-words.ts` has one sentence of the app's own for every text the add, the batch, the
 upload and the fetch code can give, and `test/imports-words.test.ts` takes those texts from the server's source, so a new one fails until it has a row.
+Pasted links are looked up as they are typed (`POST /workbench/intake/batch/check`: the shared library and the person's own items only); the lines already
+there are marked and counted, and the skip switch (`skip_known`) leaves them out. A failed look says so and blocks nothing.
 Tests: `test/imports-any-place.test.tsx`; mutants: `python scripts/run-joinup-mutants.py --list=e2e/any-place-mutants.json
 --test=test/imports-any-place.test.tsx --test=test/imports-upload.test.tsx`. (Where the paragraph above says a server's reason is shown, its sentence is.)
 
