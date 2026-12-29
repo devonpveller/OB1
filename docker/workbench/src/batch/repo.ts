@@ -5,6 +5,7 @@ import type { Db } from "../contracts/db.ts";
 import type { Existing, PlannedItem } from "./plan.ts";
 import { DECISION_TEXT, type DecisionCode, type FileFactorView } from "./file_score.ts";
 import { USER_SOURCES } from "../contracts/repo/ideas.ts";
+import { SHOWN_ERROR } from "./after_share.ts";
 
 export type WhoSees = "only_me" | "everyone";
 export const isWhoSees = (v: unknown): v is WhoSees => v === "only_me" || v === "everyone";
@@ -26,7 +27,8 @@ export async function keyOf(db: Db, url: string): Promise<string> {
 //   held     a source held in one of THEIR refineries (never another person's: the idea's owner is the filter)
 //   shared   an active source in the shared library (anyone may see it, so anyone may be linked to it)
 // Another person's private item or held source is not looked at: for this person it does not exist.
-export async function existingCopies(db: Db, sub: string, keys: string[]): Promise<Map<string, Existing>> {
+// `sharedOnly`: the shared library's copies alone.
+export async function existingCopies(db: Db, sub: string, keys: string[], sharedOnly = false): Promise<Map<string, Existing>> {
   const out = new Map<string, Existing>();
   if (!keys.length) return out;
   const rows = await db.query<{ k: string; kind: "shared" | "own" | "held"; id: string }>(
@@ -42,8 +44,8 @@ export async function existingCopies(db: Db, sub: string, keys: string[]): Promi
          FROM public.sources s
         WHERE s.url IS NOT NULL AND public.contract_url_key(s.url) = ANY($2::text[])
           AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'
-     ) x ORDER BY k, rank, created_at`,
-    [sub, keys],
+     ) x WHERE NOT $3::boolean OR kind = 'shared' ORDER BY k, rank, created_at`,
+    [sub, keys, sharedOnly],
   );
   for (const r of rows) out.set(r.k, { kind: r.kind, id: r.id });
   return out;
@@ -51,7 +53,7 @@ export async function existingCopies(db: Db, sub: string, keys: string[]): Promi
 
 // rw-imports-any-place: the copies that are already sources of ONE document or idea of the person's (an import with a target skips those and
 // nothing else: a page in the library or in another idea can still become a source here)
-export async function targetCopies(db: Db, sub: string, keys: string[], t: BatchTarget): Promise<Map<string, Existing>> {
+export async function targetCopies(db: Db, sub: string, keys: string[], t: BatchTarget, sharedOnly = false): Promise<Map<string, Existing>> {
   const out = new Map<string, Existing>();
   if (!keys.length) return out;
   const id = t.refinery_id ?? (await db.query<{ id: string | null }>(
@@ -64,8 +66,8 @@ export async function targetCopies(db: Db, sub: string, keys: string[], t: Batch
          LEFT JOIN public.held_sources h ON h.id = u.source_id
          LEFT JOIN public.sources s ON s.id = u.source_id AND h.id IS NULL AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'
         WHERE EXISTS (SELECT 1 FROM public.ideas i WHERE i.id = $1::uuid AND i.owner_sub = $2)
-     ) x WHERE k = ANY($3::text[]) ORDER BY k, kind`,
-    [id, sub, keys],
+     ) x WHERE k = ANY($3::text[]) AND (NOT $4::boolean OR kind = 'shared') ORDER BY k, kind`,
+    [id, sub, keys, sharedOnly],
   );
   for (const r of rows) out.set(r.k, { kind: r.kind, id: r.id });
   return out;
@@ -284,7 +286,7 @@ export async function getBatch(db: Db, sub: string, id: string): Promise<BatchVi
     job_error: string | null; existing_kind: string | null; existing_id: string | null; landed_kind: string | null; landed_id: string | null; held_id?: string | null;
     ov_pending: boolean; ov_title: string | null; ov_text: string | null;
   } & DecisionRow>(
-    `SELECT i.position, i.input, i.outcome, i.reason, i.job_id::text AS job_id, j.status AS job_status, j.error AS job_error,
+    `SELECT i.position, i.input, i.outcome, i.reason, i.job_id::text AS job_id, j.status AS job_status, ${SHOWN_ERROR("j", "i")} AS job_error,
             i.existing_kind, i.existing_id::text AS existing_id, i.landed_kind, i.landed_id::text AS landed_id, j.held_source_id::text AS held_id,
             i.decision, i.reason_code, i.score_value, i.score_floor, i.score_version, i.factors, i.rescored, i.promoted_at, i.url_key,
             (${PENDING_SQL} AND lp.id IS NOT NULL) AS ov_pending, CASE WHEN ${PENDING_SQL} THEN lp.title END AS ov_title,
@@ -324,11 +326,14 @@ export interface RunRow {
   // the target, when the item lands in an idea or a document
   refinery_id: string | null;
   doc_path: string | null;
+  // the shared source this job's item already is (recordShared): an earlier run shared it and did not finish the adding
+  shared_id: string | null;
 }
 export async function runRow(db: Db, jobId: string): Promise<RunRow | null> {
   return (await db.query<RunRow>(
     `SELECT j.id::text AS job_id, j.status, j.url, j.filename, j.owner_sub, b.id::text AS batch_id, b.who_sees, i.id::text AS item_id,
-            j.actor_sub, j.actor_name, j.refinery_id::text AS refinery_id, j.doc_path
+            j.actor_sub, j.actor_name, j.refinery_id::text AS refinery_id, j.doc_path,
+            CASE WHEN i.landed_kind = 'shared' THEN i.landed_id::text END AS shared_id
        FROM public.import_jobs j JOIN public.import_batch_items i ON i.job_id = j.id JOIN public.import_batches b ON b.id = i.batch_id
       WHERE j.id = $1::uuid AND b.owner_sub = j.owner_sub`,
     [jobId],
@@ -343,14 +348,33 @@ export async function insertPrivateItem(db: Db, r: RunRow, it: { url: string | n
   ))[0].id;
 }
 
-export async function markLanded(db: Db, r: RunRow, kind: "shared" | "own_private", landedId: string): Promise<void> {
+// kept in the person's Library, with its decision if one was made: all of it or none of it
+export async function landPrivate(db: Db, r: RunRow, it: Parameters<typeof insertPrivateItem>[2], d?: DecisionRecord): Promise<void> {
   await db.tx(async (t) => {
-    await t.query(`UPDATE public.import_batch_items SET landed_kind = $2, landed_id = $3::uuid WHERE id = $1::uuid`, [r.item_id, kind, landedId]);
-    await t.query(
-      `UPDATE public.import_jobs SET status = 'done', error = NULL, source_id = CASE WHEN $2 = 'shared' THEN $3::uuid ELSE source_id END WHERE id = $1::uuid AND status <> 'cancelled'`,
-      [r.job_id, kind, landedId],
-    );
+    const id = await insertPrivateItem(t, r, it);
+    if (d) await recordDecision(t, r.item_id, d);
+    await t.query(`UPDATE public.import_batch_items SET landed_kind = $2, landed_id = $3::uuid WHERE id = $1::uuid`, [r.item_id, "own_private", id]);
+    await markDone(t, r);
   });
+}
+
+// The item IS in the shared library. Called inside the transaction that shares it: the job can never have shared something and not know it.
+// `done`: there is nothing left to do (the library alone). Else the job ends when the source is added to its document or idea too.
+export async function recordShared(t: Db, r: RunRow, sourceId: string, d: DecisionRecord | null, done: boolean): Promise<void> {
+  if (d) await recordDecision(t, r.item_id, d);
+  await t.query(`UPDATE public.import_batch_items SET landed_kind = $2, landed_id = $3::uuid WHERE id = $1::uuid`, [r.item_id, "shared", sourceId]);
+  await t.query(`UPDATE public.import_jobs SET source_id = $2::uuid WHERE id = $1::uuid`, [r.job_id, sourceId]);
+  if (done) await markDone(t, r);
+}
+
+export async function markDone(db: Db, r: RunRow): Promise<void> {
+  await db.query(`UPDATE public.import_jobs SET status = 'done', error = NULL WHERE id = $1::uuid AND status <> 'cancelled'`, [r.job_id]);
+}
+
+// is this source still in the shared library?
+export async function isShared(db: Db, id: string): Promise<boolean> {
+  return (await db.query(
+    `SELECT s.id FROM public.sources s WHERE s.id = $1::uuid AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'`, [id])).length > 0;
 }
 
 // the item was kept as a held source of its target (rw-imports-any-place): the job says so, as a single add's does

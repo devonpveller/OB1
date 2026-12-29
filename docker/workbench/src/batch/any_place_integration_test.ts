@@ -16,8 +16,14 @@
 //   AP9  a kept source carries the person's own choice, the latest one
 //   AP10 PRIVACY after research: the REAL research service runs over kept sources, by hand and by itself; its owner's report has them, and
 //        nobody else reads a word of them, in the workbench, in the research service or in a shared table
+//   AP11 a shared item whose document went away while it was shared: the job says where the item is; Retry only adds it; a withdrawn one is said so
+//   AP12 a shared page that was retracted is not added to anything without a new check
+//   AP13 the look at a paste: what is there already, for the shared library and the person's own; another person's copy is answered like none
+// Every run plants its own people, addresses and texts, so the file passes again and again on one database (the lab's mutants are run that way).
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
+import { sweepStaleJobs } from "../intake/repo.ts";
+import type { Db } from "../contracts/db.ts";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
 const WB = env("AP_WB").replace(/\/+$/, "");
@@ -521,6 +527,171 @@ Deno.test({ name: "AP9: a held source carries the person's own choice, the lates
   assertEquals(await one(`SELECT count(*)::int AS n FROM public.held_sources WHERE url = $1`, [url]), 1);
 }});
 
+const IN_LIB = {
+  noTarget: "it is in the shared library, but the document or idea it was also to land in is no longer there",
+  notAttached: "it is in the shared library, but adding it to your document or idea did not finish",
+  unknown: "it is in the shared library; whether it was also added to your document or idea is not known",
+  withdrawn: "it was shared, and has been removed from the shared library since",
+};
+const fetches = async (part: string) => ((await (await fetch(`${TARGET}/__log`)).json()) as { path: string }[]).filter((x) => x.path.includes(part)).length;
+const retract = (id: string) => sql(`UPDATE public.sources SET retraction_committed_at = now(), unlinked_at = now() WHERE id = $1::uuid`, [id]);
+
+for (const kind of ["link", "file"] as const) {
+  Deno.test({ name: `AP11 ${kind}: shared while its document went away; the job knows it, Retry only adds it, and what it says stays true`, ...opts, fn: async () => {
+    // shared for real, with the document archived in the middle of the landing
+    const half = async () => {
+      const m = `ap11${rnd()}`, u = page(m, true), path = await document("ANN", `AP11 ${kind} ${rnd()}`);
+      await links("ANN", "only_me", page(`ap11p${rnd()}`, false), { path }); // prepared before, so the archiving waits for nothing
+      const slow = `ap11_slow_${rnd()}`;
+      await sql(`CREATE FUNCTION public.${slow}() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(3); RETURN NEW; END'`);
+      await sql(`CREATE TRIGGER ${slow} BEFORE INSERT ON public.sources FOR EACH ROW EXECUTE FUNCTION public.${slow}()`);
+      let id = "", at = "";
+      try {
+        const fd = new FormData();
+        fd.append("who_sees", "everyone"); fd.append("path", path); fd.append("files", new File([pdf(m, true)], `${m}.pdf`));
+        const st = kind === "link" ? await call("ANN", "POST", "/workbench/intake/batch", { who_sees: "everyone", text: u, path }) : await call("ANN", "POST", "/workbench/intake/batch/files", fd);
+        assertEquals(st.status, 202, st.text);
+        id = st.json.items[0].job.id;
+        await until(async () => (await one(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event = 'PgSleep'`)) > 0 ? true : null, "the slow landing", 30);
+        const a = await call("ANN", "POST", "/workbench/documents/archive", { path });
+        assertEquals(a.status, 200, a.text);
+        at = a.json.archived;
+        await jobOf("ANN", id);
+      } finally {
+        await sql(`DROP TRIGGER ${slow} ON public.sources`);
+        await sql(`DROP FUNCTION public.${slow}()`);
+      }
+      const j = await jobOf("ANN", id);
+      const rows = await sql<{ id: string }>(`SELECT id::text AS id FROM public.sources WHERE url = $1 OR title = $2`, [u, m]);
+      assertEquals([j.status, j.detail.error, rows.length, j.detail.landed_shared, j.detail.decision.outcome, j.detail.actions], ["failed", IN_LIB.noTarget, 1, true, "shared", ["retry"]], JSON.stringify(j));
+      return { m, u, path, at, id, sid: rows[0].id };
+    };
+    const retry = async (id: string) => {
+      const r = await call("ANN", "POST", `/workbench/intake/jobs/add/${id}/retry`);
+      assertEquals(r.status, 202, r.text);
+      return await jobOf("ANN", id);
+    };
+    const shared = (m: string, u: string) => one(`SELECT count(*)::int AS n FROM public.sources WHERE url = $1 OR title = $2`, [u, m]);
+
+    // the document is still away: it is in the shared library, and the job says so; nothing was read again (a file's bytes are taken away first)
+    const a = await half();
+    await sql(`DELETE FROM public.import_job_payloads WHERE job_id = $1::uuid`, [a.id]);
+    const n = await fetches(a.m);
+    let j = await retry(a.id);
+    assertEquals([j.status, j.detail.error, await shared(a.m, a.u), await fetches(a.m)], ["failed", IN_LIB.noTarget, 1, n]);
+    // it is withdrawn there afterwards: the same job, read again, does not say any more that it is in the library
+    await retract(a.sid);
+    j = await jobOf("ANN", a.id);
+    assertEquals([j.status, j.detail.error], ["failed", IN_LIB.withdrawn]);
+
+    // the document is back: Retry adds it, and only that
+    const b = await half();
+    await sql(`DELETE FROM public.import_job_payloads WHERE job_id = $1::uuid`, [b.id]);
+    const back = await call("ANN", "POST", "/workbench/documents/restore", { path: b.at });
+    assertEquals(back.status, 200, back.text);
+    assertEquals(await fetches(b.m), kind === "link" ? 1 : 0);
+    j = await retry(b.id);
+    assertEquals([j.status, j.detail.error, j.detail.source_id, await shared(b.m, b.u), await fetches(b.m)], ["done", null, b.sid, 1, kind === "link" ? 1 : 0], JSON.stringify(j));
+    assert((await sourcesOf("ANN", (await refineryOf(b.path))!)).some((s) => s.source_id === b.sid && s.state === "active"), "it is a source there now");
+
+    // the document is back, and the source was withdrawn meanwhile: added to nothing
+    const c = await half();
+    await retract(c.sid);
+    assertEquals((await call("ANN", "POST", "/workbench/documents/restore", { path: c.at })).status, 200);
+    j = await retry(c.id);
+    assertEquals([j.status, j.detail.error, await fetches(c.m)], ["failed", IN_LIB.withdrawn, kind === "link" ? 1 : 0]);
+    assert(!(await sourcesOf("ANN", (await refineryOf(c.path))!)).some((s) => s.source_id === c.sid), "not a source there");
+    assertEquals(await one(`SELECT count(*)::int AS n FROM public.refinery_members WHERE member_ref = $1`, [c.sid]), 0);
+
+    // a job that is being added again cannot be cancelled (its item is shared), and one that the workbench's restart stopped there says what is known
+    await sql(`UPDATE public.import_jobs SET status = 'queued', error = NULL WHERE id = $1::uuid`, [a.id]);
+    await sql(`UPDATE public.sources SET retraction_committed_at = NULL, unlinked_at = NULL WHERE id = $1::uuid`, [a.sid]);
+    assertEquals((await call("ANN", "GET", `/workbench/intake/jobs/add/${a.id}`)).json.job.detail.actions, []);
+    const x = await call("ANN", "POST", `/workbench/intake/jobs/add/${a.id}/cancel`);
+    assertEquals([x.status, (await sql(`SELECT status FROM public.import_jobs WHERE id = $1::uuid`, [a.id]))[0].status], [409, "queued"], x.text);
+    await sweepStaleJobs({ query: sql } as unknown as Db);
+    j = await jobOf("ANN", a.id);
+    assertEquals([j.status, j.detail.error], ["failed", IN_LIB.unknown]);
+  }});
+}
+
+Deno.test({ name: "AP12: a shared page that was retracted is not added to a document or an idea; the address is read and judged again", ...opts, fn: async () => {
+  for (const to of [{ refinery_id: await idea(ANN, `AP12 ${R}`) }, { path: await document("ANN", `AP12 ${R}`) }] as To[]) {
+    const at = async () => to.refinery_id ?? (await refineryOf(to.path!))!;
+    // the page as it reads now differs from the retracted one, and the address is written another way: a new source, judged on its own
+    const m = `ap12${rnd()}`, u = `${TARGET}/live/${m}?score=high`;
+    const old = (await links("ANN", "everyone", u)).items[0].landed.id;
+    // while it is active the very same import adds it as it is, with no fetch: so the case below is about the retraction alone
+    const other = await idea(ANN, `AP12 other ${rnd()}`);
+    const as = await links("ANN", "everyone", `${u}#again`, { refinery_id: other });
+    assertEquals([as.items[0].landed.id, await fetches(m)], [old, 1], JSON.stringify(as));
+    await retract(old);
+    const b = await links("ANN", "everyone", `${u}#now`, to);
+    assertEquals([b.items[0].job.status, b.items[0].landed?.kind, b.items[0].decision?.outcome, await fetches(m)], ["done", "shared", "shared", 2], JSON.stringify(b));
+    assert(b.items[0].landed.id !== old, "not the retracted one");
+    const have = (await sourcesOf("ANN", await at())).map((s) => s.source_id);
+    assertEquals([have.includes(b.items[0].landed.id), have.includes(old)], [true, false]);
+    // the same page word for word: the library folds it into the row that was retracted, so nothing is added and the job says that it was removed
+    const w = page(`ap12same${rnd()}`, true);
+    const gone = (await links("ANN", "everyone", w)).items[0].landed.id;
+    await retract(gone);
+    const c = await links("ANN", "everyone", w, to);
+    assertEquals([c.items[0].job.status, c.items[0].job.error], ["failed", IN_LIB.withdrawn], JSON.stringify(c));
+    assert(!(await sourcesOf("ANN", await at())).some((s) => s.source_id === gone));
+  }
+}});
+
+Deno.test({ name: "AP13: the look at a paste tells what is there already, never of another person's private copy, and writes nothing", ...opts, fn: async () => {
+  const mine = await idea(ANN, `AP13 ${R}`), bobs = await idea(BOB, `AP13 bob ${R}`), empty = await idea(ANN, `AP13 empty ${R}`);
+  const u = (x: string, pass = false) => page(`ap13${x}${R}`, pass);
+  const shared = u("shared", true), own = u("own"), held = u("held"), bobOwn = u("bobown"), bobHeld = u("bobheld"), nobody = u("nobody");
+  await links("BOB", "everyone", shared);
+  await links("ANN", "only_me", own); await links("ANN", "only_me", held, { refinery_id: mine });
+  await links("BOB", "only_me", bobOwn); await links("BOB", "only_me", bobHeld, { refinery_id: bobs });
+  const list = [shared, own, held, bobOwn, bobHeld, nobody, "not a link", `${nobody}#top`];
+  const rows = () => sql(`SELECT (SELECT count(*) FROM public.import_batches)::int AS b, (SELECT count(*) FROM public.import_batch_items)::int AS i, (SELECT count(*) FROM public.import_jobs)::int AS j`);
+  const before = await rows(), asked = await fetches("ap13");
+  const look = async (sees: Sees, more: J = {}, who: Who = "ANN", text = list.join("\n")) => {
+    const r = await call(who, "POST", "/workbench/intake/batch/check", { who_sees: sees, text, ...more });
+    assertEquals(r.status, 200, r.text);
+    return r.json.lines as J[];
+  };
+  const short = (l: J[]) => l.map((x) => `${x.position} ${x.outcome} ${x.known} ${x.repeats}`);
+  const NEW = ["4 job null null", "5 job null null", "6 job null null", "7 left_out null null", "8 skipped null 6"];
+  for (const sees of ["only_me", "everyone"] as Sees[]) {
+    assertEquals(short(await look(sees)), ["1 skipped shared null", "2 skipped own null", "3 skipped held null", ...NEW], sees);
+    assertEquals(short(await look(sees, { skip_known: false })), [sees === "everyone" ? "1 skipped shared null" : "1 job shared null", "2 job own null", "3 job held null", ...NEW], sees);
+    assertEquals(short(await look(sees, { refinery_id: mine })), ["1 job null null", "2 job null null", "3 skipped held null", ...NEW], "in an idea: what is a source of it");
+    assertEquals(short(await look(sees, { refinery_id: empty })).slice(0, 6), [1, 2, 3, 4, 5, 6].map((n) => `${n} job null null`));
+  }
+  // another person's copy, in their library or in their idea, and no copy at all: one answer, letter by letter; and the same for the administrator
+  for (const who of ["ANN", "CAROL"] as const) for (const more of [{}, { skip_known: false }, { ...(who === "ANN" ? { refinery_id: mine } : {}) }] as J[]) {
+    const [a, b, c] = await Promise.all([bobOwn, bobHeld, nobody].map(async (t) => JSON.stringify(await look("everyone", more, who, t))));
+    assertEquals([a, b], [c, c], who);
+  }
+  // another person's place is a missing one
+  const no = await Promise.all([bobs, MISSING].map((refinery_id) => call("ANN", "POST", "/workbench/intake/batch/check", { who_sees: "only_me", text: list[0], refinery_id })));
+  assertEquals([no[0].status, no[0].text], [no[1].status, no[1].text]);
+  assertEquals(no[0].status, 404);
+  assertEquals([await rows(), await fetches("ap13")], [before, asked], "nothing was written or fetched");
+  // and in time: the middle of 60 looks each, taken in turn. Both ask the same one statement; the numbers are printed, and the bound is loose because the lab is shared
+  const took: Record<string, number[]> = { theirs: [], none: [] };
+  for (let k = 0; k < 60; k++) for (const [name, t] of [["theirs", bobOwn], ["none", nobody]]) { const s = performance.now(); await look("only_me", {}, "ANN", t); took[name].push(performance.now() - s); }
+  const mid = (x: number[]) => x.sort((p, q) => p - q)[30];
+  console.log(`AP13TIME another person's ${mid(took.theirs).toFixed(2)} ms, nobody's ${mid(took.none).toFixed(2)} ms`);
+  assert(Math.abs(mid(took.theirs) - mid(took.none)) < 25, "no difference to see");
+  // the import does what the look said, with the switch on and off
+  const said = await look("only_me", { skip_known: false }, "ANN", [shared, own, held].join("\n"));
+  const r = await call("ANN", "POST", "/workbench/intake/batch", { who_sees: "only_me", text: [shared, own, held].join("\n"), skip_known: false });
+  assertEquals(r.json.items.map((i: J) => i.outcome), said.map((x) => x.outcome));
+  await batchDone("ANN", r.json.id);
+  assertEquals(await one(`SELECT count(*)::int AS n FROM public.library_private_items WHERE owner_sub = $1 AND url = $2`, [ANN, own]), 2, "a second copy, because it was asked for");
+  const on = await links("ANN", "only_me", list.join("\n"));
+  assertEquals([on.totals.jobs, on.totals.skipped, on.totals.left_out], [3, 4, 1]);
+  const job = await jobOf("ANN", on.items[3].job.id);
+  assertEquals(job.detail.batch_totals, { lines: 8, skipped: 4, left_out: 1 }, "the job's row knows how many were sent with it");
+}});
+
 // the tables that may hold a kept source's words after a run: its owner's rows, each read through its owner's rule (AP5, and the reads below)
 const OWNERS_TABLES = ["held_source_chunks", "held_source_revisions", "held_sources", "import_batch_items", "import_batches", "import_jobs", "research_jobs", "research_private_reports"];
 Deno.test({ name: "AP10: PRIVACY after research - a run by hand or by itself reads and cites what is kept for one person; nobody else gets a word of it", ...opts, fn: async () => {
@@ -546,7 +717,7 @@ Deno.test({ name: "AP10: PRIVACY after research - a run by hand or by itself rea
   const docIdea = await refineryOf(doc);
   assert(docIdea);
   const Q = "Research on the mechanism of vestibular motion sickness: what do studies show?";
-  const seed = { url: `https://www.example.org/ap10-${R}`, title: "A public survey", content: "A public survey measured motion sickness in forty travellers and reported it in detail. ".repeat(8) };
+  const seed = { url: `https://www.example.org/ap10-${R}`, title: "A public survey", content: `Survey ${R}. ` + "A public survey measured motion sickness in forty travellers and reported it in detail. ".repeat(8) };
   const start = async (refinery: string, byHand: boolean, seeds: unknown[]) => {
     const id = crypto.randomUUID();
     await sql(`INSERT INTO public.research_jobs (id, status, origin, caller, query, branch_kind, refinery_id, inlet_ref, options, request_kind)

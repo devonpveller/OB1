@@ -48,9 +48,9 @@ Deno.test("entities: topics and names are counted apart, matches are summed, eve
 });
 
 Deno.test("a batch's totals are the items' own counts added up; a figure no item has stays null", () => {
-  const none = { passages: null, claims: null, topics: null, names: null, matched: null, duplicates: 0 };
+  const none = { passages: null, claims: null, topics: null, names: null, matched: null, links: null, duplicates: 0 };
   assertEquals(sumCounts([none, none]), none);
-  assertEquals(sumCounts([{ ...none, passages: 3, duplicates: 1 }, { ...none, passages: 4, claims: 2 }, none]), { passages: 7, claims: 2, topics: null, names: null, matched: null, duplicates: 1 });
+  assertEquals(sumCounts([{ ...none, passages: 3, links: 2, duplicates: 1 }, { ...none, passages: 4, claims: 2, links: 3 }, none]), { passages: 7, claims: 2, topics: null, names: null, matched: null, links: 5, duplicates: 1 });
   assertEquals(sumCounts([]), none);
 });
 
@@ -213,7 +213,7 @@ Deno.test("a 100-line Only-me batch against 250 private items of 20,000 characte
   assert(stats.chars <= (201 + 100) * MAXC + 100_000, `read ${stats.chars} characters`);
   // host CPU bound (stated, loose because the host may be busy): worked out in under 8 s here (~1 s on a quiet host; the per-line read took ~22 s); the read bounds above are the exact ones
   assert(ms < 8000, `${Math.round(ms)} ms`);
-  for (const i of out!.items) assertEquals(i.result!.connections, { gaps: [], sources: [] });
+  for (const i of out!.items) assertEquals(i.result!.connections, { gaps: [], sources: [], topics: [] });
 });
 
 Deno.test("a batch read answers exactly what each line's own read answers (connections, the person's own item dropped, the newest 200 others)", async () => {

@@ -223,8 +223,15 @@ export async function addFromDocument(deps: RefineryDeps, path: string, input: H
   const refineryId = ready?.id ?? await refineryOfDocument(deps.db, rel);
   const added = await addHeld(deps.db, refineryId, { ...input, by: who.name }, deps.chunk, deps.embed, { owner: who.sub, viewer: who }) as
     Awaited<ReturnType<typeof addHeld>> & { revised?: boolean; deduped?: boolean };
-  const pinned = added.revised ? await repinLinkRecord(deps, rel, added.source.source_id, who) : null;
-  if (pinned) await relist(deps, rel, who);
+  // the source is held now. For an import the pin comes after that: one that fails is logged, and the import does not say it kept nothing.
+  let pinned: Awaited<ReturnType<typeof repinLinkRecord>> = null;
+  try {
+    pinned = added.revised ? await repinLinkRecord(deps, rel, added.source.source_id, who) : null;
+    if (pinned) await relist(deps, rel, who);
+  } catch (e) {
+    if (!prepare) throw e;
+    console.error("[refinery] import held, its link not moved to the new revision:", String((e as Error)?.message ?? e).slice(0, 300));
+  }
   return { ...added, refinery_id: refineryId, repinned: pinned ? { reference_id: pinned.id, revision: pinned.pinned_revision } : null };
 }
 

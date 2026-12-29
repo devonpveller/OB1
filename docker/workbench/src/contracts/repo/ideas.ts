@@ -177,10 +177,15 @@ export const USER_SOURCES = (id: string) => `SELECT u.source_id, u.refinery_id, 
           AND ((mh.id IS NULL AND EXISTS (SELECT 1 FROM public.sources ms WHERE ms.id = x.id))
                OR EXISTS (SELECT 1 FROM public.ideas a JOIN public.ideas b ON b.owner_sub = a.owner_sub WHERE a.id = m.refinery_id AND b.id = mh.refinery_id))`;
 
+// the source is no longer in the shared library, so it is added to nothing
+export class SourceWithdrawn extends Error {}
+
 // A shared source becomes a source of this idea too (rw-imports-any-place). Done twice it changes nothing.
 export async function attachUserSource(db: Db, refineryId: string, sourceId: string, who: { owner: string; by: string | null }): Promise<void> {
   await requireIdea(db, refineryId, who.owner);
   await db.tx(async (t) => {
+    const there = await t.query(`SELECT s.id FROM public.sources s WHERE s.id = $1::uuid AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'`, [sourceId]);
+    if (!there.length) throw new SourceWithdrawn("the source is not in the shared library");
     await t.query(
       `INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'active', $3) ON CONFLICT DO NOTHING`,
       [refineryId, sourceId, who.by],

@@ -207,7 +207,7 @@ Deno.test("O5: the guards that keep a landed job landed, and the callers that as
     "an export that became ready is never set failed (the sweep looks for ready)",
   );
   assert(
-    /UPDATE public\.import_jobs SET status = 'failed', error = \$2 WHERE id = \$1::uuid AND status NOT IN \('cancelled', 'done'\)/
+    /UPDATE public\.import_jobs SET status = 'failed', error = CASE WHEN .* THEN \$3 ELSE \$2 END WHERE id = \$1::uuid AND status NOT IN \('cancelled', 'done', 'held'\)/
       .test(await read("../batch/runner.ts")),
   );
   assert(

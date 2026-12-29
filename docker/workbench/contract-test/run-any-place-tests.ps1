@@ -169,11 +169,11 @@ if ($Mutant) {
   Write-Host "MUTANT $Mutant : $($mutRow.file)"
 }
 
+$script:testMount = if ($mutFile) { @('-v', "${mutFile}:/app/$($mutRow.file):ro") } else { @() } # a mutated workbench file, for what the test itself calls (the sweep that a restart makes)
 function Run-ApTests {
   $o = Lab-Docker 3000 (@('run', '--rm', '--label', $label, '--network', $net, '-v', "$(if ($TestFile) { $TestFile } else { Join-Path $wb 'src/batch/any_place_integration_test.ts' }):/app/src/batch/any_place_integration_test.ts:ro",
     '-e', "AP_WB=http://${wbs}:8000", '-e', "AP_RS=http://$P-rs:8000", '-e', "AP_RS_KEY=$rsKey", '-e', "AP_DOOR=$door", '-e', "AP_FA_ISSUER=$faIssuer", '-e', "AP_FA_CLIENT=$faClient", '-e', "AP_FA_SECRET=$faSecret",
-    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write') + $(if ($Filter) { @('--filter', "/$Filter/") } else { @() }) + @('src/batch/any_place_integration_test.ts'))
+    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw") + $script:testMount + @($wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write') + $(if ($Filter) { @('--filter', "/$Filter/") } else { @() }) + @('src/batch/any_place_integration_test.ts'))
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   foreach ($x in @($key, $door, $svcKey, $wsKey, $faSecret, $rsKey)) { $clean = $clean -replace [regex]::Escape($x), '<redacted>' }
   return $clean
@@ -331,7 +331,7 @@ try {
     'run', '--allow-net', '--allow-env', '--allow-read', '--config', '/app/deno.json', '/ct/stub-research-seams.ts')
   Check (Start-ApResearch) "$P-rs (the research service$(if ($RsSrc) { ', from ' + $RsSrc })) is up"
 
-  Write-Host '[5a] the integration test (AP0-AP10, src/batch/any_place_integration_test.ts)'
+  Write-Host '[5a] the integration test (AP0-AP13, src/batch/any_place_integration_test.ts)'
   $dumpCmd = 'pg_dump -U postgres -d openbrain --schema-only -n public'
   $dumpFilter = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
   $schemaBefore = & $dumpFilter (Dk exec $db sh -c "$dumpCmd")
@@ -341,11 +341,22 @@ try {
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   if ($Mutant) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 1) "MUTANT $Mutant is killed ($($sum.Value))" }
-  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge $(if ($Filter) { 1 } else { 13 })) "the integration test ($($sum.Value))" }
+  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge $(if ($Filter) { 1 } else { 17 })) "the integration test ($($sum.Value))" }
 
   if ($AllLabMutants -and -not $Mutant -and -not $Src) {
     Write-Host '[5e] every lab mutant, against the same database (the two workbenches restart with ONE mutated file mounted)'
     $allRows = Get-Content -Raw (Join-Path $PSScriptRoot 'any-place-mutants.json') | ConvertFrom-Json
+    # the control: the same tests with nothing mutated, on this used database. Each run plants its own people and texts, so it must pass here before
+    # the first mutant and after the last one; if it did not, a red mutant would prove nothing.
+    $control = {
+      param([string]$when)
+      $Filter = ''; $script:testMount = @()
+      $cc = Run-ApTests
+      $cs = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($cc)
+      Save "control-$when.log" ((($cc -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:|Assertion' }) -join "`n")
+      Check ($cs.Success -and $cs.Groups[1].Value -eq 'ok' -and [int]$cs.Groups[2].Value -ge 17) "CONTROL $when the mutants, nothing mutated: green ($($cs.Value))"
+    }
+    & $control 'before'
     $rsMutated = $false # the research service's rows are the last in the file
     foreach ($row in @($allRows | Where-Object { $_.lab -and ($_.name -match $MutantNames) })) {
       $ofRs = $row.service -eq 'research'
@@ -357,6 +368,7 @@ try {
       if ($ofRs -and -not $rsMutated) { $null = Start-ApWorkbenches; $rsMutated = $true } # the workbenches as they are, beside the mutated service
       $upM = if ($ofRs) { Start-ApResearch $mf $row.file } else { Start-ApWorkbenches $mf $row.file }
       if (-not $upM) { Fail "mutant $($row.name): the mutated workbench did not start"; continue }
+      $script:testMount = if ($ofRs) { @() } else { @('-v', "${mf}:/app/$($row.file):ro") }
       $Filter = [string]$row.filter   # the case that must go red (and AP0, the sign-in)
       $mc = Run-ApTests
       $Filter = ''
@@ -365,7 +377,9 @@ try {
       Save "mutant-$($row.name).log" ((($mc -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \|' }) -join "`n")
       Check ($ms.Success -and [int]$ms.Groups[3].Value -ge 1) "MUTANT $($row.name) is killed ($($ms.Value); fails: $($failedCases -join ' '))"
     }
+    $script:testMount = @()
     $null = Start-ApWorkbenches; $null = Start-ApResearch
+    & $control 'after'
   }
 
   if (-not $Mutant -and -not $Src) {

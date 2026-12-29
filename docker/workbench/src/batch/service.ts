@@ -67,9 +67,21 @@ export interface LandsIn {
   path?: unknown;
 }
 
+export interface CheckedLine {
+  position: number;
+  outcome: "job" | "left_out" | "skipped";
+  reason: string | null;
+  repeats: number | null; // the earlier line of this paste it repeats
+  known: "shared" | "own" | "held" | null; // the copy that is there already: in the shared library, or the caller's own
+}
+
 export interface ImportBatchService {
   // `to`: where the items land, an idea (refinery_id) or a document (path) of the caller's; neither = the library
-  startLinks(who: BatchWho, whoSees: unknown, text: unknown, to?: LandsIn): Promise<repo.BatchView>;
+  // `skipKnown` false: a page that is there already is imported again, except one that Everyone would find twice (the shared library keeps one
+  // copy of an address)
+  startLinks(who: BatchWho, whoSees: unknown, text: unknown, to?: LandsIn, skipKnown?: boolean): Promise<repo.BatchView>;
+  // what startLinks would do with each line now, and which lines are there already. Nothing is written or fetched.
+  checkLinks(who: BatchWho, whoSees: unknown, text: unknown, to?: LandsIn, skipKnown?: boolean): Promise<{ lines: CheckedLine[] }>;
   startFiles(who: BatchWho, whoSees: unknown, files: BatchFile[], to?: LandsIn): Promise<repo.BatchView>;
   list(who: BatchWho): Promise<{ batches: repo.BatchSummary[] }>;
   get(who: BatchWho, id: string): Promise<repo.BatchView>;
@@ -115,8 +127,8 @@ export function importBatchService(deps: BatchServiceDeps): ImportBatchService {
     if ("error" in t) throw new BatchRefused(t.status as 400 | 404 | 409, t.error);
     return t;
   };
-  return {
-    async startLinks(who, whoSees, text, to) {
+  // the paste, checked and planned: one rule for the import and for the look before it
+  const planOf = async (who: BatchWho, whoSees: unknown, text: unknown, to: LandsIn | undefined, skipKnown: boolean) => {
       const sees = askWho(whoSees);
       if (typeof text !== "string" || !text.trim()) throw new BatchRefused(400, "paste at least one link");
       const checked = checkAll(text);
@@ -125,12 +137,30 @@ export function importBatchService(deps: BatchServiceDeps): ImportBatchService {
         throw new BatchRefused(400, `at most ${MAX_BATCH_LINES} links to a batch: this paste has ${checked.length}; split it`);
       }
       const target = await targetOf(who, to);
+      const copies = (keys: string[], sharedOnly = false) => (target ? repo.targetCopies(db, who.sub, keys, target, sharedOnly) : repo.existingCopies(db, who.sub, keys, sharedOnly));
       const plan: PlannedItem[] = await planLinks(checked, {
         keyOf: (u) => repo.keyOf(db, u),
-        existing: (keys) => (target ? repo.targetCopies(db, who.sub, keys, target) : repo.existingCopies(db, who.sub, keys)),
+        existing: (keys) => (skipKnown ? copies(keys) : sees === "everyone" ? copies(keys, true) : Promise.resolve(new Map())),
         inTarget: !!target,
         newId: deps.newId ?? (() => crypto.randomUUID()),
       });
+      return { sees, target, plan, copies };
+  };
+  return {
+    async checkLinks(who, whoSees, text, to, skipKnown = true) {
+      const { plan, copies } = await planOf(who, whoSees, text, to, skipKnown);
+      const line = new Map(plan.flatMap((p) => (p.outcome === "job" ? [[p.item_id, p.n] as const] : [])));
+      const known = await copies([...new Set(plan.flatMap((p) => (p.outcome === "left_out" ? [] : [p.url_key])))]);
+      return {
+        lines: plan.map((p) => ({
+          position: p.n, outcome: p.outcome, reason: p.outcome === "job" ? null : p.reason,
+          repeats: p.outcome === "skipped" && p.existing.kind === "batch_item" ? line.get(p.existing.id) ?? null : null,
+          known: p.outcome === "left_out" ? null : (known.get(p.url_key)?.kind ?? null) as CheckedLine["known"],
+        })),
+      };
+    },
+    async startLinks(who, whoSees, text, to, skipKnown = true) {
+      const { sees, target, plan } = await planOf(who, whoSees, text, to, skipKnown);
       const { batchId, jobIds } = await db.tx(async (t) => {
         const batchId = await repo.createBatch(t, who, "links", sees);
         return { batchId, jobIds: await repo.recordLinkPlan(t, who, batchId, plan, target) };

@@ -24,6 +24,8 @@ import { adminSeesOwnerless, ownerlessOwner } from "../documents/ownership.ts";
 import { reduceIfHidden, seesHiddenSources } from "../contracts/logic/hidden.ts";
 import { hiddenSourceIds } from "../contracts/repo/sources.ts";
 import { littleText } from "./little_text.ts";
+import { AFTER_SHARE, LANDED_SHARED, SHOWN_ERROR } from "../batch/after_share.ts";
+import { OUTCOME_UNKNOWN_TEXT } from "../db/outcome.ts";
 
 export const INTAKE_KINDS = ["import", "add", "chunk", "extract", "entity"] as const;
 export type IntakeKind = typeof INTAKE_KINDS[number];
@@ -80,6 +82,8 @@ const isActive = (kind: IntakeKind, status: string) =>
 
 function shape(kind: IntakeKind, r: { id: string; status: string; created_at: string; updated_at: string; detail: Record<string, unknown> }): IntakeJob {
   const a = actionsOf(kind, r.status);
+  // rw-imports-any-place: a retried job whose item is in the shared library already is only being added to its place: there is nothing to stop
+  if (r.detail.landed_shared === true && a.primary === "cancel") Object.assign(a, { actions: [], primary: "wait" });
   return {
     kind, id: r.id, status: r.status, state: isActive(kind, r.status) ? "loading" : "current",
     created_at: r.created_at, updated_at: r.updated_at,
@@ -104,11 +108,14 @@ type Row = { id: string; status: string; created_at: string; updated_at: string;
 
 // ── the reads ─────────────────────────────────────────────────────────────────────────────────
 const IMPORT_DETAIL = `jsonb_build_object('mode', j.mode, 'origin', j.origin, 'source_id', j.source_id, 'target_notebook', j.target_notebook,
-  'error', j.error, 'staged', j.staged, 'committed', j.committed, 'duplicate', j.duplicate, 'url', j.url, 'filename', j.filename,
+  'error', ${SHOWN_ERROR("j", "bi")}, 'landed_shared', (bi.landed_kind = 'shared') IS TRUE, 'staged', j.staged, 'committed', j.committed, 'duplicate', j.duplicate, 'url', j.url, 'filename', j.filename,
   'content_type', j.content_type, 'refinery_id', j.refinery_id, 'doc_path', j.doc_path, 'held_source_id', j.held_source_id,
   'attempts', j.attempts,
   -- rw-imports-any-place: a job with a target has no batch_id of its own; its batch is its item's
-  'batch_id', COALESCE(j.batch_id, bb.id), 'who_sees', COALESCE(bb.who_sees, (SELECT b.who_sees FROM public.import_batches b WHERE b.id = j.batch_id)),
+  'batch_id', COALESCE(j.batch_id, bb.id),
+  -- every line that was sent with it, with those that made no job
+  'batch_totals', CASE WHEN bb.id IS NOT NULL THEN (SELECT jsonb_build_object('lines', count(*), 'skipped', count(*) FILTER (WHERE x.outcome = 'skipped'),
+     'left_out', count(*) FILTER (WHERE x.outcome = 'left_out')) FROM public.import_batch_items x WHERE x.batch_id = bb.id) END, 'who_sees', COALESCE(bb.who_sees, (SELECT b.who_sees FROM public.import_batches b WHERE b.id = j.batch_id)),
   'decision', CASE WHEN bb.id IS NOT NULL AND bi.decision IS NOT NULL
     THEN jsonb_build_object('outcome', bi.decision, 'reason_code', bi.reason_code, 'score', bi.score_value, 'floor', bi.score_floor) END,
   -- how many characters could be read of a finished import, when that is LITTLE; null otherwise. Read from the row the job landed in (a held source,
@@ -136,7 +143,7 @@ export async function importRows(db: Db, who: Who, mode: "import" | "add", state
     const hid = await hiddenSourceIds(db, rows.map((r) => String(r.detail.source_id ?? "")));
     for (const r of rows) {
       r.detail = reduceIfHidden(r.detail, hid.has(String(r.detail.source_id ?? "")), false,
-        ["mode", "origin", "source_id", "target_notebook", "error", "staged", "committed", "duplicate", "refinery_id", "doc_path", "held_source_id", "attempts"]);
+        ["mode", "origin", "source_id", "target_notebook", "error", "staged", "committed", "duplicate", "refinery_id", "doc_path", "held_source_id", "attempts", "landed_shared"]);
     }
   }
   return rows.map((r) => shape(mode, r));
@@ -228,9 +235,11 @@ export async function getJob(db: Db, who: Who, kind: IntakeKind, id: string): Pr
 // are marked failed with a fixed reason, which the panel offers to retry; none is left "holding" for ever.
 export const STALE_REASON = "interrupted: the workbench restarted while this job ran; retry it";
 export async function sweepStaleJobs(db: Db): Promise<number> {
+  // rw-imports-any-place: a job stopped while it was saving may have saved it, and one whose item is in the shared library says so
   const rows = await db.query<{ id: string }>(
-    `UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE status = ANY($1) RETURNING id::text AS id`,
-    [[...ACTIVE_IMPORT], STALE_REASON],
+    `UPDATE public.import_jobs j SET status = 'failed', error = CASE WHEN ${LANDED_SHARED("j.id")} THEN $4
+       WHEN j.status IN ('holding', 'embedding', 'linking') THEN $3 ELSE $2 END WHERE j.status = ANY($1) RETURNING j.id::text AS id`,
+    [[...ACTIVE_IMPORT], STALE_REASON, OUTCOME_UNKNOWN_TEXT, AFTER_SHARE.unknown],
   );
   return rows.length;
 }
@@ -249,7 +258,7 @@ export async function cancel(db: Db, job: IntakeJob): Promise<IntakeJob["status"
   if (!actionsOf(job.kind, job.status).actions.includes("cancel")) throw new ActionRefused(`a ${job.status} ${job.kind} job cannot be cancelled`);
   let n: unknown[] = [];
   if (job.kind === "import" || job.kind === "add") {
-    n = await db.query(`UPDATE public.import_jobs SET status = 'cancelled', error = 'cancelled by the user' WHERE id = $1 AND status = ANY($2) RETURNING id`,
+    n = await db.query(`UPDATE public.import_jobs SET status = 'cancelled', error = 'cancelled by the user' WHERE id = $1 AND status = ANY($2) AND NOT ${LANDED_SHARED("$1::uuid")} RETURNING id`,
       [job.id, [...CANCELLABLE_IMPORT]]);
   } else if (job.kind === "chunk") {
     n = await db.query(

@@ -43,6 +43,9 @@ const Connections = z.object({
   sources: z.array(ConnectedSource).openapi({
     description: "what it connected to: an item kept as Only me (or held in an idea) connects only to your own private items and held sources; a shared item connects only to active shared sources, never to anyone's private item",
   }),
+  topics: z.array(z.object({ name: z.string().openapi({ example: "Cooling and thermals" }), links: z.number().int().openapi({ example: 4 }) })).openapi({
+    description: "for a shared page: its topics that other active shared pages have too, with how many of those pages; the most joined first, at most 8. Empty for a private item (no topic is read from it)",
+  }),
 }).openapi("ImportOutcomeConnections");
 
 const jobShape = z.object({
@@ -62,6 +65,7 @@ const jobShape = z.object({
   topics: count(4, "topics found in it"),
   names: count(6, "names found in it (people, tools, projects, organisations)"),
   matched: count(2, "of those, how many were already linked to another shared page you had"),
+  links: count(5, "the pages it was found to go with: other active shared pages for a shared one (at least two topics or names in common), your own private items for one that is yours"),
   duplicates: z.number().int().openapi({ example: 0, description: "other copies of this address or text you can see (your own items, your held sources, the shared library)" }),
   quality: Quality.nullable().openapi({ description: "the quality bar result for an item added to Everyone; null where no bar applied" }),
   connections: Connections,
@@ -81,6 +85,7 @@ const Totals = z.object({
   topics: count(4, "the items' topics added up"),
   names: count(6, "the items' names added up"),
   matched: count(2, "the items' matches added up"),
+  links: count(5, "the items' links added up"),
   duplicates: z.number().int().openapi({ example: 1, description: "items skipped as already imported, plus the other copies of each item that landed" }),
 }).openapi("ImportOutcomeTotals");
 
@@ -103,14 +108,14 @@ export const ImportBatchOutcome = z.object({
 const job = {
   job_id: "5e1d0c00-0000-4000-8000-0000000000b1", status: "done", batch: { id: "5e1d0c00-0000-4000-8000-0000000000a1", position: 1 }, who_sees: "only_me",
   landed: { kind: "own_private", id: "5e1d0c00-0000-4000-8000-0000000000c1", title: "Pump maintenance guide" }, reading: null,
-  passages: null, claims: null, topics: null, names: null, matched: null, duplicates: 0, quality: null,
-  connections: { gaps: [], sources: [{ kind: "own_private", id: "5e1d0c00-0000-4000-8000-0000000000c2", title: "My pump notes" }] },
+  passages: null, claims: null, topics: null, names: null, matched: null, links: 1, duplicates: 0, quality: null,
+  connections: { gaps: [], sources: [{ kind: "own_private", id: "5e1d0c00-0000-4000-8000-0000000000c2", title: "My pump notes" }], topics: [] },
 };
 export const IOX = {
   job,
   batch: {
     id: "5e1d0c00-0000-4000-8000-0000000000a1", kind: "links", who_sees: "only_me", created_at: "2026-01-01T00:00:00.000Z",
-    totals: { lines: 2, shared: 0, kept_private: 1, skipped: 0, left_out: 1, passages: null, claims: null, topics: null, names: null, matched: null, duplicates: 0 },
+    totals: { lines: 2, shared: 0, kept_private: 1, skipped: 0, left_out: 1, passages: null, claims: null, topics: null, names: null, matched: null, links: 1, duplicates: 0 },
     items: [
       { position: 1, input: "https://example.org/a", outcome: "job", reason: null, existing: null, result: job },
       { position: 2, input: "not a link", outcome: "left_out", reason: "not a web link: a link starts with http:// or https://", existing: null, result: null },

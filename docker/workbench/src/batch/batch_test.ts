@@ -223,7 +223,7 @@ function world(row: Row, tombstone = false): World & { db: Db } {
     }
     if (/SET status = 'failed'/.test(sql)) {
       // the guard of the real statement: never over a cancelled job, and (rw-db-query-timeout, review 1) never over one that landed ('done')
-      const keep = w.job.status === "cancelled" || (/NOT IN \('cancelled', 'done'\)/.test(sql) && w.job.status === "done");
+      const keep = w.job.status === "cancelled" || (/NOT IN \('cancelled', 'done', 'held'\)/.test(sql) && w.job.status === "done");
       if (!keep) { w.job.status = "failed"; w.job.error = String(args[1]); }
       return [];
     }
@@ -246,7 +246,7 @@ function deps(w: { db: Db }, over: Partial<BatchRunDeps> = {}, score: AdmissionS
     extract: () => Promise.resolve({ markdown: "# extracted", title: "T" }),
     readPayload: () => Promise.resolve({ filename: "a.pdf", bytes: new TextEncoder().encode("%PDF-1.4 x") }),
     dropPayload: () => Promise.resolve(),
-    ingest: (o) => { ingested.push(o.url ?? o.title); return Promise.resolve({ sourceId: "S1", chunkCount: 1, wasDuplicate: false }); },
+    ingest: async (o) => { ingested.push(o.url ?? o.title); await o.onShared?.(w.db, "S1"); return { sourceId: "S1", chunkCount: 1, wasDuplicate: false }; },
     reg: new RegistryReader(w.db), scorer: { score: (i) => { scored.push(i.url); return score.score(i); } }, fileScorer: unavailableFileScorer, log: () => {}, ...over,
   };
   return { d, fetched, ingested, scored };
@@ -496,7 +496,7 @@ Deno.test("runner, everyone: an ingest the database did not answer is NOT 'could
 
 Deno.test("runner, everyone: a job that LANDED ('done', the COMMIT was applied) is never turned into 'failed' by the error that followed", async () => {
   const w = world({ who_sees: "everyone", url: "https://example.org/high", filename: null });
-  // the shared write lands (markLanded sets the job 'done') and the COMMIT's answer is lost: the error reaches the runner's catch after the job landed
+  // the shared write lands (recordShared sets the job 'done') and the COMMIT's answer is lost: the error reaches the runner's catch after the job landed
   const r = deps(w, { ingest: () => { w.job.status = "done"; return Promise.reject(new DbTimeoutError(10_000, null)); } }, clears);
   await runBatchJob(r.d, "J1");
   assertEquals([w.job.status, w.job.error], ["done", null]);

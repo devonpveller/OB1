@@ -11,6 +11,7 @@ export const MAX_PRIVATE_CANDIDATES = 200;
 export const MAX_TEXT_CHARS = 20_000;
 export const MAX_GAPS_SHOWN = 20;
 export const MAX_SOURCES_SHOWN = 10;
+export const MAX_TOPICS_SHOWN = 8;
 export const MIN_SHARED_ENTITIES = 2;
 
 const STOP = new Set([
@@ -76,16 +77,17 @@ export interface Counted {
   topics: number | null;
   names: number | null;
   matched: number | null;
+  links: number | null; // the pages (or own items) it was found to go with
   duplicates: number;
 }
 const add = (a: number | null, b: number | null): number | null => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
 /** a batch's totals: the SUM of its items' own row counts (an item with no such rows adds nothing; a figure no item has stays null) */
 export function sumCounts(items: Counted[]): Counted {
-  let t: Counted = { passages: null, claims: null, topics: null, names: null, matched: null, duplicates: 0 };
+  let t: Counted = { passages: null, claims: null, topics: null, names: null, matched: null, links: null, duplicates: 0 };
   for (const i of items) {
     t = {
       passages: add(t.passages, i.passages), claims: add(t.claims, i.claims), topics: add(t.topics, i.topics), names: add(t.names, i.names),
-      matched: add(t.matched, i.matched), duplicates: t.duplicates + i.duplicates,
+      matched: add(t.matched, i.matched), links: add(t.links, i.links), duplicates: t.duplicates + i.duplicates,
     };
   }
   return t;

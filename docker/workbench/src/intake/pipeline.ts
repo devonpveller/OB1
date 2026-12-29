@@ -16,6 +16,7 @@
 // supersedes the 10-28 "held is a quality gate, not privacy" ruling): no other user lists, reads, cites
 // or overwrites it, and an id that is not theirs answers exactly like one that does not exist.
 import type { Db } from "../contracts/db.ts";
+import { PostgresError } from "postgres";
 import { isOutcomeUnknown, OUTCOME_UNKNOWN_TEXT } from "../db/outcome.ts";
 import type { RefineryDeps } from "../documents/refinery.ts";
 import * as refinery from "../documents/refinery.ts";
@@ -124,6 +125,7 @@ export async function runAdd(deps: AddDeps, jobId: string): Promise<void> {
     await db.query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1 AND status NOT IN ('cancelled', 'done', 'held')`,
       [jobId, FAILURE_TEXT[code] ?? FAILURE_TEXT.hold_failed]);
   };
+  let holding = false;
   try {
     const declared = isIntakeContentType(job.content_type) ? job.content_type : null;
     let input: { title: string; content: string; url?: string; content_type: IntakeContentType };
@@ -160,6 +162,7 @@ export async function runAdd(deps: AddDeps, jobId: string): Promise<void> {
     if (!(await advance(db, jobId, "holding", ["fetching", "extracting"]))) return;
     const who = await actingFor(job);
     const held = { ...input, who_sees: "only_me" as const, metadata: { intake: { job_id: jobId, origin: job.origin, ...provenance } } };
+    holding = true;
     const sourceId = await refinery.holdImport(deps.rdeps, { refinery_id: job.refinery_id, doc_path: job.doc_path }, held, who);
     await db.query(`UPDATE public.import_jobs SET status = 'held', held_source_id = $2, error = NULL WHERE id = $1`, [jobId, sourceId]);
     await db.query(`DELETE FROM public.import_job_payloads WHERE job_id = $1`, [jobId]);
@@ -172,6 +175,7 @@ export async function runAdd(deps: AddDeps, jobId: string): Promise<void> {
       return;
     }
     console.error(`[intake] add ${jobId} failed:`, String((e as Error)?.message ?? e).slice(0, 500));
-    await fail(isOutcomeUnknown(e) ? "outcome_unknown" : "hold_failed");
+    // rw-imports-any-place: holding is more than one write, so a database error in the middle of it leaves the same doubt
+    await fail(isOutcomeUnknown(e) || (holding && e instanceof PostgresError) ? "outcome_unknown" : "hold_failed");
   }
 }

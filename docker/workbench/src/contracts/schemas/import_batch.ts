@@ -18,7 +18,22 @@ export const ImportBatchLinks = z.object({
   }),
   refinery_id: z.string().optional().openapi({ example: FX.idea, description: "optional: an idea of yours the items land in. With neither this nor path they land in the library." }),
   path: z.string().optional().openapi({ description: "optional: a document of yours the items land in (not together with refinery_id)" }),
+  skip_known: z.boolean().optional().openapi({
+    example: true,
+    description: "optional, true when it is left out: a page that is there already (with a document or an idea: that is a source there already) is " +
+      "skipped. false imports it again; for everyone a page in the shared library is still skipped, since that keeps one copy of an address",
+  }),
 }).openapi("ImportBatchLinks");
+
+export const ImportBatchCheck = z.object({
+  lines: z.array(z.object({
+    position: z.number().int().openapi({ example: 1, description: "the line's number, from 1 (blank lines are not counted)" }),
+    outcome: z.string().openapi({ example: "skipped", description: "job (it would be imported) | skipped | left_out" }),
+    reason: z.string().nullable().openapi({ example: "already in the shared library", description: "why it would not be imported (a fixed text); null when it would" }),
+    repeats: z.number().int().nullable().openapi({ example: null, description: "the earlier line of the paste that it repeats" }),
+    known: z.string().nullable().openapi({ example: "shared", description: "the copy that is there already: shared (the shared library) | own (your Library) | held (in one of your ideas); null when there is none that you can see. A copy only another person can see is never told" }),
+  })).openapi({ description: "every line that is not blank, in order" }),
+}).openapi("ImportBatchCheck");
 
 const Existing = z.object({
   kind: z.string().openapi({ example: "shared", description: "shared (a page in the shared library) | own (your Library) | held (in one of your ideas) | batch_item (an earlier line of this paste)" }),
@@ -155,6 +170,13 @@ export const IBX = {
   asked,
   accepted,
   links: { text: "https://example.org/a\nnot a link\nhttps://example.org/b", who_sees: "only_me" },
+  check: {
+    lines: [
+      { position: 1, outcome: "skipped", reason: "already in the shared library", repeats: null, known: "shared" },
+      { position: 2, outcome: "left_out", reason: "not a web link: a link starts with http:// or https://", repeats: null, known: null },
+      { position: 3, outcome: "job", reason: null, repeats: null, known: null },
+    ],
+  },
   batch,
   list: { batches: [{ id: batch.id, kind: batch.kind, who_sees: batch.who_sees, created_at: at, totals }] },
 };

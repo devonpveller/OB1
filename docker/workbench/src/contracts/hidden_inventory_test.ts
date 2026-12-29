@@ -41,6 +41,7 @@ const REDUCED: Record<string, string> = {
   "routes/search.ts": "wiki search: hidden leaf pages are not hits",
   // V6 integration: files from items built beside rw-hidden-source-reads
   "outcome/repo.ts": "rwr-import-joinup: a shared source is read only when active (lifecycleActive: lifecycle = 'active'; a withdrawn page answers kind withdrawn with no title, id or figure); counts and the person's own items only",
+  "batch/after_share.ts": "rw-imports-any-place SHOWN_ERROR: whether the source an own job shared is still active; no field of it",
   "batch/repo.ts": "rwr-import-batch-api existingCopies: a shared source only when active (lifecycle = 'active'); otherwise the caller's own private items and held sources; an id is returned, no field",
   "contracts/repo/suggestions.ts": "rwr-cleanup-scan: only live shared sources are subjects (lifecycle active in SQL); a stored preview is re-checked on every read (liveSql), so a source hidden later drops out and no title is served",
   "contracts/repo/saved.ts": "rwr-saved: a source that is not active reads as its state and reason only (logic/saved.ts hidden()); a claim of a hidden synthesis reads unavailable to a non-admin (seesHiddenSources, CLAIM_OF_HIDDEN_SYNTHESIS)",

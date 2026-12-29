@@ -5,7 +5,7 @@
 // src/batch/runner.ts, which reaches a link through the search gate alone.
 import { createRoute, z } from "../deps.ts";
 import { ErrorBody, pathParam } from "../schemas/common.ts";
-import { ImportBatch, ImportBatchItem, ImportBatchLinks, ImportBatchList, ImportBatchRescore, IBX } from "../schemas/import_batch.ts";
+import { ImportBatch, ImportBatchCheck, ImportBatchItem, ImportBatchLinks, ImportBatchList, ImportBatchRescore, IBX } from "../schemas/import_batch.ts";
 import { type ContractApp, type ContractDeps, body, errors, fail, json, op, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
 import { BatchRefused } from "../../batch/service.ts";
@@ -61,7 +61,23 @@ export function registerImportBatch(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       const b = c.req.valid("json");
-      return send(c, ImportBatch, await svc().startLinks(await whoOf(c), b.who_sees, b.text, b), 202);
+      return send(c, ImportBatch, await svc().startLinks(await whoOf(c), b.who_sees, b.text, b, b.skip_known), 202);
+    } catch (e) {
+      return refused(c, e);
+    }
+  });
+
+  op(app, createRoute({
+    method: "post", path: `${P}/batch/check`, operationId: "checkImportBatchLinks", tags: ["import-batches"],
+    summary: "look at a paste before it is imported: what would become of each line, and which pages are there already",
+    description: "The same body as the import and the same rules. Nothing is fetched, written or remembered. It answers from the shared library and " +
+      "from your own items; a page that only another person keeps is answered like one that nobody has.",
+    request: { body: body(ImportBatchLinks, IBX.links) },
+    responses: { 200: json(ImportBatchCheck, IBX.check, "each line"), ...batchErrors },
+  }), async (c) => {
+    try {
+      const b = c.req.valid("json");
+      return send(c, ImportBatchCheck, await svc().checkLinks(await whoOf(c), b.who_sees, b.text, b, b.skip_known));
     } catch (e) {
       return refused(c, e);
     }

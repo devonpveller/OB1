@@ -9468,6 +9468,12 @@
             "example": 2,
             "description": "of those, how many were already linked to another shared page you had"
           },
+          "links": {
+            "type": "integer",
+            "nullable": true,
+            "example": 5,
+            "description": "the pages it was found to go with: other active shared pages for a shared one (at least two topics or names in common), your own private items for one that is yours"
+          },
           "duplicates": {
             "type": "integer",
             "example": 0,
@@ -9492,6 +9498,7 @@
           "topics",
           "names",
           "matched",
+          "links",
           "duplicates",
           "quality",
           "connections"
@@ -9602,11 +9609,33 @@
               "$ref": "#/components/schemas/ImportOutcomeSource"
             },
             "description": "what it connected to: an item kept as Only me (or held in an idea) connects only to your own private items and held sources; a shared item connects only to active shared sources, never to anyone's private item"
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "example": "Cooling and thermals"
+                },
+                "links": {
+                  "type": "integer",
+                  "example": 4
+                }
+              },
+              "required": [
+                "name",
+                "links"
+              ]
+            },
+            "description": "for a shared page: its topics that other active shared pages have too, with how many of those pages; the most joined first, at most 8. Empty for a private item (no topic is read from it)"
           }
         },
         "required": [
           "gaps",
-          "sources"
+          "sources",
+          "topics"
         ]
       },
       "ImportOutcomeGap": {
@@ -9803,6 +9832,12 @@
             "example": 2,
             "description": "the items' matches added up"
           },
+          "links": {
+            "type": "integer",
+            "nullable": true,
+            "example": 5,
+            "description": "the items' links added up"
+          },
           "duplicates": {
             "type": "integer",
             "example": 1,
@@ -9820,6 +9855,7 @@
           "topics",
           "names",
           "matched",
+          "links",
           "duplicates"
         ]
       },
@@ -9925,6 +9961,12 @@
             "example": 2,
             "description": "of those, how many were already linked to another shared page you had"
           },
+          "links": {
+            "type": "integer",
+            "nullable": true,
+            "example": 5,
+            "description": "the pages it was found to go with: other active shared pages for a shared one (at least two topics or names in common), your own private items for one that is yours"
+          },
           "duplicates": {
             "type": "integer",
             "example": 0,
@@ -9949,6 +9991,7 @@
           "topics",
           "names",
           "matched",
+          "links",
           "duplicates",
           "quality",
           "connections"
@@ -10323,11 +10366,68 @@
           "path": {
             "type": "string",
             "description": "optional: a document of yours the items land in (not together with refinery_id)"
+          },
+          "skip_known": {
+            "type": "boolean",
+            "example": true,
+            "description": "optional, true when it is left out: a page that is there already (with a document or an idea: that is a source there already) is skipped. false imports it again; for everyone a page in the shared library is still skipped, since that keeps one copy of an address"
           }
         },
         "required": [
           "text",
           "who_sees"
+        ]
+      },
+      "ImportBatchCheck": {
+        "type": "object",
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "type": "integer",
+                  "example": 1,
+                  "description": "the line's number, from 1 (blank lines are not counted)"
+                },
+                "outcome": {
+                  "type": "string",
+                  "example": "skipped",
+                  "description": "job (it would be imported) | skipped | left_out"
+                },
+                "reason": {
+                  "type": "string",
+                  "nullable": true,
+                  "example": "already in the shared library",
+                  "description": "why it would not be imported (a fixed text); null when it would"
+                },
+                "repeats": {
+                  "type": "integer",
+                  "nullable": true,
+                  "example": null,
+                  "description": "the earlier line of the paste that it repeats"
+                },
+                "known": {
+                  "type": "string",
+                  "nullable": true,
+                  "example": "shared",
+                  "description": "the copy that is there already: shared (the shared library) | own (your Library) | held (in one of your ideas); null when there is none that you can see. A copy only another person can see is never told"
+                }
+              },
+              "required": [
+                "position",
+                "outcome",
+                "reason",
+                "repeats",
+                "known"
+              ]
+            },
+            "description": "every line that is not blank, in order"
+          }
+        },
+        "required": [
+          "lines"
         ]
       },
       "ImportBatchList": {
@@ -27898,6 +27998,7 @@
                   "topics": null,
                   "names": null,
                   "matched": null,
+                  "links": 1,
                   "duplicates": 0,
                   "quality": null,
                   "connections": {
@@ -27908,7 +28009,8 @@
                         "id": "5e1d0c00-0000-4000-8000-0000000000c2",
                         "title": "My pump notes"
                       }
-                    ]
+                    ],
+                    "topics": []
                   }
                 },
                 "schema": {
@@ -28013,6 +28115,7 @@
                     "topics": null,
                     "names": null,
                     "matched": null,
+                    "links": 1,
                     "duplicates": 0
                   },
                   "items": [
@@ -28041,6 +28144,7 @@
                         "topics": null,
                         "names": null,
                         "matched": null,
+                        "links": 1,
                         "duplicates": 0,
                         "quality": null,
                         "connections": {
@@ -28051,7 +28155,8 @@
                               "id": "5e1d0c00-0000-4000-8000-0000000000c2",
                               "title": "My pump notes"
                             }
-                          ]
+                          ],
+                          "topics": []
                         }
                       }
                     },
@@ -28213,6 +28318,147 @@
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ImportBatch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "an administrator acting as the uploader (a request is answered by the person who added the file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "nothing to do on this item: it cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left), or no request waits for an answer, or it cannot be shared (always the same words)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "a file over the intake's file limit, or the body over its cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "the request could not be processed (a flagged reason or file is answered 200, kept after checks)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "batches are not configured on this workbench",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/intake/batch/check": {
+      "post": {
+        "operationId": "checkImportBatchLinks",
+        "tags": [
+          "import-batches"
+        ],
+        "summary": "look at a paste before it is imported: what would become of each line, and which pages are there already",
+        "description": "The same body as the import and the same rules. Nothing is fetched, written or remembered. It answers from the shared library and from your own items; a page that only another person keeps is answered like one that nobody has.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "text": "https://example.org/a\nnot a link\nhttps://example.org/b",
+                "who_sees": "only_me"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ImportBatchLinks"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "each line",
+            "content": {
+              "application/json": {
+                "example": {
+                  "lines": [
+                    {
+                      "position": 1,
+                      "outcome": "skipped",
+                      "reason": "already in the shared library",
+                      "repeats": null,
+                      "known": "shared"
+                    },
+                    {
+                      "position": 2,
+                      "outcome": "left_out",
+                      "reason": "not a web link: a link starts with http:// or https://",
+                      "repeats": null,
+                      "known": null
+                    },
+                    {
+                      "position": 3,
+                      "outcome": "job",
+                      "reason": null,
+                      "repeats": null,
+                      "known": null
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatchCheck"
                 }
               }
             }

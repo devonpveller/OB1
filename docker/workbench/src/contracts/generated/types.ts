@@ -1073,6 +1073,16 @@ export type ImportBatch = {
   items: Array<ImportBatchItem>;
 };
 
+export type ImportBatchCheck = {
+  lines: Array<{
+    position: number;
+    outcome: string;
+    reason: string | null;
+    repeats: number | null;
+    known: string | null;
+  }>;
+};
+
 export type ImportBatchDecision = {
   outcome: string;
   reason_code: string;
@@ -1137,6 +1147,7 @@ export type ImportBatchLineOutcome = {
   topics: number | null;
   names: number | null;
   matched: number | null;
+  links: number | null;
   duplicates: number;
   quality: ImportOutcomeQuality;
   connections: ImportOutcomeConnections;
@@ -1147,6 +1158,7 @@ export type ImportBatchLinks = {
   who_sees: string;
   refinery_id?: string;
   path?: string;
+  skip_known?: boolean;
 };
 
 export type ImportBatchList = {
@@ -1223,6 +1235,7 @@ export type ImportJobOutcome = {
   topics: number | null;
   names: number | null;
   matched: number | null;
+  links: number | null;
   duplicates: number;
   quality: ImportOutcomeQuality;
   connections: ImportOutcomeConnections;
@@ -1231,6 +1244,10 @@ export type ImportJobOutcome = {
 export type ImportOutcomeConnections = {
   gaps: Array<ImportOutcomeGap>;
   sources: Array<ImportOutcomeSource>;
+  topics: Array<{
+    name: string;
+    links: number;
+  }>;
 };
 
 export type ImportOutcomeFactor = {
@@ -1275,6 +1292,7 @@ export type ImportOutcomeTotals = {
   topics: number | null;
   names: number | null;
   matched: number | null;
+  links: number | null;
   duplicates: number;
 };
 

@@ -112,7 +112,7 @@ function deps(w: { db: Db }, fileScorer: FileScorer, over: Partial<BatchRunDeps>
   const d: BatchRunDeps = {
     db: w.db, gate: () => Promise.reject(new Error("no link here")), extract: () => Promise.resolve({ markdown: CONTENT, title: "T" }),
     readPayload: () => Promise.resolve({ filename: "a.pdf", bytes: new TextEncoder().encode("%PDF-1.4 x") }), dropPayload: () => { dropped++; return Promise.resolve(); },
-    ingest: (o) => { ingested.push(o.title); return Promise.resolve({ sourceId: "S1", chunkCount: 1, wasDuplicate: false }); },
+    ingest: async (o) => { ingested.push(o.title); await o.onShared?.(w.db, "S1"); return { sourceId: "S1", chunkCount: 1, wasDuplicate: false }; },
     reg: new RegistryReader(w.db), scorer: unavailableScorer, fileScorer, log: (m) => log.push(m), ...over,
   };
   return { d, ingested, log, dropped: () => dropped };

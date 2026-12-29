@@ -11,6 +11,7 @@ import { chunkText } from "../util/chunk.ts";
 import { vaultWriteBinary } from "../util/vault.ts";
 import type { ImportJob } from "../types.ts";
 import { MINE } from "../intake/repo.ts";
+import { clientDb, type Db } from "../contracts/db.ts";
 
 export async function createJob(
   targetEntityIds: number[],
@@ -83,6 +84,8 @@ export async function ingestSource(opts: {
   targetNotebook?: string | null; // a threads.id (UUID)
   targetEntityIds?: number[];
   metadata?: Record<string, unknown>;
+  // rw-imports-any-place: what the caller must write together with the source, in ITS transaction (a batch job records what it shared)
+  onShared?: (t: Db, sourceId: string) => Promise<void>;
 }): Promise<{ sourceId: string; chunkCount: number; wasDuplicate: boolean }> {
   const srcEmbedding = await embed(`${opts.title}\n\n${opts.markdown}`);
   const chunks = chunkText(opts.markdown);
@@ -128,6 +131,7 @@ export async function ingestSource(opts: {
         [sourceId, eid, `manual:operator@${new Date().toISOString()}`],
       );
     }
+    if (opts.onShared) await opts.onShared(clientDb(c), sourceId);
     return { sourceId, chunkCount: chunks.length, wasDuplicate };
   });
 }

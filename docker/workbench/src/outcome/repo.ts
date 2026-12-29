@@ -13,8 +13,8 @@ import { claimVisibleTo } from "../contracts/repo/private_claims.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS } from "../contracts/logic/hidden.ts";
 import { decisionOf, type DecisionRow, type DecisionView } from "../batch/repo.ts";
 import {
-  type Counted, entityCounts, type EntityRow, gapSpokenTo, MAX_GAPS_SHOWN, MAX_PRIVATE_CANDIDATES, MAX_SOURCES_SHOWN, MAX_TEXT_CHARS,
-  MIN_SHARED_ENTITIES, sumCounts, terms, textsConnect,
+  type Counted, entityCounts, type EntityRow, gapSpokenTo, MAX_GAPS_SHOWN, MAX_PRIVATE_CANDIDATES, MAX_SOURCES_SHOWN, MAX_TEXT_CHARS, MAX_TOPICS_SHOWN,
+  MIN_SHARED_ENTITIES, sumCounts, terms, textsConnect, TOPIC_TYPES,
 } from "./logic.ts";
 
 export const NO_SUCH_IMPORT = "no such import";
@@ -25,6 +25,7 @@ export type LandedKind = "shared" | "own_private" | "held" | "withdrawn" | "none
 export interface Connections {
   gaps: { id: string; text: string; state: string }[];
   sources: { kind: "shared" | "own_private" | "held"; id: string; title: string }[];
+  topics: { name: string; links: number }[]; // a shared page's topics, and how many other shared pages each one joins it to
 }
 export interface JobOutcome extends Counted {
   job_id: string;
@@ -171,8 +172,8 @@ function candidates(db: Db, sub: string, reads: Reads): Promise<Cand[]> {
   return reads.cands;
 }
 
-async function connections(db: Db, sub: string, it: Item, docPath: string | null, reads: Reads): Promise<Connections> {
-  const out: Connections = { gaps: [], sources: [] };
+async function connections(db: Db, sub: string, it: Item, docPath: string | null, reads: Reads): Promise<Connections & { links: number | null }> {
+  const out: Connections & { links: number | null } = { gaps: [], sources: [], topics: [], links: null };
   if (it.kind === "none" || it.kind === "withdrawn") return out;
   const mine = terms(it.text);
   // gaps in the target document: the person's own, still wanted, that this text speaks to
@@ -186,21 +187,33 @@ async function connections(db: Db, sub: string, it: Item, docPath: string | null
   }
   if (it.kind === "shared") {
     // shared connects to shared: active sources that carry at least MIN_SHARED_ENTITIES of the same topics and names
-    out.sources = (await db.query<{ id: string; title: string }>(
-      `SELECT o.id::text AS id, o.title FROM public.source_entities a
+    const rows = await db.query<{ id: string; title: string; total: number }>(
+      `SELECT o.id::text AS id, o.title, (count(*) OVER ())::int AS total FROM public.source_entities a
          JOIN public.source_entities b ON b.entity_id = a.entity_id AND b.source_id <> a.source_id
          JOIN public.sources o ON o.id = b.source_id AND ${lifecycleActive("o")}
         WHERE a.source_id = $1::uuid GROUP BY o.id, o.title HAVING count(*) >= $2 ORDER BY count(*) DESC, o.id LIMIT $3`,
       [it.id, MIN_SHARED_ENTITIES, MAX_SOURCES_SHOWN],
-    )).map((r) => ({ kind: "shared" as const, id: r.id, title: r.title }));
+    );
+    out.sources = rows.map((r) => ({ kind: "shared" as const, id: r.id, title: r.title }));
+    out.links = rows[0]?.total ?? 0;
+    out.topics = await db.query<{ name: string; links: number }>(
+      `SELECT e.canonical_name AS name, count(DISTINCT o.id)::int AS links FROM public.source_entities a
+         JOIN public.entities e ON e.id = a.entity_id AND lower(e.entity_type) = ANY($2::text[])
+         JOIN public.source_entities b ON b.entity_id = a.entity_id AND b.source_id <> a.source_id
+         JOIN public.sources o ON o.id = b.source_id AND ${lifecycleActive("o")}
+        WHERE a.source_id = $1::uuid GROUP BY e.id, e.canonical_name ORDER BY count(DISTINCT o.id) DESC, e.canonical_name LIMIT $3`,
+      [it.id, [...TOPIC_TYPES], MAX_TOPICS_SHOWN],
+    );
     return out;
   }
   // private connects to the person's own private only: their other items and their held sources, by the words they share
   const cands = (await candidates(db, sub, reads)).filter((c) => c.id !== it.id).slice(0, MAX_PRIVATE_CANDIDATES);
+  let links = 0;
   for (const c of cands) {
-    if (out.sources.length >= MAX_SOURCES_SHOWN) break;
-    if (textsConnect(mine, c.words ??= terms(c.text))) out.sources.push({ kind: c.kind, id: c.id, title: c.title });
+    if (!textsConnect(mine, c.words ??= terms(c.text))) continue;
+    if (links++ < MAX_SOURCES_SHOWN) out.sources.push({ kind: c.kind, id: c.id, title: c.title });
   }
+  out.links = links;
   return out;
 }
 
@@ -218,11 +231,12 @@ export async function jobOutcome(db: Db, sub: string, jobId: string, reads: Read
   } else if (it.kind === "held" && it.id) {
     counts.passages = (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.held_source_chunks WHERE held_source_id = $1::uuid`, [it.id]))[0].n;
   }
+  const { links, ...found } = await connections(db, sub, it, r.doc_path, reads);
   const whoSees = r.who_sees === "only_me" || r.who_sees === "everyone" ? r.who_sees : null;
   return {
     job_id: r.id, status: r.status, batch: r.batch_id && r.item_position !== null ? { id: r.batch_id, position: r.item_position } : null, who_sees: whoSees,
-    landed: { kind: it.kind, id: it.id, title: it.title }, reading, ...counts, duplicates: await copies(db, sub, it),
-    quality: r.decision ? decisionOf(r) : null, connections: await connections(db, sub, it, r.doc_path, reads),
+    landed: { kind: it.kind, id: it.id, title: it.title }, reading, ...counts, links, duplicates: await copies(db, sub, it),
+    quality: r.decision ? decisionOf(r) : null, connections: found,
   };
 }
 

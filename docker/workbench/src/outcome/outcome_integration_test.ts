@@ -175,12 +175,13 @@ Deno.test({ name: "OJ1: every number equals the rows (counted by other queries);
   assertEquals([r1.json.quality.outcome, r1.json.quality.reason_code, typeof r1.json.quality.score, typeof r1.json.quality.floor], ["shared", "cleared", "number", "number"]);
   assertEquals(r1.json.connections.sources.map((s: J) => s.id), [S2], "S2 shares two topics or names; S3 shares one; S4 is withdrawn");
   assertEquals(r1.json.connections.sources[0].kind, "shared");
+  assertEquals([r1.json.links, r1.json.connections.topics], [1, [{ name: T1, links: 2 }]], "one page goes with it; T1 is on S2 and S3 (not on the withdrawn S4), T2 on none, and a person is no topic");
   assert(!r1.text.includes("PRIVATEOFB") && !r1.text.includes(claims.privOnly), "B's private-only claim is in no figure and no text");
   // the batch read adds the same figures up, never a stored total
   const b1 = await batchOut("A", done.id);
   assertEquals(b1.status, 200, b1.text);
-  assertEquals([b1.json.totals.passages, b1.json.totals.claims, b1.json.totals.topics, b1.json.totals.names, b1.json.totals.matched, b1.json.totals.shared, b1.json.totals.kept_private, b1.json.totals.lines],
-    [nChunks, 2, 2, 2, 2, 1, 0, 1]);
+  assertEquals([b1.json.totals.passages, b1.json.totals.claims, b1.json.totals.topics, b1.json.totals.names, b1.json.totals.matched, b1.json.totals.links, b1.json.totals.shared, b1.json.totals.kept_private, b1.json.totals.lines],
+    [nChunks, 2, 2, 2, 2, 1, 1, 0, 1]);
   assertEquals(b1.json.items[0].result, r1.json);
   // change the pipeline's rows: the next read follows (no cache, no stale figure)
   await sql(`DELETE FROM public.source_chunks WHERE source_id = $1::uuid AND idx = (SELECT max(idx) FROM public.source_chunks WHERE source_id = $1::uuid)`, [S]);
@@ -189,13 +190,14 @@ Deno.test({ name: "OJ1: every number equals the rows (counted by other queries);
   await sql(`DELETE FROM public.source_entities WHERE source_id = $1::uuid AND entity_id = (SELECT id FROM public.entities WHERE canonical_name = $2)`, [S2, P1]);
   const r2 = await jobOut("A", state.sharedJob!);
   assertEquals([r2.json.passages, r2.json.claims, r2.json.topics, r2.json.names, r2.json.matched], [nChunks - 1, 1, 1, 2, 1], r2.text.slice(0, 400));
+  assertEquals([r2.json.links, r2.json.connections.topics], [0, [{ name: T1, links: 2 }]]);
   assertEquals(r2.json.connections.sources, [], "S2 now shares one entity only: no longer connected");
   const b2 = await batchOut("A", done.id);
   assertEquals([b2.json.totals.passages, b2.json.totals.claims, b2.json.totals.topics], [nChunks - 1, 1, 1]);
   // the source withdrawn after the fact: no figure for a page that is no longer there
   await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1::uuid`, [S]);
   const r3 = await jobOut("A", state.sharedJob!);
-  assertEquals([r3.json.landed.kind, r3.json.passages, r3.json.claims, r3.json.topics, r3.json.landed.id, r3.json.landed.title, r3.json.connections.sources], ["withdrawn", null, null, null, null, null, []]);
+  assertEquals([r3.json.landed.kind, r3.json.passages, r3.json.claims, r3.json.topics, r3.json.landed.id, r3.json.landed.title, r3.json.connections.sources, r3.json.links, r3.json.connections.topics], ["withdrawn", null, null, null, null, null, [], null, []]);
   await sql(`UPDATE public.sources SET retraction_committed_at = NULL WHERE id = $1::uuid`, [S]);
 }});
 

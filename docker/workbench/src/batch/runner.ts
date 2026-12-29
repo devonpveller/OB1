@@ -20,7 +20,10 @@
 //                                    nothing is kept or shared, and the item says so. The user_provided term counts ZERO for
 //                                    admission: a person's say-so never raises a score.
 //          -> failed      with ONE fixed or gate-given reason; a cancel while queued / fetching / extracting stops it.
+// Once the item is shared the job knows it (after_share.ts): every later failure says so, and its Retry only adds the source to its document or
+// idea. Nothing is read, scored or shared a second time, and a source that was withdrawn meanwhile is added to nothing.
 // Everything a person is told about a job is a fixed text or the gate's allow-listed one: another service's words go to the log.
+import { PostgresError } from "postgres";
 import { isOutcomeUnknown, OUTCOME_UNKNOWN_TEXT } from "../db/outcome.ts";
 import type { Db } from "../contracts/db.ts";
 import type { RegistryReader } from "../contracts/registry.ts";
@@ -33,10 +36,12 @@ import type { Extract } from "../intake/pipeline.ts";
 import * as repo from "./repo.ts";
 import { DECISION_TEXT, type FileScorer, fileVerdict } from "./file_score.ts";
 import { hasTarget, type TargetDeps, TargetRefused } from "./target.ts";
+import { AFTER_SHARE, LANDED_SHARED } from "./after_share.ts";
 
 export type ReadPayload = (jobId: string) => Promise<{ filename: string; bytes: Uint8Array } | null>;
 export type Ingest = (o: {
   markdown: string; title: string; contentType: string; url?: string | null; metadata?: Record<string, unknown>;
+  onShared?: (t: Db, sourceId: string) => Promise<void>; // called in the transaction that shares it
 }) => Promise<{ sourceId: string; chunkCount: number; wasDuplicate: boolean }>;
 
 export interface BatchRunDeps {
@@ -68,14 +73,17 @@ export const FAIL = {
   moved: "the job moved on",
   // rw-imports-any-place
   noTarget: "the document or idea it was to land in is no longer there, so nothing was added",
-  notAttached: "it is in the shared library, but adding it to your document or idea did not finish",
 } as const;
 async function advance(db: Db, id: string, to: string, from: string[]): Promise<boolean> {
   return (await db.query(`UPDATE public.import_jobs SET status = $2 WHERE id = $1::uuid AND status = ANY($3) RETURNING id`, [id, to, from])).length > 0;
 }
-async function fail(db: Db, id: string, why: string): Promise<void> {
-  // rw-db-query-timeout (review 1): never over a job that LANDED ('done'): a COMMIT whose answer was lost may have been applied (markLanded sets 'done')
-  await db.query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1::uuid AND status NOT IN ('cancelled', 'done')`, [id, why.slice(0, 400)]);
+// `shared`: what it says instead when the item is in the shared library already (the table decides: a COMMIT whose answer was lost counts)
+async function fail(db: Db, id: string, why: string, shared: string = AFTER_SHARE.notAttached): Promise<void> {
+  // rw-db-query-timeout (review 1): never over a job that LANDED ('done', 'held'): a COMMIT whose answer was lost may have been applied
+  await db.query(
+    `UPDATE public.import_jobs SET status = 'failed', error = CASE WHEN ${LANDED_SHARED("$1::uuid")} THEN $3 ELSE $2 END WHERE id = $1::uuid AND status NOT IN ('cancelled', 'done', 'held')`,
+    [id, why.slice(0, 400), shared],
+  );
 }
 
 // The decision "everyone" makes before it lands anything: PURE over the answers it needs (the contract's admission call, the D15 score,
@@ -126,30 +134,35 @@ export async function runBatchJob(deps: BatchRunDeps, jobId: string): Promise<vo
   const row = await repo.runRow(db, jobId);
   if (!row || row.status !== "queued") return;
   const log = deps.log ?? ((m) => console.error(m));
+  // how far it got, for the reason it gives if it stops: the shared source, whether that was added to its target, whether it is being held there
+  let shared = row.shared_id, added = false, holding = false;
   try {
     let title: string, content: string, contentType: IntakeContentType | "web_article";
     let metadata: Record<string, unknown>;
     const target = hasTarget(row) ? deps.target : undefined;
     if (hasTarget(row) && !target) throw new Error("this runner has no target deps");
+    // the last step of a shared item: it becomes a source of its document or idea too
+    const finishShared = async (sourceId: string) => {
+      if (!(await repo.isShared(db, sourceId))) throw new TargetRefused("withdrawn");
+      await target?.attach(row, sourceId);
+      added = true;
+      await repo.markDone(db, row);
+      await deps.dropPayload(jobId).catch(() => {});
+    };
+    if (shared) { // an earlier run shared it: only the adding is left
+      if (await advance(db, jobId, "holding", ["queued"])) await finishShared(shared);
+      return;
+    }
     // Everyone, into a document or an idea: gone meanwhile = nothing is fetched, scored or shared. Asked again right before the landing.
     if (target) await target.check(row);
-    const attach = async (sourceId: string): Promise<boolean> => {
-      try {
-        await target?.attach(row, sourceId);
-        return true;
-      } catch (e) {
-        log(`[batch] job ${jobId}: shared, and not added to its target: ${String((e as Error)?.message ?? e).slice(0, 300)}`);
-        await fail(db, jobId, FAIL.notAttached);
-        return false;
-      }
-    };
     if (target && row.url && row.who_sees === "everyone") {
       // the page is in the shared library already: nothing is fetched or judged again, it becomes a source here too
       const there = await repo.sharedCopy(db, await repo.keyOf(db, row.url));
       if (there) {
         if (!(await advance(db, jobId, "holding", ["queued"]))) return;
-        if (await attach(there)) await repo.markLanded(db, row, "shared", there);
-        return;
+        shared = there;
+        await db.tx((t) => repo.recordShared(t, row, there, null, false));
+        return void await finishShared(there);
       }
     }
     if (row.url) {
@@ -177,6 +190,7 @@ export async function runBatchJob(deps: BatchRunDeps, jobId: string): Promise<vo
     const url = row.url;
     const keepPrivate = async (record?: repo.DecisionRecord): Promise<boolean> => {
       if (target) {
+        holding = true;
         const held = await target.hold(row, { title, content, url: url ?? undefined, content_type: contentType, metadata, who_sees: row.who_sees });
         if (record) await repo.recordDecision(db, row.item_id, record);
         await repo.markHeld(db, row, held);
@@ -184,9 +198,7 @@ export async function runBatchJob(deps: BatchRunDeps, jobId: string): Promise<vo
       }
       if (url && await tombstoneForUrl(db, url)) { await fail(db, jobId, FAIL.tombstoned); return false; }
       const key = url ? await repo.keyOf(db, url) : null;
-      const id = await repo.insertPrivateItem(db, row, { url, url_key: key, title, content, content_type: contentType, metadata });
-      if (record) await repo.recordDecision(db, row.item_id, record);
-      await repo.markLanded(db, row, "own_private", id);
+      await repo.landPrivate(db, row, { url, url_key: key, title, content, content_type: contentType, metadata }, record);
       return true;
     };
     if (row.who_sees === "only_me") {
@@ -197,16 +209,28 @@ export async function runBatchJob(deps: BatchRunDeps, jobId: string): Promise<vo
       if (!d.admit) {
         if (!(await keepPrivate(d.record))) return;
       } else {
-        if (target) await target.check(row);
-        const sourceId = d.readmittedSourceId ??
-          (await deps.ingest({ markdown: content, title, contentType, url, metadata })).sourceId;
-        await repo.recordDecision(db, row.item_id, d.record);
-        if (!(await attach(sourceId))) return;
-        await repo.markLanded(db, row, "shared", sourceId);
+        const know = (t: Db, id: string) => repo.recordShared(t, row, id, d.record, !target);
+        if (d.readmittedSourceId) { // the admission call has put it back in the library already
+          const id = shared = d.readmittedSourceId;
+          await db.tx((t) => know(t, id));
+        } else {
+          if (target) await target.check(row);
+          shared = (await deps.ingest({ markdown: content, title, contentType, url, metadata, onShared: know })).sourceId;
+        }
+        if (target) return void await finishShared(shared);
       }
     }
     await deps.dropPayload(jobId).catch(() => {});
   } catch (e) {
+    if (shared) {
+      log(`[batch] job ${jobId}: shared, and not finished: ${String((e as Error)?.message ?? e).slice(0, 300)}`);
+      const why = !hasTarget(row) ? OUTCOME_UNKNOWN_TEXT
+        : e instanceof TargetRefused && e.why === "gone" ? AFTER_SHARE.noTarget
+        : e instanceof TargetRefused && e.why === "withdrawn" ? AFTER_SHARE.withdrawn
+        : added || isOutcomeUnknown(e) ? AFTER_SHARE.unknown
+        : AFTER_SHARE.notAttached;
+      return void await fail(db, jobId, why, why);
+    }
     // rw-link-lookup-repair: a lookup that did not answer is not the gate judging the page: its own words
     if (e instanceof GateRefusal) return void await fail(db, jobId, e.reason === GATE_LOOKUP_REASON ? LOOKUP_FAILED_TEXT : e.reason);
     if (e instanceof GateUnavailable) return void await fail(db, jobId, e.message);
@@ -214,7 +238,8 @@ export async function runBatchJob(deps: BatchRunDeps, jobId: string): Promise<vo
     if (e instanceof TargetRefused) return void await fail(db, jobId, e.why === "gone" ? FAIL.noTarget : FAIL.tombstoned);
     log(`[batch] job ${jobId} failed: ${String((e as Error)?.message ?? e).slice(0, 500)}`);
     // rw-db-query-timeout (review 1, follow-up 1): a database write that was not answered may have been applied (the text may be shared): "could not be added" would be untrue
-    await fail(db, jobId, isOutcomeUnknown(e) ? OUTCOME_UNKNOWN_TEXT : FAIL.failed);
+    // rw-imports-any-place: holding is more than one write, so a database error in the middle of it leaves the same doubt
+    await fail(db, jobId, isOutcomeUnknown(e) || (holding && e instanceof PostgresError) ? OUTCOME_UNKNOWN_TEXT : FAIL.failed, AFTER_SHARE.unknown);
   }
 }
 

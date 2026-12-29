@@ -3,14 +3,14 @@
 // one row, import_jobs_batch_landing_check): its batch is found through its item (import_batch_items.job_id). The landing itself is
 // documents/refinery.ts, the path a single add takes; this file only turns its refusals into the two the runner knows.
 import { NotFound, Conflict } from "../contracts/repo/lifecycle.ts";
-import type { HeldInput } from "../contracts/repo/ideas.ts";
+import { type HeldInput, SourceWithdrawn } from "../contracts/repo/ideas.ts";
 import * as refinery from "../documents/refinery.ts";
 import { DocError } from "../documents/repo.ts";
 import { actingFor } from "../intake/pipeline.ts";
 import type { RunRow } from "./repo.ts";
 
 export class TargetRefused extends Error {
-  constructor(public why: "gone" | "removed_address") {
+  constructor(public why: "gone" | "removed_address" | "withdrawn") {
     super(why);
     this.name = "TargetRefused";
   }
@@ -29,7 +29,8 @@ export const hasTarget = (r: { refinery_id?: string | null; doc_path?: string | 
 
 const known = (e: unknown): never => {
   if (e instanceof Conflict) throw new TargetRefused("removed_address"); // addHeld's one conflict: the address has a tombstone
-  if (e instanceof DocError || e instanceof NotFound) throw new TargetRefused("gone");
+  if (e instanceof SourceWithdrawn) throw new TargetRefused("withdrawn"); // the shared source went between its sharing and the adding
+  if (e instanceof DocError ? e.status === 404 : e instanceof NotFound) throw new TargetRefused("gone"); // another DocError is not about the place
   throw e;
 };
 
