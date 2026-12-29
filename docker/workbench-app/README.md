@@ -154,6 +154,16 @@ Tests: `test/imports.test.tsx` (vitest against `e2e/imports-fake.mjs`, a fake of
 (lab subnet 10.250.113.0/24).
 
 
+**Who sees it, and where it lands (item `rw-imports-any-place`).** Two independent choices for one link, one file, many links and many files: Only me or
+Everyone; the library, a document or an idea. One link or file for Only me into a document or idea goes to `POST /workbench/intake/add` as before; everything
+else to `/workbench/intake/batch(/files)`, a file over 25 MB through an upload session whose finish names both choices. The person is asked for right before
+EVERY write; an answer that is lost is looked up in the list and never sent again by itself. Items sent together are one row that opens. A finished item says on
+its row when it was sent for Everyone and kept for the person alone, and when little text could be read (the server's `little_text_chars`).
+No text of the server or of a site is printed: `src/screens/imports/imports-words.ts` has one sentence of the app's own for every text the add, the batch, the
+upload and the fetch code can give, and `test/imports-words.test.ts` takes those texts from the server's source, so a new one fails until it has a row.
+Tests: `test/imports-any-place.test.tsx`; mutants: `python scripts/run-joinup-mutants.py --list=e2e/any-place-mutants.json
+--test=test/imports-any-place.test.tsx --test=test/imports-upload.test.tsx`. (Where the paragraph above says a server's reason is shown, its sentence is.)
+
 **What it turned into (item `rwr-import-joinup`).** A finished job's Details panel reads `GET /workbench/intake/outcomes/jobs/{id}` (and its batch's
 `/outcomes/batches/{id}`) for the one open job: passages, claims, topics, names, matches and other copies (the server's row counts at the moment of the
 read; a dash where the pipeline writes no such row, never a zero), the quality bar sentence with its score and floor, and what it connected to (the gaps

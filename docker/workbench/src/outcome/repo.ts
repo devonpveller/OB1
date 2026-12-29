@@ -65,8 +65,8 @@ const JOB_SQL = `SELECT j.id::text AS id, j.status, j.mode, j.url, j.filename, j
        b.id::text AS batch_id, i.position AS item_position, i.landed_kind, i.landed_id::text AS landed_id, b.who_sees,
        i.decision, i.reason_code, i.score_value, i.score_floor, i.score_version, i.factors, coalesce(i.rescored, 0) AS rescored, i.promoted_at, i.url_key
   FROM public.import_jobs j
-  LEFT JOIN public.import_batches b ON b.id = j.batch_id AND b.owner_sub = j.owner_sub
-  LEFT JOIN public.import_batch_items i ON i.job_id = j.id AND i.batch_id = b.id
+  -- rw-imports-any-place: the batch is the item's (a job with a target carries no batch_id of its own)
+  LEFT JOIN (public.import_batch_items i JOIN public.import_batches b ON b.id = i.batch_id) ON i.job_id = j.id AND b.owner_sub = j.owner_sub
  WHERE j.id = $1::uuid AND j.owner_sub = $2 AND j.mode IN ('add', 'import')`;
 
 const lifecycleActive = (alias: string) => `public.source_lifecycle_state(${alias}.retraction_committed_at, ${alias}.unlinked_at) = 'active'`;
@@ -101,7 +101,7 @@ async function resolveItem(db: Db, sub: string, r: JobRow): Promise<Item> {
       ? { kind: "shared", id: s.id, title: s.title, url_key: s.url_key, hash: null, text: s.text }
       : { kind: "withdrawn", id: null, title: null, url_key: null, hash: null, text: "" };
   }
-  if (!r.batch_id && r.held_source_id) {
+  if (r.held_source_id) {
     // a held source is its idea's: the idea must be the subject's own
     const h = (await db.query<{ id: string; title: string; url_key: string | null; content_hash: string | null; text: string }>(
       `SELECT h.id::text AS id, h.title, public.contract_url_key(h.url) AS url_key, h.content_hash, left(h.content, $3) AS text
@@ -252,7 +252,7 @@ export async function batchOutcome(db: Db, sub: string, id: string): Promise<Bat
     id: b.id, kind: b.kind, who_sees: b.who_sees, created_at: b.created_at,
     totals: {
       ...sums, duplicates: sums.duplicates + skipped, lines: items.length, skipped, left_out: items.filter((i) => i.outcome === "left_out").length,
-      shared: done.filter((d) => d.landed.kind === "shared").length, kept_private: done.filter((d) => d.landed.kind === "own_private").length,
+      shared: done.filter((d) => d.landed.kind === "shared").length, kept_private: done.filter((d) => d.landed.kind === "own_private" || d.landed.kind === "held").length,
     },
     items,
   };

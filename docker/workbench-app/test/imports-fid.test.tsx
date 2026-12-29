@@ -3,11 +3,12 @@
 // intake and batch routes (e2e/imports-fake.mjs); nothing here reads a mock of the screen's own code.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { choosePlace, placesReady } from "./imports-helpers";
 import { App } from "../src/App";
 import { Imports } from "../src/screens/imports/Imports";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
-import { createFake, WHO_SEES_ASK, NOT_A_LINK } from "../e2e/imports-fake.mjs";
+import { createFake, WHO_SEES_ASK } from "../e2e/imports-fake.mjs";
 
 const H = 3600 * 1000;
 let fake = createFake();
@@ -53,31 +54,31 @@ const open = async (url = "/imports") => {
 };
 // the list is drawn from a read that lands in parts: the row is WAITED for (a pure read), then clicked once
 const pickRow = async (t: string) => { const row = await waitFor(() => { const r = screen.getAllByTestId("imp-row").find((x) => x.textContent!.includes(t)); expect(r).toBeTruthy(); return r!; }); fireEvent.click(row); };
-const openAdd = async () => { await open(); fireEvent.click(screen.getByTestId("imp-add-toggle")); await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0)); };
+const openAdd = async () => { await open(); fireEvent.click(screen.getByTestId("imp-add-toggle")); await placesReady(); };
 const posts = () => requestLog().filter((r) => r.method === "POST").map((r) => r.url);
 
 beforeEach(() => { cleanup(); clearRequestLog(); resetState(); who = "alice"; attention = "off"; bodies = []; window.localStorage.clear(); window.sessionStorage.clear(); seedAll(); stub(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("Who sees it: Only me until Everyone is ticked (acceptance: the default visibility)", () => {
-  it("the add form opens on Only me with the held-private line, and no gate line", async () => {
+  it("the add form opens on Only me with the nobody-else line, and no gate line", async () => {
     await openAdd();
     expect(screen.getByTestId("who-me").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("who-all").getAttribute("aria-pressed")).toBe("false");
-    expect(screen.getByTestId("who-private").textContent).toMatch(/Held private to you until it is admitted/);
+    expect(screen.getByTestId("who-private").textContent).toBe("Nobody else sees it.");
     expect(screen.queryByTestId("who-gate")).toBeNull();
   });
   it("ticking Everyone shows the admission-gate line; ticking Only me takes it away again", async () => {
     await openAdd();
     fireEvent.click(screen.getByTestId("who-all"));
-    expect(screen.getByTestId("who-gate").textContent).toMatch(/same admission gate as research before anyone else can see it/);
+    expect(screen.getByTestId("who-gate").textContent).toBe("It is checked first, as research is. If it passes, everyone here can see it. If it does not, it stays yours only, and the list says why.");
     expect(screen.getByTestId("who-all").getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByTestId("who-me"));
     expect(screen.queryByTestId("who-gate")).toBeNull();
   });
   it("one link left on Only me goes to the intake add (a document), and says nothing about who_sees", async () => {
     await openAdd();
-    fireEvent.click(screen.getAllByTestId("where-opt")[0]);
+    await choosePlace("ALPHA plan");
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/new" } });
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/));
@@ -88,10 +89,10 @@ describe("Who sees it: Only me until Everyone is ticked (acceptance: the default
     await openAdd();
     fireEvent.click(screen.getByTestId("mode-links"));
     fireEvent.change(screen.getByTestId("add-paste"), { target: { value: "https://a.example/1\nsee the thread\nhttps://a.example/1\nhttps://a.example/2" } });
-    expect(screen.getByTestId("paste-summary").textContent).toMatch(/4 lines: 3 to import, 1 that is not a web link/);
+    expect(screen.getByTestId("paste-summary").textContent).toMatch(/4 lines: 2 to import, 1 repeated, 1 that is not a web link/);
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added 2 of 4/));
-    expect(screen.getByTestId("imp-note").textContent).toMatch(new RegExp(NOT_A_LINK.slice(0, 20)));
+    expect(screen.getByTestId("imp-note").textContent).toMatch(/1 left out: That is not a web link\. 1 skipped: It was already earlier in what you pasted\./);
     const b = [...fake.batches.values()];
     expect(b).toHaveLength(1);
     expect(b[0]).toMatchObject({ owner: "u-alice", who_sees: "only_me", kind: "links" });
@@ -99,19 +100,19 @@ describe("Who sees it: Only me until Everyone is ticked (acceptance: the default
   it("Everyone on one link is a batch of one with who_sees everyone; the jobs read back say Everyone", async () => {
     await openAdd();
     fireEvent.click(screen.getByTestId("who-all"));
-    expect(screen.getByTestId("where-library").textContent).toMatch(/lands in the library/);
+    expect(screen.getByTestId("where-library").getAttribute("aria-pressed")).toBe("true");
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/shared" } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/admission gate/));
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/^Added\. /));
     expect([...fake.batches.values()][0].who_sees).toBe("everyone");
     await waitFor(() => expect(screen.getAllByTestId("imp-row").find((r) => r.textContent!.includes("alpha.example/shared"))!.textContent).toMatch(/Everyone/));
   });
-  it("many files: a file that is not a PDF or web page is left out with the server's reason, the rest are made", async () => {
+  it("many files: a file that is not a PDF or web page is left out in the app's words, the rest are made", async () => {
     await openAdd();
     fireEvent.click(screen.getByTestId("mode-files"));
     const ok = new File(["%PDF-1.7 x"], "ok.pdf", { type: "application/pdf" }), bad = new File(["hello"], "notes.txt", { type: "text/plain" });
     fireEvent.change(screen.getByTestId("add-files"), { target: { files: [ok, bad] } });
-    expect(within(screen.getByTestId("files-lines")).getByText("Not a PDF or saved web page")).toBeTruthy();
+    expect(within(screen.getByTestId("files-lines")).getByText("Can't read this type")).toBeTruthy();
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added 1 of 2/));
     expect([...fake.batches.values()][0]).toMatchObject({ kind: "files", who_sees: "only_me" });
@@ -126,7 +127,7 @@ describe("Who sees it: Only me until Everyone is ticked (acceptance: the default
     await open();
     const row = (t: string) => screen.getAllByTestId("imp-row").find((r) => r.textContent!.includes(t))!.textContent;
     expect(row("alpha.example/e1")).toMatch(/Everyone/);
-    expect(row("alpha.example/m1")).toMatch(/Only me/);
+    expect(row("alpha.example/m1")).toMatch(/Private to you/);
   });
 });
 
@@ -218,7 +219,7 @@ describe("a failed import says what happened, whether it can be fixed, Retry and
   it("a bad link: what happened, Yes, a link back into Add, Retry and Show details", async () => {
     await open(); await pickRow("alpha.example/bad");
     const card = screen.getByTestId("imp-failure");
-    expect(within(card).getByTestId("fc-what").textContent).toMatch(/The link could not be imported/);
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(/The site answered with an error instead of the page\. That is the site's doing, not a fault here\./);
     expect(within(card).getByTestId("fc-fixable").textContent).toMatch(/Can you fix it\? Yes/);
     expect(within(card).getByRole("link", { name: "Add a different link or file" }).getAttribute("href")).toBe("/imports?add=1");
     expect(within(card).getByTestId("fc-retry")).toBeTruthy();
@@ -230,9 +231,12 @@ describe("a failed import says what happened, whether it can be fixed, Retry and
     fireEvent.click(screen.getByRole("link", { name: "Add a different link or file" }));
     await waitFor(() => expect(screen.getByTestId("imp-form")).toBeTruthy());
   });
-  it("a slow page and a service failure are not fixable here: No, What happens next, no fix link; Retry and Show details stay", async () => {
+  it("a failure on our own side is called one: No, What happens next, no fix link; Retry and Show details stay. A slow site is the site's, with what to do", async () => {
     await open();
-    for (const [part, re] of [["alpha.example/slow", /did not answer/], ["alpha.example/svc", /research service could not finish/]] as const) {
+    await pickRow("alpha.example/slow");
+    expect(screen.getByTestId("fc-what").textContent).toMatch(/The site did not send the whole page in time\./);
+    expect(screen.getByTestId("fc-fixable").textContent).toMatch(/save it as a file, and import that file/);
+    for (const [part, re] of [["alpha.example/svc", /That is a fault here, not of the site or your link\./]] as const) {
       await pickRow(part);
       const card = screen.getByTestId("imp-failure");
       expect(within(card).getByTestId("fc-what").textContent).toMatch(re);
@@ -247,26 +251,26 @@ describe("a failed import says what happened, whether it can be fixed, Retry and
     fake.seed("u-alice", { url: "https://alpha.example/unchecked", status: "failed", error: "the link could not be checked: the address lookup did not answer", doc_path: "documents/k-a/alpha-plan.md", created: Date.now() - 7 * H });
     await open(); await pickRow("alpha.example/unchecked");
     const card = screen.getByTestId("imp-failure");
-    expect(within(card).getByTestId("fc-what").textContent).toMatch(/This link could not be checked, so nothing was added.$/);
+    expect(within(card).getByTestId("fc-what").textContent).toMatch(/Where this link leads could not be looked up, so the link was not judged either way\.$/);
     expect(within(card).getByTestId("fc-fixable").textContent).toMatch(/Can you fix it\? No/);
-    expect(within(card).getByTestId("fc-next").textContent).toMatch(/not judged either way\. Retry once in a few minutes; if it fails again, add the link again later\. Nothing was changed\./);
+    expect(within(card).getByTestId("fc-next").textContent).toMatch(/Nothing was kept or shared\. Retry in a few minutes\. If it fails again, tell an administrator\.$/);
     expect(within(card).queryByTestId("fc-fixes")).toBeNull();
     expect(within(card).getByTestId("fc-retry")).toBeTruthy();
     expect(card.textContent).not.toMatch(/not a public web address|the link was refused|address lookup did not answer/);
   });
-  it("review 1 B2: after the one retry has failed too there is no Retry button, and the card says to add the link again later - never 'Retry'", async () => {
+  it("review 1 B2: after the one retry has failed too there is no Retry button, and the card says to add it again as a new item - never 'Retry'", async () => {
     fake.seed("u-alice", { url: "https://alpha.example/unchecked-twice", status: "failed", attempts: 2, error: "the link could not be checked: the address lookup did not answer", doc_path: "documents/k-a/alpha-plan.md", created: Date.now() - 8 * H });
     await open(); await pickRow("alpha.example/unchecked-twice");
     const card = screen.getByTestId("imp-failure");
     expect(within(card).queryByTestId("fc-retry")).toBeNull();
     const next = within(card).getByTestId("fc-next").textContent ?? "";
-    expect(next).toMatch(/not judged either way\. Add the link again later\. Nothing was changed\./);
+    expect(next).toMatch(/Nothing was kept or shared\.$/);
     expect(next).not.toMatch(/Retry/);
-    expect(screen.getByTestId("imp-no-retry").textContent).toMatch(/already tried a second time/);
+    expect(screen.getByTestId("imp-no-retry").textContent).toMatch(/already tried a second time.*Add the link or file again as a new item\./);
   });
-  it("a file that is too large says so and can be fixed by adding a smaller one", async () => {
+  it("a file that is too large to read from its address says so, with what to do", async () => {
     await open(); await pickRow("ALPHA-big");
-    expect(within(screen.getByTestId("imp-failure")).getByTestId("fc-what").textContent).toMatch(/The file could not be imported/);
+    expect(within(screen.getByTestId("imp-failure")).getByTestId("fc-what").textContent).toMatch(/too big to read from its address/);
     expect(within(screen.getByTestId("imp-failure")).getByTestId("fc-fixable").textContent).toMatch(/Yes/);
   });
   it("the service's own sentence is never printed: not in the card, not in its details", async () => {
@@ -310,7 +314,7 @@ describe("'See the N items this import added' opens Discover with the import chi
   it("a batch says how many of ITS jobs landed, and links with the batch id", async () => {
     const b = fake.handle({ who: "u-alice", method: "POST", path: "/workbench/intake/batch", json: { who_sees: "only_me", text: "https://a.example/1\nhttps://a.example/2\nhttps://a.example/3" } })!.body;
     for (const it of b.items) fake.set(it.job.id, "held");
-    await open(); await pickRow("a.example/2");
+    await open(); fireEvent.click(within(await waitFor(() => screen.getByTestId("imp-group"))).getByRole("button")); await pickRow("a.example/2");
     expect(screen.getByTestId("imp-see-link").textContent).toBe("See the 3 items this import added");
     expect(screen.getByTestId("imp-see-link").getAttribute("href")).toBe("/library?import=" + b.id);
   });
@@ -360,7 +364,7 @@ describe("one person's state never reaches the next (imports are private per per
     fireEvent.click(screen.getByTestId("mode-links"));
     fireEvent.change(screen.getByTestId("add-paste"), { target: { value: "https://alpha.example/stored-check" } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added 1 of 1/));
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/^Added\. It lands in the library/));
     expect(document.title).not.toMatch(/alpha|held-article|stored-check/i);
     const keys = [...Array(window.localStorage.length).keys()].map((i) => window.localStorage.key(i));
     expect(keys.filter((k) => k !== "workbench.theme")).toEqual([]);
@@ -420,14 +424,13 @@ describe("many links and many files carry the person's choice in the request", (
 });
 
 describe("the caps are pinned", () => {
-  it("a single file shared with Everyone over 25 MB is refused on the page, nothing is sent", async () => {
+  it("a single file over 25 MB goes up in pieces whoever sees it: the start names the choice, and no single request carries the file", async () => {
     await openAdd();
     fireEvent.click(screen.getByTestId("who-all"));
-    fireEvent.click(screen.getByTestId("mode-file"));
     const f = Object.defineProperty(new File(["%PDF-1.7"], "big.pdf", { type: "application/pdf" }), "size", { value: 26 * 1024 * 1024 });
     fireEvent.change(screen.getByTestId("add-file"), { target: { files: [f] } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    expect(screen.getByTestId("add-problem").textContent).toMatch(/at most 25 MB/);
+    await waitFor(() => expect(bodies.some((b) => b.path === "/workbench/contract/uploads") || screen.queryByTestId("imp-upload") !== null).toBe(true));
     expect(bodies.filter((b) => /intake\/(add|batch)/.test(b.path))).toHaveLength(0);
   });
   it("a paste of 101 links is refused with the limit, nothing is sent; 100 are sent", async () => {
@@ -469,13 +472,13 @@ describe("the Library chip", () => {
 });
 
 describe("Who sees it for a job outside a batch, and a sentence that only contains a known one", () => {
-  it("an add made outside a batch (the older route) is Only me; an import is Everyone", async () => {
+  it("an add made outside a batch (the older route) is private; an import is shared", async () => {
     fake.seed("u-alice", { mode: "import", url: "https://alpha.example/legacy-import", status: "done", source_id: "aaaaaaaa-0000-4000-8000-000000000009", created: Date.now() - 1000 });
     await open();
     const row = (t: string) => screen.getAllByTestId("imp-row").find((r) => r.textContent!.includes(t))!.textContent;
-    expect(row("alpha.example/held-article")).toMatch(/Only me/);
+    expect(row("alpha.example/held-article")).toMatch(/Private to you/);
     expect(row("alpha.example/held-article")).not.toMatch(/Everyone/);
-    expect(row("alpha.example/legacy-import")).toMatch(/Everyone/);
+    expect(row("alpha.example/legacy-import")).toMatch(/Shared/);
   });
   it("hostile server text, even one that starts with a known sentence, is never printed and lands on the generic card", async () => {
     const HOSTILE = ["boom at http://10.250.97.5:8080/internal token=sk-live-SECRETTOKEN user u-bob-secret", "the page did not answer in time; host=intranet.corp.local token=sk-live-SECRETTOKEN id=u-bob-secret"];
@@ -486,7 +489,7 @@ describe("Who sees it for a job outside a batch, and a sentence that only contai
       const card = screen.getByTestId("imp-failure");
       const more = within(card).queryByRole("button", { name: "Show details" });
       if (more) fireEvent.click(more);
-      expect(within(card).getByTestId("fc-what").textContent).toMatch(/research service could not finish/);
+      expect(within(card).getByTestId("fc-what").textContent).toMatch(/^What happened: This import did not finish, and no reason was recorded that can be shown here\.$/);
       expect(card.textContent).not.toMatch(/10\.250|intranet|SECRETTOKEN|u-bob|sk-live|boom|internal/);
       expect(document.body.innerHTML).not.toMatch(/SECRETTOKEN|u-bob-secret|intranet\.corp|10\.250\.97/);
     }

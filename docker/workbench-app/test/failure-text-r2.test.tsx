@@ -142,8 +142,9 @@ describe("the other sites judged 'same shape' (findings list)", () => {
       expect(reviewProblem(new ApiError(s, { error: PG }), "fb")).toBe("fb");
     }
   });
-  it("imports reasonOf shows a 400/409/413 body but not a 403 or a 5xx", () => {
-    for (const s of [400, 409, 413, 415, 422]) expect(reasonOf(new ApiError(s, { error: "own words" }), "fb")).toBe("own words");
+  it("imports reasonOf shows no server body at all: a text it knows is said in the app's own sentence, any other is the fallback", () => { // rw-imports-any-place (acceptance 6)
+    for (const s of [400, 409, 413, 415, 422]) expect(reasonOf(new ApiError(s, { error: "own words" }), "fb")).toBe("fb");
+    expect(reasonOf(new ApiError(404, { error: "no such job" }), "fb")).toBe("This item is no longer there. Nothing was changed. The list shows what is there now.");
     for (const s of [401, 403, 429, 500]) expect(reasonOf(new ApiError(s, { error: PG }), "fb")).toBe("fb");
   });
 });

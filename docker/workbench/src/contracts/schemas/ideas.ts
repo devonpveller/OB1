@@ -40,7 +40,7 @@ export const UserSource = z.object({
   revision: z.number().int().nullable().openapi({ description: "null for a caller who is not an admin when the source is hidden or erased (rw-hidden-source-reads)" }),
   // rw-p8a4-ideas (ingestion model 2026-09-25, agreed 19:59): the scoped corroboration result and the trail
   corroboration: z.object({
-    state: z.string().openapi({ example: "not_run", description: "not_run | scoped (no closed list, P0). held: not run until the source is folded in; " +
+    state: z.string().openapi({ example: "not_run", description: "not_run | scoped (no closed list, P0). held: not run, the source stays private to its owner; " +
       "folded: the corroboration it received from the refinery's own sources (its sessions' and its user sources)" }),
     givers: z.number().int(),
     amount: z.number(),

@@ -468,7 +468,7 @@ Deno.test("the intake add pipeline hands a batch job on to the batch runner (a r
   const calls: string[] = [];
   const f = fakeDb((sql) => {
     calls.push(sql);
-    if (/FROM public\.import_jobs WHERE id = \$1 AND mode = 'add' AND batch_id IS NOT NULL/.test(sql)) return [{ "?column?": 1 }];
+    if (/FROM public\.import_jobs j WHERE j\.id = \$1 AND j\.mode = 'add' AND \(j\.batch_id IS NOT NULL OR EXISTS/.test(sql.replace(/\s+/g, ' '))) return [{ "?column?": 1 }];
     return [];
   });
   const ran: string[] = [];

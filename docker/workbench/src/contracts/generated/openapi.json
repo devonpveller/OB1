@@ -3383,7 +3383,7 @@
               "state": {
                 "type": "string",
                 "example": "not_run",
-                "description": "not_run | scoped (no closed list, P0). held: not run until the source is folded in; folded: the corroboration it received from the refinery's own sources (its sessions' and its user sources)"
+                "description": "not_run | scoped (no closed list, P0). held: not run, the source stays private to its owner; folded: the corroboration it received from the refinery's own sources (its sessions' and its user sources)"
               },
               "givers": {
                 "type": "integer"
@@ -9344,6 +9344,10 @@
             "type": "string",
             "example": "pdf",
             "description": "optional: what the file is declared to be (web_article | pdf)"
+          },
+          "who_sees": {
+            "type": "string",
+            "description": "optional: only_me | everyone, as POST /workbench/intake/batch. With it the target is optional too: with none, the file lands in the library."
           }
         }
       },
@@ -10080,7 +10084,7 @@
               "kind": {
                 "type": "string",
                 "example": "own_private",
-                "description": "shared (the shared library) | own_private (your Library only)"
+                "description": "shared (the shared library) | own_private (your Library only) | held (yours alone, in the document or idea it was added to)"
               },
               "id": {
                 "type": "string",
@@ -10310,6 +10314,15 @@
             "type": "string",
             "example": "only_me",
             "description": "who sees what lands, asked every time and never defaulted: only_me (held private, in your Library alone) or everyone (admitted only if it passes the same admission gate a research source passes; an item that gate refuses is refused here)"
+          },
+          "refinery_id": {
+            "type": "string",
+            "example": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+            "description": "optional: an idea of yours the items land in. With neither this nor path they land in the library."
+          },
+          "path": {
+            "type": "string",
+            "description": "optional: a document of yours the items land in (not together with refinery_id)"
           }
         },
         "required": [
@@ -28117,8 +28130,8 @@
         "tags": [
           "import-batches"
         ],
-        "summary": "paste many links at once: they land in your Library only, and you choose who sees them",
-        "description": "Each non-blank line is checked on its own: a line that is not a link is left out with its reason; a repeat in the paste, or a page already imported (shared, in your Library, or in one of your ideas), is skipped with the existing copy linked; every other line becomes one import job. who_sees is required: only_me keeps the item in your Library alone; everyone admits it only when it passes the same admission gate a research source passes (an item that gate refuses is refused, with the reason on its job). Every link is fetched through the search gate and no other way. At most 100 links. 202: the jobs run after the answer; read the batch to follow them.",
+        "summary": "paste many links at once: you choose who sees them, and whether they land in the library, a document or an idea of yours",
+        "description": "Each non-blank line is checked on its own: a line that is not a link is left out with its reason; a repeat in the paste, or a page already imported (shared, in your Library, or in one of your ideas), is skipped with the existing copy linked; every other line becomes one import job. who_sees is required: only_me keeps the item in your Library alone; everyone admits it only when it passes the same admission gate a research source passes (an item that gate refuses is refused, with the reason on its job). Every link is fetched through the search gate, except those kept for you alone in a document or an idea, which are fetched as a single add is. refinery_id or path (one of them, optional) names an idea or a document of yours: the item is a source there too, whoever sees it; an item for everyone that does not pass is then kept there for you alone, and only a page that is already a source there is skipped. At most 100 links. 202: the jobs run after the answer; read the batch to follow them.",
         "requestBody": {
           "required": true,
           "content": {
@@ -28293,8 +28306,8 @@
         "tags": [
           "import-batches"
         ],
-        "summary": "drop many files at once: each is type-checked on its own, they land in your Library only, and you choose who sees them",
-        "description": "multipart/form-data: the field who_sees (only_me | everyone, required) and one part named files for each file. A file the intake does not take (it takes a PDF or a saved web page) is refused with its reason and does not fail the rest. At most 20 files, 25 MiB each, 32 MiB in all. The rules of who_sees are the links route's. 202: the jobs run after the answer.",
+        "summary": "drop many files at once: each is type-checked on its own, and you choose who sees them and where they land",
+        "description": "multipart/form-data: the field who_sees (only_me | everyone, required) and one part named files for each file. A file the intake does not take (it takes a PDF or a saved web page) is refused with its reason and does not fail the rest. At most 20 files, 25 MiB each, 32 MiB in all. The rules of who_sees, refinery_id and path are the links route's. 202: the jobs run after the answer.",
         "requestBody": {
           "required": true,
           "content": {
@@ -28305,6 +28318,15 @@
                   "who_sees": {
                     "type": "string",
                     "example": "only_me"
+                  },
+                  "refinery_id": {
+                    "type": "string",
+                    "example": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+                    "description": "an idea of yours the files land in (or path, or neither)"
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "a document of yours the files land in"
                   },
                   "files": {
                     "type": "array",

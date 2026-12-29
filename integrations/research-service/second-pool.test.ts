@@ -58,7 +58,7 @@ async function run(gapPassFinds: boolean) {
       return Promise.resolve({ thread_id: null, persist: { synthesis_id: "s", source_ids: (pkg.sources as Array<{ url: string }>).map((s) => `src:${s.url}`) },
         claims: { claimsWritten: list.length, claimsDeduped: 0, claimIds: list.map((_, k) => `c${k}`), filed: list.map((_, k) => `c${k}`) }, claims_error: null });
     },
-    scholarly: fixtureResolver(), admission: null,
+    scholarly: fixtureResolver(),
   };
   const msgs: string[] = [];
   const res = await runResearch(deps, client, Q, { origin: "owui", jobId: "00000000-0000-4000-8000-0000000000b1" }, (p, m) => { if (/^First pass complete/.test(m)) pass = 2; msgs.push(`${p}: ${m}`); return Promise.resolve(); });

@@ -66,7 +66,9 @@ export function createFake() {
     kind: j.mode, id: j.id, status: j.status, state: ACTIVE.includes(j.status) ? "loading" : "current", created_at: iso(j.created), updated_at: iso(j.updated),
     detail: { mode: j.mode, origin: j.origin, source_id: j.source_id, target_notebook: null, error: j.error, staged: false, committed: false, duplicate: false,
       url: j.url, filename: j.filename, content_type: j.content_type, refinery_id: j.refinery_id, doc_path: j.doc_path, held_source_id: j.held_source_id, attempts: j.attempts,
-      phase: j.status, batch_id: j.batch_id ?? null, who_sees: j.batch_id ? batches.get(j.batch_id)?.who_sees ?? null : null, ...actionsOf(j.status) },
+      phase: j.status, batch_id: j.batch_id ?? null, who_sees: j.batch_id ? batches.get(j.batch_id)?.who_sees ?? null : null,
+      // rw-imports-any-place: what came of the check an item for Everyone goes through, and how little text could be read (null: enough, or not finished)
+      decision: j.batch_id ? j.decision ?? null : null, little_text_chars: j.status === "done" || j.status === "held" ? j.little_text_chars ?? null : null, ...actionsOf(j.status) },
   });
   const mine = (who, kind, jid) => {
     const j = UUID.test(jid) ? jobs.get(String(jid).toLowerCase()) : null;
@@ -76,16 +78,39 @@ export function createFake() {
   // the test's own control of the pipeline (the real one runs in the server): move a job along
   const set = (jid, status, error = null) => touch(jobs.get(jid), { status, error });
 
+  // ... and land it, as the runner does: `decision` = "shared" | "kept_private" | "kept_checks" (an item for Everyone), `little` = characters read when little
+  const land = (jid, { decision = null, little = null, score = 0.81, floor = 0.6 } = {}) => {
+    const j = jobs.get(jid);
+    const code = decision === "shared" ? "cleared" : decision;
+    return touch(j, { status: j.refinery_id || j.doc_path ? "held" : "done", error: null, little_text_chars: little,
+      decision: decision ? { outcome: decision === "shared" ? "shared" : "kept_private", reason_code: code, score: decision === "kept_checks" ? null : score, floor: decision === "kept_checks" ? null : floor } : null });
+  };
+  // WHERE an item lands (intake/routes.ts targetOf, documents/refinery.ts importDocument): an idea that is not archived, or a live document of the
+  // person's own - prepared for sources or not (the import prepares it). Archived, removed, missing and another person's are one answer.
+  const placed = (who, refineryId, dpath) => {
+    if (refineryId && dpath) return { status: 400, body: { error: "a refinery or a document, not both" } };
+    if (refineryId) return ideas.some((i) => i.owner === who && i.status !== "archived" && i.id === refineryId.toLowerCase()) ? { refinery_id: refineryId.toLowerCase(), doc_path: null }
+      : { status: 404, body: { error: "no such refinery (an add joins one of your existing refineries)" } };
+    const d = docs.find((x) => x.path === dpath && x.owner === who);
+    return d && !/(^|\/)\.(trash|archive)\//.test(dpath) ? { refinery_id: null, doc_path: dpath } : { status: 404, body: { error: "no such document" } };
+  };
+  const known = new Map(); // a link that is there already -> the reason the batch gives when it skips it (the test sets it)
   const received = (u) => [...u.pieces.values()].reduce((a, p) => a + p.length, 0);
   const nextOffset = (u) => { let at = 0; const offs = new Map([...u.pieces.entries()].map(([o, p]) => [Number(o), p.length])); while (offs.has(at)) at += offs.get(at); return Math.min(at, u.size); };
   const uview = (u) => ({ id: u.id, filename: u.filename, size: u.size, sha256: u.sha256, state: u.state, received: received(u), next_offset: nextOffset(u), missing: [], missing_ranges: 0,
     pieces: u.pieces.size, reason: u.reason, job_id: u.job_id, created_at: iso(u.created), updated_at: iso(u.updated), expires_at: iso(u.updated + 24 * 3600 * 1000) });
   // the server counts open and finishing uploads AND finished ones whose add job has not held its source (sessions.ts `unfinished`)
-  const counts = (u) => u.state === "open" || u.state === "finishing" || (u.state === "done" && jobs.get(u.job_id)?.status !== "held");
+  const counts = (u) => u.state === "open" || u.state === "finishing" || (u.state === "done" && !["held", "done"].includes(jobs.get(u.job_id)?.status));
   const unfinished = (who) => [...uploads.values()].filter((u) => u.owner === who && counts(u)).reduce((a, u) => a + u.size, 0);
   // finish the upload: make the ONE add job (the finish route's last step); null when the add refuses
   const complete = (who, u, target) => {
     const first = u.pieces.get(0);
+    if (target.who_sees) { // with who_sees the target may be neither (the library), and the one item belongs to a batch
+      const r = handle({ who, method: "POST", path: "/workbench/intake/batch/files", form: { files: { name: u.filename, head: first?.head ?? "" }, who_sees: target.who_sees, ...(target.path ? { path: target.path } : {}), ...(target.refinery_id ? { refinery_id: target.refinery_id } : {}) } });
+      if (r.status !== 202) return r;
+      u.state = "done"; u.job_id = r.body.items[0].job.id; u.pieces.clear(); u.updated = Date.now();
+      return null;
+    }
     const r = handle({ who, method: "POST", path: "/workbench/intake/add", form: { file: { name: u.filename, head: first?.head ?? "" }, ...(target.path ? { path: target.path } : {}), ...(target.refinery_id ? { refinery_id: target.refinery_id } : {}) } });
     if (r.status !== 202) return r;
     u.state = "done"; u.job_id = r.body.job_id; u.pieces.clear(); u.updated = Date.now();
@@ -208,25 +233,17 @@ export function createFake() {
         try { u = new URL(url); } catch { /* below */ }
         if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) return { status: 400, body: { error: "the link must be an http or https address" } };
       }
-      if (refineryId && dpath) return { status: 400, body: { error: "a refinery or a document, not both" } };
       const my = ideas.filter((i) => i.owner === who && i.status !== "archived").map((i) => ({ id: i.id, title: i.title }));
       if (!refineryId && !dpath) return { status: 400, body: { error: "choose the refinery it joins (a user add lands only in an existing idea refinery)", needs: "refinery_id", refineries: my } };
-      let docPath = null;
-      if (refineryId) {
-        if (!my.some((x) => x.id === refineryId.toLowerCase())) return { status: 404, body: { error: "no such refinery (an add joins one of your existing refineries)" } };
-      } else {
-        const d = docs.find((x) => x.path === dpath);
-        if (!d || d.owner !== who) return { status: 404, body: { error: "no such document" } };
-        if (!d.refinery) return { status: 409, body: { error: "this document has no open refinery: open the document's refinery first (a user source lands only in an existing refinery)" } };
-        docPath = dpath;
-      }
+      const at = placed(who, refineryId, dpath);
+      if (at.status) return at;
       if (file) {
         const name = str(file.name).toLowerCase();
         const head = str(file.head).trimStart().toLowerCase();
         const type = head.startsWith("%pdf-") ? "pdf" : /\.(html?|xhtml)$/.test(name) && head.startsWith("<") ? "web_article" : null;
         if (!type) return { status: 415, body: { error: "a file add is a PDF or a saved web page (a YouTube transcript is added by its link)", content_types: ["web_article", "pdf", "youtube_transcript"] } };
       }
-      const j = seed(who, { mode: "add", status: "queued", url: url || null, filename: file ? file.name : null, refinery_id: refineryId ? refineryId.toLowerCase() : null, doc_path: docPath });
+      const j = seed(who, { mode: "add", status: "queued", url: url || null, filename: file ? file.name : null, ...at });
       return { status: 202, body: { job_id: j.id, kind: "add", status: "queued", origin: "workspace" } };
     }
     if (method === "GET" && path === "/workbench/contract/attention") {
@@ -236,36 +253,38 @@ export function createFake() {
       const files = path.endsWith("/files");
       const b = form ?? json;
       if (b.who_sees !== "only_me" && b.who_sees !== "everyone") return { status: 400, body: { error: WHO_SEES_ASK } };
+      const refineryId = str(b.refinery_id).trim(), dpath = str(b.path).trim();
+      const list = Array.isArray(b.files) ? b.files : b.files ? [b.files] : [], text = str(b.text);
+      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (files && !list.length) return { status: 400, body: { error: "choose at least one file" } };
+      if (files && list.length > MAX_BATCH_FILES) return { status: 400, body: { error: `at most ${MAX_BATCH_FILES} files to a batch: this has ${list.length}; split it` } };
+      if (!files && !lines.length) return { status: 400, body: { error: "paste at least one link" } };
+      if (!files && lines.length > MAX_BATCH_LINES) return { status: 400, body: { error: `at most ${MAX_BATCH_LINES} links to a batch: this paste has ${lines.length}; split it` } };
+      const at = refineryId || dpath ? placed(who, refineryId, dpath) : { refinery_id: null, doc_path: null };
+      if (at.status) return at;
       const batch = { id: id(), owner: who, kind: files ? "files" : "links", who_sees: b.who_sees };
       let items = [];
       if (files) {
-        const list = Array.isArray(b.files) ? b.files : b.files ? [b.files] : [];
-        if (!list.length) return { status: 400, body: { error: "choose at least one file" } };
-        if (list.length > MAX_BATCH_FILES) return { status: 400, body: { error: `at most ${MAX_BATCH_FILES} files to a batch: this has ${list.length}; split it` } };
         items = list.map((f) => {
           const name = str(f.name).toLowerCase(), head = str(f.head).trimStart().toLowerCase();
           const ok = head.startsWith("%pdf-") || (/\.(html?|xhtml)$/.test(name) && head.startsWith("<"));
           return ok ? { input: f.name, file: f.name } : { input: f.name, left_out: "a file add is a PDF or a saved web page: this file is neither" };
         });
       } else {
-        const text = str(b.text);
-        if (!text.trim()) return { status: 400, body: { error: "paste at least one link" } };
-        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-        if (lines.length > MAX_BATCH_LINES) return { status: 400, body: { error: `at most ${MAX_BATCH_LINES} links to a batch: this paste has ${lines.length}; split it` } };
         const seen = new Set();
         items = lines.map((l) => {
           let u = null;
           try { u = new URL(l); } catch { /* below */ }
           if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) return { input: l, left_out: NOT_A_LINK };
-          if (seen.has(u.href)) return { input: l, skipped: "a repeat of an earlier line" };
+          if (seen.has(u.href)) return { input: l, skipped: "already earlier in this paste" };
           seen.add(u.href);
-          return { input: l, url: l };
+          return known.has(u.href) ? { input: l, skipped: known.get(u.href) } : { input: l, url: l };
         });
       }
       batches.set(batch.id, batch);
       const out = items.map((it, i) => {
         if (it.url || it.file) {
-          const j = seed(who, { mode: "add", status: "queued", url: it.url ?? null, filename: it.file ?? null, batch_id: batch.id });
+          const j = seed(who, { mode: "add", status: "queued", url: it.url ?? null, filename: it.file ?? null, batch_id: batch.id, ...at });
           return { position: i + 1, input: it.input, outcome: "job", reason: null, job: { id: j.id, status: "queued", error: null }, existing: null, landed: null, decision: null };
         }
         return { position: i + 1, input: it.input, outcome: it.left_out ? "left_out" : "skipped", reason: it.left_out ?? it.skipped, job: null, existing: null, landed: null, decision: null };
@@ -308,5 +327,5 @@ export function createFake() {
     }
     return null;
   }
-  return { handle, seed, set, jobs, batches, outcomes, batchOutcomes, attention, docs, ideas, inlets, log, shape, uploads, busy, startFinishing };
+  return { handle, seed, set, land, known, jobs, batches, outcomes, batchOutcomes, attention, docs, ideas, inlets, log, shape, uploads, busy, startFinishing };
 }

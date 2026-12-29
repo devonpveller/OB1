@@ -70,6 +70,16 @@ Deno.test("sharedJobView: only status, the grounded report, its claims and sourc
   assert(!JSON.stringify(idea).includes("Offers can be countered [Source 1]"));
 });
 
+Deno.test("sharedJobView: a source the owner holds for themselves is cited in their report, and named to nobody else (rw-imports-any-place)", () => {
+  const cited_sources = [{ title: "public", url: "https://p.example/x" }, { title: "my page", url: "https://mine.example/y" }, { title: "my file", url: "urn:openbrain:held:h2" }];
+  const job = { id: "j", status: "done", result: { outcome: "complete", synthesis: "s", cited_sources, fold: { held: [{ id: "h1", url: "https://mine.example/y" }, { id: "h2", url: null }] } } };
+  for (const opts of [{}, { privateReport: true }]) {
+    assertEquals((sharedJobView(job, opts) as { result: Record<string, unknown> }).result.cited_sources, [cited_sources[0]]);
+  }
+  // a run with none, and a job from before the record
+  for (const fold of [null, undefined, { held: null }]) assertEquals((sharedJobView({ ...job, result: { ...job.result, fold } }) as { result: { cited_sources: unknown[] } }).result.cited_sources.length, 3);
+});
+
 Deno.test("sharedTree / sharedEvents: ids, kinds, status and time only", () => {
   const tok = "Zq9876543210";
   const t = sharedTree({ root_job_id: "r", topic_estimate: tok, origin: tok,

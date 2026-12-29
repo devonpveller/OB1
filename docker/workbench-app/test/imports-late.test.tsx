@@ -4,6 +4,7 @@
 // (add, retry, cancel, a refusal) names a document, an idea or an item.
 import { describe, it, expect, beforeEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { choosePlace, places } from "./imports-helpers";
 import { Imports } from "../src/screens/imports/Imports";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -36,6 +37,7 @@ function stub() {
       form = {};
       for (const [k, v] of init.body.entries()) form[k] = v instanceof File ? { name: v.name, head: (await v.slice(0, 512).text()) } : v;
     } else if (init?.body) json = JSON.parse(String(init.body));
+    if (x.pathname === "/workbench/workspace/whoami") return new Response(JSON.stringify({ subject_sub: sub, actor_sub: sub, name: sub }));
     const r = fake.handle({ who: sub, method: init?.method ?? "GET", path: x.pathname, query: Object.fromEntries(x.searchParams), json, form });
     const g = Object.keys(gates).find((k) => sub === "u-alice" && x.pathname.endsWith(k));
     if (g) await gates[g];
@@ -78,10 +80,10 @@ describe("late answers never land on the next person", () => {
     rerender(<Imports subject="u-bob" whoAnswered />);
     await waitFor(() => expect(titles()).toEqual(["https://bravo.example/own"]));
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBe(1));
+    expect(await places()).toHaveLength(1);
     releases["/workbench/contract/documents"]();
     await settle(); await settle();
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBe(1));
+    expect(await places()).toHaveLength(1);
     expect(page()).not.toMatch(LEAK);
   });
   it("T3 alice's retry answered after the switch: no message lands on bob", async () => {
@@ -124,8 +126,8 @@ describe("messages name no document, idea or item", () => {
     const msgs: string[] = [];
     const grab = () => { msgs.push(screen.getByTestId("imp-note").textContent || ""); const p = screen.queryByTestId("add-problem"); if (p) msgs.push(p.textContent || ""); };
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBe(2));
-    fireEvent.click(screen.getAllByTestId("where-opt")[0]);
+    expect(await places()).toHaveLength(2);
+    await choosePlace("ALPHA plan");
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/new-one" } });
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.queryByTestId("imp-form")).toBeNull());

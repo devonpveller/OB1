@@ -166,7 +166,7 @@ export function createFake(opts = {}) {
           state_detail: { reason: "the source no longer exists and left no tombstone (removed before P0)" },
         } : ref.held ? {
           // referenceById, the held branch: source is null, the title and excerpt are in held; state "held", lifecycle "held"
-          state: "held", lifecycle: "held", version: ref.current, state_detail: { refinery_id: "r-1", scope: "refinery only until folded" }, source: null,
+          state: "held", lifecycle: "held", version: ref.current, state_detail: { refinery_id: "r-1", scope: "refinery only" }, source: null,
           held: { refinery_id: "r-1", title: ref.title, url: null, excerpt: ref.quote, user_source_status: "ready" },
         } : {
         state: ref.current > ref.pinned_revision ? "updated" : "active", lifecycle: "active", version: ref.current, state_detail: {},

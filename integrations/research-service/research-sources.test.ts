@@ -110,7 +110,6 @@ function deps(o: Opts = {}) {
         claims: { claimsWritten: list.length, claimsDeduped: 0, claimIds: list.map((_, k) => `c${k}`), filed: list.map((_, k) => `c${k}`) }, claims_error: null });
     },
     scholarly: fixtureResolver(),
-    admission: null,
   };
   return { d, fetched, screened, pkgs };
 }

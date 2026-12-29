@@ -1,12 +1,12 @@
 /**
- * The pre-ingestion credibility stage, leads and found_via, the fold and the scoped pass, driven
+ * The pre-ingestion credibility stage, leads and found_via, held sources and the scoped pass, driven
  * through the REAL runResearch with every seam stubbed (research-workbench P3a, rw-p3a-entail).
  * The DB is a recording stub: every statement and its arguments are logged, so "never a sources
  * row" is checked against what the run actually asked the database to write.
  * Run: deno test --allow-read admission.test.ts
  */
 import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { type Deps, type FetchResult, type QueryClient, runResearch, type SearchHit } from "./harness.ts";
+import { type Deps, type FetchResult, OWN_REPORT, type QueryClient, runResearch, type SearchHit } from "./harness.ts";
 import { credibilityRows, seedSet } from "./fixtures/credibility-seeds.ts";
 import { fixtureResolver } from "./fixtures/scholarly-network.ts";
 import { CredibilityGateError } from "./credibility.ts";
@@ -59,9 +59,8 @@ function deps(o: {
   hits?: SearchHit[];
   verdictFor?: (line: string) => string;
   synthesis?: (sourcesBlock: string) => string;
-  admission?: Deps["admission"];
 } = {}) {
-  const seen = { fetched: [] as string[], curatorPkgs: [] as Record<string, unknown>[], admissionCalls: 0 };
+  const seen = { fetched: [] as string[], curatorPkgs: [] as Record<string, unknown>[] };
   const d: Deps = {
     embed: () => Promise.resolve(new Array(1024).fill(0)),
     chat: (sys, user) => {
@@ -101,7 +100,6 @@ function deps(o: {
       return Promise.resolve({ thread_id: null, persist: { source_ids: sources.map((s) => `src:${s.url}`) }, claims: {} });
     },
     scholarly: fixtureResolver(),
-    admission: o.admission ?? null,
   };
   return { d, seen };
 }
@@ -227,63 +225,106 @@ Deno.test("a claim kind with no weight row stops the run before anything is fetc
   assertEquals(seen.fetched.length, 0);
 });
 
-// ── the fold (ingestion model, agreed 2026-09-25 19:59) ─────────────────────
-const HELD_OK = { id: "11111111-1111-4111-8111-111111111111", url: "https://held.example.gov/report", title: "held report", content: `${ENTITY} report `.repeat(40) };
-const HELD_LOW = { id: "22222222-2222-4222-8222-222222222222", url: "https://held-blog.example.com/post", title: "held blog", content: `${ENTITY} blog `.repeat(40) };
-const HELD_ERASED = { id: "33333333-3333-4333-8333-333333333333", url: "https://held-erased.example.edu/page", title: "erased", content: `${ENTITY} erased `.repeat(40) };
+// ── held sources: one person's own, whatever they score (rw-imports-any-place; operator 2026-12-28: "only me imports are only me") ──
+// Until then a held source that cleared its floor on a supported line was moved into `sources` (fold_held_source), and one whose URL was
+// tombstoned was sent, with its text, to the workbench's admission gate. Neither happens any more.
+const OWN = "zqownwords";   // words only the held sources hold
+const HELD_OK = { id: "11111111-1111-4111-8111-111111111111", url: "https://held.example.gov/report", title: `held report ${OWN}`, content: `${ENTITY} report ${OWN} `.repeat(40) };
+const HELD_LOW = { id: "22222222-2222-4222-8222-222222222222", url: "https://held-blog.example.com/post", title: `held blog ${OWN}`, content: `${ENTITY} blog ${OWN} `.repeat(40) };
+const HELD_ERASED = { id: "33333333-3333-4333-8333-333333333333", url: "https://held-erased.example.edu/page", title: `erased ${OWN}`, content: `${ENTITY} erased ${OWN} `.repeat(40) };
+const HELD_FILE = { id: "66666666-6666-4666-8666-666666666666", url: null, title: `a file ${OWN}`, content: `${ENTITY} file ${OWN} `.repeat(40) };
 const CONTEXT = { id: "44444444-4444-4444-8444-444444444444", url: PAPER, title: "the refinery's curated paper" };
+const ALL_HELD = [HELD_OK, HELD_LOW, HELD_ERASED, HELD_FILE];
+const REFINERY = "55555555-5555-4555-8555-555555555555", JOB = "00000000-0000-4000-8000-00000000j002";
+/** The words, links and ids of the held sources in a text. */
+const ownIn = (x: unknown) => { const t = JSON.stringify(x); return [OWN, "held.example.gov", "held-blog.example.com", "held-erased.example.edu", ...ALL_HELD.map((h) => h.id)].filter((w) => t.includes(w)); };
+const block = (b: string, host: string) => Number((b.match(new RegExp(`\\[Source (\\d+)\\][^\\n]*\\(${host.replace(/\./g, "\\.")}\\)`)) ?? [])[1] ?? 0);
 
-Deno.test("the fold: active only when the floor is cleared AND entailment supports; tombstones take the D5 path; the scoped pass writes nothing", async () => {
-  const db = recordingDb({ held: [HELD_OK, HELD_LOW, HELD_ERASED], context: [CONTEXT], tombstoned: new Set([HELD_ERASED.url]) });
-  const reopen: unknown[] = [];
-  const { d, seen } = deps({
-    admission: (req) => { reopen.push(req); return Promise.resolve({ outcome: "candidate", admits: false, reason: "user-erased: awaits the operator", source_id: null }); },
-  });
-  const r = await runResearch(d, db.client, QUERY, { origin: "owui", refineryId: "55555555-5555-4555-8555-555555555555", jobId: "00000000-0000-4000-8000-00000000j002" });
+Deno.test("a held source stays held whatever it scores; the run still reads, scores and cites it, and says why it stays", async () => {
+  const db = recordingDb({ held: ALL_HELD, context: [CONTEXT], tombstoned: new Set([HELD_ERASED.url]) });
+  const { d } = deps();
+  const r = await runResearch(d, db.client, QUERY, { origin: "owui", refineryId: REFINERY, jobId: JOB });
   const row = (id: string) => r.fold!.held.find((h) => h.id === id)!;
-  // cleared its floor (.gov) and a line citing it is supported -> folded, with its uuid
-  assertEquals(row(HELD_OK.id).outcome, "held_folded");
-  assertEquals(row(HELD_OK.id).source_id, HELD_OK.id);
-  assert(db.log.some((l) => /fold_held_source/.test(l.sql) && l.args[0] === HELD_OK.id));
-  // supported, but below the general-theory floor -> stays held, never folded
-  assertEquals(row(HELD_LOW.id).outcome, "held_kept");
+  assertEquals(r.fold!.held.map((h) => h.outcome), ["held_kept", "held_kept", "held_kept", "held_kept"]);
+  assertEquals(r.metrics.admission?.held_kept, 4);
+  // read and scored: two clear the floor and support a line (the base moved the one and sent the other to the gate), one is below it
+  for (const h of [HELD_OK, HELD_ERASED]) {
+    assert(row(h.id).supports > 0 && row(h.id).total >= row(h.id).floor, "precondition: it clears its floor and supports a line");
+    assertEquals(row(h.id).reason, `clears its floor (${row(h.id).floor}) and supports 1 line(s); it stays private to its owner`);
+  }
   assert(row(HELD_LOW.id).supports > 0 && row(HELD_LOW.id).total < row(HELD_LOW.id).floor);
-  assert(!db.log.some((l) => /fold_held_source/.test(l.sql) && l.args[0] === HELD_LOW.id), "a below-floor held source was folded");
-  // tombstoned -> the reopening path was asked, said candidate, so it stays held
-  assertEquals(reopen.length, 1);
-  assertEquals((reopen[0] as { path: string }).path, "intake");
-  assertEquals(row(HELD_ERASED.id).outcome, "held_kept");
-  assert(row(HELD_ERASED.id).reason.includes("reopening path"), row(HELD_ERASED.id).reason);
-  // held sources are never staged; the unfolded ones never reach the curator
-  for (const h of [HELD_OK, HELD_LOW, HELD_ERASED]) assert(!sourceRowsFor(db.log).includes(h.url!), `held ${h.url} staged`);
-  const pkgUrls = (seen.curatorPkgs[0].sources as Array<{ url: string }>).map((s) => s.url);
-  assert(pkgUrls.includes(HELD_OK.url!), "the folded source is filed like any source");
-  assert(!pkgUrls.includes(HELD_LOW.url!) && !pkgUrls.includes(HELD_ERASED.url!), "an unfolded held source reached the curator");
-  // corroboration at fold time, both directions, between the folded source and its co-cited paper
-  const corr = db.log.filter((l) => /INSERT INTO public\.source_corroborations/.test(l.sql)).map((l) => [l.args[0], l.args[1], l.args[2]]);
-  assert(corr.some(([f, t]) => f === `src:${PAPER}` && t === HELD_OK.id), JSON.stringify(corr));
-  assert(corr.some(([f, t]) => f === HELD_OK.id && t === `src:${PAPER}`), JSON.stringify(corr));
-  // the scoped pass reports refinery-only relations and moves no score
-  const scoped = r.fold!.scoped.find((s) => s.held_id === HELD_OK.id && s.context_id === CONTEXT.id)!;
-  assertEquals(scoped.relation, "support each other");
-  assert(r.fold!.scoped.some((s) => s.held_id === HELD_LOW.id), "the scoped pass covers held sources that did not fold");
-  assert(!corr.some(([f, t]) => [f, t].includes(HELD_LOW.id) || [f, t].includes(HELD_ERASED.id)), "the scoped pass wrote a corroboration");
-  assert(!db.log.some((l) => /UPDATE public\.claims|recompute_claim_confidence|claim_confidence/i.test(l.sql)), "a claim score was written");
-  assert(!stamps(db.log).some((s) => s.id === HELD_LOW.id || s.id === HELD_ERASED.id), "an unfolded held source got a database score");
-  assertEquals(r.metrics.admission?.held_folded, 1);
-  assertEquals(r.metrics.admission?.held_kept, 2);
+  assert(row(HELD_LOW.id).reason.startsWith("below the general_theory floor") && row(HELD_LOW.id).reason.endsWith("; it stays private to its owner"));
+  // cited: the owner's report names it
+  assertEquals([HELD_OK, HELD_LOW, HELD_ERASED].filter((h) => !r.citedSources.some((c) => c.url === h.url)), []);
+  // its entries are on the owner's result, with no source id
+  assertEquals(r.admissionTrail.filter((t) => t.kind === "held_kept").map((t) => t.source_url), [null, null, null, null]);
+  // the scoped pass reports to the owner and moves no score
+  assertEquals(r.fold!.scoped.find((x) => x.held_id === HELD_OK.id && x.context_id === CONTEXT.id)!.relation, "support each other");
 });
 
-Deno.test("the fold refuses a tombstoned held source when the reopening path is unreachable - it never bypasses it", async () => {
-  const db = recordingDb({ held: [HELD_ERASED], tombstoned: new Set([HELD_ERASED.url]) });
-  const { d } = deps({ hits: [] });
-  d.searchWeb = () => Promise.resolve([{ url: NEWS, title: `${ENTITY} is common`, snippet: ENTITY }]);
-  // the erased page (.edu, academic) clears the general-theory floor on its own and is supported
-  const r = await runResearch(d, db.client, QUERY, {
-    origin: "owui", refineryId: "55555555-5555-4555-8555-555555555555",
-  });
-  const row = r.fold!.held[0];
-  assertEquals(row.outcome, "held_kept");
-  assert(row.supports > 0 && row.total >= row.floor, "precondition: it would fold but for the tombstone");
-  assert(/reopening path is not reachable/.test(row.reason), row.reason);
+Deno.test("nothing of a held source is written to the database, sent out as an event, or handed to the curator as knowledge", async () => {
+  const db = recordingDb({ held: ALL_HELD, context: [CONTEXT], tombstoned: new Set([HELD_ERASED.url]) });
+  const { d, seen } = deps();
+  const events: unknown[] = [];
+  await runResearch(d, db.client, QUERY, { origin: "owui", refineryId: REFINERY, jobId: JOB, onEvent: (e) => { events.push(e); return Promise.resolve(); } });
+  assert(!db.log.some((l) => /fold_held_source/.test(l.sql)), "the database function was called");
+  const writes = db.log.filter((l) => /\b(INSERT|UPDATE|DELETE)\b|SELECT[^;]*find_or_create|contract_record/i.test(l.sql));
+  assert(writes.length > 5, "the run wrote its own records");
+  for (const w of writes) assertEquals(ownIn(w.args), [], w.sql.slice(0, 120));
+  assert(events.length >= 3);
+  assertEquals(ownIn(events), []);
+  // the package: the prose is the report, private to its owner by the job; everything else is knowledge
+  assertEquals(seen.curatorPkgs.length, 1);
+  const { prose: _prose, ...knowledge } = seen.curatorPkgs[0];
+  assertEquals(ownIn(knowledge), []);
+  assertEquals((knowledge.sources as { url: string }[]).map((x) => x.url).sort(), [PAPER, NEWS, VIA].sort());
+  assertEquals(seen.curatorPkgs[0].job_id, JOB, "the job is named: the database's rule makes its report private");
+});
+
+Deno.test("what a run records of a shared source is the same whatever the held source beside it says", async () => {
+  // a line that cites the paper, the press and the held source together: its words and its verdict come from private text
+  const run = async (held: typeof ALL_HELD) => {
+    const db = recordingDb({ held });
+    const { d } = deps({
+      synthesis: (b) => [
+        `[SOURCED] Visually induced ${ENTITY} follows a visual-vestibular mismatch. [Source ${block(b, "www.frontiersin.org")}]`,
+        `[SOURCED] Doctors say ${ENTITY} is common among travellers. [Source ${block(b, "www.reuters.com")}]`,
+        ...(held.length ? [`[SOURCED] The paper, the press and ${OWN} agree on ${ENTITY}. [Source ${block(b, "www.frontiersin.org")}, ${block(b, "www.reuters.com")}, ${block(b, "held.example.gov")}]`] : []),
+      ].join("\n"),
+    });
+    const fetchPage = d.fetchPage;   // the press links the paper: the pair corroborates on a line that cites both
+    d.fetchPage = async (u) => { const f = await fetchPage(u); return u === NEWS ? { ...f, page: { ...f.page!, links: [PAPER] } } : f; };
+    await runResearch(d, db.client, QUERY, { origin: "owui", refineryId: REFINERY, jobId: JOB });
+    return { stamps: stamps(db.log).map((x) => ({ id: x.id, c: { ...x.meta.credibility, admission: null } })),
+      corr: db.log.filter((l) => /INSERT INTO public\.source_corroborations/.test(l.sql)).length };
+  };
+  const without = await run([]), beside = await run([HELD_OK]);
+  assert(without.stamps.length >= 2);
+  assertEquals(beside, without);
+  assertEquals(beside.corr, 0);
+});
+
+Deno.test("a report that rests on held sources alone is still filed, as its owner's, with no private word outside the report itself", async () => {
+  const run = async (jobId?: string) => {
+    const db = recordingDb({ held: [HELD_OK] });
+    const { d, seen } = deps({ synthesis: (b) => `[SOURCED] The held report says ${ENTITY} is ${OWN}. [Source ${block(b, "held.example.gov")}]` });
+    const r = await runResearch(d, db.client, QUERY, { origin: "owui", refineryId: REFINERY, ...(jobId ? { jobId } : {}) });
+    return { r, seen };
+  };
+  const { r, seen } = await run(JOB);
+  assert(r.synthesis.includes(OWN) && r.citedSources.some((c) => c.url === HELD_OK.url), "the owner's result has it");
+  assertEquals(seen.curatorPkgs.length, 1);
+  const { prose: _p, ...rest } = seen.curatorPkgs[0];
+  assertEquals([rest.claim, rest.synthesis, rest.sources, rest.job_id], [OWN_REPORT, "", [], JOB]);
+  assertEquals(ownIn(rest), []);
+  // without a job nothing would tell the database whose report it is: nothing is handed over
+  assertEquals((await run()).seen.curatorPkgs.length, 0);
+});
+
+Deno.test("no code of the service calls the database's fold or sends a held text to the admission gate", async () => {
+  for await (const f of Deno.readDir(new URL(".", import.meta.url))) {
+    if (!f.name.endsWith(".ts") || f.name.endsWith(".test.ts")) continue;
+    const src = await Deno.readTextFile(new URL(f.name, import.meta.url));
+    assert(!/fold_held_source|foldHeld|contract\/admission|INSERT INTO public\.held|UPDATE public\.held/.test(src), f.name);
+  }
 });

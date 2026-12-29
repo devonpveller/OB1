@@ -16,6 +16,8 @@ export const ImportBatchLinks = z.object({
     description: "who sees what lands, asked every time and never defaulted: only_me (held private, in your Library alone) or everyone " +
       "(admitted only if it passes the same admission gate a research source passes; an item that gate refuses is refused here)",
   }),
+  refinery_id: z.string().optional().openapi({ example: FX.idea, description: "optional: an idea of yours the items land in. With neither this nor path they land in the library." }),
+  path: z.string().optional().openapi({ description: "optional: a document of yours the items land in (not together with refinery_id)" }),
 }).openapi("ImportBatchLinks");
 
 const Existing = z.object({
@@ -67,7 +69,7 @@ export const ImportBatchItem = z.object({
   job: ItemJob.nullable(),
   existing: Existing.nullable().openapi({ description: "for a skipped item, the copy that already exists" }),
   landed: z.object({
-    kind: z.string().openapi({ example: "own_private", description: "shared (the shared library) | own_private (your Library only)" }),
+    kind: z.string().openapi({ example: "own_private", description: "shared (the shared library) | own_private (your Library only) | held (yours alone, in the document or idea it was added to)" }),
     id: z.string().openapi({ example: "5e1d0c00-0000-4000-8000-0000000000c1" }),
   }).nullable().openapi({ description: "where a finished job landed" }),
   decision: Decision.nullable().openapi({ description: "for an item added to Everyone, how its score decided who sees it; null for Only me and for an item with no score" }),
@@ -147,6 +149,7 @@ const accepted = {
   decision: { ...rescored.decision, outcome: "shared", reason_code: "override", reason: "shared with Everyone: you agreed to a request to share it", can_rescore: false },
 };
 export const IBX = {
+  idea: FX.idea,
   rescore: { reason: "This is the manufacturer's operations manual for the machine: a primary source, not claims about it." },
   rescored,
   asked,

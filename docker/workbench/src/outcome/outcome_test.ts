@@ -120,7 +120,7 @@ Deno.test("the owner rule is in the SQL: a job and a batch are read with the sub
   const src = Deno.readTextFileSync(new URL("./repo.ts", import.meta.url));
   assert(src.includes("WHERE j.id = $1::uuid AND j.owner_sub = $2"), "the job read");
   assert(src.includes("FROM public.import_batches WHERE id = $1::uuid AND owner_sub = $2"), "the batch read");
-  assert(src.includes("LEFT JOIN public.import_batches b ON b.id = j.batch_id AND b.owner_sub = j.owner_sub"), "a job's batch is the same owner's");
+  assert(src.replace(/\s+/g, " ").includes("ON i.job_id = j.id AND b.owner_sub = j.owner_sub"), "a job's batch is the same owner's");
   assert(src.includes("WHERE id = $1::uuid AND owner_sub = $2`,\n      [r.landed_id, sub, MAX_TEXT_CHARS]"), "the private item is the subject's");
   assert(src.includes("JOIN public.ideas i ON i.id = h.refinery_id WHERE h.id = $1::uuid AND i.owner_sub = $2"), "a held source is its idea owner's");
 });

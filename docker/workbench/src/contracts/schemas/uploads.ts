@@ -51,6 +51,9 @@ export const UploadFinish = z.object({
   refinery_id: z.string().optional().openapi({ example: FX.idea, description: "the refinery it joins (as POST /workbench/intake/add)" }),
   path: z.string().optional().openapi({ description: "or the document whose refinery it joins" }),
   content_type: z.string().optional().openapi({ example: "pdf", description: "optional: what the file is declared to be (web_article | pdf)" }),
+  who_sees: z.string().optional().openapi({
+    description: "optional: only_me | everyone, as POST /workbench/intake/batch. With it the target is optional too: with none, the file lands in the library.",
+  }),
 }).openapi("UploadFinish");
 
 export const UploadFinished = z.object({

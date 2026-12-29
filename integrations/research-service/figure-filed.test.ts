@@ -84,7 +84,6 @@ function deps(curate: Curate, lines?: Lines) {
     },
     delegateToCurator: (pkg) => { seen.pkgs.push(pkg); return Promise.resolve(curate(pkg)); },
     scholarly: fixtureResolver(),
-    admission: null,
   };
   return { d, seen };
 }

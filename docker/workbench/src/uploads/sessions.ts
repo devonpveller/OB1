@@ -6,7 +6,7 @@
 //   piece   (offset, the body)        -> accepted only inside [0, size), at most the piece limit, never overlapping a piece
 //           already received (the SAME offset and length again is a resend after a dropped answer: it replaces it)
 //   status                            -> bytes received, the first missing byte (where to resume), the missing ranges
-//   finish  (refinery_id | path, content_type?) -> every byte present, the intake's target and type rules, then the join:
+//   finish  (refinery_id | path, content_type?, who_sees?) -> every byte present, the intake's target and type rules, then the join:
 //           the size and the sha256 must match what start declared, else the session FAILS with the reason and its pieces
 //           are removed; on success the add job is made (intake/routes.ts insertAddJob) and run (intake/pipeline.ts)
 //   cancel                            -> the session and its pieces are removed
@@ -118,11 +118,12 @@ export interface UploadDeps {
   // the intake add path (injected by src/app.ts: intake/routes.ts imports the documents layer, which this module must not)
   intake: {
     // the target and declared type rules of POST /intake/add; null = fine
-    target(who: Identity, t: { refinery_id: string; path: string; content_type: string }): Promise<{ refineryId: string | null; docPath: string | null } | { status: number; body: Record<string, unknown> }>;
+    // rw-imports-any-place: with who_sees the target may be neither (the library)
+    target(who: Identity, t: { refinery_id: string; path: string; content_type: string; who_sees: string }): Promise<{ refineryId: string | null; docPath: string | null } | { status: number; body: Record<string, unknown> }>;
     // the file type rule over the file's first bytes; a type, or the add's refusal
     fileType(filename: string, head: Uint8Array, declared: string): { type: string } | { status: number; body: Record<string, unknown> };
     // the add's one write, inside the caller's transaction
-    insertJob(t: Db, who: Identity, f: { filename: string; refineryId: string | null; docPath: string | null; declared: string }): Promise<{ id: string; status: string }>;
+    insertJob(t: Db, who: Identity, f: { filename: string; refineryId: string | null; docPath: string | null; declared: string; whoSees: string }): Promise<{ id: string; status: string }>;
     // run the add (fire and forget)
     run(jobId: string): void;
   };
@@ -197,7 +198,7 @@ export function uploadSessions(deps: UploadDeps) {
       `SELECT coalesce(sum(s.size), 0)::text AS n FROM public.upload_sessions s
         WHERE s.owner_sub = $1
           AND (s.state IN ('open', 'finishing')
-               OR (s.state = 'done' AND NOT EXISTS (SELECT 1 FROM public.import_jobs j WHERE j.id = s.job_id AND j.status = 'held')))`, [sub],
+               OR (s.state = 'done' AND NOT EXISTS (SELECT 1 FROM public.import_jobs j WHERE j.id = s.job_id AND j.status IN ('held', 'done'))))`, [sub],
     ))[0].n);
 
   // rw-upload-pool-reconnect: a finish that fails because the database went away leaves its session 'finishing' (the claim was written before the join), and the write that
@@ -384,7 +385,7 @@ export function uploadSessions(deps: UploadDeps) {
       }
     },
 
-    async finish(who: Identity, id: string, b: { refinery_id?: unknown; path?: unknown; content_type?: unknown }): Promise<{ upload: UploadView; job_id: string; created: boolean }> {
+    async finish(who: Identity, id: string, b: { refinery_id?: unknown; path?: unknown; content_type?: unknown; who_sees?: unknown }): Promise<{ upload: UploadView; job_id: string; created: boolean }> {
       const r = await own(db, who, id);
       if (r.state === "done" && r.job_id) return { upload: view(r, []), job_id: r.job_id, created: false }; // a finish resent after a dropped answer
       if (r.state === "finishing") throw new UploadRefused(409, "this upload is being finished already", { state: r.state });
@@ -398,8 +399,8 @@ export function uploadSessions(deps: UploadDeps) {
         throw new UploadRefused(409, reason, { missing: cov.missing.slice(0, MISSING_SHOWN), next_offset: cov.next_offset });
       }
       const str = (v: unknown) => (v == null ? "" : String(v).trim());
-      const declared = str(b.content_type);
-      const where = await deps.intake.target(who, { refinery_id: str(b.refinery_id), path: str(b.path), content_type: declared });
+      const declared = str(b.content_type), whoSees = str(b.who_sees);
+      const where = await deps.intake.target(who, { refinery_id: str(b.refinery_id), path: str(b.path), content_type: declared, who_sees: whoSees });
       if ("status" in where) throw new UploadRefused(where.status as 400, String(where.body.error ?? "the add refused it"), { ...where.body, error: undefined });
       const head = await store.head(r.id);
       const typed = deps.intake.fileType(r.filename, head ?? new Uint8Array(), declared);
@@ -436,7 +437,7 @@ export function uploadSessions(deps: UploadDeps) {
       let out;
       try {
         out = await db.tx(async (t) => {
-          const job = await deps.intake.insertJob(t, who, { filename: r.filename, refineryId: where.refineryId, docPath: where.docPath, declared: typed.type });
+          const job = await deps.intake.insertJob(t, who, { filename: r.filename, refineryId: where.refineryId, docPath: where.docPath, declared: typed.type, whoSees });
           const row = toRow((await t.query<Record<string, unknown>>(
             `UPDATE public.upload_sessions s SET state = 'done', job_id = $2::uuid, reason = NULL, updated_at = now()
               WHERE s.id = $1::uuid AND s.state = 'finishing' AND s.job_id IS NULL RETURNING ${ROW}`, [r.id, job.id],

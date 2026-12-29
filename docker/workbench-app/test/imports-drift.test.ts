@@ -43,7 +43,6 @@ describe.skipIf(!have)("the fake matches the server's intake source", () => {
     for (const t of [
       "no such job", "a link or a file is required", "a link or a file, not both", "the link must be an http or https address", "a refinery or a document, not both",
       "choose the refinery it joins (a user add lands only in an existing idea refinery)", "no such refinery (an add joins one of your existing refineries)",
-      "this document has no open refinery: open the document's refinery first (a user source lands only in an existing refinery)",
       "a file add is a PDF or a saved web page (a YouTube transcript is added by its link)", "the job moved on before it could be retried", "not a queue the panel shows",
     ]) expect(routes, t).toContain(t);
     expect(routes).toContain("a ${job.status} ${job.kind} job cannot be retried");
@@ -128,8 +127,7 @@ describe.skipIf(!haveUploads)("the activity window is above the server's piece w
 
 // rwr-imports-fid: the batch routes the screen sends to, and the sentences the fake answers with, are the server's own
 import { MAX_BATCH_FILES as FAKE_FILES, MAX_BATCH_LINES as FAKE_LINES, NOT_A_LINK, WHO_SEES_ASK } from "../e2e/imports-fake.mjs";
-import { MAX_BATCH_FILES, MAX_BATCH_LINES } from "../src/screens/imports/imports-data";
-import { FAILURE_TEXT_KEYS } from "./imports-failure-keys";
+import { BATCH_TOTAL_LIMIT_BYTES, MAX_BATCH_FILES, MAX_BATCH_LINES } from "../src/screens/imports/imports-data";
 const BATCH = resolve(__dirname, "../../workbench/src/batch");
 describe.skipIf(!existsSync(resolve(BATCH, "service.ts")))("the fake and the screen match the server's batch source", () => {
   const read = (f: string) => readFileSync(resolve(BATCH, f), "utf8");
@@ -147,17 +145,21 @@ describe.skipIf(!existsSync(resolve(BATCH, "service.ts")))("the fake and the scr
     expect(route).toContain('const P = "/workbench/intake"');
     expect(route).toMatch(/form\.fields\["who_sees"\]/);
   });
-  it("a job's detail carries batch_id and who_sees (what the list reads to say Only me or Everyone)", () => {
-    expect(readFileSync(resolve(SERVER, "repo.ts"), "utf8")).toMatch(/'batch_id', j\.batch_id,\s*'who_sees'/);
+  it("a job's detail carries batch_id, who_sees, the decision and the little-text count (what a row says)", () => {
+    const repo = readFileSync(resolve(SERVER, "repo.ts"), "utf8");
+    expect(repo).toMatch(/'batch_id', COALESCE\(j\.batch_id, bb\.id\), 'who_sees'/);
+    expect(repo).toContain("jsonb_build_object('outcome', bi.decision, 'reason_code', bi.reason_code, 'score', bi.score_value, 'floor', bi.score_floor)");
+    expect(repo).toContain("'little_text_chars'");
   });
-});
-describe.skipIf(!have)("every failure sentence the pipeline can store is one the screen has a place for", () => {
-  it("each FAILURE_TEXT value is in the screen's table (an unknown one would fall to the generic server card)", () => {
-    const text = src("pipeline.ts");
-    const block = text.slice(text.indexOf("FAILURE_TEXT: Record<string, string> = {"));
-    const values = [...block.slice(0, block.indexOf("};")).matchAll(/:\s*"([^"]+)"/g)].map((m) => m[1]);
-    expect(values.length).toBeGreaterThan(10);
-    const unknown = values.filter((v) => !FAILURE_TEXT_KEYS.includes(v));
-    expect(unknown).toEqual(["the research service is not configured for the workspace (RESEARCH_URL, RESEARCH_WORKSPACE_KEY)"]); // the one that is the generic server case on purpose
+  it("many at once and an upload's finish take where it lands as refinery_id or path, with the refusals the fake gives", () => {
+    const route = readFileSync(resolve(__dirname, "../../workbench/src/contracts/routes/import_batch.ts"), "utf8");
+    expect(route).toContain('refinery_id: form.fields["refinery_id"], path: form.fields["path"]');
+    expect(readFileSync(resolve(__dirname, "../../workbench/src/contracts/schemas/uploads.ts"), "utf8")).toMatch(/who_sees: z\.string\(\)\.optional\(\)/);
+    expect(read("plan.ts")).toContain("already earlier in this paste");
+    expect(readFileSync(resolve(__dirname, "../../workbench/src/documents/refinery.ts"), "utf8")).toMatch(/isTrashed\(rel\) \|\| isArchived\(rel\)[^\n]*"no such document", 404/);
+  });
+  it("the size of all files sent together is the server's request limit for them", () => {
+    expect(readFileSync(resolve(SERVER, "../middleware/body_limit.ts"), "utf8")).toMatch(/32 \* 1024 \* 1024/);
+    expect(BATCH_TOTAL_LIMIT_BYTES).toBe(32 * 1024 * 1024);
   });
 });

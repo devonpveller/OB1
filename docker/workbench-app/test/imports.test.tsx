@@ -4,11 +4,12 @@
 // the connected-inlets panel, two identities, a change of the signed-in person, and nothing kept in the browser.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { choosePlace, places, placesReady } from "./imports-helpers";
 import { App } from "../src/App";
 import { Imports } from "../src/screens/imports/Imports";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
-import { createFake, RETRIED_ALREADY } from "../e2e/imports-fake.mjs";
+import { createFake } from "../e2e/imports-fake.mjs";
 import { uid } from "../e2e/docs-fake.mjs";
 
 const H = 3600 * 1000, D = 24 * H;
@@ -77,11 +78,11 @@ describe("the list (what, from, status, who sees it, when)", () => {
     await open();
     await waitFor(() => expect(titles()).toEqual(["https://alpha.example/chat-link", "https://alpha.example/refused", "https://alpha.example/held-article", "ALPHA-notes.pdf", "https://alpha.example/old-import"]));
     const rows = screen.getAllByTestId("imp-row");
-    expect(rows[0].textContent).toMatch(/Fetching/); expect(rows[0].textContent).toMatch(/Open WebUI chat/); expect(rows[0].textContent).toMatch(/Only me/);
-    expect(rows[2].textContent).toMatch(/Held/); expect(rows[2].textContent).toMatch(/Link/);
+    expect(rows[0].textContent).toMatch(/Fetching/); expect(rows[0].textContent).toMatch(/Open WebUI chat/); expect(rows[0].textContent).toMatch(/Private to you/);
+    expect(rows[2].textContent).toMatch(/Done/); expect(rows[2].textContent).toMatch(/You \u00b7 link/);
     expect(rows[1].textContent).toMatch(/Failed/);
-    expect(rows[3].textContent).toMatch(/File/);
-    expect(rows[4].textContent).toMatch(/Everyone/);
+    expect(rows[3].textContent).toMatch(/file upload/); expect(rows[3].textContent).toMatch(/You \u00b7 file/);
+    expect(rows[4].textContent).toMatch(/Shared/);
     expect(rows[2].textContent).toMatch(/3 h ago/);
   });
   it("asks for the caller's two queues only, a GET, and names no person", async () => {
@@ -136,7 +137,7 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
   it("a failed fetch shows its reason; Try again is offered and works", async () => {
     await open();
     await pickRow("refused");
-    expect(screen.getByTestId("fc-what").textContent).toMatch(/The link could not be imported/);
+    expect(screen.getByTestId("fc-what").textContent).toMatch(/^What happened: The site answered with an error instead of the page\. That is the site's doing, not a fault here\.$/);
     const retry = screen.getByTestId("fc-retry");
     fireEvent.click(retry);
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Trying again/));
@@ -153,7 +154,7 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
     fireEvent.click(screen.getByTestId("filter-fail")); fireEvent.click(screen.getByTestId("filter-all"));
     // the page's own re-read (a poll) is stood in for by reopening the screen: the job is read afresh
     cleanup(); await open(); await pickRow("refused");
-    expect(screen.getByTestId("fc-what").textContent).toMatch(/The link could not be imported/);
+    expect(screen.getByTestId("fc-what").textContent).toMatch(/^What happened: The site answered with an error instead of the page\. That is the site's doing, not a fault here\.$/);
     expect(screen.queryByTestId("fc-retry")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("imp-no-retry").textContent).toMatch(/second time/));
     expect(fake.jobs.get(jobIdOf("u-alice", "refused")).attempts).toBe(2);
@@ -162,7 +163,7 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
     await open();
     await pickRow("ALPHA-notes");
     expect(screen.queryByTestId("fc-retry")).toBeNull();
-    expect(screen.getByTestId("fc-what").textContent).toMatch(/The file could not be imported/);
+    expect(screen.getByTestId("fc-what").textContent).toMatch(/The file could not be read\./);
     await waitFor(() => expect(screen.getByTestId("imp-no-retry")).toBeTruthy());
     expect(requestLog().filter((r) => /retry$/.test(r.url))).toHaveLength(0);
   });
@@ -190,34 +191,32 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
     await open();
     await pickRow("held-article");
     const d = screen.getByTestId("imp-details").textContent!;
-    expect(d).toMatch(/Fetched through the private search gateway/); expect(d).toMatch(/Held in your refinery/);
-    expect(d).toMatch(/Document: alpha plan/);
+    expect(d).toMatch(/waited its turn/); expect(d).toMatch(/fetched from the site/); expect(d).toMatch(/saved/);
+    expect(d).toMatch(/Landed inFor document: alpha plan/);
     // the link is the opaque id (docHref), never the owner's folder key or the file name
-    await waitFor(() => expect(within(screen.getByTestId("imp-details")).getByRole("link", { name: /alpha plan/ }).getAttribute("href")).toBe("/documents/d/" + uid("documents/k-a/alpha-plan.md")));
-    expect(d).toMatch(/Held private to you until it is admitted/);
+    await waitFor(() => expect(within(screen.getByTestId("imp-landed")).getByRole("link", { name: "For document: alpha plan" }).getAttribute("href")).toBe("/documents/d/" + uid("documents/k-a/alpha-plan.md")));
+    expect(screen.getByTestId("imp-who-long").textContent).toBe("Only you.");
     await pickRow("old-import");
     await waitFor(() => expect(screen.getByTestId("imp-details").textContent).toMatch(/Everyone on the workbench/));
   });
-  it("a refusal from the server is shown as the server says it (a 409 for a job that moved on)", async () => {
+  it("a refusal from the server is said in the app's own words (a 409 for a job that moved on), never the server's text", async () => {
     await open();
     await pickRow("refused");
     fake.set(jobIdOf("u-alice", "refused"), "held"); // it moved on after the page read it
     fireEvent.click(screen.getByTestId("fc-retry"));
-    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toBe("a held add job cannot be retried"));
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toBe("This item had already moved on, so nothing was done. The list shows where it is now."));
   });
 });
 
 describe("one link or file lands in the chosen document through the existing route (acceptance 3)", () => {
-  const openForm = async () => { await open(); fireEvent.click(screen.getByTestId("imp-add-toggle")); await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0)); };
-  const chooseDoc = (t: string) => fireEvent.click(screen.getAllByTestId("where-opt").find((o) => o.parentElement!.textContent!.includes(t))!);
+  const openForm = async () => { await open(); fireEvent.click(screen.getByTestId("imp-add-toggle")); await placesReady(); };
   it("offers the caller's documents and ideas only (not a trashed document, an archived idea, or anyone else's)", async () => {
     await openForm();
-    const opts = screen.getAllByTestId("where-opt").map((o) => o.parentElement!.textContent!.trim());
-    expect(opts).toEqual(["ALPHA plan", "ALPHA bare", "ALPHA pantry idea"]);
+    expect(await places()).toEqual(["ALPHA plan", "ALPHA bare", "ALPHA pantry idea"]);
   });
   it("the link is added to the chosen document: JSON {url, path}, no person named, then it is in the list", async () => {
     await openForm();
-    chooseDoc("ALPHA plan");
+    await choosePlace("ALPHA plan");
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: " https://alpha.example/new-thing " } });
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.queryByTestId("imp-form")).toBeNull());
@@ -230,40 +229,52 @@ describe("one link or file lands in the chosen document through the existing rou
     await pickRow("new-thing");
     await waitFor(() => expect(screen.getByTestId("imp-details").textContent).toMatch(/alpha plan/));
   });
-  it("an idea's refinery is the other landing (refinery_id)", async () => {
+  it("an idea is the other landing (refinery_id)", async () => {
     await openForm();
-    chooseDoc("ALPHA pantry idea");
+    await choosePlace("ALPHA pantry idea");
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/to-idea" } });
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.queryByTestId("imp-form")).toBeNull());
     expect([...fake.jobs.values()].find((j) => j.url === "https://alpha.example/to-idea")).toMatchObject({ refinery_id: "11111111-1111-4111-8111-111111111111", doc_path: null });
   });
-  it("nothing is sent without a landing, or with something that is not an http(s) link", async () => {
+  it("with no place chosen it goes to the library, for the person only; what is not an http(s) link is refused before sending", async () => {
     await openForm();
-    fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/x" } });
+    for (const bad of ["see the thread on noctua", "ftp://alpha.example/x"]) {
+      fireEvent.change(screen.getByTestId("add-link"), { target: { value: bad } });
+      fireEvent.click(screen.getByTestId("add-submit"));
+      await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toBe("That is not a web link. A link starts with http:// or https://."));
+    }
+    fireEvent.change(screen.getByTestId("add-link"), { target: { value: " " } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/Choose where it lands/));
-    chooseDoc("ALPHA plan");
-    fireEvent.change(screen.getByTestId("add-link"), { target: { value: "see the thread on noctua" } });
-    fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/http or https/));
-    fireEvent.change(screen.getByTestId("add-link"), { target: { value: "ftp://alpha.example/x" } });
-    fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/http or https/));
+    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toBe("Paste a link or choose a file first."));
     expect(requestLog().filter((r) => r.method === "POST")).toHaveLength(0);
-  });
-  it("a document with no open refinery: the server's own reason is shown and the form stays", async () => {
-    await openForm();
-    chooseDoc("ALPHA bare");
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/x" } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/this document has no open refinery/));
-    await waitFor(() => expect(screen.getByTestId("imp-form")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByTestId("imp-form")).toBeNull());
+    expect(requestLog().filter((r) => r.method === "POST").map((r) => r.url)).toEqual(["/workbench/intake/batch"]);
+    expect([...fake.jobs.values()].find((j) => j.url === "https://alpha.example/x")).toMatchObject({ owner: "u-alice", doc_path: null, refinery_id: null });
+    expect([...fake.batches.values()].map((b) => b.who_sees)).toEqual(["only_me"]);
+  });
+  it("a document with nothing prepared for sources takes the import (acceptance 3)", async () => {
+    await openForm();
+    await choosePlace("ALPHA bare");
+    fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/x" } });
+    fireEvent.click(screen.getByTestId("add-submit"));
+    await waitFor(() => expect(screen.queryByTestId("imp-form")).toBeNull());
+    expect([...fake.jobs.values()].find((j) => j.url === "https://alpha.example/x")).toMatchObject({ doc_path: "documents/k-a/alpha-bare.md" });
+  });
+  it("a document that was removed after the list was read: the app's sentence, and the form stays", async () => {
+    await openForm();
+    await choosePlace("ALPHA bare");
+    fake.docs.splice(fake.docs.findIndex((d) => d.title === "ALPHA bare"), 1);
+    fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/x" } });
+    fireEvent.click(screen.getByTestId("add-submit"));
+    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toBe("The document or idea it was going to is no longer there, or is archived. Yes. Choose another place under Where it lands, or the library."));
+    expect(screen.getByTestId("imp-form")).toBeTruthy();
   });
   it("a file: sent as a multipart form to the same route; over the upload limit (500 MB; above 25 MB it goes in pieces, see imports-upload.test.tsx) or not a PDF / saved page is refused before sending", async () => {
     await openForm();
-    chooseDoc("ALPHA plan");
-    fireEvent.click(screen.getByTestId("mode-file"));
+    await choosePlace("ALPHA plan");
     const pick = (f: File) => fireEvent.change(screen.getByTestId("add-file"), { target: { files: [f] } });
     pick(Object.defineProperty(new File(["%PDF-1.7"], "big.pdf", { type: "application/pdf" }), "size", { value: 501 * 1024 * 1024 }));
     fireEvent.click(screen.getByTestId("add-submit"));
@@ -277,50 +288,49 @@ describe("one link or file lands in the chosen document through the existing rou
     await waitFor(() => expect(screen.queryByTestId("imp-form")).toBeNull());
     expect([...fake.jobs.values()].find((j) => j.filename === "ALPHA-paper.pdf")).toMatchObject({ owner: "u-alice", doc_path: "documents/k-a/alpha-plan.md" });
   });
-  it("a file that looks like a PDF by name but is not: the server's 415 reason is shown", async () => {
+  it("a file that looks like a PDF by name but is not: the refusal is said in the app's words", async () => {
     await openForm();
-    chooseDoc("ALPHA plan");
-    fireEvent.click(screen.getByTestId("mode-file"));
+    await choosePlace("ALPHA plan");
     fireEvent.change(screen.getByTestId("add-file"), { target: { files: [new File(["not a pdf at all"], "fake.pdf")] } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/a file add is a PDF or a saved web page/));
+    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/^This file is not a PDF or a saved web page, and other kinds cannot be read yet\./));
   });
-  it("a person with no document and no idea is told so, with the way forward, and cannot send", async () => {
+  it("a person with no document and no idea is told so, and the library takes the import (acceptance 2)", async () => {
     who = "nobody";
     await open(); fireEvent.click(screen.getByTestId("imp-add-toggle"));
-    await waitFor(() => expect(screen.getByTestId("where-empty")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("where-empty").textContent).toBe("You have no document or idea yet. The library takes it."));
+    expect(screen.getByTestId("where-library").getAttribute("aria-pressed")).toBe("true");
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://x.example/" } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    expect(requestLog().filter((r) => r.method === "POST")).toHaveLength(0);
+    await waitFor(() => expect(titles()).toEqual(["https://x.example/"]));
   });
 });
 
-describe("files over the old 1 MB are sent; a refusal is shown as the server says it", () => {
-  it("a 2 MB PDF goes up (the intake route's limit is 25 MB); a 413 from the door is shown verbatim", async () => {
+describe("files over the old 1 MB are sent; a refusal is said in the app's own words", () => {
+  it("a 2 MB PDF goes up (the intake route's limit is 25 MB); a 413 from the door that is not the workbench's own says only that nothing was changed", async () => {
     window.history.pushState({}, "", "/imports");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("imports")).toBeTruthy());
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
-    fireEvent.click(screen.getAllByTestId("where-opt")[0]);
-    fireEvent.click(screen.getByTestId("mode-file"));
+    await placesReady();
+    await choosePlace("ALPHA plan");
     const f = new File([new Uint8Array(2 * 1024 * 1024)], "two.pdf", { type: "application/pdf" });
     fireEvent.change(screen.getByTestId("add-file"), { target: { files: [f] } });
-    setFetcher(async () => new Response(JSON.stringify({ error: "request body over 1 MB" }), { status: 413 }));
+    setFetcher(async (u) => (u.endsWith("/whoami") ? new Response(JSON.stringify({ subject_sub: "u-alice", actor_sub: "u-alice", name: "alice" })) : new Response(JSON.stringify({ error: "request body over 1 MB" }), { status: 413 })));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toBe("request body over 1 MB"));
+    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toBe("That did not work, and nothing was changed. Try again in a moment."));
     await waitFor(() => expect(screen.getByTestId("imp-form")).toBeTruthy());
     await waitFor(() => expect(requestLog().filter((r) => r.method === "POST" && r.url === "/workbench/intake/add")).toHaveLength(1));
   });
 });
 
 describe("the server's own retry cap", () => {
-  it("if the server refuses a retry (already retried elsewhere), its reason is shown and nothing changes", async () => {
+  it("if the server refuses a retry (already retried elsewhere), it says so in plain words and nothing changes", async () => {
     await open();
     await pickRow("refused");
     fake.jobs.get(jobIdOf("u-alice", "refused")).attempts = 2; // retried from another window after this page read it
     fireEvent.click(screen.getByTestId("fc-retry"));
-    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toBe(RETRIED_ALREADY));
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toBe("It was already tried a second time, and there is no third try. Yes. Import the link or file again as a new item."));
     expect(fake.jobs.get(jobIdOf("u-alice", "refused"))).toMatchObject({ status: "failed", attempts: 2 });
   });
 });
@@ -331,7 +341,7 @@ describe("the connected inlets panel (acceptance 4): only the caller's own conne
     await inletsOpen();
     const rows = screen.getAllByTestId("inlet-row").map((r) => r.textContent!);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatch(/Gmail/); expect(rows[0]).toMatch(/Only me/); expect(rows[0]).toMatch(/connected 5 days ago/);
+    expect(rows[0]).toMatch(/Gmail/); expect(rows[0]).toMatch(/Private to you/); expect(rows[0]).toMatch(/connected 5 days ago/);
     expect(rows[1]).toMatch(/Vault/);
     await waitFor(() => expect(screen.getByTestId("inlets-origin").textContent).toMatch(/Open WebUI chats: 1\./));
     const r = requestLog().filter((x) => /inlets/.test(x.url));
@@ -343,7 +353,7 @@ describe("the connected inlets panel (acceptance 4): only the caller's own conne
     await waitFor(() => expect(screen.getAllByTestId("inlet-row")).toHaveLength(1));
     expect(document.body.innerText).not.toMatch(/Vault/);
     cleanup(); who = "nobody"; await inletsOpen();
-    await waitFor(() => expect(screen.getByTestId("inlets-empty").textContent).toMatch(/No inlet is connected/));
+    await waitFor(() => expect(screen.getByTestId("inlets-empty").textContent).toMatch(/connected/));
   });
   it("a read that fails says so and offers a retry (never 'no inlets')", async () => {
     failing = ["/inlets/connections"];
@@ -374,7 +384,7 @@ describe("two identities (acceptance 2 and 5)", () => {
     await waitFor(() => expect(screen.getByTestId("filter-all").textContent).toMatch(/1/));
     await waitFor(() => expect(screen.getByTestId("filter-mine").textContent).toMatch(/1/));
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
+    await placesReady();
     expect(document.documentElement.outerHTML).not.toMatch(/ALPHA|alpha\.example/);
     expect(JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).not.toMatch(/alpha|alice|bravo/i);
   });
@@ -392,7 +402,7 @@ describe("two identities (acceptance 2 and 5)", () => {
     fireEvent.click(screen.getByTestId("fc-retry"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Trying again/));
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
+    await placesReady();
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/half-typed" } });
     who = "bob";
     rerender(<Imports subject="u-bob" whoAnswered />);

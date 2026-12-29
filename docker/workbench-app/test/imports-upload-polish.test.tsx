@@ -5,6 +5,7 @@
 // (e2e/imports-fake.mjs: intake + upload sessions) stands behind the fetch door.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
+import { choosePlace, placesReady } from "./imports-helpers";
 import { App } from "../src/App";
 import { Imports } from "../src/screens/imports/Imports";
 import { setFetcher, requestLog, clearRequestLog, resetServerClock } from "../src/lib/api";
@@ -69,13 +70,11 @@ const open = async () => {
   await waitFor(() => expect(screen.getByTestId("imports")).toBeTruthy());
   await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());
 };
-const chooseDoc = () => fireEvent.click(screen.getAllByTestId("where-opt").find((o) => o.parentElement!.textContent!.includes("ALPHA plan"))!);
 const openForm = async () => {
   await open();
   fireEvent.click(screen.getByTestId("imp-add-toggle"));
-  await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
-  chooseDoc();
-  fireEvent.click(screen.getByTestId("mode-file"));
+  await placesReady();
+  await choosePlace("ALPHA plan");
 };
 const pick = (f: File) => fireEvent.change(screen.getByTestId("add-file"), { target: { files: [f] } });
 const mine = (name = MARK) => [...fake.jobs.values()].filter((j) => j.owner === "u-alice" && j.filename === name);
@@ -177,7 +176,7 @@ describe("FU-3 and FU-4: the loser of a finish race", () => {
     expect(sent.filter((x) => x.method === "PUT").map((x) => x.offset! / MB)).toEqual([0, 8]); // the held piece was answered 409; none after it
   }, 600000);
 
-  it("FU-4: when the wait on the other finish ends 'failed', the row says 'Not uploaded' with the server's reason, Dismiss and no Resume, never 'connection dropped'", async () => {
+  it("FU-4: when the wait on the other finish ends 'failed', the row says 'Not uploaded' with why in plain words, Dismiss and no Resume, never 'connection dropped'", async () => {
     const { id, release } = await race();
     fake.startFinishing(id, 1000, { path: "documents/k-a/alpha-plan.md" });
     release();
@@ -185,7 +184,7 @@ describe("FU-3 and FU-4: the loser of a finish race", () => {
     const u = fake.uploads.get(id);
     u.state = "failed"; u.reason = "the joined file's sha256 is 000, not the 111 declared: a piece was not the file's; start the upload again";
     await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 150000 });
-    await waitFor(() => expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/sha256 is 000/));
+    await waitFor(() => expect(screen.getByTestId("imp-upload-why").textContent).toBe("The upload did not arrive whole. Import the file again."));
     expect(screen.getByTestId("imp-upload").textContent).not.toMatch(/connection dropped/i);
     expect(screen.queryByTestId("imp-upload-resume")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("imp-upload-dismiss")).toBeTruthy());
@@ -274,8 +273,8 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     await waitFor(() => expect(stored).toContain(8 * MB)); // the server applies the held piece (its answer went nowhere: this app had already left); the next read must see that piece, not race it
     navigate("/imports");
     fireEvent.click(await screen.findByTestId("imp-upload-resume-file"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
-    chooseDoc();
+    await placesReady();
+    await choosePlace("ALPHA plan");
     pick(file);
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 150000 });
@@ -288,9 +287,8 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     const first = render(<Imports subject="u-alice" whoAnswered />);
     await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
-    chooseDoc();
-    fireEvent.click(screen.getByTestId("mode-file"));
+    await placesReady();
+    await choosePlace("ALPHA plan");
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 150000 });

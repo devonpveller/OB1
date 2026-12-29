@@ -16,6 +16,8 @@ export function createFake(): {
   handle(req: { who: string; method: string; path: string; query?: Record<string, string>; json?: any; form?: any; bytes?: { length: number; head: string } | null }): { status: number; body: any } | null;
   seed(owner: string, fields?: Record<string, any>): any;
   set(id: string, status: string, error?: string | null): any;
+  land(id: string, how?: { decision?: "shared" | "kept_private" | "kept_checks" | null; little?: number | null; score?: number; floor?: number }): any;
+  known: Map<string, string>;
   jobs: Map<string, any>;
   batches: Map<string, { id: string; owner: string; kind: string; who_sees: string }>;
   outcomes: Map<string, any>;

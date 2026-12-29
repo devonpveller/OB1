@@ -20,6 +20,7 @@ export interface UploadTarget {
   refinery_id?: string;
   path?: string;
   content_type?: string;
+  who_sees?: string; // rw-imports-any-place: only_me | everyone; with it the target is optional (none = the library)
 }
 export interface UploadOptions extends UploadTarget {
   onProgress?: (bytesReceived: number, size: number) => void;
@@ -28,6 +29,7 @@ export interface UploadOptions extends UploadTarget {
   retryDelayMs?: number; // the first wait before a retry; doubles each time (default 1000)
   onStart?: (id: string) => void; // the upload's id once the server has it (so a caller can resume it after a drop)
   resumeId?: string; // an upload started earlier (this page reloaded): continue it instead of starting again
+  before?: () => Promise<void>; // asked immediately before the two writes that make something (the start, the finish); a throw ends the upload there
   adopt?: boolean; // no id known (the answer to the start was lost): before starting, continue an open upload of the same name, size and sha256
 }
 
@@ -115,6 +117,8 @@ export async function uploadInPieces(file: File, opts: UploadOptions = {}): Prom
       if (mine) id = String(mine.id);
     }
     if (!id) {
+      await opts.before?.();
+      stopped(opts.signal);
       const started = await api("POST", BASE, { filename: file.name, size: file.size, sha256: sha });
       id = String(started.data.id);
       opts.onStart?.(id); // told BEFORE any further request, so a stop right after still leaves the id with the caller
@@ -160,8 +164,11 @@ export async function uploadInPieces(file: File, opts: UploadOptions = {}): Prom
   if (opts.refinery_id) target.refinery_id = opts.refinery_id;
   if (opts.path) target.path = opts.path;
   if (opts.content_type) target.content_type = opts.content_type;
+  if (opts.who_sees) target.who_sees = opts.who_sees;
   failures = 0;
   while (true) {
+    stopped(opts.signal);
+    await opts.before?.();
     stopped(opts.signal);
     try {
       const done = await api("POST", `${url}/finish`, target);

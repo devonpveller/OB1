@@ -11,7 +11,7 @@ import { resetState } from "../src/lib/state";
 import { createFake, NO_SUCH_IMPORT } from "../e2e/imports-fake.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { outcomeOf, outcomeProblem, OUTCOME_FAILED, OUTCOME_FORBIDDEN } from "../src/screens/imports/imports-data";
+import { outcomeOf, outcomeProblem, OUTCOME_FAILED, OUTCOME_FORBIDDEN, OUTCOME_GONE } from "../src/screens/imports/imports-data";
 import { ApiError } from "../src/lib/api";
 
 const H = 3600 * 1000;
@@ -90,7 +90,7 @@ describe("what it turned into (the server's row counts, drawn as they come)", ()
     pickRow("a-shared");
     await waitFor(() => expect(screen.getByTestId("imp-outcome")).toBeTruthy());
     expect(figs()).toEqual(["12", "3", "4", "6", "2", "1"]);
-    expect(screen.getByTestId("imp-quality").textContent).toMatch(/shared with Everyone: it cleared the bar \(score 0\.81, 0\.60 needed\)/);
+    expect(screen.getByTestId("imp-quality").textContent).toBe("Quality check Passed score 0.81, 0.60 needed, so everyone here can see it");
     expect(screen.getByTestId("imp-conn-sources").textContent).toMatch(/Shared page: Pump maintenance guide/);
     expect(outcomeReads()).toEqual([`/workbench/intake/outcomes/jobs/${ids.shared}`]);
   });
@@ -101,7 +101,7 @@ describe("what it turned into (the server's row counts, drawn as they come)", ()
     expect(figs()).toEqual(["–", "–", "–", "–", "–", "0"]);
     expect(screen.getByTestId("imp-outcome-note").textContent).toMatch(/Kept as text for you only: it is not cut into passages/);
     expect(screen.queryByTestId("imp-quality")).toBeNull();
-    expect(screen.getByTestId("imp-quality-none").textContent).toMatch(/No quality bar applied/);
+    expect(screen.getByTestId("imp-quality-none").textContent).toMatch(/^No quality check was made: it is for you only\.$/);
     expect(screen.getByTestId("imp-conn-sources").textContent).toMatch(/Your private item: My other notes/);
   });
   it("an add into a document: the held passages and the gaps of the target document it speaks to", async () => {
@@ -110,7 +110,7 @@ describe("what it turned into (the server's row counts, drawn as they come)", ()
     await waitFor(() => expect(screen.getByTestId("imp-outcome")).toBeTruthy());
     expect(screen.getByTestId("fig-passages").textContent).toBe("5");
     expect(screen.getByTestId("imp-gaps").textContent).toMatch(/Speaks to a gap in your document: how the pump seal is replaced/);
-    expect(screen.getByTestId("imp-outcome-note").textContent).toMatch(/Held in your idea/);
+    expect(screen.getByTestId("imp-outcome-note").textContent).toMatch(/^Kept for you only, as a source of your document or idea: it is cut into passages, and nothing else is taken from it\.$/);
   });
   it("a withdrawn page shows its note and 'nothing to connect'; a reading that is still going says figures can grow", async () => {
     fake.outcomes.set(ids.shared, outcome({ job_id: ids.shared, landed: { kind: "withdrawn", id: null, title: null }, passages: null, claims: null, topics: null, names: null, matched: null, duplicates: 0, quality: null, connections: { gaps: [], sources: [] } }));
@@ -133,29 +133,28 @@ describe("what it turned into (the server's row counts, drawn as they come)", ()
     await open();
     pickRow("a-shared");
     await waitFor(() => expect(screen.getByTestId("imp-batch-totals")).toBeTruthy());
-    expect(screen.getByTestId("imp-batch-totals").textContent).toMatch(/4 lines, 2 shared, 1 kept for you only, 1 skipped as already imported, 0 left out/);
-    expect(screen.getByTestId("imp-batch-totals").textContent).toMatch(/Passages 20, claims 5, topics 6, names 9, matched 3, duplicates 2/);
+    expect(screen.getByTestId("imp-batch-totals").textContent).toBe("Of the 4 sent together: 2 shared, 1 for you only, 1 skipped because it was there already, 0 left out.");
     expect(outcomeReads()).toEqual([`/workbench/intake/outcomes/jobs/${ids.shared}`, `/workbench/intake/outcomes/batches/${batchId}`]);
     cleanup(); clearRequestLog(); resetState();
     override[batchId] = { status: 500, body: { error: "BATCHLEAK pg: connection refused 10.0.0.5" } };
     await open();
     pickRow("a-shared");
-    await waitFor(() => expect(screen.getByTestId("imp-batch-failed").textContent).toBe(OUTCOME_FAILED));
+    await waitFor(() => expect(screen.getByTestId("imp-batch-failed").textContent).toBe("If other items were sent with it, their numbers could not be read just now."));
     expect(screen.getByTestId("fig-passages").textContent).toBe("12");
     expect(document.body.textContent).not.toMatch(/BATCHLEAK|10\.0\.0\.5/);
   });
 });
 
-describe("no raw server text reaches the screen: only a 400, 404 or 409 body passes; a 403 and a 5xx get fixed sentences", () => {
+describe("no raw server text reaches the screen: every answer that is not an outcome gets one of the app's fixed sentences", () => {
   const cases: [number, any, RegExp | string][] = [
     [500, { error: "SERVERLEAK stack at db.ts:12 password=hunter2" }, OUTCOME_FAILED],
     [502, { error: "SERVERLEAK upstream" }, OUTCOME_FAILED],
     [503, { error: "SERVERLEAK" }, OUTCOME_FAILED],
     [403, { error: "SERVERLEAK you are not admin" }, OUTCOME_FORBIDDEN],
     [401, { error: "SERVERLEAK sign in" }, OUTCOME_FAILED],
-    [404, { error: NO_SUCH_IMPORT }, NO_SUCH_IMPORT],
-    [400, { error: "invalid request: a parameter is not a valid value" }, "invalid request: a parameter is not a valid value"],
-    [409, { error: "this import moved on" }, "this import moved on"],
+    [404, { error: "SERVERLEAK no such import" }, OUTCOME_GONE],
+    [400, { error: "SERVERLEAK a parameter is not a valid value" }, OUTCOME_FAILED],
+    [409, { error: "SERVERLEAK this import moved on" }, OUTCOME_FAILED],
   ];
   for (const [status, body, shown] of cases) {
     it(`${status}: ${typeof shown === "string" ? shown.slice(0, 40) : ""}`, async () => {
@@ -169,8 +168,8 @@ describe("no raw server text reaches the screen: only a 400, 404 or 409 body pas
     });
   }
   it("a body that is not a short sentence, a network failure and a thrown error are the fixed sentence", () => {
-    expect(outcomeProblem(new ApiError(404, { error: "x".repeat(400) }))).toBe(OUTCOME_FAILED);
-    expect(outcomeProblem(new ApiError(404, {}))).toBe(OUTCOME_FAILED);
+    expect(outcomeProblem(new ApiError(404, { error: "x".repeat(400) }))).toBe(OUTCOME_GONE);
+    expect(outcomeProblem(new ApiError(404, {}))).toBe(OUTCOME_GONE);
     expect(outcomeProblem(new ApiError(400, { error: 7 }))).toBe(OUTCOME_FAILED);
     expect(outcomeProblem(new TypeError("Failed to fetch http://10.0.0.5:8000"))).toBe(OUTCOME_FAILED);
     expect(outcomeProblem("a string")).toBe(OUTCOME_FAILED);
@@ -196,7 +195,7 @@ describe("two people: the other person's job is the missing row's answer, and no
   it("bob's job id asked by alice is the one 404 sentence; bob's own screen has only bob's job", async () => {
     // alice cannot pick bob's job (the jobs list is hers), so ask the card for it directly: the server's answer is the missing row's
     render(<OutcomeCard jobId={ids.bob} batchId="" />);
-    await waitFor(() => expect(screen.getByTestId("imp-outcome-failed").textContent).toBe(NO_SUCH_IMPORT));
+    await waitFor(() => expect(screen.getByTestId("imp-outcome-failed").textContent).toBe(OUTCOME_GONE));
     expect(document.body.textContent).not.toMatch(/BOBSECRETTITLE/);
     cleanup(); who = "bob"; resetState();
     await open();
@@ -255,7 +254,7 @@ describe("a read is used only by the card that asked: one condition at a time", 
     let release!: () => void;
     hold[ids.shared] = new Promise<void>((ok) => { release = ok; });
     render(<OutcomeCard jobId={ids.shared} batchId="" />);
-    expect(screen.getByTestId("imp-outcome-loading").textContent).toBe("Counting what it turned into…");
+    expect(screen.getByTestId("imp-outcome-loading").textContent).toBe("Counting what it turned into...");
     expect(screen.queryByTestId("imp-figs")).toBeNull();
     release();
     await waitFor(() => expect(screen.getByTestId("imp-figs")).toBeTruthy());

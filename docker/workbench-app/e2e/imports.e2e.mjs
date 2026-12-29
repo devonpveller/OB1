@@ -55,6 +55,10 @@ const axeBoth = async (label) => { for (const s of ["light", "dark"]) { await sc
 const titles = () => ev(`JSON.stringify([...document.querySelectorAll('[data-testid=imp-title]')].map(e=>e.textContent))`).then(JSON.parse);
 const txt = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.textContent||''`);
 const pickRow = (t) => clickText("[data-testid=imp-row]", t);
+// "Where it lands": ready when the two lists have been read; the menu's own choices; one chosen by its text
+const PLACES = `!!document.querySelector('[data-testid=where-pick]') && !/Loading/.test(document.querySelector('[data-testid=where-pick]').textContent)`;
+const placesOf = async () => { await click("[data-testid=where-pick]"); await waitFor(`!!document.querySelector('[data-testid=choice]')`); const t = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=choice]')].map(e=>e.textContent.trim()))`)); await click("[data-testid=where-pick]"); return t; };
+const choosePlace = async (t) => { await waitFor(PLACES); await click("[data-testid=where-pick]"); await waitFor(`!!document.querySelector('[data-testid=choice]')`); await clickText("[data-testid=choice]", t); await sleep(100); };
 const SHOTS = process.env.SHOTS === "1";
 const shot = async (name) => { if (!SHOTS) return; const r = await send("Page.captureScreenshot", { format: "png" }); (await import("node:fs")).writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
 const overflow = () => ev(`JSON.stringify({sw:document.querySelector('main').scrollWidth,cw:document.querySelector('main').clientWidth,doc:document.documentElement.scrollWidth,vw:innerWidth})`).then(JSON.parse);
@@ -81,8 +85,8 @@ await axeBoth("Imports list");
 
 // ---- 2. a failed fetch: reason, Try again ONCE
 await pickRow("refused");
-ok(/The link could not be imported/.test(await txt("[data-testid=fc-what]")), "a failed fetch says what happened, in the app's own words (R4)");
-ok(/Only me/.test(await txt("[data-testid=imp-details]")) && /alpha plan/.test(await txt("[data-testid=imp-details]")), "details name who sees it and where it landed");
+ok(/The site answered with an error instead of the page\. That is the site's doing/.test(await txt("[data-testid=fc-what]")), "a failed fetch says what happened, in the app's own words (R4)");
+ok(/Only you\./.test(await txt("[data-testid=imp-who-long]")) && /alpha plan/.test(await txt("[data-testid=imp-details]")), "details name who sees it and where it landed");
 await axeBoth("Imports details of a failed item");
 await click("[data-testid=fc-retry]");
 ok(await waitFor(`/Trying again/.test(document.querySelector('[data-testid=imp-note]').textContent)`), "Try again says it is trying again");
@@ -91,7 +95,7 @@ let lg = await stub("/__log");
 ok(lg.filter((x) => /\/retry$/.test(x.url)).length === 1 && lg.filter((x) => /\/retry$/.test(x.url))[0].keyOk, "exactly one retry reached the server, with the door key");
 await stub("/__set/alice/refused/failed?error=the%20page%20answered%20with%20an%20error", "POST");
 ok(await waitFor(`!!document.querySelector('[data-testid=imp-no-retry]')`, 15000), "after the second failure (the page's own poll sees it) the screen says it was already tried twice");
-ok(await ev(`!document.querySelector('[data-testid=fc-retry]')`) && /The link could not be imported/.test(await txt("[data-testid=fc-what]")), "Retry is not offered a third time and what happened is still shown");
+ok(await ev(`!document.querySelector('[data-testid=fc-retry]')`) && /The site answered with an error instead of the page\. That is the site's doing/.test(await txt("[data-testid=fc-what]")), "Retry is not offered a third time and what happened is still shown");
 lg = await stub("/__log");
 ok(lg.filter((x) => /\/retry$/.test(x.url)).length === 1, "still exactly one retry request in total");
 await axeBoth("Imports after the second failure");
@@ -105,10 +109,11 @@ ok((await stub("/__log")).filter((x) => /\/cancel$/.test(x.url)).length === 1, "
 
 // ---- 4. One link into the chosen document, through the existing route
 await click("[data-testid=imp-add-toggle]");
-ok(await waitFor(`document.querySelectorAll('[data-testid=where-opt]').length===3`), "the form offers alice's two documents and her idea (not the trashed or others')");
+await waitFor(PLACES);
+ok(JSON.stringify(await placesOf()) === JSON.stringify(["ALPHA plan", "ALPHA bare", "ALPHA pantry idea"]), "the menu offers alice's two documents and her idea (not the trashed or others')");
 ok(!(await ev(`document.body.innerText`)).match(/BRAVO/), "no one else's document or idea is offered");
 await axeBoth("Imports add form");
-await ev(`[...document.querySelectorAll('[data-testid=where-opt]')].find(o=>o.parentElement.textContent.includes('ALPHA plan')).click()`);
+await choosePlace("ALPHA plan");
 await ev(`document.querySelector('[data-testid=add-link]').focus()`);
 await send("Input.insertText", { text: "https://alpha.example/brand-new" });
 await click("[data-testid=add-submit]");
@@ -120,9 +125,8 @@ await pickRow("brand-new");
 ok(/alpha plan/.test(await txt("[data-testid=imp-details]")) && /Waiting/.test(await txt("[data-testid=imp-details]")), "its details say it will land in the chosen document, and that it is waiting");
 // a file, as a multipart form
 await click("[data-testid=imp-add-toggle]");
-await waitFor(`document.querySelectorAll('[data-testid=where-opt]').length===3`);
-await ev(`[...document.querySelectorAll('[data-testid=where-opt]')].find(o=>o.parentElement.textContent.includes('ALPHA pantry idea')).click()`);
-await click("[data-testid=mode-file]");
+await waitFor(PLACES);
+await choosePlace("ALPHA pantry idea");
 await ev(`(()=>{const i=document.querySelector('[data-testid=add-file]');const dt=new DataTransfer();dt.items.add(new File(['%PDF-1.7 ALPHA'],'ALPHA-upload.pdf',{type:'application/pdf'}));i.files=dt.files;i.dispatchEvent(new Event('change',{bubbles:true}));})()`);
 await click("[data-testid=add-submit]");
 ok(await waitFor(`[...document.querySelectorAll('[data-testid=imp-title]')].some(e=>e.textContent==='ALPHA-upload.pdf')`), "a PDF added from the form is in the list");
@@ -130,9 +134,8 @@ const fpost = (await stub("/__log")).filter((x) => x.method === "POST" && x.url 
 ok(JSON.stringify(fpost.keys.sort()) === JSON.stringify(["file", "refinery_id"]), `the file went as multipart with its file and the idea's refinery_id only: ${JSON.stringify(fpost.keys)}`);
 // over the upload limit (500 MB; a file between 25 and 500 MB goes up in pieces) is refused on the page, before any request
 await click("[data-testid=imp-add-toggle]");
-await waitFor(`document.querySelectorAll('[data-testid=where-opt]').length===3`);
-await ev(`[...document.querySelectorAll('[data-testid=where-opt]')].find(o=>o.parentElement.textContent.includes('ALPHA plan')).click()`);
-await click("[data-testid=mode-file]");
+await waitFor(PLACES);
+await choosePlace("ALPHA plan");
 const before = (await stub("/__log")).filter((x) => x.method === "POST").length;
 await ev(`(()=>{const i=document.querySelector('[data-testid=add-file]');const dt=new DataTransfer();dt.items.add(new File(Array(63).fill(new Uint8Array(8 * 1024 * 1024)),'big.pdf',{type:'application/pdf'}));i.files=dt.files;i.dispatchEvent(new Event('change',{bubbles:true}));})()`);
 await click("[data-testid=add-submit]");
@@ -171,7 +174,7 @@ const bw = JSON.parse(await ev(`JSON.stringify(Object.fromEntries(['came','faile
 ok(bw.came === "1" && bw.failed === "0", `bob's counts are his own: ${JSON.stringify(bw)}`);
 ok((await ev(`document.querySelector('[data-testid=filter-all]').textContent`)).replace(/\D/g, "") === "1" && (await ev(`document.querySelector('[data-testid=filter-mine]').textContent`)).replace(/\D/g, "") === "1", "bob's filter totals are his own");
 await click("[data-testid=imp-add-toggle]");
-await waitFor(`document.querySelectorAll('[data-testid=where-opt]').length===2`);
+await waitFor(PLACES);
 ok(!/ALPHA|alpha/i.test(await ev(`document.documentElement.outerHTML`)), "bob's add form offers none of alice's documents or ideas");
 await click("[data-testid=panel-inlets]");
 ok(await waitFor(`document.querySelectorAll('[data-testid=inlet-row]').length===1`) && !/Vault/.test(await ev(`document.body.innerText`)) && /Open WebUI chats: 0\./.test(await txt("[data-testid=inlets-origin]")), "bob's inlets panel lists his one connection and counts none of alice's");
@@ -184,7 +187,7 @@ ok(aid === 1, "the jobs read for bob holds exactly one job");
 await setMode("alice"); await go("/imports");
 await pickRow("held-article");
 await click("[data-testid=imp-add-toggle]");
-await waitFor(`document.querySelectorAll('[data-testid=where-opt]').length===3`);
+await waitFor(PLACES);
 await ev(`document.querySelector('[data-testid=add-link]').focus()`);
 await send("Input.insertText", { text: "https://alpha.example/half-typed" });
 await setMode("bob");
@@ -207,22 +210,26 @@ for (let i = 0; i < 60; i++) {
   stops.push(JSON.parse(await ev(`(()=>{const e=document.activeElement;const cs=getComputedStyle(e);return JSON.stringify({t:e.dataset.testid||e.textContent.trim().slice(0,24),inMain:!!e.closest('main'),ow:parseFloat(cs.outlineWidth),os:cs.outlineStyle,fv:e.matches(':focus-visible')})})()`)));
 }
 const main = stops.filter((s) => s.inMain);
-for (const need of ["imp-add-toggle", "filter-all", "filter-run", "filter-fail", "filter-mine", "imp-row", "panel-details", "panel-inlets", "panel-insights"]) ok(main.some((s) => s.t === need), `Tab reaches ${need}`);
+for (const need of ["imp-add-toggle", "filter-all", "filter-run", "filter-fail", "filter-mine", "https://alpha.example/re", "panel-details", "panel-inlets", "panel-insights"]) ok(main.some((s) => s.t === need), `Tab reaches ${need}`);
 ok(main.every((s) => s.fv && s.os !== "none" && s.ow >= 2), `all ${main.length} Tab stops on the screen show a focus ring of at least 2px`);
-await ev(`[...document.querySelectorAll('[data-testid=imp-row]')].find(r=>r.textContent.includes('refused')).focus()`);
+await ev(`[...document.querySelectorAll('[data-testid=imp-row]')].find(r=>r.textContent.includes('refused')).querySelector('button').focus()`);
 await key("Enter", "Enter", 13);
 ok(await waitFor(`document.querySelector('[data-testid=imp-details] h2')?.textContent==='${"https://alpha.example/refused"}'`), "Enter on a focused row opens its details");
 // the form by keyboard: toggle, radio choice by arrow keys, the link typed, Enter submits
 await ev(`document.querySelector('[data-testid=imp-add-toggle]').focus()`);
 await key("Enter", "Enter", 13);
-ok(await waitFor(`document.querySelectorAll('[data-testid=where-opt]').length===3`), "Enter on '+ Add a link or file' opens the form");
-await ev(`document.querySelector('[data-testid=where-opt]').focus()`);
-await key("ArrowDown", "ArrowDown", 40);
-ok(await ev(`document.querySelectorAll('[data-testid=where-opt]')[1].checked`), "the arrow keys choose a landing (the radio group is one tab stop)");
+ok(await waitFor(PLACES), "Enter on '+ Add links or files' opens the form");
+await ev(`document.querySelector('[data-testid=where-pick]').focus()`);
+await key("Enter", "Enter", 13);
+ok(await waitFor(`document.activeElement?.dataset.testid==='choice-filter'`), "Enter on the menu opens it on its search field");
+await send("Input.insertText", { text: "bare" }); await sleep(100); await key("ArrowDown", "ArrowDown", 40); await key("Enter", "Enter", 13);
+ok(await waitFor(`document.querySelector('[data-testid=where-offered]')?.textContent==='For document: ALPHA bare'`), "typing narrows it, and the keyboard chooses a document: " + await txt("[data-testid=imp-where]"));
+await ev(`document.querySelector('[data-testid=who-all]').focus()`); await key("Enter", "Enter", 13);
+ok(await ev(`document.querySelector('[data-testid=who-all]').getAttribute('aria-pressed')==='true' && document.querySelector('[data-testid=where-offered]').getAttribute('aria-pressed')==='true'`), "Everyone by keyboard leaves the chosen document as it is");
 await ev(`document.querySelector('[data-testid=add-link]').focus()`);
 await send("Input.insertText", { text: "notalink" });
 await key("Enter", "Enter", 13);
-ok(await waitFor(`/http or https/.test(document.querySelector('[data-testid=add-problem]').textContent)`), "Enter in the link box submits the form (a bad link is refused with a reason)");
+ok(await waitFor(`/That is not a web link/.test(document.querySelector('[data-testid=add-problem]').textContent)`), "Enter in the link box submits the form (a bad link is refused with a reason)");
 ok(await ev(`document.querySelector('[data-testid=add-problem]').getAttribute('role')==='alert'`), "the refusal is announced (role=alert)");
 await click("[data-testid=imp-add-toggle]");
 
@@ -234,7 +241,7 @@ for (const [w, h] of [[800, 900], [400, 800]]) {
   ok(o.sw <= o.cw && o.doc <= o.vw, `at ${w}px wide with a 250-character address in the list and the details: no horizontal scroll (main ${o.sw}/${o.cw}, page ${o.doc}/${o.vw})`);
   await axe(`light Imports at ${w}px`);
   await scheme("dark"); await axe(`dark Imports at ${w}px`); await scheme("light");
-  await click("[data-testid=imp-add-toggle]"); await waitFor(`document.querySelectorAll('[data-testid=where-opt]').length===3`);
+  await click("[data-testid=imp-add-toggle]"); await waitFor(PLACES);
   const o2 = await overflow();
   ok(o2.sw <= o2.cw, `at ${w}px wide the add form does not overflow (${o2.sw}/${o2.cw})`);
   await click("[data-testid=imp-add-toggle]");
@@ -247,8 +254,8 @@ await go("/imports");
   const geo = JSON.parse(await ev(`JSON.stringify((()=>{const r=(t)=>document.querySelector('[data-testid='+t+']').getBoundingClientRect();const l=r('imp-layout').children?null:null;const lay=document.querySelector('[data-testid=imp-layout]');const a=lay.children[0].getBoundingClientRect(),b=document.querySelector('[data-testid=imp-side]').getBoundingClientRect(),row=r('imp-row'),tog=r('imp-add-toggle'),flt=r('filter-all');return {listR:a.right,sideL:b.left,sideT:b.top,listT:a.top,rowB:row.bottom,tog:tog.top,flt:flt.top,rowT:row.top,sideW:b.width,vw:innerWidth}})())`));
   ok(geo.sideL >= geo.listR - 1 && Math.abs(geo.sideT - geo.listT) < 4, `R1: the panels column sits beside the list column at 1440 px, top-aligned (list right ${Math.round(geo.listR)}, panels left ${Math.round(geo.sideL)}, tops ${Math.round(geo.listT)}/${Math.round(geo.sideT)})`);
   ok(geo.tog < geo.flt && geo.flt < geo.rowT, `R1: Add, then the filters, then the list rows, top to bottom (${Math.round(geo.tog)} < ${Math.round(geo.flt)} < ${Math.round(geo.rowT)})`);
-  ok((await ev(`document.querySelector('[data-testid=panel-insights]').getAttribute('aria-pressed')`)) === "true" && /No suggestions yet/.test(await txt("[data-testid=imp-insights]")), "the right panel opens on Insights for your inlets, with an empty state (no suggestion source yet)");
-  ok(await waitFor(`!!document.querySelector('[data-testid=insights-muted]')`) && /Turn on attention tracking in Settings/.test(await txt("[data-testid=insights-muted]")), "attention tracking off: Reading vs inlets is one muted line linking to Settings");
+  ok((await ev(`document.querySelector('[data-testid=panel-insights]').getAttribute('aria-pressed')`)) === "true" && /No suggestions yet/.test(await txt("[data-testid=imp-insights]")), "the right panel opens on Suggested connections, with an empty state (no suggestion source yet)");
+  ok(await waitFor(`!!document.querySelector('[data-testid=insights-muted]')`) && /Turn on attention tracking in Settings/.test(await txt("[data-testid=insights-muted]")), "attention tracking off: Reading vs connections is one muted line linking to Settings");
   ok((await ev(`document.querySelector('[data-testid=insights-muted] a').getAttribute('href')`)) === "/settings?pane=user-attention-tracking&from=imports", "... and the link goes to the attention setting");
   await shot("imports-normal-default");
   await axeBoth("Imports Insights panel (default)");
@@ -278,10 +285,10 @@ await go("/imports");
 {
   await click("[data-testid=imp-add-toggle]");
   await waitFor(`!!document.querySelector('[data-testid=who-me]')`);
-  ok((await ev(`document.querySelector('[data-testid=who-me]').getAttribute('aria-pressed')`)) === "true" && /Held private to you/.test(await txt("[data-testid=imp-who]")) && !(await ev(`!!document.querySelector('[data-testid=who-gate]')`)), "Add an import: Who sees it opens on Only me");
+  ok((await ev(`document.querySelector('[data-testid=who-me]').getAttribute('aria-pressed')`)) === "true" && /Nobody else sees it\./.test(await txt("[data-testid=imp-who]")) && !(await ev(`!!document.querySelector('[data-testid=who-gate]')`)), "Add an import: Who sees it opens on Only me");
   await shot("imports-add-an-import");
   await click("[data-testid=who-all]");
-  ok(/same admission gate as research before anyone else can see it/.test(await txt("[data-testid=who-gate]")), "ticking Everyone shows the admission-gate line");
+  ok(/It is checked first, as research is\. If it passes, everyone here can see it\. If it does not, it stays yours only/.test(await txt("[data-testid=who-gate]")), "ticking Everyone says that it is checked first, and what happens when it does not pass");
   await axeBoth("Imports add form with Everyone");
   await click("[data-testid=who-me]");
   await click("[data-testid=mode-links]");
@@ -292,7 +299,8 @@ await go("/imports");
   ok(await waitFor(`/Added 2 of 3/.test(document.querySelector('[data-testid=imp-note]').textContent)`), "Many links: two made, one left out, said in the note");
   const bp = (await stub("/__log")).filter((x) => x.method === "POST" && x.url === "/workbench/intake/batch").pop();
   ok(bp && JSON.stringify(bp.keys.sort()) === JSON.stringify(["text", "who_sees"]) && bp.keyOk, "the batch POST carried only text and who_sees, with the door key");
-  ok(await waitFor(`[...document.querySelectorAll('[data-testid=imp-row]')].some(r=>r.textContent.includes('alpha.example/m1')&&/Only me/.test(r.textContent))`), "the batch's jobs are in the list as Only me");
+  await waitFor(`!!document.querySelector('[data-testid=imp-group]')`); await click("[data-testid=imp-group]");
+  ok(await waitFor(`[...document.querySelectorAll('[data-testid=imp-row]')].some(r=>r.textContent.includes('alpha.example/m1')&&/Private to you/.test(r.textContent))`), "the two are in the list as Private to you");
 }
 for (const [w, h] of [[1100, 900], [400, 800]]) {
   await viewport(w, h); await go("/imports");
@@ -315,7 +323,7 @@ ok((await txt("[data-testid=fig-passages]")) === "5" && (await txt("[data-testid
 ok((await txt("[data-testid=fig-claims]")) === "–" && (await txt("[data-testid=fig-topics]")) === "–" && (await txt("[data-testid=fig-matched]")) === "–", "figures the pipeline does not write are a dash, never a zero");
 ok(/Speaks to a gap in your document: how the ALPHA pump seal is replaced/.test(await txt("[data-testid=imp-gaps]")), "what it connected to: the gap of the target document it speaks to");
 ok(/Your private item: ALPHA field notes/.test(await txt("[data-testid=imp-conn-sources]")), "... and the person's own private item");
-ok(/Held in your idea/.test(await txt("[data-testid=imp-outcome-note]")), "the held note says what a held add is");
+ok(/Kept for you only, as a source of your document or idea/.test(await txt("[data-testid=imp-outcome-note]")), "the note says what an item kept for the person alone is");
 await shot("imports-outcome-held");
 await axeBoth("Imports outcome card (held add)");
 await pickRow("unbroken-address");
@@ -337,6 +345,56 @@ ok(await waitFor(`!!document.querySelector('[data-testid=imp-outcome-failed]')`)
   await setMode("alice");
 }
 
+// ---- 9d. rw-imports-any-place: the six combinations from one form, the marks, several imported together, and 0 / 1 / 12 / 200
+const posts = async () => (await stub("/__log")).filter((x) => x.method === "POST" && /\/intake\/(add|batch)/.test(x.url));
+{
+  await setMode("alice"); await go("/imports"); let n = 0;
+  for (const w of ["who-me", "who-all"]) for (const place of [null, "ALPHA bare", "ALPHA pantry idea"]) {
+    await click("[data-testid=imp-add-toggle]"); await waitFor(PLACES);
+    if (place) await choosePlace(place); else await click("[data-testid=where-library]");
+    await click(`[data-testid=${w}]`); await ev(`document.querySelector('[data-testid=add-link]').focus()`);
+    await send("Input.insertText", { text: `https://alpha.example/six-${++n}` }); await click("[data-testid=add-submit]");
+    const there = await waitFor(`[...document.querySelectorAll('[data-testid=imp-row]')].some(r=>r.textContent.includes('six-${n}')&&r.textContent.includes('${w === "who-me" ? "Private to you" : "For Everyone"}'))`);
+    const keys = (await posts()).pop().keys.sort().join(",");
+    const want = w === "who-me" && place ? (place.includes("idea") ? "refinery_id,url" : "path,url") : ["text", "who_sees", ...(place ? [place.includes("idea") ? "refinery_id" : "path"] : [])].sort().join(",");
+    ok(there && keys === want && /^Added\./.test(await txt("[data-testid=imp-note]")), `${w === "who-me" ? "Only me" : "Everyone"} + ${place ?? "the library"}: accepted (a document with nothing prepared too), in the list, request ${keys}`);
+  }
+}
+const INSIDE = /\b(refiner(?:y|ies)|held|tethered|gate|inlets?|batch(?:es)?|tombstoned|admission)\b/i;
+const inside = async (label) => { const t = await ev(`document.querySelector('main').innerText`); ok(!INSIDE.test(t), `no word of the inside on the screen: ${label}${INSIDE.test(t) ? " -> " + INSIDE.exec(t)[0] : ""}`); };
+{
+  await setMode("mixed"); await go("/imports");
+  const scan = await ev(`[...document.querySelectorAll('[data-testid=imp-row]')].find(r=>r.textContent.includes('pump-manual-scan')).innerText`);
+  ok(/Sent for Everyone, kept for you only \(score 0\.22, 0\.60 needed\)\./.test(scan) && /Only 71 characters of text could be read\. Its pages are probably pictures\./.test(scan) && /Private to you/.test(scan), "a finished scan says on its ROW that it was kept for the person alone, with the score, and that little text could be read, with the likely reason");
+  await click("[data-testid=imp-group]");
+  ok((await ev(`document.querySelectorAll('[data-testid=imp-row]').length`)) === 8 && /The site answered with an error instead of the page/.test(await txt("[data-testid=imp-group-failed]")), "several imported together open to their items, and say which failed and why");
+  const boxes = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('.imp-table .imp-pill')].map(e=>{const r=e.getBoundingClientRect(),c=e.closest('td').getBoundingClientRect();return [e.textContent,getComputedStyle(e).position,r.left>=c.left-1&&r.right<=c.right+1&&r.top>=c.top-1&&r.bottom<=c.bottom+1,Math.round(r.height)]}))`));
+  ok(boxes.length >= 16 && boxes.every((b) => b[1] === "static" && b[2] && b[3] <= 36), `every status and who-sees-it pill sits inside its own cell (${boxes.length}) ${JSON.stringify(boxes.filter((b) => b[1] !== "static" || !b[2] || b[3] > 36))}`);
+  await inside("the list and a group's details"); await axeBoth("Imports, several imported together"); await shot("imports-group");
+  for (const t of ["pump-manual-scan", "impeller", "bearing-noise", "still-reading", "standard"]) { await pickRow(t); await sleep(250); await inside(t + " details"); }
+  await pickRow("pump-manual-scan"); await axeBoth("Imports, a scan kept for the person alone"); await shot("imports-kept-little");
+  for (const p of ["panel-inlets", "panel-insights"]) { await click(`[data-testid=${p}]`); await sleep(250); await inside(p); }
+  await click("[data-testid=imp-add-toggle]"); await waitFor(PLACES);
+  for (const m of ["mode-one", "mode-links", "mode-files"]) for (const w of ["who-me", "who-all"]) { await click(`[data-testid=${m}]`); await click(`[data-testid=${w}]`); await inside(`${m} ${w}`); }
+  await click("[data-testid=mode-links]"); await ev(`document.querySelector('[data-testid=add-paste]').focus()`); await send("Input.insertText", { text: "https://a.example/1\nnot one\nhttps://a.example/1" });
+  await axeBoth("Imports, many links"); await shot("imports-many-links");
+  await click("[data-testid=mode-files]"); await axeBoth("Imports, many files");
+}
+for (const [w, n] of [["nobody", 0], ["bob", 1], ["few", 12], ["many", 200]]) {
+  await setMode(w);
+  for (const width of [1440, 400]) {
+    await viewport(width, width === 400 ? 800 : 900); await go("/imports");
+    const o = await overflow(), rows = await ev(`document.querySelectorAll('[data-testid=imp-row]').length`);
+    await click("[data-testid=imp-add-toggle]"); await waitFor(PLACES); const o2 = await overflow();
+    let menu = 0;
+    if (n) { await click("[data-testid=where-pick]"); await waitFor(`!!document.querySelector('[data-testid=choice]')`); menu = await ev(`document.querySelectorAll('[data-testid=choice]').length`); const o3 = await overflow(); ok(o3.sw <= o3.cw && o3.doc <= o3.vw, `${n} documents: the open menu fits at ${width}px`); }
+    else ok(await ev(`!!document.querySelector('[data-testid=where-empty]') && !document.querySelector('[data-testid=where-library]').disabled`), "0 documents and ideas: the library is offered, with one line");
+    ok(rows === n && o.sw <= o.cw && o.doc <= o.vw && o2.sw <= o2.cw && o2.doc <= o2.vw && menu >= n, `${n} items and documents at ${width}px: ${rows} rows, ${menu} places in the menu, nothing overflows (${o.sw}/${o.cw}, form ${o2.sw}/${o2.cw})`);
+    if (n === 200 || n === 0) await axeBoth(`Imports with ${n} at ${width}px`);
+  }
+}
+await viewport(1440, 900); await setMode("alice");
+
 // ---- 10. an explicit theme choice, the end state
 await ev(`localStorage.setItem('workbench.theme','dark')`); await go("/imports"); await axe("explicit dark choice on Imports");
 await ev(`localStorage.removeItem('workbench.theme')`);
@@ -352,9 +410,8 @@ ok(planted.length === 0, "the screen never touched a shared surface (shared sear
 // http, which is not a secure context (no crypto.subtle): the bundled SHA-256 makes the digest, and the row never says "the connection dropped".
 await go("/imports");
 await click("[data-testid=imp-add-toggle]");
-await waitFor(`document.querySelectorAll('[data-testid=where-opt]').length===3`);
-await ev(`[...document.querySelectorAll('[data-testid=where-opt]')].find(o=>o.parentElement.textContent.includes('ALPHA plan')).click()`);
-await click("[data-testid=mode-file]");
+await waitFor(PLACES);
+await choosePlace("ALPHA plan");
 const secure = await ev(`window.isSecureContext`);
 await ev(`(()=>{const a=new Uint8Array(26*1024*1024);a.set(new TextEncoder().encode('%PDF-1.7 '));const i=document.querySelector('[data-testid=add-file]');const dt=new DataTransfer();dt.items.add(new File([a],'ALPHA-big.pdf',{type:'application/pdf'}));i.files=dt.files;i.dispatchEvent(new Event('change',{bubbles:true}));})()`);
 await click("[data-testid=add-submit]");

@@ -1,0 +1,296 @@
+[
+ {
+  "name": "place-dropped-links",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "{ who_sees: who, text, ...placeOf(landing) }",
+  "to": "{ who_sees: who, text }"
+ },
+ {
+  "name": "place-dropped-files",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "  for (const [k, v] of Object.entries(placeOf(landing))) form.append(k, v);\n  for (const f of files)",
+  "to": "  for (const f of files)"
+ },
+ {
+  "name": "place-dropped-big-file",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "who_sees: who, ...placeOf(landing), ...opts",
+  "to": "who_sees: who, ...opts"
+ },
+ {
+  "name": "who-dropped-big-file",
+  "file": "src/lib/uploads.ts",
+  "from": "  if (opts.who_sees) target.who_sees = opts.who_sees;\n",
+  "to": ""
+ },
+ {
+  "name": "who-always-only-me",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "  form.append(\"who_sees\", who);",
+  "to": "  form.append(\"who_sees\", \"only_me\");"
+ },
+ {
+  "name": "everyone-goes-by-the-single-add",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (mode === \"one\" && who === \"only_me\" && landing.kind !== \"library\")",
+  "to": "if (mode === \"one\" && landing.kind !== \"library\")"
+ },
+ {
+  "name": "place-resets-who",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "chose.current = true; setWhere(o);",
+  "to": "chose.current = true; setWho(\"only_me\"); setWhere(o);"
+ },
+ {
+  "name": "library-hidden-when-nothing-else",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "{chip(!where, \"Library only\"",
+  "to": "{all.length > 0 && chip(!where, \"Library only\""
+ },
+ {
+  "name": "one-failed-list-takes-both",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "const all = [...docs, ...ideas];",
+  "to": "const all = lists.docs === \"failed\" || lists.ideas === \"failed\" ? [] : [...docs, ...ideas];"
+ },
+ {
+  "name": "failed-lists-read-as-none",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "{!failed && lists.docs !== \"loading\"",
+  "to": "{lists.docs !== \"loading\""
+ },
+ {
+  "name": "locked-document-over-a-choice",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (first && !chose.current)",
+  "to": "if (first)"
+ },
+ {
+  "name": "person-never-asked",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "  const r = await readBack(() => signedState(subject));\n  const st = r.ok ? r.value : \"unknown\";",
+  "to": "  const st = \"same\" as string; void signedState; void subject;"
+ },
+ {
+  "name": "epoch-ignored",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "if (st !== \"same\" || stateEpoch() !== epoch)",
+  "to": "if (st !== \"same\")"
+ },
+ {
+  "name": "unknown-person-is-the-same",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "  if (st === \"unknown\") return new NotSent(\"It could not",
+  "to": "  if (st === \"unknown\") return null; if (st === \"never\") return new NotSent(\"It could not"
+ },
+ {
+  "name": "add-not-guarded",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (no) { setProblem(no.message); return false; }",
+  "to": ""
+ },
+ {
+  "name": "retry-cancel-not-guarded",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (no) { said = no.message; break; }",
+  "to": ""
+ },
+ {
+  "name": "group-asks-once",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "const no = await mayWrite(subject, epoch); // before EACH write",
+  "to": "const no = ok ? null : await mayWrite(subject, epoch);"
+ },
+ {
+  "name": "remove-not-guarded",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (no) { setNote(no.message); return; }",
+  "to": ""
+ },
+ {
+  "name": "upload-start-not-guarded",
+  "file": "src/lib/uploads.ts",
+  "from": "    if (!id) {\n      await opts.before?.();",
+  "to": "    if (!id) {"
+ },
+ {
+  "name": "upload-finish-not-guarded",
+  "file": "src/lib/uploads.ts",
+  "from": "    stopped(opts.signal);\n    await opts.before?.();\n    stopped(opts.signal);\n    try {\n      const done",
+  "to": "    stopped(opts.signal);\n    try {\n      const done"
+ },
+ {
+  "name": "sent-twice",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "    if (lock.current) return; // from the first click\n    setProblem(\"\");",
+  "to": "    setProblem(\"\");"
+ },
+ {
+  "name": "lost-add-reads-as-refused",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (!isLost(err)) { setProblem(reasonOf(err)); return false; }",
+  "to": "{ setProblem(reasonOf(err)); return false; }"
+ },
+ {
+  "name": "lost-add-takes-an-old-item",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "now.filter((j) => !before.has(j.id) && ",
+  "to": "now.filter((j) => "
+ },
+ {
+  "name": "lost-add-unread-list-says-not-there",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "setProblem(now.ok ? \"The answer",
+  "to": "setProblem(true ? \"The answer"
+ },
+ {
+  "name": "lost-retry-always-done",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "x.attempts > j.attempts",
+  "to": "x.attempts >= j.attempts"
+ },
+ {
+  "name": "write-never-given-up",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "timer = setTimeout(() => { ctl.abort(); no(new Error(\"no answer in time\")); }, ms);",
+  "to": "timer = setTimeout(() => { void no; }, ms);"
+ },
+ {
+  "name": "older-read-drawn",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (!live.current || n < drawn.current) return;",
+  "to": "if (!live.current) return;"
+ },
+ {
+  "name": "unmounted-add-goes-on",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "      if (!live.current) return false;\n      const t = b.totals",
+  "to": "      const t = b.totals"
+ },
+ {
+  "name": "server-text-shown",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "return said ? lineOf(said) : fallback;",
+  "to": "return said ? lineOf(said) : e instanceof ApiError && typeof e.body?.error === \"string\" ? e.body.error : fallback;"
+ },
+ {
+  "name": "site-error-is-our-fault",
+  "file": "src/screens/imports/imports-words.ts",
+  "from": "[\"error: the site answered with an HTTP error status\", SITE_ERROR]",
+  "to": "[\"error: the site answered with an HTTP error status\", READER_FAULT]"
+ },
+ {
+  "name": "kept-mark-gone",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "{keptAlone(j) && <span className=\"imp-mark\"",
+  "to": "{false && <span className=\"imp-mark\""
+ },
+ {
+  "name": "kept-mark-on-everyone",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "(j: Job) => j.decision?.outcome === \"kept_private\"",
+  "to": "(j: Job) => j.whoSees === \"everyone\""
+ },
+ {
+  "name": "kept-reads-as-shared",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": ": j.kind === \"add\") || keptAlone(j);",
+  "to": ": j.kind === \"add\");"
+ },
+ {
+  "name": "kept-details-gone",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "{!group && keptAlone(job) && <p",
+  "to": "{false && <p"
+ },
+ {
+  "name": "kept-by-checks-says-score",
+  "file": "src/screens/imports/imports-words.ts",
+  "from": "? KEPT[code] : KEPT.kept_private",
+  "to": "? KEPT.kept_private : KEPT.kept_private"
+ },
+ {
+  "name": "little-mark-gone",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "{j.littleText !== null && <span",
+  "to": "{false && <span"
+ },
+ {
+  "name": "little-on-every-item",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "d.little_text_chars : null",
+  "to": "d.little_text_chars : 0"
+ },
+ {
+  "name": "little-details-gone",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "{!group && job.littleText !== null && <p",
+  "to": "{false && <p"
+ },
+ {
+  "name": "little-page-called-pictures",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": ": isVideo(j) ? \"video\" : \"page\")",
+  "to": ": \"pdf\")"
+ },
+ {
+  "name": "running-reads-as-shared",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": ": isFinished(j) || sharedAnyway(j) ? {",
+  "to": ": true ? {"
+ },
+ {
+  "name": "shared-not-added-says-nothing-kept",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "details: sharedAnyway(job) ? undefined : [",
+  "to": "details: ["
+ },
+ {
+  "name": "one-left-item-is-a-group",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "if (!j.batchId || n.get(j.batchId) === 1)",
+  "to": "if (!j.batchId)"
+ },
+ {
+  "name": "group-open-from-the-start",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "openGroups[key] ?? filter !== \"all\"",
+  "to": "openGroups[key] ?? true"
+ },
+ {
+  "name": "group-acts-on-finished-too",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "stoppable = list.filter(canCancel)",
+  "to": "stoppable = list"
+ },
+ {
+  "name": "bare-pill-class",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "<td data-l=\"Who sees it\"><span className={\"imp-pill t-\" + w.tone}>{w.short}</span></td>\n      <td className=\"meta\" data-l=\"When\">{child",
+  "to": "<td data-l=\"Who sees it\"><span className={\"imp-pill \" + w.tone}>{w.short}</span></td>\n      <td className=\"meta\" data-l=\"When\">{child"
+ },
+ {
+  "name": "form-close-loses-focus",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "setAdding(false); setResuming(null); toggle.current?.focus(); };",
+  "to": "setAdding(false); setResuming(null); };"
+ },
+ {
+  "name": "cancel-loses-focus",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (live.current && ok) head.current?.focus();",
+  "to": ""
+ },
+ {
+  "name": "unasked-upload-says-connection",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "e instanceof NotSent ? e.message : \"The connection",
+  "to": "\"The connection"
+ },
+ {
+  "name": "no-text-reads-as-zero",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "j.littleText === 0 ? \"No text could be read from it.\" : ",
+  "to": ""
+ }
+]

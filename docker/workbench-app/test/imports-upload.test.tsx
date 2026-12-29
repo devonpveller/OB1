@@ -1,9 +1,10 @@
 // rw-upload-sessions-imports: the Imports screen sends a big file (over 25 MB, up to 500 MB) in pieces through the upload
 // sessions (lib/uploads.ts), shows its progress, pauses on a dropped connection and resumes from what the server holds, ends in
-// exactly one job, shows the server's own refusal text, and keeps one person's upload from another. One fake of the real routes
+// exactly one job, says each refusal in the app's own words, and keeps one person's upload from another. One fake of the real routes
 // (e2e/imports-fake.mjs: intake + upload sessions) stands behind the fetch door.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { choosePlace, placesReady } from "./imports-helpers";
 import { App } from "../src/App";
 import { Imports } from "../src/screens/imports/Imports";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
@@ -72,13 +73,11 @@ const open = async () => {
   await waitFor(() => expect(screen.getByTestId("imports")).toBeTruthy());
   await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());
 };
-const chooseDoc = () => fireEvent.click(screen.getAllByTestId("where-opt").find((o) => o.parentElement!.textContent!.includes("ALPHA plan"))!);
 const openForm = async () => {
   await open();
   fireEvent.click(screen.getByTestId("imp-add-toggle"));
-  await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
-  chooseDoc();
-  fireEvent.click(screen.getByTestId("mode-file"));
+  await placesReady();
+  await choosePlace("ALPHA plan");
 };
 const pick = (f: File) => fireEvent.change(screen.getByTestId("add-file"), { target: { files: [f] } });
 const mine = (name = MARK) => [...fake.jobs.values()].filter((j) => j.owner === "u-alice" && j.filename === name);
@@ -111,7 +110,7 @@ describe("a big file goes up in pieces and becomes one held job (acceptance 1, 2
     // never the single multipart request
     expect(requestLog().filter((r) => r.url === "/workbench/intake/add")).toHaveLength(0);
     await waitFor(() => expect(screen.getAllByTestId("imp-title").map((e) => e.textContent)).toEqual([MARK]));
-    expect(screen.getByTestId("imp-row").textContent).toMatch(/Only me/);
+    expect(screen.getByTestId("imp-row").textContent).toMatch(/Private to you/);
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/));
   }, 600000);
 
@@ -185,8 +184,8 @@ describe("resume after a dropped connection (acceptance 3)", () => {
     fireEvent.click(screen.getByText("Cancel"));
     await waitFor(() => expect(screen.getByTestId("imp-upload-other").textContent).toMatch(/Upload paused at 30%/));
     fireEvent.click(screen.getByTestId("imp-upload-resume-file"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
-    chooseDoc();
+    await placesReady();
+    await choosePlace("ALPHA plan");
     pick(big(26, "another-name.pdf"));
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/choose the same file/));
@@ -224,13 +223,13 @@ describe("two identities (acceptance 4)", () => {
   }, 600000);
 });
 
-describe("refusals show the server's text and leave nothing behind (acceptance 5)", () => {
+describe("refusals are said in the app's own words, never the server's, and leave nothing behind (acceptance 5)", () => {
   const send = async (f: File) => { await openForm(); pick(f); fireEvent.click(screen.getByTestId("add-submit")); await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 150000 }); };
-  it("a quota refusal (over 1 GB of unfinished uploads): the server's words, no job, no Resume, only Dismiss", async () => {
+  it("a quota refusal (over 1 GB of unfinished uploads): said plainly, no job, no Resume, only Dismiss", async () => {
     expect(start("u-alice", "older.pdf", 500 * MB).status).toBe(201);
     expect(start("u-alice", "oldest.pdf", 500 * MB).status).toBe(201);
     await send(big(26));
-    await waitFor(() => expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/your unfinished uploads already come to .* finish or cancel one first/));
+    await waitFor(() => expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/^Your unfinished uploads already take all the space you have for them\. Finish or remove one of them in the list, then import this file again\.$/));
     expect(screen.queryByTestId("imp-upload-resume")).toBeNull();
     expect(mine()).toHaveLength(0);
     expect(fake.uploads.size).toBe(2);
@@ -238,16 +237,16 @@ describe("refusals show the server's text and leave nothing behind (acceptance 5
     fireEvent.click(screen.getByTestId("imp-upload-dismiss"));
     expect(screen.queryByTestId("imp-upload")).toBeNull();
   }, 600000);
-  it("a wrong sha256 or damaged piece (finish refused): its reason, no job, no Resume", async () => {
+  it("a wrong sha256 or damaged piece (finish refused): said plainly, no job, no Resume", async () => {
     corrupt = true;
     await send(big(26));
-    await waitFor(() => expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/sha256 is .* a piece was not the file's/));
+    await waitFor(() => expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/^The upload did not arrive whole\. Import the file again\.$/));
     expect(screen.queryByTestId("imp-upload-resume")).toBeNull();
     expect(mine()).toHaveLength(0);
   }, 600000);
-  it("an unsupported type is refused at its first piece: the server's reason, no job, nothing more sent", async () => {
+  it("an unsupported type is refused at its first piece: said plainly, no job, nothing more sent", async () => {
     await send(big(26, "tool-disguised.pdf", "MZ-not-a-pdf"));
-    await waitFor(() => expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/a file add is a PDF or a saved web page/));
+    await waitFor(() => expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/^This file is not a PDF or a saved web page, and other kinds cannot be read yet\./));
     expect(screen.queryByTestId("imp-upload-resume")).toBeNull();
     expect(mine("tool-disguised.pdf")).toHaveLength(0);
     expect(stored).toEqual([]);
@@ -265,9 +264,10 @@ describe("another window's running upload is not 'paused' and cannot be resumed 
     render(<Imports subject="u-alice" whoAnswered />, { container: w1 });
     await waitFor(() => expect(within(w1).queryByTestId("imp-loading")).toBeNull());
     fireEvent.click(within(w1).getByTestId("imp-add-toggle"));
-    await waitFor(() => expect(within(w1).getAllByTestId("where-opt").length).toBeGreaterThan(0));
-    fireEvent.click(within(w1).getAllByTestId("where-opt").find((o) => o.parentElement!.textContent!.includes("ALPHA plan"))!);
-    fireEvent.click(within(w1).getByTestId("mode-file"));
+    await waitFor(() => expect(within(w1).getByTestId("where-pick").textContent).not.toMatch(/Loading/));
+    fireEvent.click(within(w1).getByTestId("where-pick"));
+    fireEvent.click(within(w1).getAllByTestId("choice").find((o) => o.textContent!.includes("ALPHA plan"))!);
+    fireEvent.click(within(w1).getByTestId("mode-one"));
     fireEvent.change(within(w1).getByTestId("add-file"), { target: { files: [big(26)] } });
     gate("PUT " + UP + "/{id}/pieces@" + 8 * MB);
     fireEvent.click(within(w1).getByTestId("add-submit"));
@@ -292,8 +292,8 @@ describe("another window's running upload is not 'paused' and cannot be resumed 
     await open();
     await waitFor(() => expect(screen.getByTestId("imp-upload-state").textContent).toBe("Upload paused at 30%"));
     fireEvent.click(screen.getByTestId("imp-upload-resume-file"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
-    chooseDoc();
+    await placesReady();
+    await choosePlace("ALPHA plan");
     fake.uploads.get(s.body.id).updated = Date.now(); // another window sends a piece now
     pick(file);
     fireEvent.click(screen.getByTestId("add-submit"));
@@ -329,9 +329,8 @@ describe("a person switch starts nothing in the new person's name (attempt 1, Ca
   const openFormIn = async () => {
     await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
-    chooseDoc();
-    fireEvent.click(screen.getByTestId("mode-file"));
+    await placesReady();
+    await choosePlace("ALPHA plan");
   };
   it("X1: the switch happens while the form's fresh read of the uploads is on its way: no session is made as bob", async () => {
     const { rerender } = render(<Imports subject="u-alice" whoAnswered />);
@@ -427,8 +426,8 @@ describe("small defects (tester X4, X5)", () => {
     age(s.body.id);
     await open();
     fireEvent.click(await screen.findByTestId("imp-upload-resume-file"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
-    chooseDoc();
+    await placesReady();
+    await choosePlace("ALPHA plan");
     pick(bytesFile(1024, "unrelated-small.pdf"));
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/same file/));
@@ -445,9 +444,8 @@ describe("small defects (tester X4, X5)", () => {
     await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 150000 });
     fake.handle({ who: "u-alice", method: "DELETE", path: `${UP}/${o1.body.id}` }); // quota is freed
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
-    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
-    chooseDoc();
-    fireEvent.click(screen.getByTestId("mode-file"));
+    await placesReady();
+    await choosePlace("ALPHA plan");
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 150000 });

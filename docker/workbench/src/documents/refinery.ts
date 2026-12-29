@@ -21,7 +21,7 @@
 // Every operation acts for the identity the seam resolved, on that user's own document (owned()).
 import type { Db } from "../contracts/db.ts";
 import type { RegistryReader } from "../contracts/registry.ts";
-import { addHeld, type HeldInput, removeHeld, reviseHeld } from "../contracts/repo/ideas.ts";
+import { addHeld, attachUserSource, type HeldInput, removeHeld, reviseHeld } from "../contracts/repo/ideas.ts";
 import { placeReference } from "../contracts/repo/references.ts";
 import { Conflict } from "../contracts/repo/lifecycle.ts";
 import type { Identity } from "../middleware/identity.ts";
@@ -31,7 +31,7 @@ import { FOREIGN_HELD_TARGET, FOREIGN_IDEA } from "./ownership.ts";
 import { listingRow, type OutboundLink, syncListing } from "./listing.ts";
 import { DocError, ownedPath, readDocument } from "./repo.ts";
 import { writeReopened } from "./trail.ts";
-import { HOLDER_KIND } from "./paths.ts";
+import { docRel, HOLDER_KIND, isArchived, isTrashed } from "./paths.ts";
 import { gateErrorBody, isGateError } from "../fetch-gate/client.ts";
 import { Reviewed } from "../textcheck/rule.ts";
 import { type Accepted, NOT_STARTED, StartNotNoted, twice } from "../textcheck/start.ts";
@@ -71,22 +71,84 @@ export async function startRefinery(deps: RefineryDeps, path: string, who: Ident
   if (refinery) return { ...(await reopenRefinery(deps, doc.path, who)), started: false };
   const parsed = parseDocument(doc.content, doc.path);
   if (!parsed.idea) throw new DocError("add an idea to the document to get started", 422, { needs: "idea" });
-  const id = await deps.db.tx(async (t) => {
+  const { id, created } = await tetherRefinery(deps.db, row.id, { title: parsed.title, summary: parsed.idea, path: doc.path }, who);
+  const listed = await relist(deps, doc.path, who);
+  return { refinery_id: id, started: created, archived: false, picked: listed?.links.length ?? 0 };
+}
+
+// A document's refinery, made ONCE (rw-imports-any-place): the listing row is locked and read again before anything is written, so of
+// two calls that arrive together the second waits for the first and gets its refinery. No idea_revisions row is made: nothing here
+// starts research.
+async function tetherRefinery(
+  db: Db, listingId: string, d: { title: string; summary: string; path: string }, who: Identity,
+): Promise<{ id: string; created: boolean }> {
+  return await db.tx(async (t) => {
+    const row = (await t.query<{ refinery_id: string | null }>(
+      `SELECT refinery_id::text AS refinery_id FROM public.user_document_listings WHERE id = $1::uuid AND owner_sub = $2 FOR UPDATE`, [listingId, who.sub],
+    ))[0];
+    if (!row) throw new DocError("no such document", 404); // removed for good meanwhile
+    if (row.refinery_id) return { id: row.refinery_id, created: false };
     const ideaId = (await t.query<{ id: string }>(
       `INSERT INTO public.ideas (title, summary, status, created_by, metadata, owner_sub, actor_sub)
        VALUES ($1, $2, 'new', $3, jsonb_build_object('started_from', 'document', 'document_path', $4::text), $5, $6)
        RETURNING id::text AS id`,
-      [parsed.title, parsed.idea, who.name, doc.path, who.sub, who.actor],
+      [d.title, d.summary, who.name, d.path, who.sub, who.actor],
     ))[0].id;
     await t.query(
       `INSERT INTO public.refinery_state (refinery_id, origin_kind, origin_document_id) VALUES ($1, 'document', $2)`,
-      [ideaId, row.id],
+      [ideaId, listingId],
     );
-    await t.query(`UPDATE public.user_document_listings SET refinery_id = $1 WHERE id = $2`, [ideaId, row.id]);
-    return ideaId;
+    await t.query(`UPDATE public.user_document_listings SET refinery_id = $1 WHERE id = $2`, [ideaId, listingId]);
+    return { id: ideaId, created: true };
   });
-  const listed = await relist(deps, doc.path, who);
-  return { refinery_id: id, started: true, archived: false, picked: listed?.links.length ?? 0 };
+}
+
+// The document an import may land in (rw-imports-any-place): the person's own, live, and there. An archived or removed document, a
+// missing one and another person's are ONE answer.
+export async function importDocument(db: Db, path: string, who: Identity): Promise<string> {
+  try {
+    docRel(path, who);
+  } catch {
+    throw new DocError("no such document", 404); // not the path of any document
+  }
+  const rel = await ownedPath(db, path, who);
+  if (isTrashed(rel) || isArchived(rel) || !(await vaultExists(rel))) throw new DocError("no such document", 404);
+  return rel;
+}
+
+// The refinery of the document an import lands in, prepared when it is needed: a document with none gets one, a resting one is
+// reopened (the same reopen the document's own action makes).
+async function preparedRefinery(deps: RefineryDeps, path: string, who: Identity): Promise<{ rel: string; id: string }> {
+  const rel = await importDocument(deps.db, path, who);
+  if (!(await listingRow(deps.db, rel))) await relist(deps, rel, who); // a file the reconcile pass has not listed yet
+  const { row, refinery } = await tetheredRefinery(deps.db, rel);
+  if (refinery) {
+    if (refinery.archived_at) await reopenRefinery(deps, rel, who);
+    return { rel, id: refinery.id };
+  }
+  const parsed = parseDocument(await vaultRead(rel), rel);
+  const made = await tetherRefinery(deps.db, row.id, { title: parsed.title || row.title, summary: parsed.idea ?? "", path: rel }, who);
+  if (made.created) await relist(deps, rel, who); // the document's links are picked up, as when it is started by hand
+  return { rel, id: made.id };
+}
+
+export interface ImportTarget {
+  refinery_id: string | null;
+  doc_path: string | null;
+}
+
+// Private: the source is held in the target, for its owner alone.
+export async function holdImport(deps: RefineryDeps, target: ImportTarget, input: HeldInput, who: Identity): Promise<string> {
+  const added = target.refinery_id
+    ? await addUserSource(deps, target.refinery_id, input, who)
+    : await addFromDocument(deps, target.doc_path!, input, who, true);
+  return added.source.source_id;
+}
+
+// Shared: a source of the shared library becomes a source of the target too.
+export async function attachImport(deps: RefineryDeps, target: ImportTarget, sourceId: string, who: Identity): Promise<void> {
+  const id = target.refinery_id ?? (await preparedRefinery(deps, target.doc_path!, who)).id;
+  await attachUserSource(deps.db, id, sourceId, { owner: who.sub, by: who.name });
 }
 
 export async function archiveRefinery(deps: RefineryDeps, path: string, who: Identity) {
@@ -154,9 +216,11 @@ export async function addUserSource(deps: RefineryDeps, refineryId: string, inpu
 // The contextual "+" on a document: the source is held in the document's refinery. A re-add that
 // matched an existing held source with different contents revised it; the pin of THIS document's
 // link moves to the new revision (pins are per document - another document keeps its own).
-export async function addFromDocument(deps: RefineryDeps, path: string, input: HeldInput, who: Identity) {
-  const rel = await ownedPath(deps.db, path, who);
-  const refineryId = await refineryOfDocument(deps.db, rel);
+// `prepare` (an import, rw-imports-any-place): a document with no refinery gets one here instead of a refusal.
+export async function addFromDocument(deps: RefineryDeps, path: string, input: HeldInput, who: Identity, prepare = false) {
+  const ready = prepare ? await preparedRefinery(deps, path, who) : null;
+  const rel = ready?.rel ?? await ownedPath(deps.db, path, who);
+  const refineryId = ready?.id ?? await refineryOfDocument(deps.db, rel);
   const added = await addHeld(deps.db, refineryId, { ...input, by: who.name }, deps.chunk, deps.embed, { owner: who.sub, viewer: who }) as
     Awaited<ReturnType<typeof addHeld>> & { revised?: boolean; deduped?: boolean };
   const pinned = added.revised ? await repinLinkRecord(deps, rel, added.source.source_id, who) : null;

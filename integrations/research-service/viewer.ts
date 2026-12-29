@@ -93,12 +93,15 @@ const str = (v: unknown) => (typeof v === "string" ? v : null);
 // 5-word span of them (prompt-private.ts), as the curator's filed copy does not
 export function sharedJobView(job: Obj, opts: { privateReport?: boolean; prompts?: string[] } = {}): Obj {
   const r = job.result && typeof job.result === "object" ? job.result as Obj : null;
+  // rw-imports-any-place: a source the run's owner holds for themselves is cited in their report; its title and link are theirs too
+  const heldRows = (r?.fold as Obj | null | undefined)?.held;
+  const own = new Set((Array.isArray(heldRows) ? heldRows as Obj[] : []).map((h) => str(h?.url) ?? `urn:openbrain:held:${h?.id}`));
   const result = r === null ? null : {
     outcome: str(r.outcome),
     report_type: str(r.report_type),
     synthesis: r.outcome === "no_relevant_sources" || opts.privateReport ? "" : (opts.prompts ?? []).reduce((t, p) => withoutPromptSpans(t, p), str(r.synthesis) ?? ""),
     cited_sources: Array.isArray(r.cited_sources)
-      ? r.cited_sources.map((s) => ({ title: str((s as Obj)?.title), url: str((s as Obj)?.url) })) : [],
+      ? r.cited_sources.filter((s) => !own.has(str((s as Obj)?.url) ?? "")).map((s) => ({ title: str((s as Obj)?.title), url: str((s as Obj)?.url) })) : [],
     reuse_claims: Array.isArray(r.reuse_claims)
       ? r.reuse_claims.map((c) => ({ id: str((c as Obj)?.id) ?? String((c as Obj)?.id ?? ""), text: str((c as Obj)?.text) })) : [],
   };

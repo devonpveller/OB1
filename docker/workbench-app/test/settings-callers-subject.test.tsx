@@ -382,8 +382,12 @@ const NETWORK_ALLOWED_LINES: Record<string, Record<string, string>> = {
   "lib/grammar.ts": {
     "//                                       record, held in the file so opening needs no fetch; the": "a comment in a byte-identical twin of the server's documents grammar (grammar-twin test); the server file is out of scope",
   },
-  "screens/imports/imports-data.ts": {
-    '"the research service is not answering": "server", "the research service could not fetch it": "server", "it could not be held in the refinery": "server",': "the server's own sentence is a map key in a string, not a call",
+  "screens/imports/imports-words.ts": {
+    "[\"the research service could not fetch it\", READER_FAULT],": "the server's own sentence is matched as a text, not a call",
+    "[\"fetch gate not configured: WORKBENCH_GATE_URL and WORKBENCH_GATE_KEY are both required; the workbench never fetches a URL itself\", READER_FAULT],": "the server's own sentence is matched as a text, not a call",
+    "[/^fetch gate unavailable: the search gate did not answer \\/v1\\/fetch; nothing was fetched or stored( \\(gate HTTP \\d{3}\\))?$/, READER_FAULT],": "the server's own sentence is matched as a text, not a call",
+    "[/^fetch gate refused the workbench's key: WORKBENCH_GATE_KEY is not a per-caller key in the gate's caller_keys \\(the line workbench=<key>\\); nothing was fetched or stored( \\(gate HTTP \\d{3}\\))?$/, READER_FAULT],": "the server's own sentence is matched as a text, not a call",
+    "[\"fetch gate unavailable: the search gate's answer was not a /v1/fetch answer; nothing was stored\", READER_FAULT],": "the server's own sentence is matched as a text, not a call",
   },
   "screens/library/fordoc-model.ts": {
     "const seg = (globalThis as { Intl?: { Segmenter?: new (l?: string, o?: object) => { segment(x: string): Iterable<{ segment: string }> } } }).Intl?.Segmenter;": "reads the Intl.Segmenter feature, not a network API",

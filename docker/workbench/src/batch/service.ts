@@ -27,10 +27,12 @@ export interface BatchFile {
 export interface BatchServiceDeps {
   db: Db;
   // a file's job row and its bytes, saved together off the request thread (util/upload_store.ts insertJobWithPayload)
-  insertFileJob: (who: BatchWho, filename: string, bytes: Uint8Array, batchId: string) => Promise<string>;
+  insertFileJob: (who: BatchWho, filename: string, bytes: Uint8Array, batchId: string, target: repo.BatchTarget | null) => Promise<string>;
   // start the jobs (fire and forget: the answer does not wait for a fetch)
   run: (jobIds: string[]) => void;
   maxFileBytes: number;
+  // rw-imports-any-place: the add's own target rules (intake/routes.ts addTarget): one of the person's ideas, or one of their documents
+  target?: (who: BatchWho, refineryId: string, path: string) => Promise<repo.BatchTarget | { status: number; error: string }>;
   // rw-import-file-score: the file scorer and the shared landing, for a re-judgement that clears (absent: re-judging is not configured)
   fileScorer?: FileScorer;
   ingest?: Ingest;
@@ -60,9 +62,15 @@ export function slotGate(n: number): () => Promise<() => void> {
   });
 }
 
+export interface LandsIn {
+  refinery_id?: unknown;
+  path?: unknown;
+}
+
 export interface ImportBatchService {
-  startLinks(who: BatchWho, whoSees: unknown, text: unknown): Promise<repo.BatchView>;
-  startFiles(who: BatchWho, whoSees: unknown, files: BatchFile[]): Promise<repo.BatchView>;
+  // `to`: where the items land, an idea (refinery_id) or a document (path) of the caller's; neither = the library
+  startLinks(who: BatchWho, whoSees: unknown, text: unknown, to?: LandsIn): Promise<repo.BatchView>;
+  startFiles(who: BatchWho, whoSees: unknown, files: BatchFile[], to?: LandsIn): Promise<repo.BatchView>;
   list(who: BatchWho): Promise<{ batches: repo.BatchSummary[] }>;
   get(who: BatchWho, id: string): Promise<repo.BatchView>;
   rescore(who: BatchWho, id: string, position: number, reason: unknown): Promise<repo.BatchItemView>;
@@ -98,8 +106,17 @@ export function importBatchService(deps: BatchServiceDeps): ImportBatchService {
     if (!isWhoSees(v)) throw new BatchRefused(400, WHO_SEES_ASK);
     return v;
   };
+  const targetOf = async (who: BatchWho, to: LandsIn | undefined): Promise<repo.BatchTarget | null> => {
+    const s = (v: unknown) => (v == null ? "" : String(v).trim());
+    const refineryId = s(to?.refinery_id), path = s(to?.path);
+    if (!refineryId && !path) return null;
+    if (!deps.target) throw new BatchRefused(503, "a batch cannot land in a document or an idea on this workbench");
+    const t = await deps.target(who, refineryId, path);
+    if ("error" in t) throw new BatchRefused(t.status as 400 | 404 | 409, t.error);
+    return t;
+  };
   return {
-    async startLinks(who, whoSees, text) {
+    async startLinks(who, whoSees, text, to) {
       const sees = askWho(whoSees);
       if (typeof text !== "string" || !text.trim()) throw new BatchRefused(400, "paste at least one link");
       const checked = checkAll(text);
@@ -107,22 +124,25 @@ export function importBatchService(deps: BatchServiceDeps): ImportBatchService {
       if (checked.length > MAX_BATCH_LINES) {
         throw new BatchRefused(400, `at most ${MAX_BATCH_LINES} links to a batch: this paste has ${checked.length}; split it`);
       }
+      const target = await targetOf(who, to);
       const plan: PlannedItem[] = await planLinks(checked, {
         keyOf: (u) => repo.keyOf(db, u),
-        existing: (keys) => repo.existingCopies(db, who.sub, keys),
+        existing: (keys) => (target ? repo.targetCopies(db, who.sub, keys, target) : repo.existingCopies(db, who.sub, keys)),
+        inTarget: !!target,
         newId: deps.newId ?? (() => crypto.randomUUID()),
       });
       const { batchId, jobIds } = await db.tx(async (t) => {
         const batchId = await repo.createBatch(t, who, "links", sees);
-        return { batchId, jobIds: await repo.recordLinkPlan(t, who, batchId, plan) };
+        return { batchId, jobIds: await repo.recordLinkPlan(t, who, batchId, plan, target) };
       });
       deps.run(jobIds);
       return (await repo.getBatch(db, who.sub, batchId))!;
     },
-    async startFiles(who, whoSees, files) {
+    async startFiles(who, whoSees, files, to) {
       const sees = askWho(whoSees);
       if (!files.length) throw new BatchRefused(400, "choose at least one file");
       if (files.length > MAX_BATCH_FILES) throw new BatchRefused(400, `at most ${MAX_BATCH_FILES} files to a batch: this has ${files.length}; split it`);
+      const target = await targetOf(who, to);
       const batchId = await repo.createBatch(db, who, "files", sees);
       const jobIds: string[] = [];
       let n = 0;
@@ -132,7 +152,7 @@ export function importBatchService(deps: BatchServiceDeps): ImportBatchService {
         if (!name) { await repo.recordLeftOutFile(db, batchId, n, "(unnamed file)", FILE_REASONS.name); continue; }
         if (f.bytes.byteLength > deps.maxFileBytes) { await repo.recordLeftOutFile(db, batchId, n, name, FILE_REASONS.big(deps.maxFileBytes)); continue; }
         if (!fileContentType(name, f.bytes)) { await repo.recordLeftOutFile(db, batchId, n, name, FILE_REASONS.type); continue; }
-        const jobId = await deps.insertFileJob(who, name, f.bytes, batchId);
+        const jobId = await deps.insertFileJob(who, name, f.bytes, batchId, target);
         await repo.recordFileJob(db, batchId, n, name, jobId);
         jobIds.push(jobId);
       }

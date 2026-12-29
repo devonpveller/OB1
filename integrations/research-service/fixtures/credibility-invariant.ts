@@ -119,7 +119,6 @@ export function realDeps(c: PoolClient, cur: Curator, specs: LineSpec[], pages: 
       return { thread_id: null, persist: { source_ids: ids }, claims: res };
     },
     scholarly: fixtureResolver(),
-    admission: null,
   };
   return { d, seen };
 }

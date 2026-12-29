@@ -4,6 +4,7 @@
 import type { Db } from "../contracts/db.ts";
 import type { Existing, PlannedItem } from "./plan.ts";
 import { DECISION_TEXT, type DecisionCode, type FileFactorView } from "./file_score.ts";
+import { USER_SOURCES } from "../contracts/repo/ideas.ts";
 
 export type WhoSees = "only_me" | "everyone";
 export const isWhoSees = (v: unknown): v is WhoSees => v === "only_me" || v === "everyone";
@@ -48,11 +49,38 @@ export async function existingCopies(db: Db, sub: string, keys: string[]): Promi
   return out;
 }
 
-const JOB_LINK_SQL = `INSERT INTO public.import_jobs (status, mode, origin, owner_sub, actor_sub, actor_name, url, filename, batch_id)
-  VALUES ('queued', 'add', 'workspace', $1, $2, $3, $4, $5, $6::uuid) RETURNING id::text AS id`;
-export const BATCH_FILE_JOB_SQL = JOB_LINK_SQL;
-export const batchJobArgs = (who: BatchWho, url: string | null, filename: string | null, batchId: string) =>
-  [who.sub, who.actor, who.name, url, filename, batchId];
+// rw-imports-any-place: the copies that are already sources of ONE document or idea of the person's (an import with a target skips those and
+// nothing else: a page in the library or in another idea can still become a source here)
+export async function targetCopies(db: Db, sub: string, keys: string[], t: BatchTarget): Promise<Map<string, Existing>> {
+  const out = new Map<string, Existing>();
+  if (!keys.length) return out;
+  const id = t.refinery_id ?? (await db.query<{ id: string | null }>(
+    `SELECT refinery_id::text AS id FROM public.user_document_listings WHERE path = $1 AND owner_sub = $2`, [t.doc_path, sub]))[0]?.id;
+  if (!id) return out; // a document with nothing prepared has no source yet
+  const rows = await db.query<{ k: string; kind: "shared" | "held"; id: string }>(
+    `/*limit:scan*/ SELECT DISTINCT ON (k) k, kind, id FROM (
+       SELECT public.contract_url_key(COALESCE(h.url, s.url)) AS k, CASE WHEN h.id IS NOT NULL THEN 'held' ELSE 'shared' END AS kind, u.source_id::text AS id
+         FROM (${USER_SOURCES("$1")}) u
+         LEFT JOIN public.held_sources h ON h.id = u.source_id
+         LEFT JOIN public.sources s ON s.id = u.source_id AND h.id IS NULL AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'
+        WHERE EXISTS (SELECT 1 FROM public.ideas i WHERE i.id = $1::uuid AND i.owner_sub = $2)
+     ) x WHERE k = ANY($3::text[]) ORDER BY k, kind`,
+    [id, sub, keys],
+  );
+  for (const r of rows) out.set(r.k, { kind: r.kind, id: r.id });
+  return out;
+}
+
+// where a batch's items land: one of the person's ideas or documents (a job carries exactly one of the two); null = the library
+export interface BatchTarget {
+  refinery_id: string | null;
+  doc_path: string | null;
+}
+// A job for the library carries its batch's id; a job with a target carries the target instead (never both: import_jobs_batch_landing_check)
+export const BATCH_JOB_SQL = `INSERT INTO public.import_jobs (status, mode, origin, owner_sub, actor_sub, actor_name, url, filename, batch_id, refinery_id, doc_path)
+  VALUES ('queued', 'add', 'workspace', $1, $2, $3, $4, $5, $6::uuid, $7::uuid, $8) RETURNING id::text AS id`;
+export const batchJobArgs = (who: BatchWho, url: string | null, filename: string | null, batchId: string, target: BatchTarget | null = null) =>
+  [who.sub, who.actor, who.name, url, filename, target ? null : batchId, target?.refinery_id ?? null, target?.doc_path ?? null];
 
 export async function createBatch(db: Db, who: BatchWho, kind: "links" | "files", whoSees: WhoSees): Promise<string> {
   return (await db.query<{ id: string }>(
@@ -62,11 +90,11 @@ export async function createBatch(db: Db, who: BatchWho, kind: "links" | "files"
 }
 
 // record a link batch's plan: one job row for each job item (the job's id goes on its item)
-export async function recordLinkPlan(db: Db, who: BatchWho, batchId: string, plan: PlannedItem[]): Promise<string[]> {
+export async function recordLinkPlan(db: Db, who: BatchWho, batchId: string, plan: PlannedItem[], target: BatchTarget | null = null): Promise<string[]> {
   const jobIds: string[] = [];
   for (const it of plan) {
     if (it.outcome === "job") {
-      const jobId = (await db.query<{ id: string }>(JOB_LINK_SQL, batchJobArgs(who, it.url, null, batchId)))[0].id;
+      const jobId = (await db.query<{ id: string }>(BATCH_JOB_SQL, batchJobArgs(who, it.url, null, batchId, target)))[0].id;
       jobIds.push(jobId);
       await db.query(
         `INSERT INTO public.import_batch_items (id, batch_id, position, outcome, input, url_key, job_id) VALUES ($1::uuid, $2::uuid, $3, 'job', $4, $5, $6::uuid)`,
@@ -99,6 +127,14 @@ export async function recordFileJob(db: Db, batchId: string, position: number, f
     `INSERT INTO public.import_batch_items (batch_id, position, outcome, input, job_id) VALUES ($1::uuid, $2, 'job', $3, $4::uuid)`,
     [batchId, position, filename, jobId],
   );
+}
+
+// one file as a batch of its own, inside the caller's transaction (a big file that came in pieces, uploads/sessions.ts)
+export async function insertBatchOfOneFile(t: Db, who: BatchWho, whoSees: WhoSees, filename: string, target: BatchTarget | null): Promise<string> {
+  const batchId = await createBatch(t, who, "files", whoSees);
+  const jobId = (await t.query<{ id: string }>(BATCH_JOB_SQL, batchJobArgs(who, null, filename, batchId, target)))[0].id;
+  await recordFileJob(t, batchId, 1, filename, jobId);
+  return jobId;
 }
 
 // ── the views (the owner's alone) ──────────────────────────────────────────────────────────────
@@ -199,6 +235,7 @@ export interface DecisionRow {
   rescored: number;
   promoted_at: string | null;
   url_key: string | null;
+  landed_kind?: string | null;
 }
 export const MAX_RESCORES = 3;
 // the database driver may hand a double precision column back as text: the contract says a number
@@ -209,7 +246,8 @@ export function decisionOf(r: DecisionRow): DecisionView | null {
     outcome: r.decision, reason_code: r.reason_code, reason: DECISION_TEXT[r.reason_code],
     score: num(r.score_value), floor: num(r.score_floor), version: r.score_version, factors: r.factors ?? [], rescored: r.rescored,
     // a FILE kept private, not yet promoted, with re-judgements left: its uploader may say why it deserves more
-    can_rescore: r.decision === "kept_private" && r.reason_code === "kept_private" && r.url_key === null && !r.promoted_at && r.rescored < MAX_RESCORES,
+    // (rw-imports-any-place: only a Library item: one kept in a document or an idea is a held source, which rescoreRow does not read)
+    can_rescore: r.landed_kind === "own_private" && r.decision === "kept_private" && r.reason_code === "kept_private" && r.url_key === null && !r.promoted_at && r.rescored < MAX_RESCORES,
   };
 }
 
@@ -243,11 +281,11 @@ export async function getBatch(db: Db, sub: string, id: string): Promise<BatchVi
   if (!head) return null;
   const rows = await db.query<{
     position: number; input: string; outcome: BatchItemView["outcome"]; reason: string | null; job_id: string | null; job_status: string | null;
-    job_error: string | null; existing_kind: string | null; existing_id: string | null; landed_kind: string | null; landed_id: string | null;
+    job_error: string | null; existing_kind: string | null; existing_id: string | null; landed_kind: string | null; landed_id: string | null; held_id?: string | null;
     ov_pending: boolean; ov_title: string | null; ov_text: string | null;
   } & DecisionRow>(
     `SELECT i.position, i.input, i.outcome, i.reason, i.job_id::text AS job_id, j.status AS job_status, j.error AS job_error,
-            i.existing_kind, i.existing_id::text AS existing_id, i.landed_kind, i.landed_id::text AS landed_id,
+            i.existing_kind, i.existing_id::text AS existing_id, i.landed_kind, i.landed_id::text AS landed_id, j.held_source_id::text AS held_id,
             i.decision, i.reason_code, i.score_value, i.score_floor, i.score_version, i.factors, i.rescored, i.promoted_at, i.url_key,
             (${PENDING_SQL} AND lp.id IS NOT NULL) AS ov_pending, CASE WHEN ${PENDING_SQL} THEN lp.title END AS ov_title,
             CASE WHEN ${PENDING_SQL} THEN lp.content END AS ov_text
@@ -262,7 +300,7 @@ export async function getBatch(db: Db, sub: string, id: string): Promise<BatchVi
       position: r.position, input: r.input, outcome: r.outcome, reason: r.reason,
       job: r.job_id ? { id: r.job_id, status: r.job_status ?? "queued", error: r.job_error } : null,
       existing: r.existing_kind && r.existing_id ? { kind: r.existing_kind, id: r.existing_id } : null,
-      landed: r.landed_kind && r.landed_id ? { kind: r.landed_kind, id: r.landed_id } : null,
+      landed: r.landed_kind && r.landed_id ? { kind: r.landed_kind, id: r.landed_id } : r.held_id ? { kind: "held", id: r.held_id } : null,
       decision: decisionOf(r),
       override_request: r.ov_pending && r.ov_title !== null && r.ov_text !== null
         ? { state: "pending", sentence: OVERRIDE_TEXT.asked, title: r.ov_title, file_name: r.input, text: r.ov_text }
@@ -281,12 +319,18 @@ export interface RunRow {
   batch_id: string;
   who_sees: WhoSees;
   item_id: string;
+  actor_sub: string | null;
+  actor_name: string | null;
+  // the target, when the item lands in an idea or a document
+  refinery_id: string | null;
+  doc_path: string | null;
 }
 export async function runRow(db: Db, jobId: string): Promise<RunRow | null> {
   return (await db.query<RunRow>(
-    `SELECT j.id::text AS job_id, j.status, j.url, j.filename, j.owner_sub, b.id::text AS batch_id, b.who_sees, i.id::text AS item_id
+    `SELECT j.id::text AS job_id, j.status, j.url, j.filename, j.owner_sub, b.id::text AS batch_id, b.who_sees, i.id::text AS item_id,
+            j.actor_sub, j.actor_name, j.refinery_id::text AS refinery_id, j.doc_path
        FROM public.import_jobs j JOIN public.import_batch_items i ON i.job_id = j.id JOIN public.import_batches b ON b.id = i.batch_id
-      WHERE j.id = $1::uuid AND j.batch_id IS NOT NULL AND b.owner_sub = j.owner_sub`,
+      WHERE j.id = $1::uuid AND b.owner_sub = j.owner_sub`,
     [jobId],
   ))[0] ?? null;
 }
@@ -307,6 +351,18 @@ export async function markLanded(db: Db, r: RunRow, kind: "shared" | "own_privat
       [r.job_id, kind, landedId],
     );
   });
+}
+
+// the item was kept as a held source of its target (rw-imports-any-place): the job says so, as a single add's does
+export async function markHeld(db: Db, r: RunRow, heldId: string): Promise<void> {
+  await db.query(`UPDATE public.import_jobs SET status = 'held', held_source_id = $2::uuid, error = NULL WHERE id = $1::uuid AND status <> 'cancelled'`, [r.job_id, heldId]);
+}
+
+// the active shared source of this address, if there is one (anyone may see it, so anyone may add it to something of theirs)
+export async function sharedCopy(db: Db, urlKey: string): Promise<string | null> {
+  return (await db.query<{ id: string }>(
+    `/*limit:scan*/ SELECT s.id::text AS id FROM public.sources s WHERE s.url IS NOT NULL AND public.contract_url_key(s.url) = $1
+        AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active' ORDER BY s.created_at LIMIT 1`, [urlKey]))[0]?.id ?? null;
 }
 
 // ── the decision record and the cross-owner match (rw-import-file-score, slot 799) ──────────────────────────────────────────────

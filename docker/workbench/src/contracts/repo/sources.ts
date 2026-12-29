@@ -286,7 +286,7 @@ async function referenceFull(
     if (opts.evidenceOnly && !opts.visible.has("held")) return omitted(base);
     return {
       ...base, state: "held", lifecycle: "held", version: h.revision,
-      state_detail: { refinery_id: h.refinery_id, scope: "refinery only until folded" },
+      state_detail: { refinery_id: h.refinery_id, scope: "refinery only" },
       held: { refinery_id: h.refinery_id, title: h.title, url: h.url, excerpt: h.excerpt, user_source_status: h.status },
     };
   }

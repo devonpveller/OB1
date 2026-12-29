@@ -28,8 +28,8 @@ import { linkedDois, type ScholarlyResolver } from "./scholarly.ts";
 import { type CuratorFilingOptions, deliverToCurator, type FiledRecord } from "./curator-filed.ts";
 import { gapEvent, type GapClaim, sourceEvent, splitAtThreshold, type TreeEvent } from "./tree.ts";
 import {
-  cachedScholarly, foldHeld, loadHeldSources, loadRefineryContext, recordAdmissionTrail, recordCorroboration,
-  stampSourceCredibility, TombstonedError,
+  cachedScholarly, loadHeldSources, loadRefineryContext, recordAdmissionTrail, recordCorroboration,
+  stampSourceCredibility,
 } from "./kb.ts";
 import {
   classifyHits, emptySearchStats, reformulate, type SearchStats, shapeQuery,
@@ -160,12 +160,6 @@ export type FetchOutcome =
 /** `finalUrl` (kp-contract): the url the page was actually served from after
  *  redirects, when the fetcher knows it - a contract judges THAT url. */
 export interface FetchResult { page: Page | null; outcome: FetchOutcome; finalUrl?: string; }
-/** The D5 admission gate (the workbench's /workbench/contract/admission), for a held source whose
- *  URL is tombstoned: the fold routes the reopening path through it and never around it. */
-export type AdmissionClient = (req: {
-  url: string; path: string; session_id?: string; note?: string;
-  candidate: { title: string; content: string; content_type: string };
-}) => Promise<{ outcome: string; admits: boolean; reason: string; source_id: string | null }>;
 export interface Deps {
   embed(text: string): Promise<number[]>;
   chat(system: string, user: string, opts?: { json?: boolean; nothink?: boolean; timeoutMs?: number; extra?: boolean }): Promise<string>;
@@ -182,11 +176,12 @@ export interface Deps {
   /** P3a - the keyed OpenAlex/Crossref resolver behind the egress proxy; absent = every
    *  identifier is recorded `unresolved` with that reason (never a silent zero). */
   scholarly?: ScholarlyResolver | null;
-  /** P3a - the D5 reopening path for a tombstoned held source (absent = the fold refuses). */
-  admission?: AdmissionClient | null;
 }
 
 export interface QueryClient { queryObject<T>(sql: string, args?: unknown[]): Promise<{ rows: T[] }>; }
+
+/** The summary of a report that rests on its owner's private sources alone (its text is the report's own prose). */
+export const OWN_REPORT = "Every finding in this report rests on sources that only you can see.";
 
 /**
  * THE STEPS AFTER THE JUDGE, in harden()'s order (attempt 5, tester finding A4-1): the verdicts
@@ -208,19 +203,19 @@ export function hardenJudged(
 
 /**
  * The curator's copy of a hardened synthesis, LINE-ALIGNED (attempt 5, tester near-miss N2): a held
- * source that did not fold is refinery-only (ingestion model item 1), so its citations leave the
+ * source is private to its owner (rw-imports-any-place), so its citations leave the
  * curator's copy, and a cited line grounded only in such sources does not reach the curator (null).
  * Every other line is kept as it is. The curator is handed the non-null lines (renumbered); the
  * report scores the curator's own claim list of exactly that package (attempt 6,
  * filedClaimsCredibility), and the line alignment maps each filed claim back to its judged line.
- * `unfolded` = the pool's 1-based indices of the held sources that did not fold (empty = unchanged).
+ * `held` = the pool's 1-based indices of the held sources (empty = unchanged).
  */
-export function curatorCopyLines(hardened: string, unfolded: ReadonlySet<number>): Array<string | null> {
+export function curatorCopyLines(hardened: string, held: ReadonlySet<number>): Array<string | null> {
   return String(hardened || "").split("\n").map((line) => {
-    if (!unfolded.size) return line;
+    if (!held.size) return line;
     if (!/^\s*\[(SOURCED|INFERRED|UNCERTAIN)\]/i.test(line) || !/\[Sources?\b/i.test(line)) return line;
     const stripped = line.replace(/\[Sources?\b[^\]]*\]/gi, (b) => {
-      const left = (b.match(/\d+/g) || []).map(Number).filter((n) => !unfolded.has(n));
+      const left = (b.match(/\d+/g) || []).map(Number).filter((n) => !held.has(n));
       return left.length ? `[Source ${left.join(", ")}]` : "";
     }).trimEnd();
     return /\[Sources?\b/i.test(stripped) ? stripped : null;
@@ -535,7 +530,7 @@ export interface RunOptions {
   contract?: ResolvedContract;
   /** P3a - the research_jobs id, so the admission trail and credibility history name the job. */
   jobId?: string | null;
-  /** P3a - a refinery session: its held sources are scored by the fold (ingestion model item 2). */
+  /** P3a - a refinery session: its held sources are read, scored and cited, and stay private (ingestion model item 2). */
   refineryId?: string | null;
   /** P4a - the typed event stream: per-source events (with the trail) and gap events (D15). A
    *  failing sink never fails the run. */
@@ -556,11 +551,13 @@ export interface RunMetrics extends ReturnType<typeof reuseMetric> {
   /** P3a - the report credibility roll-up (D15 item 5); rw-p3a-figure-filed - over what was filed. */
   credibility?: FiledCredibility | ReportCredibility | null;
   /** P3a - what the pre-ingestion stage did (D15 items 7-8). */
-  admission?: { claim_kind: string; kind_basis: string; judged: number; admitted: number; leads: number; lead_paths: number; held_folded: number; held_kept: number };
+  admission?: { claim_kind: string; kind_basis: string; judged: number; admitted: number; leads: number; lead_paths: number; held_kept: number };
 }
+/** What the run did with the refinery's held sources. Every held source is one person's own (rw-imports-any-place, operator
+ *  2026-12-28: "only me imports are only me"), so none leaves held_sources: outcome is always `held_kept`. */
 export interface FoldRecord {
   refinery_id: string;
-  held: Array<{ id: string; url: string | null; outcome: string; reason: string; total: number; floor: number; supports: number; source_id: string | null }>;
+  held: Array<{ id: string; url: string | null; outcome: string; reason: string; total: number; floor: number; supports: number }>;
   /** The scoped corroboration pass over the refinery's unhidden context graph - refinery-only, writes nothing. */
   scoped: Array<{ held_id: string; context_id: string; context_title: string; relation: string; lines: number[] }>;
 }
@@ -719,7 +716,7 @@ export async function runResearch(
   // P4a: the event sink. A sink failure is logged by the caller's sink, never fails the run.
   const emit = async (ev: TreeEvent) => { if (opts.onEvent) await opts.onEvent(ev).catch(() => {}); };
   let gapWork: GapClaim[] = [];
-  const admissionStats = { judged: 0, admitted: 0, leads: 0, lead_paths: 0, held_folded: 0, held_kept: 0 };
+  const admissionStats = { judged: 0, admitted: 0, leads: 0, lead_paths: 0, held_kept: 0 };
   let leadsFollowed = 0;
   /** Judge one hit before fetch (or a page, with its content). Records the trail entry. */
   const admit = async (hit: { url: string; title?: string; content?: string }, via: string | null = null): Promise<Assessment> => {
@@ -843,9 +840,8 @@ export async function runResearch(
       const url = filedUrl(s.url, s.final_url, (u) => isCommunity(u));
       return { url, title: s.title, content: s.content, domain: domainOf(url) };
     });
-  // P3a - the fold (ingestion model item 2). On a refinery session the refinery's held sources
-  // (minus its hidden set) join the citable pool as context. They are NEVER staged (staging
-  // writes a sources row): only the fold, after entailment, can move one into `sources`.
+  // On a refinery session the refinery's held sources (minus its hidden set) join the citable pool as context. A held source is
+  // one person's own: it is read, scored and cited for them, and NEVER staged, filed or moved into `sources` (rw-imports-any-place).
   const heldByUrl = new Map<string, { id: string; url: string | null; content_type: string }>();
   if (opts.refineryId) {
     const heldPages: Page[] = [];
@@ -864,7 +860,7 @@ export async function runResearch(
     }
     for (const p of clean) { heldByUrl.set(p.url, heldRows.get(p.url)!); staged.push(p); }
     if (heldByUrl.size) {
-      await progress("fold", `refinery ${opts.refineryId}: ${heldByUrl.size} held source(s) join this session as context`,
+      await progress("fold", `refinery ${opts.refineryId}: ${heldByUrl.size} held source(s) are read for this run and stay private to their owner`,
         { held: heldByUrl.size });
     }
   }
@@ -1961,8 +1957,12 @@ export async function runResearch(
   // recall, a reused claim's source, a held source - an assessment made now, not gating), the
   // verdicts on the lines that cite it, the entailment-gated corroborations it receives, found_via
   // when it was reached through a lead and a line it is cited on SUPPORTS.
+  // The held sources in the pool. `ownLine`: a line that cites one was written and judged with private text in view, so what it
+  // says (its words, its verdict, its corroboration) is recorded for no shared source.
+  const held = new Set(pool.map((p, i) => (heldByUrl.has(p.url) ? i + 1 : 0)).filter(Boolean));
+  const ownLine = (v: LineVerdict) => v.cites.some((n) => held.has(n));
   const tally = pool.map(() => Object.fromEntries([...model.verdicts.keys()].map((k) => [k, 0])) as Record<string, number>);
-  for (const v of verdicts) for (const n of v.cites) if (tally[n - 1]) tally[n - 1][v.verdict]++;
+  for (const v of verdicts) for (const n of v.cites) if (tally[n - 1] && (held.has(n) || !ownLine(v))) tally[n - 1][v.verdict]++;
   const poolAssess: Assessment[] = [];
   for (const p of pool) {
     poolAssess.push(assessed.get(p.url) ?? await assess(admissionCtx, { url: p.url, title: p.title, content: p.content }));
@@ -1976,6 +1976,7 @@ export async function runResearch(
   type PoolEdge = CorroborationEdge & { fromIdx: number; toIdx: number };
   const corrEdges: PoolEdge[] = [];
   for (const v of verdicts) {
+    if (ownLine(v)) continue;
     const idx = v.cites.map((n) => n - 1).filter((i) => pool[i]);
     for (const gi of idx) {
       for (const pi of idx) {
@@ -2015,11 +2016,11 @@ export async function runResearch(
     }
   }
 
-  // The fold: a held source becomes active only when it clears its floor AND a line it is cited
-  // on is SUPPORTED; corroboration is then computed both ways with the sources it was co-cited
-  // with on those lines. Otherwise it stays held. A tombstoned URL routes the D5 reopening path.
+  // What the run says of each held source. None moves into `sources`, whatever it scored: there is no kind of held source that is
+  // meant for everyone (an import for everyone that passes its check is a shared source from the start). The entry is the owner's:
+  // it is on the run's own result, never an event and never a row of the shared admission trail.
   let fold: FoldRecord | null = null;
-  const foldedIdx = new Set<number>();
+  const heldEntries: TrailEntry[] = [];
   if (opts.refineryId && heldByUrl.size) {
     fold = { refinery_id: opts.refineryId, held: [], scoped: [] };
     for (let i = 0; i < pool.length; i++) {
@@ -2027,65 +2028,13 @@ export async function runResearch(
       if (!h) continue;
       const a = poolAssess[i];
       const supports = supportsOf(i);
-      const row = { id: h.id, url: h.url, outcome: "held_kept", reason: "", total: a.total, floor: a.floor, supports, source_id: null as string | null };
-      if (!a.admitted) row.reason = `below the ${claimKind.kind} floor (${a.total} < ${a.floor}); its links are leads`;
-      else if (!supports) row.reason = "clears its floor, but no line citing it is supported (entailment)";
-      else if (dryRun) row.reason = "would fold (dry run: nothing moved)";
-      else {
-        const cred = {
-          family: a.score.family, claim_kind: claimKind.kind, signals: finals[i].score.signals, score: finals[i].score.score,
-          total: finals[i].rolling, reasons: [...a.reasons, ...finals[i].score.reasons], model_version: model.modelVersion,
-          admission: { path: "fold", floor: a.floor, total: a.total, trail_id: null },
-        };
-        try {
-          row.source_id = await foldHeld(client, h.id, cred, jobId);
-          row.outcome = "held_folded";
-          row.reason = `cleared ${a.floor} and ${supports} supporting line(s): moved into sources with its uuid`;
-        } catch (e) {
-          if (!(e instanceof TombstonedError)) throw e;
-          if (!deps.admission || !h.url) {
-            row.reason = "its URL is tombstoned and the D5 reopening path is not reachable from here (WORKBENCH_URL unset): stays held";
-          } else {
-            try {
-              const d = await deps.admission({
-                url: h.url, path: "intake", session_id: sessionId ?? undefined,
-                note: `fold of held source ${h.id} (refinery ${opts.refineryId})`,
-                candidate: { title: pool[i].title, content: pool[i].content, content_type: h.content_type },
-              });
-              row.reason = `tombstoned: the reopening path said ${d.outcome} (${d.reason})`;
-              if (d.admits && d.source_id) { row.outcome = "held_folded"; row.source_id = d.source_id; }
-            } catch (err) {
-              row.reason = `tombstoned, and the reopening path failed (${(err as Error).message}): stays held`;
-            }
-          }
-        }
-      }
-      if (row.outcome === "held_folded") { foldedIdx.add(i); admissionStats.held_folded++; } else admissionStats.held_kept++;
-      const foldEntry = {
-        ...trailEntry(a, row.outcome, admissionCtx),
-        source_url: row.outcome === "held_folded" ? pool[i].url : null, reasons: [...a.reasons, row.reason],
-      };
-      trail.push(foldEntry);
-      await emit(sourceEvent(foldEntry));
+      const why = !a.admitted ? `below the ${claimKind.kind} floor (${a.total} < ${a.floor})`
+        : !supports ? "clears its floor, but no line citing it is supported (entailment)"
+        : `clears its floor (${a.floor}) and supports ${supports} line(s)`;
+      const row = { id: h.id, url: h.url, outcome: "held_kept", reason: `${why}; it stays private to its owner`, total: a.total, floor: a.floor, supports };
+      admissionStats.held_kept++;
+      heldEntries.push({ ...trailEntry(a, row.outcome, admissionCtx), source_url: null, reasons: [...a.reasons, row.reason] });
       fold.held.push(row);
-    }
-    // Fold-time corroboration, both ways, with the sources a folded one was co-supported with.
-    for (const i of foldedIdx) {
-      for (const v of verdicts.filter((x) => supportsKey.includes(x.verdict) && x.cites.includes(i + 1))) {
-        for (const n of v.cites) {
-          const j = n - 1;
-          if (j === i || !pool[j] || (heldByUrl.has(pool[j].url) && !foldedIdx.has(j))) continue;
-          for (const [from, to] of [[j, i], [i, j]]) {
-            const strong = poolAssess[from].score.family === "scholarly" && poolAssess[to].score.family === "general";
-            // attempt 4: an amount is in the representable range where it is formed (below 1e-9 is 0)
-            const amt = flushUnit((strong ? model.corroboration.strongFactor : model.corroboration.weakFactor) * finals[from].total);
-            corrEdges.push({
-              from_url: pool[from].url, to_url: pool[to].url, strength: strong ? "strong" : "weak",
-              amount: amt, claim: v.text, verdict: v.verdict, fromIdx: from, toIdx: to,   // unrounded (attempt 3)
-            });
-          }
-        }
-      }
     }
     // The scoped corroboration pass (ingestion model item 3): the refinery's own unhidden context
     // graph, refinery-only. It READS and reports; it writes no score anywhere.
@@ -2105,14 +2054,12 @@ export async function runResearch(
     }
   }
 
-  // The curator files DATABASE knowledge. A held source that did not fold is refinery-only
-  // (ingestion model item 1): its citations leave the curator's copy, and a line grounded only
-  // in such sources does not reach the curator at all. The delivered report keeps them.
-  const unfolded = new Set(pool.map((p, i) => (heldByUrl.has(p.url) && !foldedIdx.has(i) ? i + 1 : 0)).filter(Boolean));
-  const curatorLines = curatorCopyLines(lastHardened, unfolded);
+  // The curator files DATABASE knowledge. A held source is its owner's alone: its citations leave the curator's copy, and a line
+  // grounded only in such sources does not reach the curator at all. The delivered report keeps them.
+  const curatorLines = curatorCopyLines(lastHardened, held);
   let curatorSynthesis = synthesis;
   let curatorCited = cited;
-  if (unfolded.size) {
+  if (held.size) {
     ({ synthesis: curatorSynthesis, cited: curatorCited } =
       buildCitedAndRenumber(curatorLines.filter((l): l is string => l !== null).join("\n"), pool));
   }
@@ -2130,7 +2077,7 @@ export async function runResearch(
   // footer and research_jobs.metrics.credibility are, by construction, the claims writeClaims files:
   // same texts, tags, edges and citations, in the same order. Each is scored through its filed edges
   // (claim-edges.ts, the registry's edge factors, the stored REAL weight), after the fold, with only
-  // FILED corroboration (an unfolded held source is never a stored source). A judged line that
+  // FILED corroboration (a held source is never a stored source). A judged line that
   // yields no filed claim contributes nothing (reportCredibility states how many there were).
   const poolIndexOf = (page: Page) => {
     const i = pool.indexOf(page);
@@ -2143,12 +2090,8 @@ export async function runResearch(
     const i = poolIndexOf(page);
     if (i < 0 || unpersisted.has(page.url)) return null;
     const coCited = new Set(grounders.map((g) => g.url));
-    // only the corroboration that is FILED: an unfolded held source is never a stored source, so
-    // recordCorroboration files nothing from it and claim_confidence_d15 never sees its amount
-    const filedIn = receivedBy(i).filter((r) => {
-      const j = pool.findIndex((p) => p.url === r.from);
-      return !unfolded.has(j + 1) && !unpersisted.has(r.from);
-    });
+    // only the corroboration that is FILED (none comes from a held source: corrEdges has no line that cites one)
+    const filedIn = receivedBy(i).filter((r) => !unpersisted.has(r.from));
     return foldReceived(finals[i].total, filedIn, coCited);
   };
   const { claims: lineCred, report: reportCred } = scoreCuratorPackage(model, claimKind.kind,
@@ -2313,7 +2256,10 @@ export async function runResearch(
 
   await progress("persist", dryRun ? "dry-run: skipping curator write" : "delegating placement + grounding to the curator");
   let curator: Record<string, unknown> | null = null;
-  if (!dryRun && (curatorCited.length || reuseClaims.length)) {
+  // A report that rests on held sources alone has nothing for the curator to file as knowledge, but its owner keeps the report: the
+  // job's report is private by the database's rule (research_job_report_owner: a job of an idea), so it needs its job named.
+  const ownReport = !curatorCited.length && !reuseClaims.length && held.size > 0 && cited.length > 0;
+  if (!dryRun && (curatorCited.length || reuseClaims.length || ownReport) && (jobId || !held.size)) {
     const pkg = {
       research_key: `rs-${await sha1(query + (threadId || ""))}`,
       // rw-curator-filed: the curator's persist writes the typed 'filed' event for this job in the filing transaction
@@ -2322,8 +2268,8 @@ export async function runResearch(
       // planner's needs), and no span of 5+ prompt words in needs, follow-ups or prose (prompt-private.ts).
       // research_key above still hashes the prompt: a hash, the idempotency key of the resend.
       query: derivedQuestion(needs, subjectEntity, query),
-      claim: firstParagraph(curatorSynthesis).slice(0, 600),
-      synthesis: curatorSynthesis,
+      claim: ownReport ? OWN_REPORT : firstParagraph(curatorSynthesis).slice(0, 600),
+      synthesis: ownReport ? "" : curatorSynthesis,
       // P3a - the claim kind the weight table read for this run, stamped on every claim it files.
       claim_kind: claimKind.kind,
       credibility_model: model.modelVersion,
@@ -2384,11 +2330,10 @@ export async function runResearch(
     const persisted = (curator?.persist ?? null) as Record<string, unknown> | null;
     const ids = Array.isArray(persisted?.source_ids) ? persisted!.source_ids as Array<string | null> : [];
     curatorCited.forEach((p, k) => { if (ids[k] && p.url) idByUrl.set(p.url, ids[k]!); });
-    for (const r of fold?.held ?? []) if (r.source_id) idByUrl.set(r.url ?? `urn:openbrain:held:${r.id}`, r.source_id);
     try {
       for (let i = 0; i < pool.length; i++) {
         const sid = idByUrl.get(pool[i].url);
-        if (!sid || (heldByUrl.has(pool[i].url) && !foldedIdx.has(i))) continue;
+        if (!sid) continue;
         const a = poolAssess[i];
         const viaTrail = trail.find((t) => t.url === pool[i].url && t.kind === "admitted");
         const screened = assessed.has(pool[i].url);
@@ -2397,7 +2342,7 @@ export async function runResearch(
           score: finals[i].score.score, total: finals[i].rolling,
           reasons: [...a.reasons, ...finals[i].score.reasons], model_version: model.modelVersion,
           admission: {
-            path: heldByUrl.has(pool[i].url) ? "fold" : leadOf(i) ? "found_via" : screened ? "search" : "unscreened (seed, KB recall or reuse)",
+            path: leadOf(i) ? "found_via" : screened ? "search" : "unscreened (seed, KB recall or reuse)",
             floor: screened ? a.floor : null, total: screened ? a.total : null, trail_id: viaTrail?.id ?? null,
           },
           found_via: foundVia[i], found_via_kind: foundVia[i] ? "lead" : null,
@@ -2446,7 +2391,7 @@ export async function runResearch(
       errorKinds,
       search: searchStats,
     },
-    entailment: entailRec, verdicts, admissionTrail: trail, lineCredibility: lineCred, fold, gapWork,
+    entailment: entailRec, verdicts, admissionTrail: [...trail, ...heldEntries], lineCredibility: lineCred, fold, gapWork,
     ...dropsField(),
   };
 }

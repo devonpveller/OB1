@@ -331,10 +331,11 @@ Deno.test("the decision view: a double precision column handed back as text is a
 });
 
 Deno.test("the decision view: fixed sentences and the registry's numbers; a file kept private with tries left can be re-judged; nothing else can", () => {
-  const row = { decision: "kept_private" as const, reason_code: "kept_private" as const, score_value: 0.3, score_floor: 0.6, score_version: "file-score v1.1", factors: sig, rescored: 0, promoted_at: null, url_key: null };
+  const row = { decision: "kept_private" as const, reason_code: "kept_private" as const, score_value: 0.3, score_floor: 0.6, score_version: "file-score v1.1", factors: sig, rescored: 0, promoted_at: null, url_key: null, landed_kind: "own_private" as const };
   const v = decisionOf(row)!;
   assertEquals([v.outcome, v.reason, v.score, v.floor, v.can_rescore], ["kept_private", DECISION_TEXT.kept_private, 0.3, 0.6, true]);
   assertEquals(decisionOf({ ...row, url_key: "https://x" })!.can_rescore, false, "a link is scored by its address: no reason can change that");
+  assertEquals(decisionOf({ ...row, landed_kind: null })!.can_rescore, false, "kept with a document or an idea: only an item of the library can be judged again");
   assertEquals(decisionOf({ ...row, rescored: MAX_RESCORES })!.can_rescore, false);
   assertEquals(decisionOf({ ...row, promoted_at: "2026-12-05" , decision: "shared", reason_code: "cleared" })!.can_rescore, false);
   assertEquals(decisionOf({ ...row, decision: null, reason_code: null }), null);

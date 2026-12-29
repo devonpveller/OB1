@@ -277,8 +277,8 @@ t("attempt 5 A4-1 (Case 42, attempt 6: with every drop rule): the twins sweep in
   assertEquals(s.bit, s.filed);
 });
 
-// ── Case 43: the refinery path (N2) through the REAL fold ────────────────────────────────────────────
-t("attempt 5 N2 (Case 43): the refinery path - a line grounded only in an unfolded held source is not filed and not scored, a partly-stripped line is scored with its remaining citations, a folded source's corroboration is in the total; the scored claims ARE the filed claims, footer == metrics == the filed claims", async () => {
+// ── Case 43: the refinery path (N2) ────────────────────────────────────────────
+t("attempt 5 N2 (Case 43): the refinery path - a line grounded only in a held source is not filed and not scored, a partly-stripped line is scored with its remaining citations (no held source is moved into sources: rw-imports-any-place); the scored claims ARE the filed claims, footer == metrics == the filed claims", async () => {
   const cur = await curator();
   const HELD_OK = "https://held.example.gov/report";
   const HELD_LOW = "https://held-blog.example.com/post";
@@ -305,15 +305,17 @@ t("attempt 5 N2 (Case 43): the refinery path - a line grounded only in an unfold
       await c.queryObject(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status) VALUES ($1, $2, 'held')`, [refinery, h]);
     }
     const { d, seen } = realDeps(c, cur, specs, pages, hits);
-    const r = await H.runResearch(d, c, QUERY, { origin: "owui", refineryId: refinery });
+    const jobId = id();
+    await c.queryObject(`INSERT INTO public.research_jobs (id, status, origin, query, refinery_id) VALUES ($1, 'running', 'owui', $2, $3)`, [jobId, QUERY, refinery]);
+    const r = await H.runResearch(d, c, QUERY, { origin: "owui", refineryId: refinery, jobId });
     const fold = (r.fold?.held ?? []).map((h) => `${host(h.url ?? "x")}:${h.outcome}`);
     const inv = await compareInvariant(c, r, seen.filed[0] ?? null);
     console.log(`CASE 43: fold ${JSON.stringify(fold)}; judged ${inv.judged}, scored ${inv.scored}, filed ${inv.filed}, judged-not-filed ${inv.notFiled}, bit-identical ${inv.bit}/${inv.filed}; ` +
       `metrics ${JSON.stringify(metricsOf(r))}; footer '${footerOf(r)}'`);
     console.log("CASE 43 filed synthesis:\n" + (seen.filed[0]?.synthesis ?? "(none)"));
     for (const b of inv.bad) console.log(`  DISAGREE ${b}`);
-    assert(fold.includes("held.example.gov:held_folded") && fold.includes("held-blog.example.com:held_kept"), JSON.stringify(fold));
-    assert(inv.notFiled >= 1, "a line grounded only in the unfolded held source is not filed");
+    assert(fold.includes("held.example.gov:held_kept") && fold.includes("held-blog.example.com:held_kept"), JSON.stringify(fold));
+    assert(inv.notFiled >= 1, "a line grounded only in a held source is not filed");
     assert(!String(seen.filed[0]?.synthesis).includes(specs[2].tok), "the held-only line never reaches the curator");
     assertEquals(inv.bad, [], "scored vs filed disagreements");
     assertEquals(inv.bit, inv.filed);

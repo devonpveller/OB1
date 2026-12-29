@@ -161,7 +161,41 @@ export async function ownPrivateReportClaims(db: Db, ideaId: string, owner: stri
 
 // rw-p8a4-ideas (ingestion model 2026-09-25, agreed 19:59): every source the user added, with its fold status, its
 // SCOPED corroboration result - what the refinery's own sources (its sessions' and its user sources) corroborate it
-// with; a held source has none until it is folded in - and the trail to what was admitted found_via it.
+// with; a held source has none: it stays private to its owner - and the trail to what was admitted found_via it.
+// The sources a refinery lists (rw-imports-any-place): its own rows, and the ones another refinery holds that it names as a member
+// (member_kind 'user_source': source_id is UNIQUE in refinery_user_sources, so a source of two ideas has its row in one of them). A
+// member answers with THIS refinery's id, never the other one's, and a held source is listed only when both ideas are one person's.
+export const USER_SOURCES = (id: string) => `SELECT u.source_id, u.refinery_id, u.status, u.added_at
+         FROM public.refinery_user_sources u WHERE u.refinery_id = ${id}::uuid
+       UNION ALL
+       SELECT x.id, m.refinery_id, CASE WHEN mh.id IS NULL THEN 'active' ELSE 'held' END, m.added_at
+         FROM public.refinery_members m
+         CROSS JOIN LATERAL (SELECT CASE WHEN m.member_kind = 'user_source' THEN m.member_ref::uuid END AS id) x
+         LEFT JOIN public.held_sources mh ON mh.id = x.id
+        WHERE m.refinery_id = ${id}::uuid AND m.member_kind = 'user_source'
+          AND NOT EXISTS (SELECT 1 FROM public.refinery_user_sources o WHERE o.refinery_id = m.refinery_id AND o.source_id = x.id)
+          AND ((mh.id IS NULL AND EXISTS (SELECT 1 FROM public.sources ms WHERE ms.id = x.id))
+               OR EXISTS (SELECT 1 FROM public.ideas a JOIN public.ideas b ON b.owner_sub = a.owner_sub WHERE a.id = m.refinery_id AND b.id = mh.refinery_id))`;
+
+// A shared source becomes a source of this idea too (rw-imports-any-place). Done twice it changes nothing.
+export async function attachUserSource(db: Db, refineryId: string, sourceId: string, who: { owner: string; by: string | null }): Promise<void> {
+  await requireIdea(db, refineryId, who.owner);
+  await db.tx(async (t) => {
+    await t.query(
+      `INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'active', $3) ON CONFLICT DO NOTHING`,
+      [refineryId, sourceId, who.by],
+    );
+    // the row is another idea's: this one names it as a member
+    await t.query(
+      `INSERT INTO public.refinery_members (refinery_id, member_kind, member_ref)
+       SELECT $1::uuid, 'user_source', $2::text
+        WHERE NOT EXISTS (SELECT 1 FROM public.refinery_user_sources o WHERE o.refinery_id = $1::uuid AND o.source_id = $2::uuid)
+       ON CONFLICT DO NOTHING`,
+      [refineryId, sourceId],
+    );
+  });
+}
+
 interface UserSourceRow {
   source_id: string; refinery_id: string; status: string; state: string; title: string; url: string | null; revision: number;
   givers: number; amount: number;
@@ -175,7 +209,7 @@ export async function userSources(db: Db, refineryId: string, viewerIn: IdeaView
             COALESCE(h.title, s.title, '') AS title, COALESCE(h.url, s.url) AS url,
             COALESCE(h.revision, (SELECT max(r.revision) FROM public.source_revisions r WHERE r.source_id = s.id), 1) AS revision,
             COALESCE(c.givers, 0)::int AS givers, COALESCE(c.amount, 0)::float8 AS amount
-       FROM public.refinery_user_sources rus
+       FROM (${USER_SOURCES("$1")}) rus
        LEFT JOIN public.held_sources h ON h.id = rus.source_id
        LEFT JOIN public.sources s ON s.id = rus.source_id
        LEFT JOIN LATERAL (
@@ -189,10 +223,9 @@ export async function userSources(db: Db, refineryId: string, viewerIn: IdeaView
                  AND public.source_lifecycle_state(gs.retraction_committed_at, gs.unlinked_at) NOT IN ('suppressed', 'unlinked', 'erased')))
             AND (sc.from_source_id IN (SELECT ss.source_id FROM public.session_sources ss
                                          JOIN public.research_jobs j ON j.session_id = ss.session_id WHERE j.refinery_id = $1)
-                 OR sc.from_source_id IN (SELECT x.source_id FROM public.refinery_user_sources x WHERE x.refinery_id = $1))
+                 OR sc.from_source_id IN (SELECT x.source_id FROM (${USER_SOURCES("$1")}) x))
        ) c ON s.id IS NOT NULL
-      WHERE rus.refinery_id = $1
-      ORDER BY rus.added_at`,
+      ORDER BY rus.added_at, rus.source_id`,
     [refineryId, seesHiddenSources(viewerIn)],
   );
   const ids = rows.map((r) => r.source_id);
@@ -247,9 +280,10 @@ async function contextGraph(db: Db, refineryId: string, sessionIds: string[], do
          FROM public.sources s
         WHERE s.id IN (SELECT ss.source_id FROM public.session_sources ss WHERE ss.session_id = ANY($1::uuid[]))
            OR s.id::text = ANY($2::text[])
-           OR s.id IN (SELECT rus.source_id FROM public.refinery_user_sources rus WHERE rus.refinery_id = $3)
+           OR s.id IN (SELECT rus.source_id FROM (${USER_SOURCES("$3")}) rus)
        UNION
-       SELECT h.id::text, h.title, 'held' FROM public.held_sources h WHERE h.refinery_id = $3
+       SELECT h.id::text, h.title, 'held' FROM public.held_sources h
+        WHERE h.refinery_id = $3 OR h.id IN (SELECT rus.source_id FROM (${USER_SOURCES("$3")}) rus)
      ) x ORDER BY title`,
     [sessionIds, docSourceIds, refineryId],
   );
@@ -441,6 +475,10 @@ export interface HeldInput {
   // rw-p5a-intake: provenance the intake records on the held source (metadata.intake: the add job, its
   // origin, the research service's fetch and egress); user_provided stays true whatever is passed
   metadata?: Record<string, unknown>;
+  // rw-imports-any-place: the person's own choice, kept as metadata.who_sees so that it can be read from the row itself. Whatever it
+  // says, the row stays the owner's: no research run moves a held source into the shared library (the operator, 2026-12-28). ABSENT = the person was never
+  // asked about this text: a reader must treat it like only_me. A re-add's choice replaces the earlier one (the latest word counts).
+  who_sees?: "only_me" | "everyone";
 }
 
 // Add a user-provided source: stored, chunked and embedded, state held, revision 1, owned by
@@ -477,7 +515,7 @@ export async function addHeld(
       `INSERT INTO public.held_sources (refinery_id, url, title, content, content_type, content_hash, embedding, metadata, added_by)
        VALUES ($1, $2, $3, $4, $5, md5($4), $6::vector, $7::jsonb, $8) RETURNING id`,
       [refineryId, req.url ?? null, req.title, req.content, req.content_type ?? "manual", docVec,
-        JSON.stringify({ ...(req.metadata ?? {}), user_provided: true }), req.by ?? null],
+        JSON.stringify({ ...(req.metadata ?? {}), user_provided: true, who_sees: req.who_sees }), req.by ?? null], // an undefined choice leaves no key
     ))[0].id;
     for (let i = 0; i < chunks.length; i++) {
       await t.query(
@@ -520,7 +558,8 @@ async function dedupe(
   chunk: (t: string) => string[], embed: (t: string) => Promise<number[]>, viewer: IdeaViewer,
 ) {
   const same = (await db.query<{ same: boolean }>(`SELECT md5($1) IS NOT DISTINCT FROM $2 AS same`, [req.content, match.content_hash]))[0].same;
-  if (!same) await reviseHeld(db, match.id, req.title, req.content, chunk, embed);
+  if (!same) await reviseHeld(db, match.id, req.title, req.content, chunk, embed, req.who_sees);
+  else if (req.who_sees) await db.query(`UPDATE public.held_sources SET metadata = ${CHOICE("$2")} WHERE id = $1`, [match.id, req.who_sees]);
   if (match.refinery_id !== refineryId) {
     await db.query(
       `INSERT INTO public.refinery_members (refinery_id, member_kind, member_ref) VALUES ($1, 'user_source', $2) ON CONFLICT DO NOTHING`,
@@ -532,10 +571,14 @@ async function dedupe(
   return { source: src, chunks, embedded: true, deduped: true, revised: !same };
 }
 
+// metadata with the person's choice in it. No choice given (NULL): "everyone" was said of the text before this one, so it goes; "only_me" stays.
+const CHOICE = (p: string) => `CASE WHEN ${p}::text IS NOT NULL THEN metadata || jsonb_build_object('who_sees', ${p}::text)
+              WHEN metadata ->> 'who_sees' = 'everyone' THEN metadata - 'who_sees' ELSE metadata END`;
+
 // A new revision of a held source: contents, chunks and embeddings replaced, revision + 1 (the
 // P2b snapshot trigger keeps every earlier revision). Embeddings are computed before the transaction.
 export async function reviseHeld(
-  db: Db, id: string, title: string, content: string, chunk: (t: string) => string[], embed: (t: string) => Promise<number[]>,
+  db: Db, id: string, title: string, content: string, chunk: (t: string) => string[], embed: (t: string) => Promise<number[]>, whoSees?: HeldInput["who_sees"],
 ): Promise<number> {
   const chunks = chunk(content);
   const vec = (v: number[]) => `[${v.join(",")}]`;
@@ -545,8 +588,8 @@ export async function reviseHeld(
   return await db.tx(async (t) => {
     const r = (await t.query<{ revision: number }>(
       `UPDATE public.held_sources SET title = $2, content = $3, content_hash = md5($3), embedding = $4::vector,
-              revision = revision + 1, updated_at = now() WHERE id = $1 RETURNING revision`,
-      [id, title, content, docVec],
+              metadata = ${CHOICE("$5")}, revision = revision + 1, updated_at = now() WHERE id = $1 RETURNING revision`,
+      [id, title, content, docVec, whoSees ?? null],
     ))[0];
     await t.query(`DELETE FROM public.held_source_chunks WHERE held_source_id = $1`, [id]);
     for (let i = 0; i < chunks.length; i++) {

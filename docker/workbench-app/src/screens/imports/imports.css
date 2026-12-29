@@ -1,89 +1,166 @@
-/* Imports (rwr-imports). Colours come from the shared tokens only (light and dark). */
-.imports { max-width: 1280px; }
+/* Imports (canvas v95 Imports.dc.html: 'Normal - default', 'Details panel', 'Add an import'). Colours come from the shared tokens only. */
+.main:has(> .imports) { display: flex; flex-direction: column; padding: 18px 28px; } /* the cards fill the height and scroll inside; main scrolls only when their minimum does not fit */
+.screen.imports { max-width: none; flex: 1; min-height: 620px; gap: 12px; position: relative; }
 .imports h2 { margin: 0; font-size: 14px; font-weight: 600; }
-.imp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
-.imp-head > div { min-width: 0; flex: 1 1 320px; }
-.imp-lab { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
-.imp-stats { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 0; }
-.imp-stat { display: flex; flex-direction: column-reverse; min-width: 0; }
-.imp-stat dd { margin: 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
-.imp-stat dt { font-size: 12px; color: var(--muted); }
+.imports .card { padding: 14px 16px; }
+.imp-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.imp-head .meta { margin: 0; flex: 1 1 320px; min-width: 0; }
+.imports .btn { gap: 6px; }
+.imports h2.imp-lab, .imports h3.imp-lab, .imp-lab { margin: 0; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
+.imports h3.imp-lab { padding-top: 4px; }
+
+/* this week */
+.imports .imp-week { flex-direction: row; flex-wrap: wrap; gap: 0; row-gap: 8px; padding: 10px 6px; align-items: center; }
+.imp-st { display: flex; flex-direction: column; gap: 1px; justify-content: center; padding: 0 16px; border-left: 1px solid var(--hair); min-height: 42px; }
+.imp-st:first-child { border-left: 0; }
+.imp-st.last { margin-left: auto; }
+.imp-stn { font-size: 20px; font-weight: 600; line-height: 24px; font-variant-numeric: tabular-nums; }
+.imp-stn.bad { color: var(--danger); }
+.imp-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--panel); color: var(--fg); font-size: 12px; text-decoration: none; text-align: left; overflow-wrap: anywhere; }
+.imp-chip.on, .imp-chip.on:hover { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.imp-chip.still { align-self: flex-start; color: var(--fg-2); }
 .imp-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent); overflow-wrap: anywhere; }
-.imp-filters, .imp-panels { display: flex; flex-wrap: wrap; gap: 6px; }
-.imp-tab { height: 32px; padding: 0 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line-strong); }
-.imp-tab.on { background: var(--fg); border-color: var(--fg); color: var(--bg); }
-.imp-tab.on:hover { background: var(--fg); }
-.imp-tab .count { margin-left: 4px; color: inherit; }
-.imp-list-card { gap: 6px; }
-.imp-cols, .imp-row { display: grid; grid-template-columns: minmax(0, 3fr) 110px minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; align-items: center; }
-.imp-cols { padding: 0 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.imp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.imp-row { width: 100%; text-align: left; padding: 8px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; }
-.imp-row:hover { background: var(--sunken); }
-.imp-row.sel { background: var(--accent-soft); border-color: var(--accent); }
-.imp-what { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
-.imp-pill { display: inline-block; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--fg-2); white-space: nowrap; }
-.imp-pill.ok { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent); }
-.imp-pill.run { background: var(--sunken); color: var(--accent-strong); border-color: var(--accent); }
-.imp-pill.wait { background: var(--amber-soft); color: var(--amber-text); border-color: var(--amber-line); }
-.imp-pill.fail { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
-.imp-pill.skip { background: var(--sunken); color: var(--fg-2); }
-.imp-pill.priv { background: var(--sunken); color: var(--fg); border-color: var(--fg-2); }
-.imp-pill.shared { background: var(--panel); color: var(--fg-2); }
-.imp-dhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+
+/* the list and the panel, side by side (R1), each scrolling in its own card */
+.imp-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 390px; grid-template-rows: minmax(0, 1fr); gap: 16px; }
+.imp-main, .imp-side { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; position: relative; }
+.imports .imp-list-card { flex: 1; min-height: 0; padding: 0; gap: 0; overflow: hidden; container-type: inline-size; }
+.imp-scroll { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.imp-scroll > p, .imp-scroll > div { margin: 0; padding: 14px 16px; }
+.imports .imp-panel { flex: 1; min-height: 0; overflow: auto; gap: 9px; position: relative; }
+.imp-filters { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--hair); align-items: flex-end; }
+.imp-tab { height: 34px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-size: 14px; white-space: nowrap; }
+.imp-tab.on { color: var(--fg); font-weight: 600; border-bottom-color: var(--accent); }
+.imp-tab .count { font-size: 12px; color: var(--muted); margin-left: 2px; }
+.imp-tab:focus-visible { outline-offset: -2px; }
+.imp-hint { margin-left: auto; padding: 0 0 6px 8px; flex: 1 1 200px; }
+.imp-seg { display: inline-flex; flex-wrap: wrap; flex: none; max-width: 100%; }
+.imp-seg button { min-height: 30px; padding: 0 12px; font-size: 12px; color: var(--fg-2); border-radius: 0; border: 1px solid var(--line-strong); border-left-width: 0; white-space: nowrap; }
+.imp-seg button:first-child { border-left-width: 1px; border-radius: 8px 0 0 8px; }
+.imp-seg button:last-child { border-radius: 0 8px 8px 0; }
+.imp-seg button.on, .imp-seg button.on:hover { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.imp-seg button:focus-visible { position: relative; z-index: 1; }
+
+.imp-table { width: 100%; border-collapse: collapse; }
+.imp-table th { text-align: left; font-family: var(--font-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 8px 14px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+.imp-table td { padding: 8px 14px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+.imp-table tr.group td:nth-child(3) { min-width: 128px; }
+.imp-table th:nth-child(5) { white-space: nowrap; }
+.imp-table tbody tr { cursor: pointer; }
+.imp-table tbody tr:hover { background: var(--panel-2); }
+.imp-table tbody tr.sel { background: var(--accent-soft); }
+.imp-table tr.child td:first-child { padding-left: 40px; }
+.imp-table tr.child .imp-open { font-size: 13px; }
+.imp-table td .meta, .imp-table td .imp-mark { display: block; }
+.imp-table td.meta { font-size: 12px; }
+.imp-table tr.sel .meta { color: var(--fg-2); }
+.imp-open, .imp-open:hover { display: block; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--fg); overflow-wrap: anywhere; }
+.imp-caret { display: inline-block; width: 15px; font-size: 11px; }
+.imp-mark { font-size: 12px; line-height: 17px; color: var(--amber-text); overflow-wrap: anywhere; }
+
+.imp-pill { display: inline-block; font-size: 11px; font-weight: 500; line-height: 16px; padding: 1px 8px; border-radius: 999px; border: 1px solid transparent; color: var(--fg-2); white-space: nowrap; }
+.imp-table tr.group td:nth-child(3) .imp-pill, .imp-dhead .imp-pill { white-space: normal; }
+.imp-pill.t-ok { background: var(--ok-soft); color: var(--ok); }
+.imp-pill.t-run { background: var(--accent-soft); color: var(--accent-strong); }
+.imp-pill.t-wait { background: var(--amber-soft); color: var(--amber-text); }
+.imp-pill.t-fail { background: var(--danger-soft); color: var(--danger); }
+.imp-pill.t-skip { background: var(--sunken); border-color: var(--line-strong); }
+.imp-pill.t-priv { background: var(--priv-soft); color: var(--priv-fg); border-color: var(--priv-line); }
+.imp-pill.t-shared { background: var(--sunken); }
+
+/* the panel */
+.imp-dhead { display: flex; align-items: flex-start; gap: 10px; justify-content: space-between; }
 .imp-dhead h2 { overflow-wrap: anywhere; min-width: 0; }
-.imp-kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+.imp-dhead .imp-pill { flex: none; max-width: 60%; }
+.imp-kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: 13px; }
 .imp-kv dt { color: var(--muted); }
-.imp-kv dd { margin: 0; overflow-wrap: anywhere; }
-.imp-steps { margin: 0; padding-left: 18px; }
-.imp-steps li.done::marker { color: var(--accent); }
+.imp-kv dd { margin: 0; color: var(--fg-2); overflow-wrap: anywhere; }
+.imp-steps { margin: 0; padding: 0; list-style: none; }
+.imp-steps li { display: inline; }
+.imp-steps li:not(:last-child)::after { content: "; "; }
 .imp-steps li.next { color: var(--muted); }
 .imp-steps li.now { font-weight: 600; }
-.imp-why { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger); overflow-wrap: anywhere; }
-.imp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.imp-form form { display: flex; flex-direction: column; gap: 12px; }
-.imp-fs { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 0; }
-.imp-fs legend { padding: 0 6px; color: var(--muted); font-size: 12px; }
-.imp-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.imp-field input[type="text"] { height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel-2); color: var(--fg); font: inherit; width: 100%; }
-.imp-field input[type="file"] { max-width: 100%; }
-.imp-where { max-height: 240px; overflow: auto; }
-.imp-opt { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; }
-.imp-sub { margin: 4px 0 0; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
-/* the list column is narrower now that the panels sit beside it: the rows fold by the COLUMN's width, not the window's */
-.imp-list-card { container-type: inline-size; }
-@container (max-width: 660px) {
-  .imp-cols { display: none; }
-  .imp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-  .imp-what { flex: 1 1 100%; }
-}
-.imp-inlets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.imp-inlets li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-
-/* rwr-imports-fid: the panels sit BESIDE the list (R1); on a narrow screen they stack under it, still inside main with no sideways scroll */
-.imp-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: 16px; align-items: start; }
-.imp-main, .imp-side { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
-.imp-side .imp-panels { gap: 6px; }
-.imp-side .imp-tab { height: auto; min-height: 32px; padding: 4px 12px; text-align: left; overflow-wrap: anywhere; }
-.imp-modes, .imp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.imp-area { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel-2); color: var(--fg); font: inherit; font-family: var(--font-mono); resize: vertical; }
-.imp-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.imp-lines li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-.imp-lines li > .imp-what:first-child { grid-column: 1 / 3; }
-.imp-up { grid-template-columns: minmax(0, 1fr); }
+.imp-why, .imp-tell { margin: 0; padding: 8px 12px; border-radius: 8px; overflow-wrap: anywhere; font-size: 13px; }
+.imp-why { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger); }
+.imp-tell { background: var(--amber-soft); color: var(--amber-text); border: 1px solid var(--amber-line); }
+.imp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.imp-details .btn, .imp-inlets .btn { height: auto; min-height: 28px; padding: 0 10px; font-size: 12px; }
+.imp-outcome { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.imp-figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.imp-tile { display: flex; flex-direction: column-reverse; justify-content: flex-end; min-width: 0; padding: 6px 10px; border: 1px solid var(--hair); border-radius: 8px; background: var(--panel-2); }
+.imp-tile dt { font-size: 12px; line-height: 17px; color: var(--muted); overflow-wrap: anywhere; }
+.imp-tile dd { margin: 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.imp-quality { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.imp-conn { margin: 0; padding-left: 18px; overflow-wrap: anywhere; font-size: 13px; }
+.imp-doc { font-size: 13px; display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.imp-doc::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--amber); flex: none; }
 .imp-see { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-width: 0; }
-.imp-details, .imp-form, .imp-list-card { min-width: 0; }
-.imp-inlets li { min-width: 0; }
-.imp-inlets .row-title { overflow-wrap: anywhere; }
-.imp-side h3.imp-lab { margin: 8px 0 0; }
-@media (max-width: 900px) {
-  .imp-layout { grid-template-columns: minmax(0, 1fr); }
-}
+.imp-inlets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.imp-inlets li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 
-/* rwr-import-joinup: what an import turned into (figures as tiles) and what it connected to */
-.imp-outcome { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 8px; }
-.imp-outcome h3.imp-lab { margin: 8px 0 0; }
-.imp-figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; margin: 0; }
-.imp-figs dt { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.imp-figs dd { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
-.imp-conn { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+/* uploads in pieces */
+.imp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.imp-up { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.imp-what { min-width: 0; overflow-wrap: anywhere; }
+
+/* Bring things in */
+.imports .imp-form { flex: 1; min-height: 0; padding: 14px 18px; overflow: auto; position: relative; }
+.imp-form form { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.imp-form form > * { flex: none; }
+.imp-fhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.imp-fhead .imp-seg { margin-left: 12px; }
+.imp-fhead .meta { flex: 1 1 200px; min-width: 0; }
+.imp-one { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); position: relative; }
+.imp-one:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+.imp-one input[type="text"] { flex: 1 1 180px; min-width: 0; height: 32px; padding: 0; border: 0; outline: none; background: transparent; color: var(--fg); font: inherit; font-size: 13px; }
+.imp-file { flex: 1 1 180px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.imp-under { margin: -6px 0 0; }
+.imp-textbtn, .imp-textbtn:hover { padding: 0; border: 0; border-radius: 2px; background: transparent; color: var(--accent); font-size: 13px; text-decoration: underline; cursor: pointer; }
+.meta .imp-textbtn { font-size: 12px; }
+input.sr-only:focus-visible + .imp-textbtn { outline: 2px solid var(--focus); outline-offset: 2px; }
+.imp-many { display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 14px; }
+.imp-many-l, .imp-many-r { display: flex; flex-direction: column; gap: 6px; min-width: 0; position: relative; }
+.imp-many label:not(.imp-textbtn) { font-size: 12px; color: var(--muted); }
+.imp-area { width: 100%; height: 150px; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--fg); font-family: var(--font-mono); font-size: 12px; line-height: 19.2px; resize: vertical; }
+.imp-area:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.imp-dropbox { flex: 1; min-height: 150px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 2px dashed var(--line-strong); border-radius: 10px; background: var(--panel-2); color: var(--muted); font-size: 13px; text-align: center; }
+.imp-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--hair); border-radius: 8px; max-height: 232px; overflow: auto; }
+.imp-lines li { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--hair); font-size: 13px; }
+.imp-lines li:last-child { border-bottom: 0; }
+.imp-lines li > .imp-what { flex: 1; }
+.imp-lines .mono { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.imp-lines .imp-n { flex: none; min-width: 18px; }
+.imp-lines .mono.imp-what { color: var(--fg); }
+.imp-lines .imp-pill { flex: none; }
+.imp-many-r > .imp-textbtn { align-self: flex-start; }
+.imp-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 28px; }
+.imp-choice { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.imp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.imp-place { max-width: 320px; }
+.imp-place .cc, .imp-place .cc .dd { width: 100%; min-width: 0; }
+.imp-place .cc .dd-t { color: var(--muted); }
+.imp-send { margin-top: auto; gap: 8px; }
+
+@container (max-width: 600px) {
+  .imp-table, .imp-table tbody { display: block; }
+  .imp-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .imp-table thead tr { display: block; overflow: hidden; }
+  .imp-table tbody tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 14px; border-bottom: 1px solid var(--hair); }
+  .imp-table tr.child { padding-left: 34px; }
+  .imp-table td, .imp-table tr.child td:first-child { display: block; padding: 0; border: 0; }
+  .imp-table td:first-child { flex: 1 1 100%; min-width: 0; }
+  .imp-table td:empty { display: none; }
+  .imp-table td[data-l]::before { content: attr(data-l) ": "; font-size: 12px; color: var(--muted); }
+}
+@media (max-width: 900px) {
+  .main:has(> .imports) { display: block; padding: 16px; }
+  .screen.imports { min-height: 0; }
+  .imp-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .imp-scroll, .imports .imp-panel, .imports .imp-form { overflow: visible; }
+  .imp-st.last { margin-left: 0; }
+}
+@media (max-width: 620px) {
+  .imp-many, .imp-two { grid-template-columns: minmax(0, 1fr); }
+  .imp-fhead .imp-seg { margin-left: 0; }
+  .imp-seg button { padding: 0 10px; }
+}

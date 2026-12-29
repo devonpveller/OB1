@@ -7,7 +7,7 @@
 //
 // Which sources belong to a thing (the candidates; a chosen id must be one of them, so a source of the shared library that is not THIS
 // thing's reads as missing exactly as another person's claim does):
-//   idea    the sources the owner added to it (refinery_user_sources)
+//   idea    the sources the owner added to it (ideas.ts USER_SOURCES)
 //   report  those of the idea it belongs to
 //   run     the sources the run cited (result.cited_sources), found by their link
 // A ticked source gives the script its title and the first SOURCE_EXCERPT_MAX characters of its own text (a block, see sourceBlock); an
@@ -17,6 +17,7 @@
 import type { Db } from "../db.ts";
 import { type Candidate, SOURCE_EXCERPT_MAX, SOURCES_LISTED_MAX } from "../logic/pod_about.ts";
 import { item } from "../logic/episode_inputs.ts";
+import { USER_SOURCES } from "./ideas.ts";
 
 const ACTIVE = `public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'`;
 
@@ -37,8 +38,8 @@ const shape = (rows: Row[], total: number): SourceList => ({
 export async function ideaSources(db: Db, ideaId: string): Promise<SourceList> {
   const rows = await db.query<Row & { n: string }>(
     `SELECT s.id::text AS id, s.title, left(s.content, ${SOURCE_EXCERPT_MAX}) AS excerpt, count(*) OVER ()::text AS n
-       FROM public.refinery_user_sources rus JOIN public.sources s ON s.id = rus.source_id
-      WHERE rus.refinery_id = $1::uuid AND ${ACTIVE}
+       FROM (${USER_SOURCES("$1")}) rus JOIN public.sources s ON s.id = rus.source_id
+      WHERE ${ACTIVE}
       ORDER BY s.title, s.id LIMIT ${SOURCES_LISTED_MAX + 1}`, [ideaId],
   );
   return shape(rows, rows.length ? Number(rows[0].n) : 0);

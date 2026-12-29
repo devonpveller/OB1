@@ -1145,6 +1145,8 @@ export type ImportBatchLineOutcome = {
 export type ImportBatchLinks = {
   text: string;
   who_sees: string;
+  refinery_id?: string;
+  path?: string;
 };
 
 export type ImportBatchList = {
@@ -2918,6 +2920,7 @@ export type UploadFinish = {
   refinery_id?: string;
   path?: string;
   content_type?: string;
+  who_sees?: string;
 };
 
 export type UploadFinished = {

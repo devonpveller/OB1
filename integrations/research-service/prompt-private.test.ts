@@ -75,7 +75,6 @@ function deps() {
       });
     },
     scholarly: fixtureResolver(),
-    admission: null,
   };
   return { d, seen };
 }

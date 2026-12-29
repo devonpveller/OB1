@@ -221,7 +221,7 @@ describe("the Imports screen's Landed in link", () => {
     render(<App />);
     await waitFor(() => expect(screen.getAllByTestId("imp-row").length).toBe(1));
     fireEvent.click(screen.getAllByTestId("imp-row")[0]);
-    const link = await waitFor(() => within(screen.getByTestId("imp-details")).getByRole("link", { name: /Document:/ }));
+    const link = await waitFor(() => within(screen.getByTestId("imp-details")).getByRole("link", { name: /^For document:/ }));
     expect(link.getAttribute("href")).toBe(H(CPU));
     none();
     fireEvent.click(link);

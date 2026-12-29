@@ -1,0 +1,296 @@
+[
+ {
+  "name": "one-idea-lock",
+  "file": "src/documents/refinery.ts",
+  "from": " AND owner_sub = $2 FOR UPDATE`, [listingId, who.sub],",
+  "to": " AND owner_sub = $2`, [listingId, who.sub],",
+  "lab": true,
+  "filter": "AP(0|2)"
+ },
+ {
+  "name": "archived-document",
+  "file": "src/documents/refinery.ts",
+  "from": "if (isTrashed(rel) || isArchived(rel) || ",
+  "to": "if (isTrashed(rel) || ",
+  "lab": true,
+  "filter": "AP(0|3)"
+ },
+ {
+  "name": "removed-document",
+  "file": "src/documents/refinery.ts",
+  "from": "if (isTrashed(rel) || isArchived(rel) || ",
+  "to": "if (isArchived(rel) || ",
+  "lab": true,
+  "filter": "AP(0|3)"
+ },
+ {
+  "name": "resting-idea",
+  "file": "src/documents/refinery.ts",
+  "from": "    if (refinery.archived_at) await reopenRefinery(deps, rel, who);\n",
+  "to": "",
+  "lab": true,
+  "filter": "AP(0|3)"
+ },
+ {
+  "name": "member-owner",
+  "file": "src/contracts/repo/ideas.ts",
+  "from": "JOIN public.ideas b ON b.owner_sub = a.owner_sub WHERE a.id = m.refinery_id AND b.id = mh.refinery_id)",
+  "to": "JOIN public.ideas b ON true WHERE a.id = m.refinery_id AND b.id = mh.refinery_id)",
+  "lab": true,
+  "filter": "AP(0|7)"
+ },
+ {
+  "name": "second-idea-member",
+  "file": "src/contracts/repo/ideas.ts",
+  "from": "         LEFT JOIN public.held_sources mh ON mh.id = x.id\n        WHERE m.refinery_id",
+  "to": "         LEFT JOIN public.held_sources mh ON mh.id = x.id\n        WHERE false AND m.refinery_id",
+  "lab": true,
+  "filter": "AP(0|7)"
+ },
+ {
+  "name": "everyone-runs-the-check",
+  "file": "src/intake/pipeline.ts",
+  "from": " AND b.who_sees = 'everyone'))",
+  "to": " AND false))",
+  "lab": true,
+  "filter": "AP(0|1)"
+ },
+ {
+  "name": "kept-with-target",
+  "file": "src/batch/runner.ts",
+  "from": "      if (target) {\n        const held = await target.hold(",
+  "to": "      if (target && !record) {\n        const held = await target.hold(",
+  "lab": true,
+  "filter": "AP(0|1)"
+ },
+ {
+  "name": "target-recheck",
+  "file": "src/batch/runner.ts",
+  "from": "        if (target) await target.check(row);\n        const sourceId",
+  "to": "        const sourceId",
+  "lab": true,
+  "filter": "AP(0|4)"
+ },
+ {
+  "name": "skip-only-there",
+  "file": "src/batch/service.ts",
+  "from": "(target ? repo.targetCopies(db, who.sub, keys, target) : repo.existingCopies(db, who.sub, keys))",
+  "to": "repo.existingCopies(db, who.sub, keys)",
+  "lab": true,
+  "filter": "AP(0|6)"
+ },
+ {
+  "name": "upload-who-sees",
+  "file": "src/uploads/sessions.ts",
+  "from": "declared: typed.type, whoSees })",
+  "to": "declared: typed.type, whoSees: \"\" })",
+  "lab": true,
+  "filter": "AP(0|1)"
+ },
+ {
+  "name": "upload-bytes-freed",
+  "file": "src/uploads/sessions.ts",
+  "from": "j.status IN ('held', 'done')",
+  "to": "j.status IN ('held')",
+  "lab": true,
+  "filter": "AP(0|1)"
+ },
+ {
+  "name": "outcome-batch-of-item",
+  "file": "src/outcome/repo.ts",
+  "from": "ON i.job_id = j.id AND b.owner_sub = j.owner_sub\n",
+  "to": "ON i.job_id = j.id AND b.owner_sub = j.owner_sub AND b.id = j.batch_id\n",
+  "lab": true,
+  "filter": "AP(0|1)"
+ },
+ {
+  "name": "little-text-limit",
+  "file": "src/intake/little_text.ts",
+  "from": "THEN CASE WHEN ${read(c)} < ${LITTLE_TEXT_CHARS}",
+  "to": "THEN CASE WHEN ${read(c)} <= ${LITTLE_TEXT_CHARS}",
+  "lab": true,
+  "filter": "AP(0|8)"
+ },
+ {
+  "name": "little-text-page-marks",
+  "file": "src/intake/little_text.ts",
+  "from": "|<!-- page [0-9]+ -->)+",
+  "to": ")+",
+  "lab": true,
+  "filter": "AP(0|8)"
+ },
+ {
+  "name": "little-text-whole-pdf",
+  "file": "src/intake/little_text.ts",
+  "from": "    WHEN ${read(`left(${c}, 4000)`)} >=",
+  "to": "    WHEN true OR ${read(`left(${c}, 4000)`)} >=",
+  "lab": true,
+  "filter": "AP(0|8)"
+ },
+ {
+  "name": "job-owner",
+  "file": "src/intake/repo.ts",
+  "from": "WHERE j.mode = $1 AND ${MINE(\"j\", \"$2\", \"$3\")} AND",
+  "to": "WHERE j.mode = $1 AND ($2::text IS NOT NULL AND $3::boolean IS NOT NULL) AND",
+  "lab": true,
+  "filter": "AP(0|5)"
+ },
+ {
+  "name": "choice-not-kept",
+  "file": "src/contracts/repo/ideas.ts",
+  "from": "user_provided: true, who_sees: req.who_sees }",
+  "to": "user_provided: true }",
+  "lab": true,
+  "filter": "AP(0|9)"
+ },
+ {
+  "name": "choice-of-a-re-add-ignored",
+  "file": "src/contracts/repo/ideas.ts",
+  "from": "else if (req.who_sees) await",
+  "to": "else if (req.who_sees === null) await",
+  "lab": true,
+  "filter": "AP(0|9)"
+ },
+ {
+  "name": "everyone-stays-on-another-text",
+  "file": "src/contracts/repo/ideas.ts",
+  "from": "THEN metadata - 'who_sees' ELSE",
+  "to": "THEN metadata ELSE",
+  "lab": true,
+  "filter": "AP(0|9)"
+ },
+ {
+  "name": "only-me-forgotten-on-another-text",
+  "file": "src/contracts/repo/ideas.ts",
+  "from": "WHEN metadata ->> 'who_sees' = 'everyone' THEN",
+  "to": "WHEN metadata ? 'who_sees' THEN",
+  "lab": true,
+  "filter": "AP(0|9)"
+ },
+ {
+  "name": "single-add-says-everyone",
+  "file": "src/intake/pipeline.ts",
+  "from": "who_sees: \"only_me\" as const",
+  "to": "who_sees: \"everyone\" as const",
+  "lab": true,
+  "filter": "AP(0|9)"
+ },
+ {
+  "name": "batch-choice-dropped",
+  "file": "src/batch/runner.ts",
+  "from": "metadata, who_sees: row.who_sees }",
+  "to": "metadata }",
+  "lab": true,
+  "filter": "AP(0|1)"
+ },
+ {
+  "name": "a-run-moves-a-held-source",
+  "service": "research",
+  "file": "harness.ts",
+  "from": "      fold.held.push(row);\n",
+  "to": "      if (a.admitted && supports) await client.queryObject(`SELECT public.fold_held_source($1::uuid, '{}'::jsonb, NULL)`, [h.id]);\n      fold.held.push(row);\n",
+  "offline": "admission.test.ts viewer.test.ts",
+  "lab": true,
+  "filter": "AP(0|10)"
+ },
+ {
+  "name": "held-entry-on-the-shared-trail",
+  "service": "research",
+  "file": "harness.ts",
+  "from": "      heldEntries.push({",
+  "to": "      trail.push({",
+  "offline": "admission.test.ts viewer.test.ts",
+  "lab": true,
+  "filter": "AP(0|10)"
+ },
+ {
+  "name": "held-entry-as-an-event",
+  "service": "research",
+  "file": "harness.ts",
+  "from": "      fold.held.push(row);\n",
+  "to": "      await emit(sourceEvent(heldEntries[heldEntries.length - 1]));\n      fold.held.push(row);\n",
+  "offline": "admission.test.ts viewer.test.ts",
+  "lab": true,
+  "filter": "AP(0|10)"
+ },
+ {
+  "name": "held-source-staged",
+  "service": "research",
+  "file": "harness.ts",
+  "from": "await mapLimit(staged.filter((p) => !heldByUrl.has(p.url)), FETCH_CONCURRENCY",
+  "to": "await mapLimit(staged, FETCH_CONCURRENCY",
+  "offline": "admission.test.ts viewer.test.ts",
+  "lab": true,
+  "filter": "AP(0|10)"
+ },
+ {
+  "name": "held-source-filed",
+  "service": "research",
+  "file": "harness.ts",
+  "from": "curatorCopyLines(lastHardened, held)",
+  "to": "curatorCopyLines(lastHardened, new Set())",
+  "offline": "admission.test.ts viewer.test.ts",
+  "lab": true,
+  "filter": "AP(0|10)"
+ },
+ {
+  "name": "own-line-corroborates",
+  "service": "research",
+  "file": "harness.ts",
+  "from": "    if (ownLine(v)) continue;\n",
+  "to": "",
+  "offline": "admission.test.ts viewer.test.ts"
+ },
+ {
+  "name": "own-line-counts-for-a-shared-source",
+  "service": "research",
+  "file": "harness.ts",
+  "from": "tally[n - 1] && (held.has(n) || !ownLine(v))",
+  "to": "tally[n - 1]",
+  "offline": "admission.test.ts viewer.test.ts"
+ },
+ {
+  "name": "own-report-not-filed",
+  "service": "research",
+  "file": "harness.ts",
+  "from": "reuseClaims.length || ownReport)",
+  "to": "reuseClaims.length)",
+  "offline": "admission.test.ts viewer.test.ts"
+ },
+ {
+  "name": "own-report-without-its-job",
+  "service": "research",
+  "file": "harness.ts",
+  "from": " && (jobId || !held.size)) {",
+  "to": ") {",
+  "offline": "admission.test.ts viewer.test.ts"
+ },
+ {
+  "name": "own-report-summary-tells",
+  "service": "research",
+  "file": "harness.ts",
+  "from": "claim: ownReport ? OWN_REPORT : firstParagraph(curatorSynthesis)",
+  "to": "claim: ownReport ? synthesis : firstParagraph(curatorSynthesis)",
+  "offline": "admission.test.ts viewer.test.ts"
+ },
+ {
+  "name": "cited-sources-name-a-held-one",
+  "service": "research",
+  "file": "viewer.ts",
+  "from": "r.cited_sources.filter((s) => !own.has(str((s as Obj)?.url) ?? \"\")).map(",
+  "to": "r.cited_sources.map(",
+  "offline": "admission.test.ts viewer.test.ts",
+  "lab": true,
+  "filter": "AP(0|10)"
+ },
+ {
+  "name": "cited-sources-name-a-held-file",
+  "service": "research",
+  "file": "viewer.ts",
+  "from": ".map((h) => str(h?.url) ?? `urn:openbrain:held:${h?.id}`)",
+  "to": ".map((h) => str(h?.url) ?? \"\")",
+  "offline": "admission.test.ts viewer.test.ts",
+  "lab": true,
+  "filter": "AP(0|10)"
+ }
+]

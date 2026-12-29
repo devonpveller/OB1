@@ -442,7 +442,7 @@ t("attempt 3: rescore-gate.ts --apply twice records ONE confirmation and re-scor
 
 // ── 6. the fold path scrubs what it stores ─────────────────────────────────────────────────────
 t("attempt 3: fold_held_source, called through foldHeld, stores no credential-shaped reason (metadata and the trail event)", async () => {
-  const { foldHeld } = await import("./kb.ts");
+  const { foldHeld } = await import("./fixtures/fold-held.ts");
   const key = `SECRETKEY-${crypto.randomUUID().slice(0, 8)}`;
   const stored = await inTx(async (c) => {
     const refinery = id(), held = id();

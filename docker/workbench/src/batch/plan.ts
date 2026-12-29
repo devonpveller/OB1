@@ -20,6 +20,8 @@ export const SKIPPED = {
   shared: "already in the shared library",
   own: "already in your Library (only you see it)",
   held: "already added to one of your ideas",
+  // rw-imports-any-place: an import with a target skips only what is already a source of THAT document or idea
+  here: "already a source there",
 } as const;
 
 export interface PlanDeps {
@@ -27,6 +29,8 @@ export interface PlanDeps {
   // the existing copy of each key a person may be shown: a shared source, their own private item, their own held source
   existing(keys: string[]): Promise<Map<string, Existing>>;
   newId(): string;
+  // the import names a document or an idea: every known copy is one that is already there
+  inTarget?: boolean;
 }
 
 export async function planLinks(checked: Checked[], deps: PlanDeps): Promise<PlannedItem[]> {
@@ -48,7 +52,7 @@ export async function planLinks(checked: Checked[], deps: PlanDeps): Promise<Pla
     }
     const had = known.get(key);
     if (had) {
-      const reason = had.kind === "shared" ? SKIPPED.shared : had.kind === "own" ? SKIPPED.own : SKIPPED.held;
+      const reason = deps.inTarget ? SKIPPED.here : had.kind === "shared" ? SKIPPED.shared : had.kind === "own" ? SKIPPED.own : SKIPPED.held;
       out.push({ n: c.n, input: c.text, outcome: "skipped", url_key: key, reason, existing: had });
       continue;
     }

@@ -1308,7 +1308,8 @@ services:
       LEAD_LINKS_MAX: ${RESEARCH_LEAD_LINKS_MAX:-5}
       # The entailment stage's judge calls in flight (one verdict per cited line, D10).
       ENTAIL_CONCURRENCY: ${RESEARCH_ENTAIL_CONCURRENCY:-4}
-      # The fold routes a tombstoned held source through the workbench's D5 admission gate.
+      # Not read since rw-imports-any-place (a held source is never moved into the shared library);
+      # kept for a rollback to an image that reads them.
       WORKBENCH_URL: http://openbrain-workbench:8000
       WORKBENCH_KEY: ${MCP_ACCESS_KEY}
       PORT: "8000"

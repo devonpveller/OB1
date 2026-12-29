@@ -47,18 +47,21 @@ export function registerImportBatch(app: ContractApp, deps: ContractDeps) {
 
   op(app, createRoute({
     method: "post", path: `${P}/batch`, operationId: "startImportBatch", tags: ["import-batches"],
-    summary: "paste many links at once: they land in your Library only, and you choose who sees them",
+    summary: "paste many links at once: you choose who sees them, and whether they land in the library, a document or an idea of yours",
     description: "Each non-blank line is checked on its own: a line that is not a link is left out with its reason; a repeat in the paste, or a " +
       "page already imported (shared, in your Library, or in one of your ideas), is skipped with the existing copy linked; every other line " +
       "becomes one import job. who_sees is required: only_me keeps the item in your Library alone; everyone admits it only when it passes " +
       "the same admission gate a research source passes (an item that gate refuses is refused, with the reason on its job). Every link is " +
-      "fetched through the search gate and no other way. At most 100 links. 202: the jobs run after the answer; read the batch to follow them.",
+      "fetched through the search gate, except those kept for you alone in a document or an idea, which are fetched as a single add is. " +
+      "refinery_id or path (one of them, optional) names an idea or a document of yours: the item is a source there too, whoever sees it; an " +
+      "item for everyone that does not pass is then kept there for you alone, and only a page that is already a source there is skipped. " +
+      "At most 100 links. 202: the jobs run after the answer; read the batch to follow them.",
     request: { body: body(ImportBatchLinks, IBX.links) },
     responses: { 202: json(ImportBatch, IBX.batch, "the batch and its items"), ...batchErrors },
   }), async (c) => {
     try {
       const b = c.req.valid("json");
-      return send(c, ImportBatch, await svc().startLinks(await whoOf(c), b.who_sees, b.text), 202);
+      return send(c, ImportBatch, await svc().startLinks(await whoOf(c), b.who_sees, b.text, b), 202);
     } catch (e) {
       return refused(c, e);
     }
@@ -69,16 +72,18 @@ export function registerImportBatch(app: ContractApp, deps: ContractDeps) {
   // read it a second time.
   const filesRoute = {
     method: "post" as const, path: `${P}/batch/files`, operationId: "startImportBatchFiles", tags: ["import-batches"],
-    summary: "drop many files at once: each is type-checked on its own, they land in your Library only, and you choose who sees them",
+    summary: "drop many files at once: each is type-checked on its own, and you choose who sees them and where they land",
     description: "multipart/form-data: the field who_sees (only_me | everyone, required) and one part named files for each file. A file the intake " +
       "does not take (it takes a PDF or a saved web page) is refused with its reason and does not fail the rest. At most 20 files, 25 MiB each, " +
-      "32 MiB in all. The rules of who_sees are the links route's. 202: the jobs run after the answer.",
+      "32 MiB in all. The rules of who_sees, refinery_id and path are the links route's. 202: the jobs run after the answer.",
     request: {
       body: {
         content: {
           "multipart/form-data": {
             schema: z.object({
               who_sees: z.string().openapi({ example: "only_me" }),
+              refinery_id: z.string().optional().openapi({ example: IBX.idea, description: "an idea of yours the files land in (or path, or neither)" }),
+              path: z.string().optional().openapi({ description: "a document of yours the files land in" }),
               files: z.array(z.string().openapi({ format: "binary" })),
             }),
           },
@@ -94,7 +99,7 @@ export function registerImportBatch(app: ContractApp, deps: ContractDeps) {
       const s = svc();
       const form = await formOf(c.req.raw);
       const files = form.files.map((f) => ({ name: f.name, bytes: f.bytes as Uint8Array }));
-      return send(c, ImportBatch, await s.startFiles(await whoOf(c), form.fields["who_sees"], files), 202);
+      return send(c, ImportBatch, await s.startFiles(await whoOf(c), form.fields["who_sees"], files, { refinery_id: form.fields["refinery_id"], path: form.fields["path"] }), 202);
     } catch (e) {
       return refused(c, e);
     }

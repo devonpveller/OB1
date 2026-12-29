@@ -32,7 +32,7 @@ function fakeDb(withSources = false): Db {
       if (/FROM public\.ideas WHERE id/.test(sql)) rows = a[0] === IDEA && a[1] === A ? [{ id: IDEA, title: "An idea", summary: `Summary ${MARK}` }] : [];
       else if (/private_report_claims_of_idea/.test(sql)) rows = a[0] === IDEA && a[1] === A ? [{ id: C1, text: `claim one ${MARK}`, confidence: 1 }, { id: C2, text: `claim two ${MARK}`, confidence: 1 }] : [];
       else if (/FROM public\.research_private_reports WHERE id/.test(sql)) rows = a[0] === REPORT && a[1] === A ? [{ id: REPORT, idea_id: IDEA, title: "A report", content: `Report ${MARK}` }] : [];
-      else if (/FROM public\.refinery_user_sources rus/.test(sql)) rows = withSources && a[0] === IDEA ? [{ id: SRC1, title: "Source one", excerpt: `text SrcExcerptSecret one`, n: "2" }, { id: SRC2, title: "Source two", excerpt: `text SrcExcerptSecret two`, n: "2" }] : [];
+      else if (/FROM public\.refinery_user_sources rus|refinery_user_sources/.test(sql)) rows = withSources && a[0] === IDEA ? [{ id: SRC1, title: "Source one", excerpt: `text SrcExcerptSecret one`, n: "2" }, { id: SRC2, title: "Source two", excerpt: `text SrcExcerptSecret two`, n: "2" }] : [];
       else if (/SAVEPOINT|episode_cloud_state/.test(sql)) rows = [];
       return Promise.resolve(rows as T[]);
     },

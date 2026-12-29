@@ -87,7 +87,9 @@ async function runOnce(c: PoolClient, specs: LineSpec[], urls: string[], o: { qu
   const cur = await curator();
   const refineryId = o.refinery ? await heldRefinery(c) : undefined;
   const { d, seen } = realDeps(c, cur, specs, basePages(), hitsOf(urls));
-  const r = await H.runResearch(d, c, o.query ?? QUERY, { origin: "owui", ...(refineryId ? { refineryId } : {}) });
+  const jobId = refineryId ? id() : null;
+  if (jobId) await c.queryObject(`INSERT INTO public.research_jobs (id, status, origin, query, refinery_id) VALUES ($1, 'running', 'owui', $2, $3)`, [jobId, o.query ?? QUERY, refineryId]);
+  const r = await H.runResearch(d, c, o.query ?? QUERY, { origin: "owui", ...(refineryId ? { refineryId, jobId } : {}) });
   const filed = seen.filed[0] ?? null;
   const inv = await compareInvariant(c, r, filed);
   const dropped: Record<string, number> = {};
@@ -118,7 +120,7 @@ t("attempt 6 (Case 47): THE INVARIANT through the REAL runResearch -> the curato
     // meta-claims (the pattern layer)
     { tok: tok(), tag: "SOURCED", text: `The provided sources contain no information about ${ENTITY} in children`, cites: [PAPER], verdict: "supports" },
     { tok: tok(), tag: "INFERRED", text: `No study has tested ${ENTITY} in astronauts`, cites: [NEWS], verdict: "supports" },
-    // held-only (dropped from the curator's copy), held + pool (stripped), the folded held source
+    // held-only (dropped from the curator's copy), held + pool (stripped)
     { tok: tok(), tag: "SOURCED", text: `A held blog says ${ENTITY} is vestibular`, cites: [HELD_LOW], verdict: "supports" },
     { tok: tok(), tag: "SOURCED", text: `A held blog and the press say ${ENTITY} is frequent`, cites: [HELD_LOW, NEWS], verdict: "supports" },
     { tok: tok(), tag: "SOURCED", text: `The held report says ${ENTITY} is vestibular`, cites: [HELD_OK, PAPER], verdict: "supports" },
@@ -150,7 +152,7 @@ t("attempt 6 (Case 47): THE INVARIANT through the REAL runResearch -> the curato
     for (const b of x.inv.bad) console.log(`  DISAGREE ${b}`);
     assertEquals(x.inv.bad, [], "scored vs filed disagreements");
     // not vacuous: every drop rule fired, and the residual is pinned to its claim
-    assert(fold.includes("held.example.gov:held_folded") && fold.includes("held-blog.example.com:held_kept"), JSON.stringify(fold));
+    assert(fold.includes("held.example.gov:held_kept") && fold.includes("held-blog.example.com:held_kept"), JSON.stringify(fold));
     assert((x.dropped.duplicate_text ?? 0) >= 2 && (x.dropped.empty_text ?? 0) >= 2 && (x.dropped.meta_pattern ?? 0) >= 2, JSON.stringify(x.dropped));
     assert(!x.filed!.synthesis.includes(specs[9].tok), "the held-only line never reaches the curator");
     assert(x.inv.filed >= 10 && x.inv.notFiled >= 6 && x.inv.unjudgedFiled >= 1 && x.inv.retagged >= 1 && x.inv.r1 === 1, summary(x));

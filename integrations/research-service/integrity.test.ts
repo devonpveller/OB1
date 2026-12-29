@@ -141,7 +141,7 @@ Deno.test("stampSourceCredibility refuses a score the SQL twin would refuse, and
 
 // attempt 3 (tester near-miss): the fold path stored p_credibility.reasons without safeReasonText
 Deno.test("attempt 3: the fold stores its credibility record scrubbed - reasons through safeReasonText, a scholarly record through the allow-list", async () => {
-  const { foldHeld, safeFoldCredibility } = await import("./kb.ts");
+  const { foldHeld, safeFoldCredibility } = await import("./fixtures/fold-held.ts");
   const key = "SECRETKEY-fold0003a";
   const cred = { family: "general", score: 0.4, total: 0.4, reasons: [`OpenAlex 401 bare ${key} rejected`, "domain class general: 0.22"],
     scholarly: { state: "unresolved", reason: `https://api.openalex.org/works/x?api_key=${key}` } };

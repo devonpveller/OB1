@@ -23,6 +23,7 @@ import type { Db } from "../contracts/db.ts";
 import { adminSeesOwnerless, ownerlessOwner } from "../documents/ownership.ts";
 import { reduceIfHidden, seesHiddenSources } from "../contracts/logic/hidden.ts";
 import { hiddenSourceIds } from "../contracts/repo/sources.ts";
+import { littleText } from "./little_text.ts";
 
 export const INTAKE_KINDS = ["import", "add", "chunk", "extract", "entity"] as const;
 export type IntakeKind = typeof INTAKE_KINDS[number];
@@ -105,13 +106,26 @@ type Row = { id: string; status: string; created_at: string; updated_at: string;
 const IMPORT_DETAIL = `jsonb_build_object('mode', j.mode, 'origin', j.origin, 'source_id', j.source_id, 'target_notebook', j.target_notebook,
   'error', j.error, 'staged', j.staged, 'committed', j.committed, 'duplicate', j.duplicate, 'url', j.url, 'filename', j.filename,
   'content_type', j.content_type, 'refinery_id', j.refinery_id, 'doc_path', j.doc_path, 'held_source_id', j.held_source_id,
-  'attempts', j.attempts, 'batch_id', j.batch_id,
-  'who_sees', (SELECT b.who_sees FROM public.import_batches b WHERE b.id = j.batch_id))`;
+  'attempts', j.attempts,
+  -- rw-imports-any-place: a job with a target has no batch_id of its own; its batch is its item's
+  'batch_id', COALESCE(j.batch_id, bb.id), 'who_sees', COALESCE(bb.who_sees, (SELECT b.who_sees FROM public.import_batches b WHERE b.id = j.batch_id)),
+  'decision', CASE WHEN bb.id IS NOT NULL AND bi.decision IS NOT NULL
+    THEN jsonb_build_object('outcome', bi.decision, 'reason_code', bi.reason_code, 'score', bi.score_value, 'floor', bi.score_floor) END,
+  -- how many characters could be read of a finished import, when that is LITTLE; null otherwise. Read from the row the job landed in (a held source,
+  -- a private Library item, an active shared source: an admitted held source keeps its id).
+  'little_text_chars', CASE WHEN j.status IN ('done', 'held') THEN (
+    SELECT ${littleText("x.c")}
+      FROM (SELECT h.content AS c FROM public.held_sources h WHERE h.id = j.held_source_id
+            UNION ALL SELECT p.content FROM public.library_private_items p WHERE bi.landed_kind = 'own_private' AND p.id = bi.landed_id AND p.owner_sub = j.owner_sub
+            UNION ALL SELECT s.content FROM public.sources s WHERE s.id = COALESCE(j.source_id, j.held_source_id)
+              AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active') x LIMIT 1) END)`;
 
 export async function importRows(db: Db, who: Who, mode: "import" | "add", state: string | null, limit: number, id: string | null = null): Promise<IntakeJob[]> {
   const rows = await db.query<Row>(
     `SELECT j.id::text AS id, j.status, j.created_at, j.updated_at, ${IMPORT_DETAIL} AS detail
        FROM public.import_jobs j
+       LEFT JOIN public.import_batch_items bi ON bi.job_id = j.id
+       LEFT JOIN public.import_batches bb ON bb.id = bi.batch_id AND bb.owner_sub = j.owner_sub
       WHERE j.mode = $1 AND ${MINE("j", "$2", "$3")} AND ($4::text IS NULL OR j.status = $4)
         AND ($6::text IS NULL OR j.id::text = $6)
       ORDER BY j.created_at DESC LIMIT $5`,

@@ -42,8 +42,9 @@ export interface AddDeps {
   fetch: IntakeFetch | null; // null = the research service is not configured (503)
   extract: Extract;
   uploads?: UploadPayloads;
-  // rwr-import-batch-api: a job that belongs to a batch (import_jobs.batch_id) is run by the batch runner (src/batch/runner.ts):
-  // it lands in the Library by the batch's "who sees it", not in a refinery. A retry of such a job comes here and is handed on.
+  // rwr-import-batch-api: a job for the Library (import_jobs.batch_id) and every job of an Everyone batch, whatever its target, is run by
+  // the batch runner (src/batch/runner.ts), which makes the shared check. A retry of such a job comes here and is handed on. An Only me
+  // job with a target is run here, also when it came in a batch (rw-imports-any-place).
   runBatchJob?: (jobId: string) => Promise<void>;
 }
 
@@ -88,7 +89,7 @@ export interface AddJobRow {
 
 // the subject the job acts for, as the refinery calls need it (owner checks use sub; the document path
 // check uses the directory key) - rebuilt from the job row the route wrote from the identity seam
-async function actingFor(job: AddJobRow): Promise<Identity> {
+export async function actingFor(job: Pick<AddJobRow, "owner_sub" | "actor_sub" | "actor_name">): Promise<Identity> {
   const sub = job.owner_sub ?? "";
   // the display name the route recorded (held_sources.added_by takes it, as the P2b add does) - never the subject id
   return { sub, actor: job.actor_sub ?? sub, name: job.actor_name ?? "", key: await ownerKey(sub), kind: "user", admin: false, impersonating: null };
@@ -109,7 +110,9 @@ function b64bytes(s: string): Uint8Array {
 
 export async function runAdd(deps: AddDeps, jobId: string): Promise<void> {
   const db = deps.db;
-  if (deps.runBatchJob && (await db.query(`SELECT 1 FROM public.import_jobs WHERE id = $1 AND mode = 'add' AND batch_id IS NOT NULL`, [jobId])).length) {
+  if (deps.runBatchJob && (await db.query(
+    `SELECT 1 FROM public.import_jobs j WHERE j.id = $1 AND j.mode = 'add' AND (j.batch_id IS NOT NULL OR EXISTS (
+       SELECT 1 FROM public.import_batch_items i JOIN public.import_batches b ON b.id = i.batch_id WHERE i.job_id = j.id AND b.who_sees = 'everyone'))`, [jobId])).length) {
     return await deps.runBatchJob(jobId);
   }
   const job = (await db.query<AddJobRow>(
@@ -156,11 +159,8 @@ export async function runAdd(deps: AddDeps, jobId: string): Promise<void> {
     }
     if (!(await advance(db, jobId, "holding", ["fetching", "extracting"]))) return;
     const who = await actingFor(job);
-    const held = { ...input, metadata: { intake: { job_id: jobId, origin: job.origin, ...provenance } } };
-    const added = job.refinery_id
-      ? await refinery.addUserSource(deps.rdeps, job.refinery_id, held, who)
-      : await refinery.addFromDocument(deps.rdeps, job.doc_path!, held, who);
-    const sourceId = (added as { source: { source_id: string } }).source.source_id;
+    const held = { ...input, who_sees: "only_me" as const, metadata: { intake: { job_id: jobId, origin: job.origin, ...provenance } } };
+    const sourceId = await refinery.holdImport(deps.rdeps, { refinery_id: job.refinery_id, doc_path: job.doc_path }, held, who);
     await db.query(`UPDATE public.import_jobs SET status = 'held', held_source_id = $2, error = NULL WHERE id = $1`, [jobId, sourceId]);
     await db.query(`DELETE FROM public.import_job_payloads WHERE job_id = $1`, [jobId]);
     await deps.uploads?.held(jobId).catch((e) => console.error(`[intake] add ${jobId}: the upload's file was not removed:`, (e as Error).message));

@@ -15,7 +15,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Db } from "../contracts/db.ts";
 import type { RefineryDeps } from "../documents/refinery.ts";
-import { ownedPath } from "../documents/repo.ts";
+import { importDocument } from "../documents/refinery.ts";
 import { DocError } from "../documents/repo.ts";
 import { type Identity, identityOf } from "../middleware/identity.ts";
 import { CONTENT_TYPE_LABELS, fileContentType, INTAKE_CONTENT_TYPES, type IntakeContentType, isIntakeContentType } from "./content_types.ts";
@@ -63,7 +63,7 @@ export interface AddRefusal {
   body: Record<string, unknown>;
 }
 
-// WHERE an add lands: exactly one existing refinery of the subject's - named (refinery_id), or a document's (path)
+// WHERE an add lands: exactly one of the subject's own - an idea's refinery that is not archived (refinery_id), or a live document (path)
 export async function addTarget(db: Db, who: Identity, refineryId: string, path: string): Promise<{ refineryId: string | null; docPath: string | null } | { refusal: AddRefusal }> {
   if (refineryId && path) return { refusal: { status: 400, body: { error: "a refinery or a document, not both" } } };
   if (!refineryId && !path) {
@@ -78,15 +78,8 @@ export async function addTarget(db: Db, who: Identity, refineryId: string, path:
       if (!mine.some((x) => x.id === refineryId.toLowerCase())) return { refusal: { status: 404, body: { error: "no such refinery (an add joins one of your existing refineries)" } } };
       return { refineryId: refineryId.toLowerCase(), docPath: null };
     }
-    const docPath = await ownedPath(db, path, who);
-    const tethered = await db.query<{ id: string }>(
-      `SELECT l.refinery_id::text AS id FROM public.user_document_listings l JOIN public.ideas i ON i.id = l.refinery_id
-         LEFT JOIN public.refinery_state rs ON rs.refinery_id = i.id
-        WHERE l.path = $1 AND l.owner_sub = $2 AND rs.archived_at IS NULL`, [docPath, who.sub]);
-    if (!tethered.length) {
-      return { refusal: { status: 409, body: { error: "this document has no open refinery: open the document's refinery first (a user source lands only in an existing refinery)" } } };
-    }
-    return { refineryId: null, docPath };
+    // rw-imports-any-place: a document with nothing prepared for sources takes the import (documents/refinery.ts prepares it when the text lands)
+    return { refineryId: null, docPath: await importDocument(db, path, who) };
   } catch (e) {
     if (e instanceof DocError) return { refusal: { status: e.status as 400 | 404 | 409, body: { error: e.message } } };
     throw e;

@@ -5,11 +5,15 @@
 // The back end is today's intake routes (workbench/src/intake/routes.ts, repo.ts):
 //   GET  /workbench/intake/jobs?kinds=import,add&limit=N      the caller's own jobs (another person's is never listed)
 //   POST /workbench/intake/jobs/:kind/:id/retry | /cancel     404 for a job that is not the caller's (same as a missing one)
-//   POST /workbench/intake/add                                JSON {url, path | refinery_id} or multipart (file): the upload path itself
+//   POST /workbench/intake/add                                JSON {url, path | refinery_id} or multipart (file): one item for the person alone, in a document or idea
+//   POST /workbench/intake/batch | /batch/files               everything else: who sees it (who_sees) and where it lands (path | refinery_id | neither) are two fields
 // A job's `detail` carries what the screen shows; `detail.actions` says what the server would allow now.
 import { api, apiForm, ApiError, serverNow } from "../../lib/api";
-import { ownWords } from "../../lib/failure-text";
-import { needsPieces, uploadInPieces, SINGLE_REQUEST_LIMIT, UploadLocalError, UploadRefused } from "../../lib/uploads";
+import { isLost, readBack } from "../../lib/lost-answer";
+import { stateEpoch } from "../../lib/state";
+import { signedState } from "../document-editor/editor-data";
+import { lineOf, saidFor, saidOf, SHARED_NOT_ADDED, withoutRetry, type LittleKind, type Said } from "./imports-words";
+import { uploadInPieces, SINGLE_REQUEST_LIMIT, UploadLocalError, UploadRefused } from "../../lib/uploads";
 export { hrefOfPath } from "../documents/docs-data";
 
 export const JOBS_LIMIT = 200; // the server's per-kind maximum (parseLimit(.., 50, 200))
@@ -25,8 +29,8 @@ export const UPLOAD_LIMIT_BYTES = 500 * 1024 * 1024;
 export { SINGLE_REQUEST_LIMIT };
 
 export type Inlet = { kind: string; since: string };
-export async function readInlets(): Promise<Inlet[]> {
-  const { data } = await api("GET", "/workbench/contract/inlets/connections");
+export async function readInlets(signal?: AbortSignal): Promise<Inlet[]> {
+  const { data } = await api("GET", "/workbench/contract/inlets/connections", undefined, { signal });
   if (!data || !Array.isArray(data.connections)) throw new Error("unexpected answer: no connections");
   return data.connections.map((c: any) => {
     if (!c || typeof c.kind !== "string") throw new Error("unexpected answer: a connection");
@@ -42,10 +46,14 @@ export type Job = {
   origin: string; url: string; filename: string; contentType: string;
   refineryId: string; docPath: string; sourceId: string; error: string; attempts: number; actions: string[];
   batchId: string; whoSees: "only_me" | "everyone" | ""; // from a batch (rwr-import-batch-api): the job detail carries batch_id and the batch's who_sees
+  decision: Decision | null; // what came of the check an item sent for Everyone goes through (null: none was made, or not yet)
+  littleText: number | null; // a finished item of which little text could be read: how many characters (the server's limit, intake/little_text.ts)
 };
+export type Decision = { outcome: string; code: string; score: number | null; floor: number | null };
 export type JobsRead = { jobs: Job[]; capped: boolean };
 
 const str = (x: unknown): string => (x == null ? "" : String(x));
+const num = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const time = (s: unknown) => { const t = Date.parse(String(s ?? "")); return Number.isFinite(t) ? t : 0; };
 
 // A 200 that is not the expected shape is a FAILED read, never an empty list.
@@ -60,11 +68,13 @@ function shape(j: any): Job {
     error: str(d.error), attempts: Number.isInteger(d.attempts) ? d.attempts : 1,
     actions: Array.isArray(d.actions) ? d.actions.filter((a: unknown) => a === "retry" || a === "cancel") : [],
     batchId: str(d.batch_id), whoSees: d.who_sees === "everyone" ? "everyone" : d.who_sees === "only_me" ? "only_me" : "",
+    decision: d.decision && typeof d.decision === "object" ? { outcome: str(d.decision.outcome), code: str(d.decision.reason_code), score: num(d.decision.score), floor: num(d.decision.floor) } : null,
+    littleText: Number.isInteger(d.little_text_chars) && d.little_text_chars >= 0 ? d.little_text_chars : null,
   };
 }
 
-export async function readJobs(): Promise<JobsRead> {
-  const { data } = await api("GET", `/workbench/intake/jobs?kinds=import,add&limit=${JOBS_LIMIT}`);
+export async function readJobs(signal?: AbortSignal): Promise<JobsRead> {
+  const { data } = await api("GET", `/workbench/intake/jobs?kinds=import,add&limit=${JOBS_LIMIT}`, undefined, { signal });
   if (!data || !Array.isArray(data.jobs)) throw new Error("unexpected answer: no jobs");
   const jobs = data.jobs.map(shape).sort((a: Job, b: Job) => time(b.created) - time(a.created));
   // the server lists up to JOBS_LIMIT of EACH kind: a full kind means older jobs were not read
@@ -75,8 +85,8 @@ export async function readJobs(): Promise<JobsRead> {
 // ── what a job means on the screen ───────────────────────────────────────────────────────────────────────────
 export type Tone = "ok" | "run" | "wait" | "fail" | "skip";
 const STATUS: Record<string, [string, Tone]> = {
-  queued: ["Waiting", "wait"], fetching: ["Fetching", "run"], extracting: ["Reading", "run"], embedding: ["Embedding", "run"],
-  linking: ["Linking", "run"], holding: ["Holding", "run"], held: ["Held", "ok"], done: ["Done", "ok"], failed: ["Failed", "fail"], cancelled: ["Cancelled", "skip"],
+  queued: ["Waiting", "wait"], fetching: ["Fetching", "run"], extracting: ["Reading", "run"], embedding: ["Storing", "run"],
+  linking: ["Linking", "run"], holding: ["Saving", "run"], held: ["Done", "ok"], done: ["Done", "ok"], failed: ["Failed", "fail"], cancelled: ["Cancelled", "skip"],
 };
 export const statusOf = (j: Job): { label: string; tone: Tone } => {
   const [label, tone] = STATUS[j.status] ?? [j.status || "Unknown", "wait" as Tone];
@@ -84,28 +94,37 @@ export const statusOf = (j: Job): { label: string; tone: Tone } => {
 };
 export const isActive = (j: Job) => ["queued", "fetching", "extracting", "embedding", "linking", "holding"].includes(j.status);
 export const needsLook = (j: Job) => j.status === "failed";
+export const isFinished = (j: Job) => j.status === "held" || j.status === "done";
 
-// Who sees it. An add is HELD in the person's refinery; a held source is PRIVATE to that user's idea until it is
-// admitted (rw-held-owner-scope; init-research-contract.sql, "held sources"), so "Only you" is the stated rule. An
-// import (the older file / link import) lands in the shared library directly. This is the job's own fact, not a guess.
-// A job made by a batch carries the batch's own who_sees (the server's word); an add outside a batch is held for the person.
-export const isPrivate = (j: Job) => (j.whoSees ? j.whoSees === "only_me" : j.kind === "add");
-export const whoSees = (j: Job): { short: string; long: string } =>
-  isPrivate(j)
-    ? { short: "Only me", long: "Only me. Held private to you until it is admitted." }
-    : { short: "Everyone", long: "Everyone on the workbench: it joins the shared library once it passes the same admission gate as research." };
+// Who sees it, as the job's own facts say it. Made for the person alone (who_sees only_me, or a single add into a document or idea): private. Sent
+// for Everyone: shared once it is finished and passed, private when the check kept it; until it is finished nobody else sees it, and the row says
+// only what was asked for.
+export const keptAlone = (j: Job) => j.decision?.outcome === "kept_private";
+// The one failure that leaves something behind: shared, but not added to the document or idea it was also meant for.
+export const sharedAnyway = (j: Job) => j.status === "failed" && j.error === SHARED_NOT_ADDED;
+export const isPrivate = (j: Job) => (j.whoSees ? j.whoSees === "only_me" : j.kind === "add") || keptAlone(j);
+export const whoSees = (j: Job): { short: string; long: string; tone: "priv" | "shared" | "skip" } =>
+  keptAlone(j) ? { short: "Private to you", long: "Only you. You sent it for Everyone, and it was not shared.", tone: "priv" }
+  : isPrivate(j) ? { short: "Private to you", long: "Only you.", tone: "priv" }
+  : isFinished(j) || sharedAnyway(j) ? { short: "Shared", long: "Everyone on the workbench.", tone: "shared" }
+  : { short: "For Everyone", long: isActive(j) ? "Everyone on the workbench, once it is read and passes the check. Until then nobody but you." : "You sent it for Everyone. It was not shared.", tone: "skip" };
 
-export const fromOf = (j: Job): string =>
-  j.origin === "owui" ? "Open WebUI chat" : j.kind === "add" || j.url || j.filename ? (j.url ? "Link" : "File") : "Import";
+const isVideo = (j: Job) => j.contentType === "youtube_transcript" || /^https?:\/\/([a-z0-9-]+\.)*(youtube\.com|youtu\.be)\//i.test(j.url);
+export const littleKind = (j: Job): LittleKind => (j.contentType === "pdf" || /\.pdf$/i.test(j.filename) || /\.pdf(?:[?#]|$)/i.test(j.url) ? "pdf" : isVideo(j) ? "video" : "page");
+export const kindOf = (j: Job): string => (j.filename ? "file upload" : isVideo(j) ? "video link" : j.url ? "link" : "import");
+export const fromOf = (j: Job): string => (j.origin === "owui" ? "Open WebUI chat" : j.url && !j.filename ? "You \u00b7 link" : "You \u00b7 file");
 export const titleOf = (j: Job): string => j.filename || j.url || "(no name)";
 
 const stem = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "").replace(/[-_]+/g, " ");
 // A document's link is never built from its path (that would put the owner's folder key and the file name in the
 // address): the screen asks the Documents screen's own builder (hrefOfPath -> docHref, /documents/d/<id>) for it.
-export const landedIn = (j: Job): { text: string; href: string | null } =>
-  j.docPath ? { text: "Document: " + stem(j.docPath), href: null }
-  : j.refineryId ? { text: "One of your ideas' refineries", href: null }
-  : { text: "The shared library", href: null };
+export const meantFor = (j: Job): string => (j.docPath ? "the document " + stem(j.docPath) : j.refineryId ? "one of your ideas" : "the library");
+export const landedIn = (j: Job): string => {
+  const place = j.docPath ? "For document: " + stem(j.docPath) : j.refineryId ? "One of your ideas" : "";
+  const shared = !isPrivate(j) && isFinished(j);
+  if (place) return shared ? `${place}, and the shared library` : place;
+  return isPrivate(j) ? "The library, for you only" : "The shared library";
+};
 
 // The steps a job goes through, in order (intake/pipeline.ts; routes/import.ts). Which one a FAILED or CANCELLED job
 // stopped at is not recorded, so those show no ticks: only the reason.
@@ -116,15 +135,17 @@ const PATHS: Record<string, string[]> = {
   "import-file": ["queued", "extracting", "embedding", "linking", "done"],
 };
 const STEP_LABEL: Record<string, string> = {
-  queued: "Waiting its turn", fetching: "Fetched through the private search gateway", extracting: "Read", embedding: "Stored and embedded",
-  linking: "Linked", holding: "Held in your refinery", held: "Held in your refinery", done: "Done",
+  queued: "waited its turn", fetching: "fetched from the site", extracting: "read", check: "checked for sharing", embedding: "stored",
+  linking: "linked", holding: "saved", held: "saved", done: "done",
 };
 export type Step = { label: string; state: "done" | "now" | "next" };
 export function stepsOf(j: Job): Step[] | null {
   if (j.status === "failed" || j.status === "cancelled") return null;
-  const path = PATHS[`${j.kind}-${j.url ? "url" : "file"}`];
+  const finished = isFinished(j);
+  const path = [...PATHS[`${j.kind}-${j.url ? "url" : "file"}`]];
+  // an item for Everyone is checked between reading and saving; one that was in the library already is not checked again
+  if (j.kind === "add" && j.whoSees === "everyone" && (!finished || j.decision)) path.splice(path.indexOf("holding"), 0, "check");
   const at = path.indexOf(j.status);
-  const finished = j.status === "held" || j.status === "done";
   return path.filter((s) => !(s === "holding" && finished)).map((s) => {
     const i = path.indexOf(s);
     return { label: STEP_LABEL[s], state: finished || i < at ? "done" : i === at ? "now" : "next" } as Step;
@@ -152,16 +173,72 @@ export type Filter = "all" | "run" | "fail" | "mine";
 export const FILTERS: [Filter, string][] = [["all", "All"], ["run", "In progress"], ["fail", "Needs a look"], ["mine", "Private to me"]];
 export const passes = (f: Filter, j: Job) => f === "all" || (f === "run" && isActive(j)) || (f === "fail" && needsLook(j)) || (f === "mine" && isPrivate(j));
 
+// Several imported together are one row that opens to its items. Only what the list holds is grouped: one left item is an ordinary row.
+export type Row = { key: string; jobs: Job[]; group: boolean };
+export function rowsOf(jobs: Job[]): Row[] {
+  const n = new Map<string, number>();
+  for (const j of jobs) if (j.batchId) n.set(j.batchId, (n.get(j.batchId) ?? 0) + 1);
+  const out: Row[] = [], at = new Map<string, Row>();
+  for (const j of jobs) {
+    if (!j.batchId || n.get(j.batchId) === 1) { out.push({ key: j.id, jobs: [j], group: false }); continue; }
+    const r = at.get(j.batchId);
+    if (r) r.jobs.push(j);
+    else { const made = { key: "g:" + j.batchId, jobs: [j], group: true }; at.set(j.batchId, made); out.push(made); }
+  }
+  return out;
+}
+export const groupTitle = (jobs: Job[]): string => `${jobs.length} ${jobs.every((j) => j.filename) ? "files" : "links"} imported together`;
+export function groupStatus(jobs: Job[]): { label: string; tone: Tone } {
+  const part = (n: number, w: string) => (n ? [`${n} ${w}`] : []);
+  const done = jobs.filter(isFinished).length, failed = jobs.filter(needsLook).length, off = jobs.filter((j) => j.status === "cancelled").length, run = jobs.length - done - failed - off;
+  const label = [...part(run, "in progress"), ...part(done, "done"), ...part(failed, "failed"), ...part(off, "cancelled")].join(" \u00b7 ");
+  return { label: done === jobs.length ? "Done" : label, tone: run ? "run" : failed === jobs.length ? "fail" : failed || off ? "wait" : "ok" };
+}
+export function groupWho(jobs: Job[]): { short: string; tone: "priv" | "shared" | "skip" } {
+  const all = new Set(jobs.map((j) => whoSees(j).short));
+  return all.size === 1 ? whoSees(jobs[0]) : { short: "Not all the same", tone: "skip" };
+}
+
 // ── the writes ───────────────────────────────────────────────────────────────────────────────────────────────
-// the server's own words only for the refusals the app expects (lib/failure-text.ts ownWords, plus 413 too large, 415 unsupported type, 422 refused piece); a 403 or a 5xx body is never shown
-export const reasonOf = (e: unknown, fallback: string): string =>
-  e instanceof ApiError && (ownWords(e) || [413, 415, 422].includes(e.status)) && typeof e.body?.error === "string" && e.body.error ? e.body.error : fallback;
+// What a refusal says. The server's text is never printed: it is looked up whole (imports-words.ts) and the app's own sentence is shown; an
+// answer with no such row (a 403, a body that is not the workbench's) is `fallback`. A lost answer is not a refusal: the callers ask isLost first.
+export const NOT_DONE = "That did not work, and nothing was changed. Try again in a moment.";
+export const reasonOf = (e: unknown, fallback: string = NOT_DONE): string => {
+  const said = e instanceof ApiError && typeof e.body?.error === "string" ? saidOf(e.body.error) : null;
+  return said ? lineOf(said) : fallback;
+};
+
+// Asked immediately before EVERY write of this screen: is the person signed in now still the one the screen was opened for (the server's own
+// answer), and is the page still on them (stateEpoch, reset when the person changes)? Anything else sends nothing and says why.
+export class NotSent extends Error {
+  constructor(message: string, public again: boolean) { super(message); this.name = "NotSent"; }
+}
+export async function mayWrite(subject: string, epoch: number): Promise<NotSent | null> {
+  const r = await readBack(() => signedState(subject));
+  const st = r.ok ? r.value : "unknown";
+  if (st === "out") return new NotSent("You are signed out, so nothing was sent. Sign in, then try again.", false);
+  if (st === "unknown") return new NotSent("It could not be checked who is signed in, so nothing was sent. Try again in a moment.", true);
+  if (st !== "same" || stateEpoch() !== epoch) return new NotSent("Someone else is signed in now, so nothing was sent. Reload the page.", false);
+  return null;
+}
+// A write that has not answered by its limit is given up (aborted) and counts as a lost answer. Files need longer than a link.
+export const SEND_LIMIT = { ms: 30_000, fileMs: 300_000 };
+export async function within<T>(send: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
+  const ctl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([send(ctl.signal), new Promise<never>((_, no) => { timer = setTimeout(() => { ctl.abort(); no(new Error("no answer in time")); }, ms); })]);
+  } finally { clearTimeout(timer); }
+}
 
 const jobPath = (j: Job, verb: "retry" | "cancel") => `/workbench/intake/jobs/${j.kind}/${encodeURIComponent(j.id)}/${verb}`;
-export const retryJob = (j: Job) => api("POST", jobPath(j, "retry"));
-export const cancelJob = (j: Job) => api("POST", jobPath(j, "cancel"));
+export const retryJob = (j: Job, signal?: AbortSignal) => api("POST", jobPath(j, "retry"), undefined, { signal });
+export const cancelJob = (j: Job, signal?: AbortSignal) => api("POST", jobPath(j, "cancel"), undefined, { signal });
 
-export type Landing = { kind: "doc"; path: string } | { kind: "idea"; id: string };
+// WHERE it lands (the library, one document, one idea) and WHO sees it are two independent choices
+export type Landing = { kind: "library" } | { kind: "doc"; path: string } | { kind: "idea"; id: string };
+export const LIBRARY: Landing = { kind: "library" };
+const placeOf = (l: Landing): Record<string, string> => (l.kind === "doc" ? { path: l.path } : l.kind === "idea" ? { refinery_id: l.id } : {});
 export type AddInput = { link: string } | { file: File };
 // how long a dropped connection is retried on its own before the upload shows 'paused' (the tests set the delay to 0)
 // ... and how recent a session's last piece must be for it to count as "being sent right now" by another window. The server stamps a
@@ -172,33 +249,35 @@ export const UPLOAD_TUNING = { retries: 5, retryDelayMs: 1000, activeMs: 150_000
 // how rarely while the only open sessions are quiet ones (an abandoned upload lives up to 24 h; it must not keep the screen polling).
 export const POLL_MS = 4000;
 export const POLL_IDLE_MS = 60_000;
-export type AddOptions = { onProgress?: (received: number, size: number) => void; signal?: AbortSignal; resumeId?: string; adopt?: boolean; onStart?: (id: string) => void };
-export async function addOne(input: AddInput, landing: Landing, opts: AddOptions = {}): Promise<{ jobId: string }> {
-  const where = landing.kind === "doc" ? { path: landing.path } : { refinery_id: landing.id };
+export type AddOptions = { onProgress?: (received: number, size: number) => void; signal?: AbortSignal; resumeId?: string; adopt?: boolean; onStart?: (id: string) => void; before?: () => Promise<void> };
+// One link or file kept for the person alone in a document or an idea: the single add (what the live app has always sent for it).
+export async function addOne(input: AddInput, landing: Landing, signal?: AbortSignal): Promise<{ jobId: string }> {
   if ("file" in input) {
-    // a file over one request's limit goes up in pieces: ONE upload session, which becomes ONE add job on finish
-    if (needsPieces(input.file)) {
-      const done = await uploadInPieces(input.file, { retries: UPLOAD_TUNING.retries, retryDelayMs: UPLOAD_TUNING.retryDelayMs, ...where, ...opts });
-      return { jobId: str(done.job_id) };
-    }
     const form = new FormData();
     form.append("file", input.file);
-    for (const [k, v] of Object.entries(where)) form.append(k, v);
-    const { data } = await apiForm("/workbench/intake/add", form);
-    return { jobId: str(data?.job_id) };
+    for (const [k, v] of Object.entries(placeOf(landing))) form.append(k, v);
+    return { jobId: madeOf((await apiForm("/workbench/intake/add", form, { signal })).data) };
   }
-  const { data } = await api("POST", "/workbench/intake/add", { url: input.link, ...where });
-  return { jobId: str(data?.job_id) };
+  return { jobId: madeOf((await api("POST", "/workbench/intake/add", { url: input.link, ...placeOf(landing) }, { signal })).data) };
 }
+const madeOf = (d: any): string => { if (!d || typeof d.job_id !== "string" || !d.job_id) throw new Error("unexpected answer: an add"); return d.job_id; };
+// A file over one request's limit goes up in pieces: ONE upload session, which becomes ONE job on finish, with both choices.
+export async function addInPieces(file: File, landing: Landing, who: WhoSees, opts: AddOptions = {}): Promise<{ jobId: string }> {
+  const done = await uploadInPieces(file, { retries: UPLOAD_TUNING.retries, retryDelayMs: UPLOAD_TUNING.retryDelayMs, who_sees: who, ...placeOf(landing), ...opts });
+  return { jobId: str(done.job_id) };
+}
+// What an upload that ended says: this machine's own message, else the sentence for the server's reason
+export const uploadProblem = (e: unknown): string =>
+  e instanceof UploadLocalError || e instanceof NotSent ? e.message : e instanceof UploadRefused ? lineOf(saidFor(e.message.replace(/^the upload is [a-z]+: /, ""))) : reasonOf(e);
 
 // ── uploads in pieces (the caller's own upload sessions: GET /workbench/contract/uploads) ─────────────────────
 export type UploadRow = { id: string; filename: string; size: number; received: number; state: string; reason: string; updated: number };
-export async function readUploads(): Promise<UploadRow[]> {
-  const { data } = await api("GET", "/workbench/contract/uploads");
+export async function readUploads(signal?: AbortSignal): Promise<UploadRow[]> {
+  const { data } = await api("GET", "/workbench/contract/uploads", undefined, { signal });
   if (!data || !Array.isArray(data.uploads)) throw new Error("unexpected answer: no uploads");
   return data.uploads.map((u: any) => ({ id: str(u?.id), filename: str(u?.filename), size: Number(u?.size) || 0, received: Number(u?.received) || 0, state: str(u?.state), reason: str(u?.reason), updated: time(u?.updated_at) }));
 }
-export const cancelUpload = (id: string) => api("DELETE", `/workbench/contract/uploads/${encodeURIComponent(id)}`);
+export const cancelUpload = (id: string, signal?: AbortSignal) => api("DELETE", `/workbench/contract/uploads/${encodeURIComponent(id)}`, undefined, { signal });
 export const percentOf = (received: number, size: number) => (size > 0 ? Math.min(100, Math.floor((received / size) * 100)) : 0);
 // An open upload whose last piece arrived a moment ago is being sent by ANOTHER window right now: it is not "paused", and sending its
 // pieces from here too would send each twice (and make the first window's finish fail). Judged by the server's own stamp AGAINST THE
@@ -209,6 +288,7 @@ export const sameUpload = (rows: { filename: string; size: number }[], f: { name
 // a refusal the server explained (4xx other than "try again in a moment") ends the upload: nothing to resume
 // ... and neither does a failure on this machine (the file could not be read or hashed: nothing was sent)
 export const resumable = (e: unknown): boolean => {
+  if (e instanceof NotSent) return e.again;
   if (e instanceof UploadLocalError || e instanceof UploadRefused) return false;
   if (!(e instanceof ApiError)) return !(e instanceof DOMException && e.name === "AbortError");
   const d = e.body?.detail as { inflight?: boolean; timeout_ms?: number } | undefined;
@@ -221,31 +301,34 @@ export function linkProblem(s: string): string | null {
   if (!t) return "Paste a link first.";
   let u: URL | null = null;
   try { u = new URL(t); } catch { /* below */ }
-  return u && (u.protocol === "http:" || u.protocol === "https:") ? null : "The link must be an http or https address.";
+  return u && (u.protocol === "http:" || u.protocol === "https:") ? null : "That is not a web link. A link starts with http:// or https://.";
 }
 export const FILE_TYPES = /\.(pdf|html?|xhtml)$/i;
 export function fileProblem(f: File): string | null {
-  if (!FILE_TYPES.test(f.name)) return "A file is a PDF or a saved web page. Other kinds can't be read yet.";
+  if (!FILE_TYPES.test(f.name)) return "A file is a PDF or a saved web page. Other kinds cannot be read yet.";
   if (f.size > UPLOAD_LIMIT_BYTES) return `This file is over ${UPLOAD_LIMIT_BYTES / 1024 / 1024} MB, which is the most that can be added here. Add its link instead if it has one.`;
   return null;
 }
 
-// Where it can land: the caller's own documents and ideas (the add accepts exactly one document or one idea's refinery).
+// Where it can land besides the library: the caller's own documents and ideas. Each list is read on its own: one that fails says so and takes
+// neither the other nor the library away. The limits are the two routes' own.
 export type LandingOption = { key: string; label: string; landing: Landing };
+export type Landings = { docs: LandingOption[] | null; ideas: LandingOption[] | null; more: boolean }; // null: that read failed
+export const DOCS_LIMIT = 500, IDEAS_LIMIT = 200;
 const listOf = (data: any, key: string): any[] => {
   if (!data || typeof data !== "object" || !Array.isArray(data[key])) throw new Error("unexpected answer: no " + key);
   return data[key];
 };
-export async function readLandings(): Promise<{ docs: LandingOption[]; ideas: LandingOption[] }> {
-  const [d, i] = await Promise.all([api("GET", "/workbench/contract/documents?limit=100"), api("GET", "/workbench/contract/ideas?limit=100")]);
-  const docs = listOf(d.data, "documents")
-    .map((x) => ({ title: str(x.title), path: str(x.path) }))
+export async function readDocOptions(signal?: AbortSignal): Promise<{ rows: LandingOption[]; more: boolean }> {
+  const all = listOf((await api("GET", `/workbench/contract/documents?limit=${DOCS_LIMIT}`, undefined, { signal })).data, "documents");
+  return { more: all.length >= DOCS_LIMIT, rows: all.map((x) => ({ title: str(x?.title), path: str(x?.path) }))
     .filter((x) => x.path && !/(^|\/)\.(trash|archive)\//.test(x.path))
-    .map((x) => ({ key: "doc:" + x.path, label: x.title || stem(x.path), landing: { kind: "doc", path: x.path } as Landing }));
-  const ideas = listOf(i.data, "ideas")
-    .filter((x) => x && x.id && x.status !== "archived")
-    .map((x) => ({ key: "idea:" + x.id, label: str(x.title) || "(untitled idea)", landing: { kind: "idea", id: str(x.id) } as Landing }));
-  return { docs, ideas };
+    .map((x) => ({ key: "doc:" + x.path, label: x.title || stem(x.path), landing: { kind: "doc", path: x.path } as Landing })) };
+}
+export async function readIdeaOptions(signal?: AbortSignal): Promise<{ rows: LandingOption[]; more: boolean }> {
+  const all = listOf((await api("GET", `/workbench/contract/ideas?limit=${IDEAS_LIMIT}`, undefined, { signal })).data, "ideas");
+  return { more: all.length >= IDEAS_LIMIT, rows: all.filter((x) => x && x.id && x.status !== "archived")
+    .map((x) => ({ key: "idea:" + x.id, label: str(x.title) || "(untitled idea)", landing: { kind: "idea", id: str(x.id) } as Landing })) };
 }
 
 // ── what THIS app aborted (rw-upload-imports-polish FU-5) ─────────────────────────────────────────────────────
@@ -279,55 +362,57 @@ export function reconcileAborted(subject: string, rows: UploadRow[]) {
 export type WhoSees = "only_me" | "everyone";
 export const MAX_BATCH_LINES = 100; // workbench/src/batch/lines.ts (test/imports-drift.test.ts reads it)
 export const MAX_BATCH_FILES = 20; // workbench/src/batch/service.ts
-export const BATCH_FILE_LIMIT_BYTES = FILE_LIMIT_BYTES; // a batch file is read in one request: the intake's 25 MB
+export const BATCH_FILE_LIMIT_BYTES = FILE_LIMIT_BYTES; // files sent together are read in one request: 25 MB each
+export const BATCH_TOTAL_LIMIT_BYTES = 32 * 1024 * 1024; // ... and all of them in one request (middleware/body_limit.ts)
 export type BatchTotals = { lines: number; jobs: number; leftOut: number; skipped: number };
-export type BatchMade = { id: string; totals: BatchTotals; firstLeftOut: string };
+export type BatchMade = { id: string; totals: BatchTotals; firstLeftOut: Said | null; firstSkipped: Said | null };
 const batchOf = (data: any): BatchMade => {
   const t = data?.totals;
   if (!data || typeof data.id !== "string" || !t || typeof t.lines !== "number") throw new Error("unexpected answer: a batch");
-  const out = Array.isArray(data.items) ? data.items.find((i: any) => i && i.outcome === "left_out" && typeof i.reason === "string") : null;
-  return { id: data.id, totals: { lines: t.lines, jobs: Number(t.jobs) || 0, leftOut: Number(t.left_out) || 0, skipped: Number(t.skipped) || 0 }, firstLeftOut: out ? out.reason : "" };
+  const first = (o: string): Said | null => { const i = Array.isArray(data.items) ? data.items.find((x: any) => x && x.outcome === o && typeof x.reason === "string") : null; return i ? saidFor(i.reason) : null; };
+  return { id: data.id, totals: { lines: t.lines, jobs: Number(t.jobs) || 0, leftOut: Number(t.left_out) || 0, skipped: Number(t.skipped) || 0 }, firstLeftOut: first("left_out"), firstSkipped: first("skipped") };
 };
-export async function startLinks(text: string, who: WhoSees): Promise<BatchMade> {
-  return batchOf((await api("POST", "/workbench/intake/batch", { who_sees: who, text })).data);
+export async function startLinks(text: string, who: WhoSees, landing: Landing, signal?: AbortSignal): Promise<BatchMade> {
+  return batchOf((await api("POST", "/workbench/intake/batch", { who_sees: who, text, ...placeOf(landing) }, { signal })).data);
 }
-export async function startFiles(files: File[], who: WhoSees): Promise<BatchMade> {
+export async function startFiles(files: File[], who: WhoSees, landing: Landing, signal?: AbortSignal): Promise<BatchMade> {
   const form = new FormData();
   form.append("who_sees", who);
+  for (const [k, v] of Object.entries(placeOf(landing))) form.append(k, v);
   for (const f of files) form.append("files", f);
-  return batchOf((await apiForm("/workbench/intake/batch/files", form)).data);
+  return batchOf((await apiForm("/workbench/intake/batch/files", form, { signal })).data);
 }
+// The answer to a send was lost: did it land? The items of the list that were not there before the click and carry one of the links or names sent.
+const sameLink = (a: string, b: string) => { try { return new URL(a).href === new URL(b).href; } catch { return a === b; } };
+export const landedSince = (now: Job[], before: ReadonlySet<string>, sent: { links: string[]; names: string[] }): number =>
+  now.filter((j) => !before.has(j.id) && (j.filename ? sent.names.includes(j.filename) : sent.links.some((l) => sameLink(l, j.url)))).length;
 // the lines of a paste, the way the screen can judge them before sending (the server judges again, and says why a line is left out)
-export function pasteLines(text: string): { n: number; text: string; ok: boolean }[] {
-  return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l, i) => ({ n: i + 1, text: l, ok: linkProblem(l) === null }));
+export type PasteLine = { n: number; text: string; ok: boolean; repeats: number }; // repeats: the earlier line it repeats, 0 for none
+export function pasteLines(text: string): PasteLine[] {
+  const first = new Map<string, number>();
+  return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l, i) => {
+    if (linkProblem(l) !== null) return { n: i + 1, text: l, ok: false, repeats: 0 };
+    const key = new URL(l).href, seen = first.get(key) ?? 0;
+    if (!seen) first.set(key, i + 1);
+    return { n: i + 1, text: l, ok: true, repeats: seen };
+  });
 }
 
-// A failed import in the app's own words (rwr-fix-link's FailureCard takes only fixed sentences). The server's text is one of a fixed set
-// (intake/pipeline.ts FAILURE_TEXT); each is matched WHOLE, and anything else is the generic "server" case. Server text is never printed.
-export type FailureKind = "bad-link" | "bad-file" | "slow" | "server" | "gone" | "unchecked";
-const FAILURE_KIND: Record<string, FailureKind> = {
-  "the link was refused: not a public web address": "bad-link", "not a web page, PDF or YouTube video": "bad-link",
-  "the link is not the content type chosen for it": "bad-link", "the link redirects too many times": "bad-link", "the page answered with an error": "bad-link",
-  "the video has no transcript that can be read": "bad-link", "the page or file is too large": "bad-file", "no readable text in it": "bad-file",
-  "the file could not be read": "bad-file", "the file is gone; add it again": "gone",
-  "the page could not be reached": "slow", "the page did not answer in time": "slow", "the page could not be fetched": "slow",
-  // rw-link-lookup-repair: the service that checks where a link leads did not answer - the link itself was not judged
-  "the link could not be checked: the address lookup did not answer": "unchecked",
-  "the research service is not answering": "server", "the research service could not fetch it": "server", "it could not be held in the refinery": "server",
-};
-export const failureKind = (j: Job): FailureKind => FAILURE_KIND[j.error] ?? "server";
+// A failed import in the app's own words: the server's text is looked up whole (imports-words.ts); `retry` false leaves out what speaks of Retry.
+export const failureSaid = (j: Job, retry: boolean): Said => { const s = saidFor(j.error); return retry ? s : withoutRetry(s); };
+export { isLost };
 
 // ── what an import turned into and what it connected to (rwr-import-joinup) ──────────────────────────────────────
 //   GET /workbench/intake/outcomes/jobs/{id} and /outcomes/batches/{id}: the person's own, every figure a count of rows at the moment of
 //   the read (the server stores and caches none). A null figure means the pipeline writes no such row for that kind of item.
-// A 200 that is not the expected shape is a FAILED read. No server or runtime message is ever printed: only a 400, 404 or 409 body (a short
-// fixed sentence of the server's) passes through; a 403, a 5xx and anything else is one of the fixed sentences below.
+// A 200 that is not the expected shape is a FAILED read. No server or runtime message is ever printed: every
+// failure is one of the fixed sentences below.
 export type OutcomeLanded = "shared" | "own_private" | "held" | "withdrawn" | "none";
 export type OutcomeConnections = {
   gaps: { id: string; text: string; state: string }[];
   sources: { kind: "shared" | "own_private" | "held"; id: string; title: string }[];
 };
-export type OutcomeQuality = { outcome: string; reason: string; score: number | null; floor: number | null };
+export type OutcomeQuality = { outcome: string; code: string; score: number | null; floor: number | null };
 export type Outcome = {
   jobId: string; landed: { kind: OutcomeLanded; title: string }; reading: string;
   passages: number | null; claims: number | null; topics: number | null; names: number | null; matched: number | null; duplicates: number;
@@ -338,11 +423,12 @@ export type OutcomeTotals = {
   passages: number | null; claims: number | null; topics: number | null; names: number | null; matched: number | null; duplicates: number;
 };
 export const OUTCOME_FAILED = "What this import turned into could not be read just now. Try again in a moment.";
+export const OUTCOME_GONE = "This item is no longer there, so there is nothing to count.";
 export const OUTCOME_FORBIDDEN = "You cannot see what this import turned into.";
 export function outcomeProblem(e: unknown): string {
   if (!(e instanceof ApiError)) return OUTCOME_FAILED;
   if (e.status === 403) return OUTCOME_FORBIDDEN;
-  if ((e.status === 400 || e.status === 404 || e.status === 409) && typeof e.body?.error === "string" && e.body.error && e.body.error.length <= 300) return e.body.error;
+  if (e.status === 404) return OUTCOME_GONE;
   return OUTCOME_FAILED;
 }
 const LANDED = new Set(["shared", "own_private", "held", "withdrawn", "none"]);
@@ -360,8 +446,8 @@ export function outcomeOf(d: any): Outcome {
     passages: countOrNull(d.passages, "passages"), claims: countOrNull(d.claims, "claims"), topics: countOrNull(d.topics, "topics"),
     names: countOrNull(d.names, "names"), matched: countOrNull(d.matched, "matched"), duplicates: countOf(d.duplicates, "duplicates"),
     whoSees: d.who_sees === "everyone" ? "everyone" : d.who_sees === "only_me" ? "only_me" : "",
-    quality: q && typeof q === "object" && typeof q.reason === "string"
-      ? { outcome: str(q.outcome), reason: q.reason, score: typeof q.score === "number" ? q.score : null, floor: typeof q.floor === "number" ? q.floor : null } : null,
+    quality: q && typeof q === "object" && typeof q.reason_code === "string"
+      ? { outcome: str(q.outcome), code: q.reason_code, score: typeof q.score === "number" ? q.score : null, floor: typeof q.floor === "number" ? q.floor : null } : null,
     connections: {
       gaps: c.gaps.map((g: any) => (g && typeof g.id === "string" && typeof g.text === "string" ? { id: g.id, text: g.text, state: str(g.state) } : bad("a gap"))),
       sources: c.sources.map((s: any) => (s && typeof s.id === "string" && SOURCE_KINDS.has(s.kind) && typeof s.title === "string" ? { kind: s.kind, id: s.id, title: s.title } : bad("a connected source"))),
@@ -377,5 +463,5 @@ export function outcomeTotalsOf(d: any): OutcomeTotals {
     names: countOrNull(t.names, "names"), matched: countOrNull(t.matched, "matched"), duplicates: countOf(t.duplicates, "duplicates"),
   };
 }
-export const readOutcome = async (jobId: string): Promise<Outcome> => outcomeOf((await api("GET", `/workbench/intake/outcomes/jobs/${encodeURIComponent(jobId)}`)).data);
-export const readBatchOutcome = async (batchId: string): Promise<OutcomeTotals> => outcomeTotalsOf((await api("GET", `/workbench/intake/outcomes/batches/${encodeURIComponent(batchId)}`)).data);
+export const readOutcome = async (jobId: string, signal?: AbortSignal): Promise<Outcome> => outcomeOf((await api("GET", `/workbench/intake/outcomes/jobs/${encodeURIComponent(jobId)}`, undefined, { signal })).data);
+export const readBatchOutcome = async (batchId: string, signal?: AbortSignal): Promise<OutcomeTotals> => outcomeTotalsOf((await api("GET", `/workbench/intake/outcomes/batches/${encodeURIComponent(batchId)}`, undefined, { signal })).data);

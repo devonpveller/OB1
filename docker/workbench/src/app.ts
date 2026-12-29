@@ -49,7 +49,7 @@ import { notes } from "./routes/notes.ts";
 import { sources, sourceCommit } from "./routes/sources.ts";
 import { imports, jobsRouter, retryImport, callExtract } from "./routes/import.ts";
 import { addTarget, fileTypeOf, insertAddJob, intakeRouter } from "./intake/routes.ts";
-import { runAdd } from "./intake/pipeline.ts";
+import { actingFor, type AddDeps, runAdd } from "./intake/pipeline.ts";
 import { uploadLimits } from "./uploads/limits.ts";
 import { uploadStore } from "./uploads/store.ts";
 import { uploadSessions } from "./uploads/sessions.ts";
@@ -57,7 +57,8 @@ import { researchIntakeFetch } from "./intake/research_fetch.ts";
 import { gateClient } from "./fetch-gate/client.ts";
 import { importBatchService } from "./batch/service.ts";
 import { httpFileScorer, unavailableFileScorer } from "./batch/file_score.ts";
-import { BATCH_FILE_JOB_SQL, batchJobArgs } from "./batch/repo.ts";
+import { BATCH_JOB_SQL, batchJobArgs, insertBatchOfOneFile, isWhoSees, WHO_SEES_ASK } from "./batch/repo.ts";
+import { importTargets } from "./batch/target.ts";
 import { runBatchJob, runJobs } from "./batch/runner.ts";
 import { ingestSource } from "./repositories/import.ts";
 import { config } from "./config.ts";
@@ -153,7 +154,9 @@ export const uploads = uploadSessions({
   db: cdeps.db, store: uploadStore(uploadCfg.dir), limits: uploadCfg,
   intake: {
     target: async (who, t) => {
-      const where = await addTarget(cdeps.db, who, t.refinery_id, t.path);
+      // rw-imports-any-place: who_sees makes the file a batch of one, which may land in the library (no target); without it, the add's rules
+      if (t.who_sees && !isWhoSees(t.who_sees)) return { status: 400, body: { error: WHO_SEES_ASK } };
+      const where = t.who_sees && !t.refinery_id && !t.path ? { refineryId: null, docPath: null } : await addTarget(cdeps.db, who, t.refinery_id, t.path);
       if ("refusal" in where) return where.refusal;
       if (t.content_type && !isIntakeContentType(t.content_type)) {
         return { status: 415, body: { error: `not a declared content type: ${t.content_type}`, content_types: INTAKE_CONTENT_TYPES } };
@@ -164,9 +167,12 @@ export const uploads = uploadSessions({
       const r = fileTypeOf(name, head, declared);
       return "refusal" in r ? r.refusal : r;
     },
-    insertJob: (t, who, f) => insertAddJob(t, who, { url: null, filename: f.filename, refineryId: f.refineryId, docPath: f.docPath, declared: f.declared }),
+    insertJob: async (t, who, f) =>
+      isWhoSees(f.whoSees)
+        ? { id: await insertBatchOfOneFile(t, who, f.whoSees, f.filename, f.refineryId || f.docPath ? { refinery_id: f.refineryId, doc_path: f.docPath } : null), status: "queued" }
+        : await insertAddJob(t, who, { url: null, filename: f.filename, refineryId: f.refineryId, docPath: f.docPath, declared: f.declared }),
     run: (jobId) => {
-      runAdd({ db: cdeps.db, rdeps: docDeps, fetch: intakeFetch, extract: intakeExtract, uploads: uploads.payloads }, jobId).catch((e) =>
+      runAdd(addDeps(), jobId).catch((e) =>
         console.error(`[uploads] add ${jobId}:`, (e as Error).message));
     },
   },
@@ -175,7 +181,14 @@ export const uploads = uploadSessions({
 // /v1/fetch (WORKBENCH_GATE_URL, WORKBENCH_GATE_KEY: the import route's own client) and nowhere else; "everyone" passes the contract's
 // admission call and the D15 score before it lands (batch/runner.ts).
 const batchRunDeps = {
-  db: cdeps.db, gate: gateClient(), extract: intakeExtract, readPayload, dropPayload, ingest: ingestSource, reg: cdeps.registry, scorer: cdeps.scorer,
+  db: cdeps.db, gate: gateClient(), extract: intakeExtract, ingest: ingestSource, reg: cdeps.registry, scorer: cdeps.scorer,
+  target: importTargets(docDeps),
+  // a file that came in pieces has no payload row: its bytes are the finished upload's (as the add pipeline reads them)
+  readPayload: async (jobId: string) => (await readPayload(jobId)) ?? (await uploads.payloads.payloadOf(jobId)),
+  dropPayload: async (jobId: string) => {
+    await dropPayload(jobId);
+    await uploads.payloads.held(jobId);
+  },
   // rw-import-file-score: a file for Everyone is scored by the research service's file-score door (the D15 scorer's address and key); unset = nothing is shared
   // (RESEARCH_FILE_SCORER_URL / _KEY override them when a lab points the file score at its own stub; unset = the D15 scorer's)
   fileScorer: (Deno.env.get("RESEARCH_FILE_SCORER_URL") || Deno.env.get("RESEARCH_SCORER_URL")) && (Deno.env.get("RESEARCH_FILE_SCORER_KEY") || Deno.env.get("RESEARCH_SCORER_KEY"))
@@ -183,13 +196,21 @@ const batchRunDeps = {
     : unavailableFileScorer,
 };
 export const batchRun = (jobId: string) => runBatchJob(batchRunDeps, jobId);
+// the add pipeline: it runs an Only me add itself and hands every other batch job to the batch runner
+function addDeps(): AddDeps {
+  return { db: cdeps.db, rdeps: docDeps, fetch: intakeFetch, extract: intakeExtract, uploads: uploads.payloads, runBatchJob: batchRun };
+}
 export const importBatch = importBatchService({
   db: cdeps.db, maxFileBytes: INTAKE_MAX_FILE_BYTES, fileScorer: batchRunDeps.fileScorer, ingest: ingestSource,
   // rw-override-pool-fix: an answer to an override request needs up to 3 pooled connections (transaction, match, landing), so the pool holds at most this many
   answerSlots: Math.max(1, Math.floor(config.db.poolSize / 3)),
-  insertFileJob: async (who, filename, bytes, batchId) =>
-    (await insertJobWithPayload<{ id: string }>(BATCH_FILE_JOB_SQL, batchJobArgs(who, null, filename, batchId), filename, bytes)).id,
-  run: (jobIds) => { runJobs(batchRunDeps, jobIds).catch((e) => console.error("[batch] run:", (e as Error).message)); },
+  insertFileJob: async (who, filename, bytes, batchId, target) =>
+    (await insertJobWithPayload<{ id: string }>(BATCH_JOB_SQL, batchJobArgs(who, null, filename, batchId, target), filename, bytes)).id,
+  target: async (who, refineryId, path) => {
+    const where = await addTarget(cdeps.db, await actingFor({ owner_sub: who.sub, actor_sub: who.actor, actor_name: who.name }), refineryId, path);
+    return "refusal" in where ? { status: where.refusal.status, error: String(where.refusal.body.error) } : { refinery_id: where.refineryId, doc_path: where.docPath };
+  },
+  run: (jobIds) => { runJobs(batchRunDeps, jobIds, 3, (id) => runAdd(addDeps(), id)).catch((e) => console.error("[batch] run:", (e as Error).message)); },
 });
 // rw-discover-topics-speed: GET contract/library/topics answers from one shared list at most this old (logic/topics_cache.ts)
 const contract = createContractApp({ ...cdeps, uploads, importBatch, topicsMaxAgeMs: topicsMaxAgeFromEnv(Deno.env.get("WORKBENCH_TOPICS_MAX_AGE_MS")), topicsWarm: true });

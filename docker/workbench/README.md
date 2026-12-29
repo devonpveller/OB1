@@ -348,6 +348,17 @@ as the file import does. Slot 794 (`init-import-batch.sql`, `revert-import-batch
 `import_batch_items`, `library_private_items` (RLS forced, `ob_workbench` alone) and `import_jobs.batch_id`. Lab: `contract-test/run-import-batch-tests.ps1`;
 mutants: `contract-test/import-batch-mutants.txt`, `run-import-batch-mutants.ps1`.
 
+**A place for a batch (item `rw-imports-any-place`, no migration).** `batch`, `batch/files` and an upload session's finish also take `refinery_id` (one of the
+caller's ideas) or `path` (one of their documents), whatever `who_sees` is; a request without them does what it always did. A job with a place keeps
+`batch_id` empty (`import_jobs_batch_landing_check`) and is found through `import_batch_items.job_id`. Everyone and passed: the shared library AND a source
+there; Everyone and not passed, or Only me: held there for the person alone. A document whose idea does not exist yet gets it inside the import, once, under
+a lock on its listing row (`preparedRefinery`, `src/documents/refinery.ts`, which the document's own start uses too), and only when the text is ready to be
+stored, so a failed import leaves none. A finished job carries `little_text_chars` when under `LITTLE_TEXT_CHARS` characters could be read
+(`src/intake/little_text.ts`; an extracted PDF's page marks do not count). A held source keeps the person's choice as
+`metadata.who_sees` (`only_me` or `everyone`; the latest one; absent = never asked, to be read as `only_me`). Whatever it says, a held
+source stays its owner's: no research run moves one into the shared library (the operator, 2026-12-28; `integrations/research-service/harness.ts`). Lab: `contract-test/run-any-place-tests.ps1` (`-AllLabMutants`:
+`any-place-mutants.json`).
+
 #### What an import turned into and what it connected to (rwr-import-joinup; no migration)
 
 `GET /workbench/intake/outcomes/jobs/{id}` and `GET /workbench/intake/outcomes/batches/{id}` (`src/outcome/`, routes in

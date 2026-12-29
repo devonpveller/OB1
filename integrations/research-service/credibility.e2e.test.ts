@@ -9,7 +9,8 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import { Pool } from "postgres";
 import { buildModel, CredibilityGateError, loadCredibilityModel } from "./credibility.ts";
 import { seedSet } from "./fixtures/credibility-seeds.ts";
-import { foldHeld, recordCorroboration, TombstonedError } from "./kb.ts";
+import { recordCorroboration } from "./kb.ts";
+import { foldHeld, TombstonedError } from "./fixtures/fold-held.ts";
 
 const HOST = Deno.env.get("CRED_E2E_DB_HOST");
 const pool = HOST

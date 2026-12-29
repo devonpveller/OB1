@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """rwr-import-joinup: apply each mutant in e2e/joinup-mutants.json, run vitest on test/imports-joinup.test.tsx, require a FAILED run, restore the file.
-Usage (from workbench-app): python scripts/run-joinup-mutants.py [name ...]"""
+Usage (from workbench-app): python scripts/run-joinup-mutants.py [name ...]
+rw-imports-any-place: the same for another list: --list=e2e/any-place-mutants.json --test=test/imports-any-place.test.tsx [--test=...]"""
 import importlib.util, json, os, shutil, sys
 app = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # rw-mutant-runner-align: judged from vitest's JSON REPORT (a file), by the shared judge (docker/workbench/contract-test/mutant_verdict.py).
@@ -17,14 +18,15 @@ def self_test():
     for n in badc: print("  FAIL ", n)
     print("all checks passed" if not badc else f"{len(badc)} check(s) FAILED"); sys.exit(1 if badc else 0)
 if "--self-test" in sys.argv: self_test()
-muts = mutant_verdict.read_mutant_list(os.path.join(app, "e2e", "joinup-mutants.json"), "run-joinup-mutants.py", change_keys=("from",))  # read AND checked (exit 2)
+def _opt(name): return [a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith(f"--{name}=")]
+muts = mutant_verdict.read_mutant_list(os.path.join(app, *(_opt("list") or ["e2e/joinup-mutants.json"])[0].split("/")), "run-joinup-mutants.py", change_keys=("from",))  # read AND checked (exit 2)
 want = set(a for a in sys.argv[1:] if not a.startswith("--")); bad = 0
 selected = [m for m in muts if not want or m["name"] in want]
 _none = mutant_verdict.refuse_if_none_selected(len(selected), "run-joinup-mutants.py")
 if _none: sys.exit(_none)
 VITEST = [os.path.join(app, "node_modules", "vitest", "vitest.mjs")]
 NODE = [shutil.which("node") or "node"]
-FILES = ["test/imports-joinup.test.tsx"]
+FILES = _opt("test") or ["test/imports-joinup.test.tsx"]
 code0, to0, rep0, text0 = mutant_verdict.vitest_json(NODE + VITEST, FILES, app)
 problem = mutant_verdict.baseline_problem(code0, to0, rep0)
 if problem:

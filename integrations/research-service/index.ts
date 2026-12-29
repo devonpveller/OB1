@@ -323,9 +323,6 @@ const intakeResolve = intakeProxiedFetch.egress === "proxy"
     return out;
   };
 const INTAKE_MAX_BYTES = parseInt(env("INTAKE_FETCH_MAX_BYTES", String(20 * 1024 * 1024)), 10);
-// The D5 admission gate lives in the workbench; the fold calls it for a tombstoned held source.
-const WORKBENCH_URL = env("WORKBENCH_URL", "").replace(/\/+$/, "");
-const WORKBENCH_KEY = env("WORKBENCH_KEY", "");
 
 // Self-reconnecting pool. deno-postgres v0.19.3 keeps handing back a pooled
 // connection whose socket died after an openbrain-db restart, so every query
@@ -643,16 +640,6 @@ async function fetchRawFile(owner: string, repo: string, sha: string, path: stri
   }
 }
 
-// The fold's D5 reopening path (a tombstoned held source) - the workbench's admission gate.
-async function admissionGate(req: Parameters<NonNullable<Deps["admission"]>>[0]) {
-  const r = await fetch(`${WORKBENCH_URL}/workbench/contract/admission`, {
-    method: "POST", headers: { "content-type": "application/json", "x-brain-key": WORKBENCH_KEY },
-    body: JSON.stringify(req), signal: AbortSignal.timeout(30_000),
-  });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`admission gate ${r.status}: ${JSON.stringify(d).slice(0, 200)}`);
-  return { outcome: String(d.outcome), admits: d.admits === true, reason: String(d.reason ?? ""), source_id: d.source_id ?? null };
-}
 // rw-curator-filed - did the curator file this job? The typed 'filed' event it wrote in the filing transaction.
 async function findFiled(jobId: string): Promise<FiledRecord | null> {
   const c = await pool.connect();
@@ -666,7 +653,6 @@ const realDeps: Deps = {
   embed, chat, searchWeb, fetchPage, delegateToCurator, findFiled,
   curatorFiling: { attempts: CURATOR_FILE_ATTEMPTS, settleMs: CURATOR_SETTLE_MS, log: (l) => console.warn(l) },
   scholarly: scholarlyResolver,
-  admission: WORKBENCH_URL && WORKBENCH_KEY ? admissionGate : null,
 };
 void SEARCH_K_DEFAULT; // tunable also read inside harness.ts; surfaced here for ops visibility
 
@@ -1055,7 +1041,7 @@ ${r.page.content}`)) { console.warn(`[job ${jobId}] a public link changed since 
       // rwr-research-sources: the mode the run used (null = not chosen: today's behaviour) and what credible-only refused
       sources_mode: res.sourcesMode, ...(res.communityDrops ? { community_drops: res.communityDrops } : {}),
       // research-workbench P3a: one verdict per cited line + the audit list (D10), the admission
-      // trail and per-line credibility (D15), the fold on a refinery session.
+      // trail and per-line credibility (D15), what was read of the refinery's held sources.
       entailment: res.entailment, verdicts: res.verdicts, admission_trail: res.admissionTrail,
       line_credibility: res.lineCredibility, fold: res.fold,
       rendered, // chat-facing markdown; absent on jobs cached before this field
