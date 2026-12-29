@@ -734,12 +734,17 @@ Deno.test({ name: "AP10: PRIVACY after research - a run by hand or by itself rea
   const removed = new Map<string, number>();
   { const t = (await call("CAROL", "GET", TRAIL)).text; for (const k of kept) if (count(t, k)) removed.set(k.mark, count(t, k)); }
   assertEquals([...removed.keys()].sort(), kept.filter((k) => k.what.includes("removed from the library")).map((k) => k.mark).sort());
-  // by hand from the document, by itself from the idea; and one with no other source than the kept ones
-  const runs = [await start(docIdea, true, [seed]), await start(own, false, [seed]), await start(own, false, [])];
-  const jobs = await until(async () => {
-    const rows = await sql<{ id: string; status: string; error: string | null; result: J }>(`SELECT id::text AS id, status, error, result FROM public.research_jobs WHERE id = ANY($1::uuid[])`, [runs]);
-    return rows.every((x) => ["done", "error"].includes(x.status)) ? rows : null;
-  }, "the runs", 180);
+  // by hand from the document, by itself from the idea; and one with no other source than the kept ones. One after another: the two that bring the
+  // same public page would else both look for it and both add it (find_or_create_source looks, then inserts; so it was before this item)
+  const runs: string[] = [], jobs: { id: string; status: string; error: string | null; result: J }[] = [];
+  for (const [refinery, byHand, seeds] of [[docIdea, true, [seed]], [own, false, [seed]], [own, false, []]] as [string, boolean, unknown[]][]) {
+    const id = await start(refinery, byHand, seeds);
+    runs.push(id);
+    jobs.push(await until(async () => {
+      const [x] = await sql<{ id: string; status: string; error: string | null; result: J }>(`SELECT id::text AS id, status, error, result FROM public.research_jobs WHERE id = $1::uuid`, [id]);
+      return ["done", "error"].includes(x.status) ? x : null;
+    }, "the run", 180));
+  }
   assertEquals(jobs.map((j) => [j.status, j.error]), jobs.map(() => ["done", null]));
   const marks = kept.map((k) => k.mark);
   const has = (t: string) => kept.filter((k) => t.includes(k.mark) || t.includes(k.id)).map((k) => k.what);
